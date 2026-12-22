@@ -1,0 +1,22 @@
+# fbsd-bt-update
+
+An update to FreeBSD's Bluetooth system: one sandboxed daemon,
+`bluetoothd`, for pairing and connections over both Bluetooth Classic and
+Bluetooth LE, and a small kernel bridge, `/dev/bthidbus`, that lets
+Bluetooth keyboards and mice use FreeBSD's own HID drivers. It builds on
+the existing Netgraph Bluetooth stack.
+
+**Status: design stage.** There is no code here yet and nothing to install.
+The first goal is one Bluetooth LE mouse working from pairing to pointer.
+
+- [ROADMAP.md](ROADMAP.md): the design, the decisions behind it, and the
+  order of work.
+- [PROVENANCE.md](PROVENANCE.md): where every fact and decision comes from,
+  which sources may be used, and which are excluded.
+
+It follows [`fbsd-ble`](https://github.com/njohncock/fbsd-ble), a proof of
+concept that made an LE mouse and keyboard work on FreeBSD 15.1.
+
+Original work is meant to be under the BSD-2-Clause licence, as FreeBSD's
+base system is. AI tools are used to write much of this project, under the
+rules in PROVENANCE.md.
