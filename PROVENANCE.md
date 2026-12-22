@@ -183,7 +183,7 @@ pairing and HID living in separate daemons.
 
 #### K17. An ordinary mouse may declare a keyboard (Tested in `fbsd-ble`)
 The test mouse's Report Map holds a mouse and a keyboard, though it
-advertises as a mouse (fbsd-ble K33, K35).
+advertises as a mouse (fbsd-ble K33, K36).
 
 #### K18. A derived key must not replace a stronger one (2026-12-22, Read)
 Core, Vol 3 Part C, §14.1. Bond records therefore need key size, MITM
