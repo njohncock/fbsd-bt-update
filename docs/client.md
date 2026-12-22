@@ -182,7 +182,10 @@ lists, then apply events.
   wrong attribute.
 - **The HID Service is closed to clients,** with `not-allowed`, root included.
   *Why: whoever could watch a keyboard's reports could read everything typed
-  on it, passwords included, no matter who is logged in.*
+  on it, passwords included, no matter who is logged in.* Root is not locked
+  out: with the `hidraw` module loaded, `/dev/hidrawN` shows root the raw
+  reports and the descriptor, as for a USB device (K50). If a device fails
+  before its input device exists, the debug log of `bluetoothd` has to help.
 
 ## 6. Pairing
 

@@ -418,6 +418,13 @@ Core, Vol 3 Part F, §3.2.9.
 The Security Manager Timer; afterwards a new link is needed to try again
 (Core, Vol 3 Part H, §3.4).
 
+#### K50. Only root can read raw keyboard data (2026-12-22, Read)
+Mode 0600, owner root: `hidraw` (`sys/dev/hid/hidraw.c:234-236`), evdev by
+default (`sys/dev/evdev/evdev.c:101-103`), keyboards
+(`sys/dev/kbd/kbd.c:461-462`). ACL data on a raw HCI socket needs privilege
+(`ng_btsocket_hci_raw_filter()`). `hidraw` adds itself to every `hidbus`
+(`hidraw_identify()`), so it should work above `bthid` too; not tested.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -454,7 +461,7 @@ for, and are proposals until the owner or a test changes them.
 | D25 | `blued` is a reference only; its lessons became rules for the Casper service | 3.6 | K35 to K39 |
 | D26 | The `bluetoothd.casper` commands, version 0, as written in `docs/casper.md` | 3.6 | K4, K6, K35, K36, K38 to K45 |
 | D27 | The client protocol, version 0, as written in `docs/client.md`; its limits are first guesses | 3.2, 3.11 | K11, K12, K17, K19, K36, K46 to K49 |
-| D28 | The HID Service is closed to GATT clients, root included | 3.2 | Judgement: its reports reveal what is typed |
+| D28 | The HID Service is closed to GATT clients, root included; root uses `hidraw`. Confirmed by the owner | 3.2 | K50; its reports reveal what is typed |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
