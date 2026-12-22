@@ -69,6 +69,7 @@ Original code and changes in this repository are BSD-2-Clause
 | S11 | FreeBSD Foundation laptop project, issue #113 | `github.com/FreeBSDFoundation/proj-laptop/issues/113`, as of 2026-11-24 | Status information | Who is working on Bluetooth |
 | S12 | FreeBSD `CONTRIBUTING.md` | in S1 | BSD-2-Clause | Rules for contributions, including AI-generated changes |
 | S13 | Project planning documents | an earlier roadmap, a list of architecture risks and an earlier provenance policy, by the project owner, 2026-12 | This project's own | Starting point of the design. Merged into ROADMAP.md and this file. |
+| S14 | Device Information Service | v1.2, version date 2023-06-21, 16 pages, SHA-256 `b0addf04379b9e986fd506d905b5785bd7fd0a81006a8d047c30bd950f126e4c` | © Bluetooth SIG | PnP ID. Cited as "DIS". |
 
 ### 3.1 Hardware tests
 
@@ -311,6 +312,18 @@ values are negative, and `ELAST` is the largest real one
 same in both. `main` raises two parser limits and corrects the position of
 fields after a truncated item count (`sys/dev/hid/hid.c`).
 
+#### K34. Who issued a vendor number (2026-12-22, Read)
+- The PnP ID holds a vendor ID source, vendor ID, product ID and product
+  version, in that order (DIS §3.9). Source 1 is the Bluetooth SIG, 2 the USB
+  Implementers Forum; other values are reserved (table 3.2).
+- At most one Device Information Service is primary, and it describes the
+  device itself. Secondary ones belong to the service including them (§2).
+- The host reads the PnP ID on first connecting and may cache it (HOGP §4.16).
+- FreeBSD's `struct hid_device_info` has no field for the source. Its HID
+  drivers list USB vendor numbers and mostly match the bus as well, as do its
+  quirks (`hid_test_quirk` code in `sys/dev/hid/hidquirk.c`), so entries for
+  `BUS_USB` do not match a Bluetooth device.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -342,6 +355,7 @@ what each decision rests on. All were made by the project owner on
 | D21 | The `/dev/bthidbus` interface, version 0, as written in `docs/bthidbus.md`; its limits not taken from K28, K29 or K32 are first guesses | 3.3 | K10, K14, K28 to K33 |
 | D22 | One `/dev/bthidbus` descriptor per HID Service, not per peripheral | 3.3 | K32 |
 | D23 | Output reports still reach `bluetoothd` while the link is down | 3.3 | Judgement: LED state may change meanwhile |
+| D24 | Vendor, product and version are passed to the kernel only when the vendor number is a USB one | 3.3 | K34 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

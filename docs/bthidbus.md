@@ -119,7 +119,7 @@ Keys in the nvlist:
 | `name` | string | Yes | Shown to the user and to HID drivers |
 | `device-id` | string | Yes | Stable ID, unique among live instances |
 | `descriptor` | binary | Yes | The HID report descriptor, unchanged |
-| `vendor`, `product`, `version` | number, up to 65535 | No, default 0 | From the peripheral's PnP ID |
+| `vendor`, `product`, `version` | number, up to 65535 | No, default 0 | From the peripheral's PnP ID, if its vendor number is a USB one (below) |
 
 - **It returns at once.** Checks are made first; attaching then happens on a
   kernel thread. *Why: some drivers ask the device a question while attaching
@@ -129,6 +129,13 @@ Keys in the nvlist:
   can read from the input device. One peripheral with several HID Services
   adds the service's index.
 - **The bus type** is always Bluetooth (`BUS_BLUETOOTH`).
+- **Vendor numbers.** A PnP ID says who issued its vendor number: the
+  Bluetooth SIG (source 1) or the USB Implementers Forum (source 2) (K34).
+  `bluetoothd` passes the three numbers on only for source 2, and otherwise
+  leaves all three at 0. *Why: FreeBSD has one vendor field and names its
+  vendors by USB number, so a Bluetooth number could be mistaken for another
+  company's.* For LE, it reads the PnP ID from the primary Device Information
+  Service, which describes the device itself, and keeps it with the bond.
 - **An unknown key is refused**, so a mistyped or too-new key is noticed.
 - **The version must match exactly** while the interface is experimental.
 - **Call it only when the peripheral can answer:** connected, encrypted, and
@@ -412,9 +419,5 @@ None of these holds up the first mouse.
    touchpad.
 2. **A stick held as the link drops** stays where it was. Moving it to the
    centre means guessing the centre.
-3. **Vendor numbers.** Whether a PnP ID's vendor number is a USB or a
-   Bluetooth one depends on a field defined in the Device Information Service
-   specification, which is not among this project's sources yet. Until it is,
-   `bluetoothd` leaves the three numbers at 0.
-4. **The array rule** in section 6 (0 means "no key") must be checked against
+3. **The array rule** in section 6 (0 means "no key") must be checked against
    FreeBSD's drivers with test 8.
