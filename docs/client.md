@@ -1,0 +1,325 @@
+# The client protocol: talking to `bluetoothd`
+
+**Status:** experimental, version 0. A design document: nothing here has been
+built or run. Facts marked K are in [PROVENANCE.md](../PROVENANCE.md);
+unmarked choices, limits included, are this project's own.
+
+## 1. The idea
+
+`btctl`, a GUI, or any other program talks to `bluetoothd` over a local
+socket. All of them use the same messages, and none gets special treatment.
+
+**`bluetoothd` never talks to the user.** It sends facts and questions. The
+client decides how to show them, and in which language.
+
+There are three kinds of message:
+
+| Kind | Direction | Has |
+| --- | --- | --- |
+| Request | Client to `bluetoothd` | `id`, `op` |
+| Reply | Back | `id`, `error` |
+| Event | `bluetoothd` to client, unasked | `event` |
+
+```text
+client                                   bluetoothd
+  | id=7 op="pair" device="k3f…"            |
+  | --------------------------------------> |
+  |        event="question" id=7            |
+  |        kind="show-code" code="042917"   |
+  | <-------------------------------------- |
+  |     (the user types it on the keyboard) |
+  |                    id=7 error="ok"      |
+  | <-------------------------------------- |
+```
+
+**Every request gets exactly one reply, when it is finished.** For pairing
+that can take a minute, and other requests may be answered meanwhile. The
+client matches replies by `id`, which it chooses: any number but 0, not in use
+by another of its unfinished requests.
+
+## 2. The socket
+
+`/var/run/bluetoothd.sock`, type `SOCK_SEQPACKET`, mode 0666. Opening it to
+everyone is safe because permission is checked for each request (section 3).
+Until that check exists, as in the first milestone, the mode is 0600.
+
+**A message is one packed nvlist, ended with `MSG_EOR`.**
+
+- **It may arrive in pieces.** On FreeBSD these sockets are built on a
+  stream: a non-blocking send can accept part of a message, and a receive can
+  return part of one (K46). A sender carries on with the rest. A receiver
+  collects pieces until one comes with `MSG_EOR`, and only then unpacks it.
+- **Size:** at most 8192 bytes to `bluetoothd` and 32768 from it. Longer lists
+  are split (section 4). A client that exceeds the limit is disconnected.
+- **No descriptors** in version 0. `bluetoothd` receives without room for
+  them, so the kernel discards any that are sent (K46).
+- **It never uses `nvlist_send()` or `nvlist_recv()`,** which wait (K11).
+
+**Reading what a client sent.** Any local user can send anything, so
+`bluetoothd` checks that each key exists and has the right type before
+reading it (K36), refuses keys it does not know, and accepts no nvlist inside
+a request. libnv checks sizes and types while unpacking; that was read, not
+proven, so it is also tested with damaged messages (section 10).
+
+## 3. Who may do what
+
+Decided once, when a client connects, from the credentials the kernel gives
+(`LOCAL_PEERCRED`). There are two levels:
+
+| Level | Who | May do |
+| --- | --- | --- |
+| View | Any local user | The requests marked View in section 5 |
+| Control | Root, or a member of the group `bluetooth` | Everything |
+
+The check is made in one place, and a request without a level in the table is
+refused. The group's number is looked up before the sandbox starts.
+
+**Users in many groups.** The kernel passes on at most 16 (K12): the effective
+group first, then the others from the lowest number up (K47). A `bluetooth`
+group with a low number, as system groups have, is therefore nearly always
+among them. If the list is full and the group is not in it, the client gets
+View, and the log says why. `newgrp bluetooth` always works, because it makes
+that group the first. *Not chosen: looking the user up in the group database,
+which would need two more Casper services for a rare case.*
+
+A new member has to log in again, as with any group. `hello` returns the
+level, so that a GUI can explain this.
+
+## 4. Common rules
+
+**Devices** are named by `device`, an ID made by `bluetoothd`. Clients must
+not take it apart.
+- For a known device it is the random ID in its record. It stays the same
+  across restarts, belongs to one adapter, and is the one given to
+  `/dev/bthidbus`, so a client can match it to the input device.
+- For a device only found by scanning, it is valid until that scan ends, or
+  until pairing or connecting gives the device a record, which keeps the ID.
+
+**Adapters** are named by their Bluetooth address, as text. Where `adapter` is
+optional, leaving it out means the default one.
+
+**Text from devices is not to be trusted.** Anyone nearby can choose a
+device's name. `bluetoothd` replaces invalid UTF-8 and control characters, and
+cuts names to 248 bytes. A client must still not treat a name as markup or as
+part of a command.
+
+**Lists** come in parts. A reply holds as many `items` as fit, and `next` if
+there are more; the client repeats the request with `from` set to that value.
+
+**Growing later.** Clients ignore events and keys they do not know;
+`bluetoothd` refuses them. New abilities are announced by name in `features`,
+so a client asks for what it needs and does not compare versions.
+
+## 5. Requests
+
+A key in brackets is optional. "Classic" means that it arrives with the
+Classic engine.
+
+### Looking
+
+| `op` | Level | Keys | Reply |
+| --- | --- | --- | --- |
+| `hello` | View | `version` | `version`, `level`, `features` |
+| `adapters` | View | [`from`] | Adapters (below) |
+| `devices` | View | [`adapter`, `from`] | Known devices (below) |
+| `watch` | View | `on` | Starts or stops `adapter` and `device` events |
+
+`hello` comes first; anything else before it gets `bad-request`. While the
+protocol is experimental, the versions must be equal.
+
+To follow the state without missing anything: `watch` first, then read the
+lists, then apply events.
+
+### Adapters
+
+| `op` | Level | Keys | Effect |
+| --- | --- | --- | --- |
+| `adapter-set` | Control | [`adapter`, `powered`, `default`, `name`] | Changes what is given |
+| `refresh` | Control | `reason`: `adapters` or `resume` | Sent by `devd` rules through `btctl` |
+
+### Finding and connecting
+
+| `op` | Level | Keys | Effect |
+| --- | --- | --- | --- |
+| `scan` | Control | [`adapter`] | Sends `found` events until cancelled |
+| `connect` | Control | `device` | Replies when connected or failed |
+| `disconnect` | Control | `device` | Also stops reconnecting until asked, or until restart |
+| `device-set` | Control | `device`, [`alias`, `reconnect`] | Changes its settings |
+| `forget` | Control | `device` | Removes keys, record and input device |
+| `cancel` | Control | `request` | Ends one of this client's own requests, which replies `cancelled` |
+
+- **Scans are shared.** The adapter scans while at least one client wants it.
+- **`connect` works without pairing,** which many sensors never need. It makes
+  a record without keys.
+- **When a client goes away,** its scans, pairings and unfinished requests are
+  cancelled. Connections stay.
+
+### Pairing
+
+| `op` | Level | Keys | |
+| --- | --- | --- | --- |
+| `pair` | Control | `device`, `can-show`, `can-enter`, [`agreed`] | Section 6 |
+| `pair-incoming` | Control | [`adapter`], `seconds`, `can-show`, `can-enter` | Classic |
+| `answer` | Control | `request`, and `accept` or `code` | Section 6 |
+
+### GATT: sensors and other BLE devices
+
+| `op` | Level | Keys | Reply |
+| --- | --- | --- | --- |
+| `gatt-list` | Control | `device`, [`from`] | `generation` and attributes |
+| `gatt-read` | Control | `device`, `generation`, `handle` | `value` |
+| `gatt-write` | Control | `device`, `generation`, `handle`, `value`, `response` | |
+| `gatt-watch` | Control | `device`, `generation`, `handle`, `on` | Then `value` events |
+
+- **Nothing here knows about kinds of device.** An attribute is a handle, a
+  UUID, a type (service, characteristic or descriptor) and its properties.
+- **A value is at most 512 bytes** (K48), so it always fits in one message.
+- **`gatt-watch` covers notifications and indications.** `bluetoothd` turns
+  them on and off at the device, shares them between clients, and confirms
+  indications (K19). Clients cannot write that setting themselves.
+- **`generation` guards against old handles.** If the device's layout
+  changes, requests with the old number get `stale` instead of reaching the
+  wrong attribute.
+- **The HID Service is closed to clients,** with `not-allowed`, root included.
+  *Why: whoever could watch a keyboard's reports could read everything typed
+  on it, passwords included, no matter who is logged in.*
+
+## 6. Pairing
+
+The client says what it can do for the user: `can-show` a code, `can-enter`
+one. A GUI or an interactive `btctl` sets both; a script sets neither.
+`bluetoothd` works out the method from that and from the device's abilities.
+
+**Questions** are events carrying the `id` of the `pair` request.
+
+| `kind` | With | The client | Answer |
+| --- | --- | --- | --- |
+| `show-code` | `code` | Shows it; the user types it on the device | None |
+| `compare` | `code` | Asks whether the device shows the same | `accept` |
+| `enter-code` | | Asks for the 6 digits that the device shows | `code` |
+| `enter-pin` | | Asks for a PIN of 1 to 16 characters (Classic) | `code` |
+| `incoming` | `name`, `address` | Asks whether to let this device in (Classic) | `accept` |
+
+- **Codes are text,** because `042917` begins with a zero.
+- **`seconds`** in each question says how long there is to answer. For LE it
+  is less than the 30 seconds after which the specification makes the pairing
+  fail (K49).
+- **A device that cannot use a code** needs the user's agreement. Without
+  `agreed` set to true, the reply is `needs-confirmation`; the client asks,
+  then sends `pair` again with it. Clicking Pair beside a named device counts,
+  so a GUI may send it at once. `btctl` asks, or takes `--yes`.
+- **One pairing at a time.** Others get `busy`.
+- **An unanswered question** ends in `timed-out`. No answer is never taken as
+  a yes.
+
+**A successful reply** carries `abilities`, such as `pointer` and `keyboard`,
+and `warnings`:
+
+| Warning | Meaning |
+| --- | --- |
+| `keyboard-without-code` | It advertises itself as a keyboard but did not use a code |
+
+`abilities` is plain information: ordinary mice often declare a keyboard too
+(K17). Another warning, `abilities-changed`, comes later in a `device` event,
+when a paired device starts to declare something new.
+
+**Pairing keys are never sent to any client,** root included.
+
+## 7. Events
+
+| `event` | To | Carries |
+| --- | --- | --- |
+| `adapter` | Watchers | One adapter, or its address and `removed` |
+| `device` | Watchers | One device, or its ID and `removed`; [`warnings`] |
+| `found` | Scanning clients | `device`, `adapter`, `name`, `address`, `kind`, `signal`, `paired` |
+| `question` | The pairing client | Section 6 |
+| `value` | GATT watchers | `device`, `handle`, `value` |
+| `gatt-changed` | GATT watchers | `device`; list again |
+| `lost` | A slow client | `count` |
+
+An **adapter** is `address`, `unit` (such as `ubt0`), `name`, `powered`,
+`default`. A **device** is `device`, `adapter`, `name`, [`alias`], `address`,
+`kind`, `paired`, `connected`, `reconnect`, `abilities`, [`battery`].
+
+- `connected` says whether the link is up now. A sleeping mouse shows false
+  although its input device is still there (O2).
+- `kind` comes from what the device advertises, such as `mouse`, and is
+  `unknown` if it says nothing. It is a claim, not a fact.
+- `found` is sent at most once a second for each device.
+- `advertisement`, for sensors that only broadcast, is a reserved name.
+
+**Slow clients.** Events wait in a queue of 256 for each client. When it is
+full, new ones are dropped and one `lost` event is sent once there is room;
+the client then reads the lists again. Questions and replies are never
+dropped: their number is limited by the client's own requests. No client can
+delay another, or a mouse.
+
+## 8. Errors
+
+`error` is one of these words. A client turns it into a sentence.
+
+| `error` | Meaning |
+| --- | --- |
+| `ok` | Done |
+| `bad-request` | Key missing, unknown, or of the wrong type or size; no `hello`; `id` in use |
+| `unknown-op` | No such request here |
+| `version` | The versions differ; the reply gives ours |
+| `not-permitted` | Needs Control |
+| `not-allowed` | Refused for everyone, such as the HID Service |
+| `no-adapter`, `no-device` | It does not exist, or no longer |
+| `powered-off` | The adapter is off |
+| `not-connected` | Needs a connection |
+| `unreachable` | The device did not respond |
+| `busy` | Another pairing is running |
+| `limit` | Too many requests or clients |
+| `needs-confirmation` | See section 6 |
+| `rejected` | The device or the user refused, or the code was wrong |
+| `timed-out` | Nobody answered in time |
+| `cancelled` | By this client |
+| `needs-pairing` | The device wants a paired or stronger link |
+| `stale` | Old `generation` |
+| `device-error` | The device answered with an error; `code` has its number |
+| `failed` | Anything else; the log has details |
+
+## 9. Limits and restarts
+
+| What | Limit |
+| --- | --- |
+| Clients | 64, of which 16 are kept for Control |
+| Unfinished requests for each client | 16 |
+| Waiting events for each client | 256 |
+
+**If `bluetoothd` restarts,** the socket closes. A client connects again after
+a short wait, says `hello` and reads the lists; the IDs of known devices are
+still valid. Scans, pairings and watches are not resumed.
+
+## 10. Tests
+
+None of the first six needs an adapter.
+
+| # | Test |
+| --- | --- |
+| 1 | Damaged, cut, oversized and random messages: `bluetoothd` survives, and other clients notice nothing |
+| 2 | Messages sent byte by byte, and several at once, are understood in both directions |
+| 3 | Every request at both levels: exactly the table in section 5 |
+| 4 | A user in 20 groups, with `bluetooth` listed, cut off, and after `newgrp` |
+| 5 | A client that never reads: gets `lost`, and delays nobody |
+| 6 | A client that disappears during a scan and a pairing: both end |
+| 7 | Descriptors sent by a client do not build up |
+| 8 | Each question in section 6, answered, refused, ignored and cancelled |
+| 9 | Names with control characters, bad UTF-8 and terminal codes |
+| 10 | A sensor read and watched by two clients at once |
+| 11 | The HID Service is refused to root |
+
+## 11. Which part comes when
+
+| Stage | Parts |
+| --- | --- |
+| First working mouse | `hello`, `devices`, `scan`, `pair`, `answer`, `forget`; root only |
+| Phase 2 | Everything else not marked Classic |
+| Phase 3 | `pair-incoming`, `enter-pin`, `incoming` |
+
+**Open, but blocking nothing:** whether to offer a small C library, so that
+other programs need not write the message handling themselves; and how
+`virtual_oss` will receive its sockets, which would bring descriptors into
+the protocol.

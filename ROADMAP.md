@@ -91,8 +91,8 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
 * **ATT Transaction Queue & Event Routing:** Serializes ATT requests from all users of a connection. Notifications (`0x1B`) and indications (`0x1D`) skip the queue and go to whoever subscribed to that handle: the HID code is one subscriber, BLE apps are others. Indications are always confirmed. HID reports are held back until every Report characteristic has been matched to its report ID and type (Report Reference, `0x2908`), or restored from the cache; this affects HID handles only. A slow client loses its own events and never delays anyone else.
 * **GATT Cache:** Stored with the bond, so a waking device needs no discovery; `fbsd-ble` repeated it on every reconnect. It is dropped when the device reports Service Changed or its Database Hash differs (Vol 3 Part C, §10.3.2). For a device that is known but not bonded, it may be reused only after checking the Database Hash (Vol 3 Part G, attribute caching).
 * **Unified Dual-Mode Bond Store (`/var/db/bluetooth`):** One record per logical device on each adapter (3.12), found by identity address, with Resolvable Private Addresses resolved through the stored IRK. It holds the link key, LTK, EDIV, Rand, IRK and CSRK, and for each key its size, whether it was authenticated (MITM) and whether Secure Connections made it. Those last three are required, not optional: Cross-Transport Key Derivation (CTKD) must not replace a key with a weaker one (Vol 3 Part C, §14.1). Files are root-only and replaced atomically. **Keys are optional:** many sensors never pair, so a record can describe a known device without any, with its own settings such as whether to reconnect automatically and which timing to use.
-* **Base-Only IPC (`libnv` + `SOCK_SEQPACKET`):** Exposes `/var/run/bluetoothd.sock`. Clients connect without D-Bus.
-  * **One message is one record.** The daemon does not call `nvlist_send()`/`nvlist_recv()`: they block until the peer finishes, set no record boundary, and allocate whatever size the peer's header claims, so one bad client could stall every device. It uses `nvlist_pack()` with a single `sendmsg(MSG_EOR)`, and a bounded non-blocking `recvmsg()` with `nvlist_unpack()`.
+* **Base-Only IPC (`libnv` + `SOCK_SEQPACKET`):** Exposes `/var/run/bluetoothd.sock`. Clients connect without D-Bus. The messages are in [docs/client.md](docs/client.md).
+  * **One message is one record.** The daemon does not call `nvlist_send()`/`nvlist_recv()`: they block until the peer finishes, set no record boundary, and allocate whatever size the peer's header claims, so one bad client could stall every device. It uses `nvlist_pack()` and `sendmsg(MSG_EOR)`, and a bounded non-blocking `recvmsg()` with `nvlist_unpack()`. A record can still be sent or received in pieces on FreeBSD (K46), so both sides carry on until `MSG_EOR`.
   * **Descriptors travel as `SCM_RIGHTS`** in that same message, since `nvlist_pack()` refuses an nvlist holding descriptors.
   * **Credentials** come from `LOCAL_PEERCRED` once, at accept, in place of `LOCAL_CREDS` control messages.
 * **Who May Do What (O5, decided):** Any local user may connect to the socket and view status. Everything else needs root or membership of a new `bluetooth` group. `bluetoothd` checks this for each request; what is not listed as open is refused.
@@ -107,7 +107,7 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
 
   **Scanning is not a security barrier.** The table covers scans through `bluetoothd`. FreeBSD already lets any local user scan for LE devices over a raw HCI socket, and that stays open for now. It shows only devices that announce themselves, but it can disturb `bluetoothd`'s own scan, which must notice and recover.
 
-  Pairing keys are never sent to any client. The peer credentials carry at most 16 groups, so the client specification must say how membership is checked for users in more.
+  Pairing keys are never sent to any client, and the GATT interface refuses the HID Service to everyone, since watching a keyboard's reports would reveal what is typed. The peer credentials carry at most 16 groups; the client specification says what happens for users in more.
 * **Interactive Pairing Agent:** The client that starts a pairing is its agent: `bluetoothd` sends it the questions, and it shows them to the user. See 3.11.
 * **Privilege Separation (O1, decided):** `bluetoothd` runs in capability mode as a dedicated unprivileged user. Privileged operations go through a small private Casper service, `bluetoothd.casper`, the pattern `syslogd` and `rtsold` use in base. See 3.6.
 
@@ -314,11 +314,11 @@ A device is paired with one particular adapter and knows it by that adapter's ad
 
 ## 4. Phased Implementation Roadmap
 
-**Status:** Phase 0. The design decisions are made; the `/dev/bthidbus` and `bluetoothd.casper` specifications are written, the client protocol is not. There is no code in this repository yet.
+**Status:** Phase 0. The design decisions are made; all three specifications are written, and `blued` is reviewed, so Phase 0 is complete. There is no code in this repository yet.
 
 ### Phase 0: Design Decisions
 1. Done: O1 to O7 (section 5).
-2. Write short specifications before code: the `/dev/bthidbus` interface (done, [docs/bthidbus.md](docs/bthidbus.md)), the `bluetoothd.casper` commands (done, [docs/casper.md](docs/casper.md)), and the client protocol.
+2. Write short specifications before code: the `/dev/bthidbus` interface (done, [docs/bthidbus.md](docs/bthidbus.md)), the `bluetoothd.casper` commands (done, [docs/casper.md](docs/casper.md)), and the client protocol (done, [docs/client.md](docs/client.md)).
 3. Done: `blued` reviewed for SSP and Capsicum patterns (PROVENANCE K35).
 
 ### Phase 1: Kernel Protocol & `bthidbus` Foundation

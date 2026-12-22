@@ -11,6 +11,8 @@ The first goal is one Bluetooth LE mouse working from pairing to pointer.
 
 - [ROADMAP.md](ROADMAP.md): the design, the decisions behind it, and the
   order of work.
+- [docs/client.md](docs/client.md): how `btctl`, or a GUI, talks to
+  `bluetoothd`.
 - [docs/casper.md](docs/casper.md): the few things the sandboxed
   `bluetoothd` can ask its privileged helper to do.
 - [docs/bthidbus.md](docs/bthidbus.md): how `bluetoothd` and the kernel

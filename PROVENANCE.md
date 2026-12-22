@@ -397,11 +397,33 @@ updating or changing a service's state (`srr.c:72`, `sur.c:64`, `scr.c:64`).
 A record can be changed only over the connection that registered it
 (`scr.c`, `provider->fd != fd`).
 
+#### K46. `SOCK_SEQPACKET` records can arrive in pieces (2026-12-22, Read)
+Local seqpacket sockets share the stream code in `sys/kern/uipc_usrreq.c`.
+`uipc_sosend_stream_or_seqpacket()` splits a message when space is short, and
+a non-blocking send then stops part-way;
+`uipc_soreceive_stream_or_seqpacket()` returns what is there and sets
+`MSG_EOR` only at the end of the record (also `recv(2)`). Descriptors sent to
+a receiver that gives no control buffer are freed (`unp_externalize()`). The
+same in 15.1.
+
+#### K47. Which 16 groups are passed on (2026-12-22, Read)
+The effective group, then the supplementary groups in ascending order
+(`cru2x()` and `groups_normalize()`, `sys/kern/kern_prot.c`). The
+same in 15.1.
+
+#### K48. An attribute value is at most 512 bytes (2026-12-22, Read)
+Core, Vol 3 Part F, §3.2.9.
+
+#### K49. LE pairing fails after 30 seconds of silence (2026-12-22, Read)
+The Security Manager Timer; afterwards a new link is needed to try again
+(Core, Vol 3 Part H, §3.4).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
-what each decision rests on. All were made by the project owner on
-2026-12-22.
+what each decision rests on. The project owner made D1 to D20 on 2026-12-22.
+D21 onwards were settled while writing the specifications the owner asked
+for, and are proposals until the owner or a test changes them.
 
 | Id | Decision | Roadmap | Rests on |
 | --- | --- | --- | --- |
@@ -431,6 +453,8 @@ what each decision rests on. All were made by the project owner on
 | D24 | Vendor, product and version are passed to the kernel only when the vendor number is a USB one | 3.3 | K34 |
 | D25 | `blued` is a reference only; its lessons became rules for the Casper service | 3.6 | K35 to K39 |
 | D26 | The `bluetoothd.casper` commands, version 0, as written in `docs/casper.md` | 3.6 | K4, K6, K35, K36, K38 to K45 |
+| D27 | The client protocol, version 0, as written in `docs/client.md`; its limits are first guesses | 3.2, 3.11 | K11, K12, K17, K19, K36, K46 to K49 |
+| D28 | The HID Service is closed to GATT clients, root included | 3.2 | Judgement: its reports reveal what is typed |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
