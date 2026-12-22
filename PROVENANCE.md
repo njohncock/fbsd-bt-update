@@ -64,7 +64,7 @@ Original code and changes in this repository are BSD-2-Clause
 | S6 | Assigned Numbers | version date 2026-12-09, SHA-256 `3da270cedd8ba5158fdc96fe6f48bd7f5f158a37a1adb3a7ed367e5a8d4d7a9e` | © Bluetooth SIG | UUIDs, appearance values |
 | S7 | `majintosh/freebsd-bthid` | commits `e0d265448` (final version) and two development branches | **None in the driver files** (K9) | Idea only: the `bthidbus` -> `bthid` -> `hidbus` layering. No code may be taken (X3). |
 | S8 | `nextbsd/nextbsd-userland`, `src/Bluetooth/` | commit `773a329baa3101b39abf428627ded2dacbe91c86`, 2026-12-21 | Repository is BSD-2-Clause; 77 of its 84 top-level Bluetooth source files carry no notice of their own | Reference only: engine split, unified bond record, AVRCP scope. No code taken. Parts excluded (X4). |
-| S9 | `kempe/blued` | `git.lysator.liu.se/kempe/blued` | Reported as BSD-2-Clause; **not checked** | **Not reviewed yet.** Planned for Phase 0, as reference for SSP and Capsicum. |
+| S9 | `kempe/blued` | `git.lysator.liu.se/kempe/blued`, commit `26dfd3d74c82f429cb290c45fa73825130f54041`, 2023-06-15, and branch `deny-not-pairing-fix-secure-simple-pairing` at `11cbe50` | Repository is BSD-2-Clause (`LICENSE`); most source files carry no notice of their own, except HID files that come from `bthidd` | Reference only, no code taken (D25). Reviewed 2026-12-22 (K35) |
 | S10 | "martinfilla/bluetooth", FreeBSD Wiki | last edited 2026-08-13; read from a saved copy | None stated for the text; no code used | Orientation, and which gaps others see |
 | S11 | FreeBSD Foundation laptop project, issue #113 | `github.com/FreeBSDFoundation/proj-laptop/issues/113`, as of 2026-11-24 | Status information | Who is working on Bluetooth |
 | S12 | FreeBSD `CONTRIBUTING.md` | in S1 | BSD-2-Clause | Rules for contributions, including AI-generated changes |
@@ -324,6 +324,44 @@ fields after a truncated item count (`sys/dev/hid/hid.c`).
   quirks (`hid_test_quirk` code in `sys/dev/hid/hidquirk.c`), so entries for
   `BUS_USB` do not match a Bluetooth device.
 
+#### K35. How `blued` is built (2026-12-22, Read)
+A Classic-only daemon for FreeBSD 13.2, in C++, last changed in June 2023.
+- Three Casper services: L2CAP connect and listen, SDP, and `vkbd`/`uinput`
+  (`lib/src/cap_*.cpp`). It opens the raw HCI socket first, then changes user
+  and enters capability mode (`daemon/src/main.cpp`).
+- Its L2CAP service takes any PSM, and its connect waits. Its SDP service
+  runs `libsdp`, so replies from the radio are parsed outside the sandbox.
+  It changes user and group but does not clear supplementary groups.
+- SSP on `master`: IO Capability Request is answered with "no input, no
+  output", and User Confirmation is accepted while pairing without asking.
+  The number is not shown to a client. The branch adds refusals when not
+  pairing, waits for Simple Pairing Complete, and saves the key when it
+  arrives, noting that this can be after pairing completes.
+- A PIN request is answered whether or not pairing was started
+  (`lib/src/btdevice.cpp`, `process_state()`).
+
+#### K36. Casper services and libnv (2026-12-22, Read)
+- Getting a missing nvlist element aborts the program (`nv(9)`); check with
+  `nvlist_exists_*` or use `dnv(9)`.
+- libcasper waits for each command to return before the next
+  (`service_message()`, `lib/libcasper/libcasper/service.c`).
+- `syslogd` and `rtsold` register their services with no limit function.
+
+#### K37. Raw HCI sockets see every event (2026-12-22, Read)
+`ng_hci` copies each packet to raw sockets before processing it
+(`ng_hci_mtap()`, called at `sys/netgraph/bluetooth/hci/ng_hci_main.c:765`).
+An event it does not know, such as User Confirmation Request, is dropped by
+the kernel with `EINVAL` but still reaches a program. This narrows K3: a
+daemon can do SSP on the stock kernel, and that kernel change is tidying.
+
+#### K38. Groups must be cleared before the sandbox (2026-12-22, Read)
+`setgroups(2)` is not permitted in capability mode; `dhclient` calls it just
+before entering (`sbin/dhclient/dhclient.c:557-561`).
+
+#### K39. A connect without a source address picks an adapter itself (2026-12-22, Read)
+`ng_btsocket_l2cap_connect()` uses the first route that fits when the socket
+is not bound (`sys/netgraph/bluetooth/socket/ng_btsocket_l2cap.c`).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -356,6 +394,7 @@ what each decision rests on. All were made by the project owner on
 | D22 | One `/dev/bthidbus` descriptor per HID Service, not per peripheral | 3.3 | K32 |
 | D23 | Output reports still reach `bluetoothd` while the link is down | 3.3 | Judgement: LED state may change meanwhile |
 | D24 | Vendor, product and version are passed to the kernel only when the vendor number is a USB one | 3.3 | K34 |
+| D25 | `blued` is a reference only; its lessons became rules for the Casper service | 3.6 | K35 to K39 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

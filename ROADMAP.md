@@ -20,7 +20,7 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
 | `fbsd-ble` | Kernel LE changes; SMP, GATT and HOGP code | Code, moved into `bluetoothd`. Its design of extending `hcsecd` and `bthidd` is **not** carried over. It has no Classic SSP. |
 | `freebsd-bthid` | The bridge layering | Idea only. Its driver files have no licence header, so its code is excluded unless the author adds one. |
 | NextBSD | Engine split, unified bond record, AVRCP scope, kernel gaps it documented | Reference only. It borrows heavily from macOS (IOKit, CoreFoundation, Mach/MIG, SCPreferences), so its IPC, storage and HID delivery do not carry over. |
-| `blued` | Possible SSP and Capsicum patterns | Not reviewed yet |
+| `blued` | Shape of a sandboxed Classic daemon: Casper services that hand back sockets, and the SSP sequence | Reference only, no code. Reviewed; its lessons are in 3.6 |
 
 ---
 
@@ -164,9 +164,10 @@ This is the final form, once the new stack has replaced the old. For the arrange
 | | Open `/dev/bthidbus` |
 
 **Rules**
-1. **The service never parses radio data.** It has a few typed commands, checks every argument itself, and refuses any PSM or CID not on its list. New profiles add to that list explicitly.
-2. **The service never waits.** Casper calls are synchronous, so it starts a non-blocking connect and returns the socket at once; `bluetoothd` waits for completion in `kqueue`.
-3. **Drop the user as well as entering capability mode.** A raw HCI socket opened as root keeps its privileges, so this costs nothing.
+1. **The service never parses radio data.** It has a few typed commands, checks every argument itself, and refuses any PSM or CID not on its list. New profiles add to that list explicitly. It checks that each argument is present and of the right type before reading it, because libnv aborts the program otherwise.
+   This includes SDP: the service hands over a connected socket, and `bluetoothd` parses the replies.
+2. **The service never waits.** Casper calls are synchronous, so it starts a non-blocking connect and returns the socket at once; `bluetoothd` waits for completion in `kqueue`. Every connect names the adapter to use; without one the kernel picks the first that fits, which may not be the one holding the bond.
+3. **Drop the user as well as entering capability mode.** A raw HCI socket opened as root keeps its privileges, so this costs nothing. Clear the supplementary groups too, and first: the sandbox does not allow it afterwards.
 4. **Log every new input device, and limit how many can exist.**
 5. **One internal interface for all privileged operations,** from the first commit, so that the service could be replaced by our own parent process without touching the engines.
 6. **Without Casper support, say so.** Such a build runs the same calls in-process with no sandbox, and must log that at startup. A debug option does the same on purpose; forbidden calls otherwise show up as `ECAPMODE` and in `ktrace`.
@@ -316,11 +317,11 @@ A device is paired with one particular adapter and knows it by that adapter's ad
 ### Phase 0: Design Decisions
 1. Done: O1 to O7 (section 5).
 2. Write short specifications before code: the `/dev/bthidbus` interface (done, [docs/bthidbus.md](docs/bthidbus.md)), the `bluetoothd.casper` commands, and the client protocol.
-3. Review `blued` for SSP and Capsicum patterns.
+3. Done: `blued` reviewed for SSP and Capsicum patterns (PROVENANCE K35).
 
 ### Phase 1: Kernel Protocol & `bthidbus` Foundation
 1. Bring the `fbsd-ble` Netgraph changes onto the `CURRENT` (`main`) source, building and running on 15.1 (3.7): LE auto-connect and connection-parameter forwarding.
-2. Fix the LE event mask constants, complete the SSP event handling, and add LE flow control.
+2. Fix the LE event mask constants, let the kernel accept the remaining SSP events quietly (raw HCI sockets already receive them), and add LE flow control.
 3. Write `bthidbus`/`bthid`: cloning device, `BTHID_CREATE`, asynchronous attach, framed requests, bounded queue, link state, teardown on close.
 4. Test the bridge with a small userland program that plays a fake keyboard and mouse, so it can be proven without any Bluetooth hardware. Cover requests during attach, late answers, and closing the device mid-request: this path is new, since `freebsd-bthid` handled input only.
 5. As its own patch, require privilege to connect to ATT and SMP (O6), with tests for root, an ordinary user, and the `sysctl` turned off.
