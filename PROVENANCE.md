@@ -4,9 +4,8 @@ Where every piece of knowledge and every decision in this project comes
 from. The aim is code that could be merged into the FreeBSD base system, so
 each source must be one whose use cannot stop that.
 
-The practice comes from `fbsd-ble` (S2), whose own `PROVENANCE.md` remains
-the record for the code and findings taken from it. Its entries are cited
-here as "fbsd-ble K42".
+The practice comes from `fbsd-ble` (S2), an earlier project by the same
+owner. It is a source of code, not of facts: see rule 5.
 
 ## 1. Licence
 
@@ -28,33 +27,38 @@ Original code and changes in this repository are BSD-2-Clause
    machines and cryptographic steps come from the specification, cited by
    volume, part and section. Facts about FreeBSD are cited by file, and by
    line where that helps, at a named commit.
-5. **Memory is not a source.** What a person remembers, or an AI tool
+5. **Facts are cited at their origin.** Knowledge that reached this project
+   through `fbsd-ble` is confirmed again at the original source, and that
+   source is what gets recorded. `fbsd-ble` itself is cited only for code
+   taken from it, and as the place where the records of its hardware tests
+   are kept (section 3.1).
+6. **Memory is not a source.** What a person remembers, or an AI tool
    produces from its training, is checked against an allowed source before
    it is relied on, and that source is what gets cited.
-6. **Recorded as we go.** A new source, fact or decision is added here in
+7. **Recorded as we go.** A new source, fact or decision is added here in
    the same commit as the work it supports.
-7. **Entries are not rewritten.** If one turns out wrong, a new entry
+8. **Entries are not rewritten.** If one turns out wrong, a new entry
    corrects it, and the old one is marked with the number of the new one.
-8. **Say how it is known.** Each fact carries one of the labels in
+9. **Say how it is known.** Each fact carries one of the labels in
    section 5, so that what was only read is never mistaken for what was
    tested.
-9. **Adapted files keep their notices.** Original copyright headers stay
+10. **Adapted files keep their notices.** Original copyright headers stay
    verbatim at the top, with new contributor lines below them, and the log
    says what was adapted from where.
-10. **Status information is not code.** Project pages, issue trackers and
+11. **Status information is not code.** Project pages, issue trackers and
     mailing lists may be read to learn who is doing what. They are listed
     when they shape a decision.
-11. **Specification documents are not committed.** They are free to read
+12. **Specification documents are not committed.** They are free to read
     and implement, not to redistribute. Their text is not copied here.
 
 ## 3. Sources
 
 | Id | Source | Version / where | Licence | Used for |
 | --- | --- | --- | --- | --- |
-| S1 | FreeBSD source, `main` | commit `eda7715f4ff00735ca7371708a17d95d54c406dd`, 2026-12-22 | BSD-2-Clause for the Bluetooth paths (SPDX lines checked on import by `fbsd-ble`, its S2); check each other file before adapting it | The stack being extended, and base patterns to follow. Paths below are relative to it. |
+| S1 | FreeBSD source, `main` | commit `eda7715f4ff00735ca7371708a17d95d54c406dd`, 2026-12-22 | BSD-2-Clause for the Bluetooth paths (K26); check each other file before adapting it | The stack being extended, and base patterns to follow. Paths below are relative to it. |
 | S1a | FreeBSD source, `releng/15.1` | commit `3eb35a58c777061124012cd868fda7e47771c022` | as S1 | The development and test system |
-| S2 | `njohncock/fbsd-ble` | commit `4919de3f6f22dcab52052dd5fc43deb97e495da6`, 2026-12-22 | BSD-2-Clause | Code to adapt: kernel LE changes, SMP, GATT, HOGP and their tests. Test results on real hardware. |
-| S3 | Bluetooth Core Specification | v7.0, version date 2026-11-02. SHA-256 recorded by `fbsd-ble` (its S1); not checked again here. Cited as "Core, Vol N Part X, §n". | © Bluetooth SIG | Protocol facts |
+| S2 | `njohncock/fbsd-ble` | commit `4919de3f6f22dcab52052dd5fc43deb97e495da6`, 2026-12-22 | BSD-2-Clause | Code to adapt: kernel LE changes, SMP, GATT, HOGP and their tests. Not a source of facts (rule 5). |
+| S3 | Bluetooth Core Specification | v7.0, version date 2026-11-02. SHA-256 to be recorded when the document is next at hand. Cited as "Core, Vol N Part X, §n". | © Bluetooth SIG | Protocol facts |
 | S4 | HID over GATT Profile | v1.2, version date 2026-04-21, SHA-256 `dd35da33c68ab7a002dd4af5d136511e2721931852ec24fcf351f150f13bfce3` | © Bluetooth SIG | HOGP |
 | S5 | HID Service | v1.1, version date 2026-04-21, SHA-256 `6aedf9a034670c5ea69e151290732122bdf88f6f78eec92605062197cf1a9982` | © Bluetooth SIG | HOGP |
 | S6 | Assigned Numbers | version date 2026-12-09, SHA-256 `3da270cedd8ba5158fdc96fe6f48bd7f5f158a37a1adb3a7ed367e5a8d4d7a9e` | © Bluetooth SIG | UUIDs, appearance values |
@@ -65,6 +69,21 @@ Original code and changes in this repository are BSD-2-Clause
 | S11 | FreeBSD Foundation laptop project, issue #113 | `github.com/FreeBSDFoundation/proj-laptop/issues/113`, as of 2026-11-24 | Status information | Who is working on Bluetooth |
 | S12 | FreeBSD `CONTRIBUTING.md` | in S1 | BSD-2-Clause | Rules for contributions, including AI-generated changes |
 | S13 | Project planning documents | an earlier roadmap, a list of architecture risks and an earlier provenance policy, by the project owner, 2026-12 | This project's own | Starting point of the design. Merged into ROADMAP.md and this file. |
+
+### 3.1 Hardware tests
+
+Made by the project owner on their own laptop with FreeBSD 15.1 and an
+Intel AX201 adapter, running the `fbsd-ble` code. The test is the original
+source; the full record of each is in the `PROVENANCE.md` of S2, at the
+entry named.
+
+| Id | Date | What was seen | Record |
+| --- | --- | --- | --- |
+| T1 | 2026-12-19 | The "KM BT5.0" LE mouse read over an encrypted link: its Report Map holds a mouse, a keyboard, consumer keys and system keys. It then moved the pointer, and an idle keyboard appeared beside it. | K33, K35 |
+| T2 | 2026-12-19 | The same mouse advertises Appearance 0x03C2. | K36 |
+| T3 | 2026-12-19 | `hcsecd` was not running when the mouse's link opened, and was started a minute later. Nothing encrypted the link, and the mouse was dead for about three minutes, until it was switched off. | K42 |
+| T4 | 2026-12-20 | The mouse was switched off and on, and auto-connect had it back three seconds after the old link closed. It then asked for an 8.75 ms interval. | D28 |
+| T5 | 2026-12-20 | Laptop suspend and resume: the USB bus attached `ubt0` again, and the mouse reconnected. | D27 |
 
 ## 4. Excluded Sources
 
@@ -90,7 +109,7 @@ own specification, but it cannot be called clean-room.
 | --- | --- |
 | **Read** | Seen in the source or specification named. Not run. |
 | **Tested** | Run by this project, with the result recorded. |
-| **Tested in `fbsd-ble`** | Run there, on FreeBSD 15.1 with an Intel AX201; recorded in its log. |
+| **Observed** | Seen in one of the hardware tests of section 3.1. |
 | **Reported** | Someone else's statement, not checked. |
 | **Judgement** | A choice or an estimate, with its reasons. |
 
@@ -103,7 +122,7 @@ entries are decisions. Newest last.
 The result of `LE_Read_Buffer_Size` is accepted and dropped
 (`sys/netgraph/bluetooth/hci/ng_hci_cmds.c:824`), so LE packets are counted
 against the Classic buffers. A controller reporting a length of zero shares
-one pool (Core, Vol 4 Part E, §7.8.2). `fbsd-ble` does not change this.
+one pool (Core, Vol 4 Part E, §7.8.2).
 
 #### K2. Some LE event mask constants are four bits too low (2026-12-22, Read)
 `sys/netgraph/bluetooth/include/ng_hci.h:315` gives Connectionless IQ
@@ -117,8 +136,9 @@ IO Capability Request and Simple Pairing Complete
 gap for User Confirmation Request.
 
 #### K4. `SO_L2CAP_ENCRYPTED` waits for encryption but does not start it (2026-12-22, Read)
-`sys/netgraph/bluetooth/socket/ng_btsocket_l2cap.c:468, 713, 2360`. Also
-fbsd-ble K14.
+`sys/netgraph/bluetooth/socket/ng_btsocket_l2cap.c:468, 713, 2360`. The wait
+ends only with the socket timeout, 300 seconds by default
+(`sys/netgraph/bluetooth/common/ng_bluetooth.c:52`).
 
 #### K5. A Long Term Key Request reaches only the Peripheral (2026-12-22, Read)
 Core, Vol 4 Part E, §7.7.65.5. When a sleeping mouse advertises and we
@@ -172,18 +192,19 @@ By ioctl with an identifier: `sys/fs/autofs/autofs_ioctl.h:111`,
 `fuse` is the exception found, answering by `write(2)`. `vkbd(4)` and
 `uinput` take input by plain `write(2)`.
 
-#### K15. The input device was recreated on every sleep in `fbsd-ble` (2026-12-22, Read and Tested in `fbsd-ble`)
-Reconnection used one pending request against the controller's accept list
-and worked on hardware (fbsd-ble K21, D11, D23, K35), but each disconnect
-closed the virtual devices, and nothing cached the GATT layout.
+#### K15. The controller can reconnect sleeping devices by itself (2026-12-22, Read and Observed)
+LE Create Connection can wait for the first advertiser on the Filter Accept
+List instead of one named device (Core, Vol 4 Part E, §7.8.12 and §7.8.16;
+Vol 6 Part B, §4.3.4). Stock FreeBSD always names one device: it sets
+`filter_policy` to 0 (`sys/netgraph/bluetooth/hci/ng_hci_ulpi.c:626`). The
+method works on hardware (T4, T5).
 
-#### K16. A link can be left unencrypted when a daemon restarts (Tested in `fbsd-ble`)
-The mouse was dead for about three minutes (fbsd-ble K42). Its cause was
-pairing and HID living in separate daemons.
+#### K16. A link can stay unencrypted after a daemon restart (Observed)
+T3; K4 explains the long wait. Judgement: pairing and HID living in separate
+daemons made it possible.
 
-#### K17. An ordinary mouse may declare a keyboard (Tested in `fbsd-ble`)
-The test mouse's Report Map holds a mouse and a keyboard, though it
-advertises as a mouse (fbsd-ble K33, K36).
+#### K17. An ordinary mouse may declare a keyboard (Observed)
+T1. It advertises only as a mouse: T2, with 0x03C2 being Mouse (S6, §2.6.3).
 
 #### K18. A derived key must not replace a stronger one (2026-12-22, Read)
 Core, Vol 3 Part C, §14.1. Bond records therefore need key size, MITM
@@ -200,7 +221,7 @@ Vol 3 Part G, §2.5.2).
 S1 against S1a, in the Bluetooth and HID paths: mostly `m_pullup()`
 simplifications. With effect: several `NG_HCI_EVMSK_*` constants in 15.1's
 `ng_hci.h` are wrong, and only `main` notifies `devd` when an adapter is
-initialised or powered off. Also fbsd-ble K24.
+initialised or powered off.
 
 #### K21. `virtual_oss` and Bluetooth audio (2026-12-22, Read)
 It makes its own SDP query and connections (`lib/virtual_oss/bt/bt.c:327`),
@@ -215,12 +236,31 @@ voice transfers as broken.
 S11: the Foundation's task is open and unassigned. Li-Wen Hsu reported in
 September 2026 testing fixes for connection timeouts, with security and
 kernel panic work to follow. S10 calls SSP the largest gap and suggests
-adding it to `hcsecd`. fbsd-ble K2 has more.
+adding it to `hcsecd`.
 
 #### K24. FreeBSD's rules on AI-generated changes (2026-12-22, Read)
 S12: pull requests are not for changes "generated by AI tools without
 substantial human review and validation", and automated accounts must not
 submit them. A project-wide policy was reported to be in preparation.
+
+#### K25. Any local user can scan for LE devices (2026-12-22, Read)
+Unprivileged raw HCI sockets may send LE Set Scan Parameters and LE Set Scan
+Enable (`sys/netgraph/bluetooth/socket/ng_btsocket_hci_raw.c:877-880`), so
+D5 does not stop a user from scanning without `bluetoothd`.
+
+#### K26. Licences of the Bluetooth source files (2026-12-22, Read)
+In S1, 163 C, header, lex and yacc files under `sys/netgraph/bluetooth`,
+`usr.sbin/bluetooth`, `usr.bin/bluetooth`, `lib/libbluetooth` and
+`lib/libsdp`. 156 have the SPDX tag BSD-2-Clause. The other seven, six in
+`ath3kfw` and `hccontrol/le.c`, carry the two-clause BSD text without a tag.
+None mentions the GPL.
+
+#### K27. Requests for new LE timing are accepted but not applied (2026-12-22, Read)
+A Peripheral may ask for other connection parameters (Core, Vol 3 Part A,
+§4.20), which the Central applies with LE Connection Update (Vol 4 Part E,
+§7.8.18). Stock FreeBSD answers "accepted" and does nothing
+(`sys/netgraph/bluetooth/l2cap/ng_l2cap_evnt.c:360-365`). T4 shows a mouse
+asking.
 
 ### Decisions
 
@@ -231,12 +271,12 @@ what each decision rests on. All were made by the project owner on
 | Id | Decision | Roadmap | Rests on |
 | --- | --- | --- | --- |
 | D1 | `bluetoothd` is sandboxed, with a private Casper service | 3.6, O1 | K6, K13 |
-| D2 | Input devices outlive the connection | 3.3, O2 | K15 |
+| D2 | Input devices outlive the connection | 3.3, O2 | K15, T5; `bthidd` closes its virtual devices with each session (`usr.sbin/bluetooth/bthidd/session.c`) |
 | D3 | Kernel requests by `read(2)`, answers by ioctl | 3.3, O3 | K9, K14 |
 | D4 | Side by side for testing, a replacement later; `sdpd` stays | 3.7, O4 | K8, K10 |
 | D5 | Pairing and control need root or the `bluetooth` group | 3.2, O5 | K12, K17 |
 | D6 | Opening ATT or SMP directly needs privilege | 3.1, O6 | K7 |
-| D7 | LE engine first | 4, O7 | K15, S2 |
+| D7 | LE engine first | 4, O7 | T1, T4; tested code in S2 |
 | D8 | Adapter drivers and firmware are out of scope | 1 | Owner's scope |
 | D9 | The design leaves room for BLE devices other than HID | 3.8 | K19 |
 | D10 | Backwards compatibility; PIN pairing kept | 3.9 | S1, S10 |
@@ -248,6 +288,7 @@ what each decision rests on. All were made by the project owner on
 | D16 | One working LE mouse before the full daemon | 4 | Judgement: it tests the new parts early |
 | D17 | Develop and test on 15.1, written against `main` | 3.7 | K20 |
 | D18 | libnv for the format, own bounded socket I/O | 3.2 | K11 |
+| D19 | Facts from `fbsd-ble` are confirmed and recorded at their original source | Rule 5 | Owner's rule. K4, K15, K16, K17, K20, K23 and the licence check (K26) were re-sourced under it the same day. |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

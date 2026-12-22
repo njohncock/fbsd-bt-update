@@ -190,7 +190,7 @@ This is the final form, once the new stack has replaced the old. For the arrange
 **Only one stack runs.** `bluetoothd` refuses to start with the stock Netgraph modules, or while `hcsecd` or `bthidd` is running, and the startup scripts check the same. Switching stacks takes a reboot, because `ng_btsocket` cannot be unloaded.
 
 **Development and test system: FreeBSD 15.1,** on the test machine itself, with its own adapter. It stays 15.1 until the machine is upgraded.
-* **The code is written against `CURRENT`,** whose Bluetooth source the repository holds, and built and run on 15.1, as `fbsd-ble` was. This avoids a large port at the end.
+* **The code is written against `CURRENT`,** whose Bluetooth source is imported unchanged before the first change to it, and built and run on 15.1, as `fbsd-ble` was. This avoids a large port at the end.
 * **Modules are built against the source of the running kernel,** 15.1's. The few places where 15.1 differs are kept together in one list. Known so far: several `NG_HCI_EVMSK_*` constants are wrong in 15.1's `ng_hci.h`, and only `CURRENT` tells `devd` when an adapter is initialised or powered off.
 * **A kernel fault stops the real machine,** so new modules are only ever booted once from their own kernel directory, with a boot environment made first where ZFS is used.
 * **`CURRENT` is compared with our copy** every few weeks and before each milestone, and relevant changes are brought in. A trial build and run on `CURRENT` comes before the work is called finished.
