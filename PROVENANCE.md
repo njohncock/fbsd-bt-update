@@ -58,7 +58,7 @@ Original code and changes in this repository are BSD-2-Clause
 | S1 | FreeBSD source, `main` | commit `eda7715f4ff00735ca7371708a17d95d54c406dd`, 2026-12-22 | BSD-2-Clause for the Bluetooth paths (K26); check each other file before adapting it | The stack being extended, and base patterns to follow. Paths below are relative to it. |
 | S1a | FreeBSD source, `releng/15.1` | commit `3eb35a58c777061124012cd868fda7e47771c022` | as S1 | The development and test system |
 | S2 | `njohncock/fbsd-ble` | commit `4919de3f6f22dcab52052dd5fc43deb97e495da6`, 2026-12-22 | BSD-2-Clause | Code to adapt: kernel LE changes, SMP, GATT, HOGP and their tests. Not a source of facts (rule 5). |
-| S3 | Bluetooth Core Specification | v7.0, version date 2026-11-02. SHA-256 to be recorded when the document is next at hand. Cited as "Core, Vol N Part X, §n". | © Bluetooth SIG | Protocol facts |
+| S3 | Bluetooth Core Specification | v7.0, version date 2026-11-02, 3810 pages, SHA-256 `23757eead2262efd99e2a85786e25a60cfa1350db23c448314655258adf80343`. Cited as "Core, Vol N Part X, §n". | © Bluetooth SIG | Protocol facts |
 | S4 | HID over GATT Profile | v1.2, version date 2026-04-21, SHA-256 `dd35da33c68ab7a002dd4af5d136511e2721931852ec24fcf351f150f13bfce3` | © Bluetooth SIG | HOGP |
 | S5 | HID Service | v1.1, version date 2026-04-21, SHA-256 `6aedf9a034670c5ea69e151290732122bdf88f6f78eec92605062197cf1a9982` | © Bluetooth SIG | HOGP |
 | S6 | Assigned Numbers | version date 2026-12-09, SHA-256 `3da270cedd8ba5158fdc96fe6f48bd7f5f158a37a1adb3a7ed367e5a8d4d7a9e` | © Bluetooth SIG | UUIDs, appearance values |
