@@ -289,6 +289,7 @@ what each decision rests on. All were made by the project owner on
 | D17 | Develop and test on 15.1, written against `main` | 3.7 | K20 |
 | D18 | libnv for the format, own bounded socket I/O | 3.2 | K11 |
 | D19 | Facts from `fbsd-ble` are confirmed and recorded at their original source | Rule 5 | Owner's rule. K4, K15, K16, K17, K20, K23 and the licence check (K26) were re-sourced under it the same day. |
+| D20 | Direct LE scanning stays open to ordinary users for now; to be revisited | 3.2, 4 | K25 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

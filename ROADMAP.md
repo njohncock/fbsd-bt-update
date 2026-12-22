@@ -105,6 +105,8 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
   | Turn the adapter on or off | No | Yes |
   | Use GATT from BLE apps | No, at first | Yes |
 
+  **Scanning is not a security barrier.** The table covers scans through `bluetoothd`. FreeBSD already lets any local user scan for LE devices over a raw HCI socket, and that stays open for now. It shows only devices that announce themselves, but it can disturb `bluetoothd`'s own scan, which must notice and recover.
+
   Pairing keys are never sent to any client. The peer credentials carry at most 16 groups, so the client specification must say how membership is checked for users in more.
 * **Interactive Pairing Agent:** The client that starts a pairing is its agent: `bluetoothd` sends it the questions, and it shows them to the user. See 3.11.
 * **Privilege Separation (O1, decided):** `bluetoothd` runs in capability mode as a dedicated unprivileged user. Privileged operations go through a small private Casper service, `bluetoothd.casper`, the pattern `syslogd` and `rtsold` use in base. See 3.6.
@@ -347,6 +349,7 @@ The shortest path through the new design to a real device, before the full daemo
 5. Prepare the move into base (3.7): patches, manual pages, and the retirement of `hcsecd` and `bthidd`.
 
 ### Revisit Later
+* **Direct LE scanning by ordinary users** (3.2). Left open for now, so that existing tools keep working. Requiring privilege would be a small kernel change, like O6. Look again once `bluetoothd` scans, and it is clear how much another scan disturbs it.
 * **Falling back to the system speaker,** once sound is working. Idea so far: a small helper outside the sandbox hears from `bluetoothd` that the device is gone, waits about 5 seconds, and changes the output with `virtual_oss_cmd -P`, then changes it back on reconnect. It would be a per-device setting, because headphones that fall back can play private sound out loud. It affects only programs that play through `virtual_oss`.
 
 ---
