@@ -11,6 +11,8 @@ The first goal is one Bluetooth LE mouse working from pairing to pointer.
 
 - [ROADMAP.md](ROADMAP.md): the design, the decisions behind it, and the
   order of work.
+- [docs/bthidbus.md](docs/bthidbus.md): how `bluetoothd` and the kernel
+  driver talk to each other.
 - [PROVENANCE.md](PROVENANCE.md): where every fact and decision comes from,
   which sources may be used, and which are excluded.
 

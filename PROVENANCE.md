@@ -262,6 +262,55 @@ A Peripheral may ask for other connection parameters (Core, Vol 3 Part A,
 (`sys/netgraph/bluetooth/l2cap/ng_l2cap_evnt.c:360-365`). T4 shows a mouse
 asking.
 
+#### K28. What `hidbus` expects of a transport (2026-12-22, Read)
+- The methods and their meaning are in `sys/dev/hid/hid_if.m`; any may sleep.
+- Reports are truncated at 1024 bytes (`HID_RSIZE_MAX`,
+  `sys/dev/hid/hidbus.c:52`). Names and serial numbers have 80 bytes
+  (`struct hid_device_info`, `sys/dev/hid/hid.h`).
+- `intr_setup` is called with a NULL callback to ask for polling
+  (`hidbus_write_ivar()`), which must not replace the real one.
+- Data starts with the report ID byte when IDs are used: `hkbd_set_leds()`,
+  `hmt_attach()`, `hconf_set_feature_control()`.
+- `hidraw_intr()` copies `len` bytes into a slot of `rdsize` bytes without
+  comparing them, so the transport must enforce the limit.
+- A driver may replace the descriptor (`hid_set_report_descr()`), which sets
+  up the transport again with new sizes.
+
+#### K29. How `usbhid` handles requests (2026-12-22, Read)
+`usbhid_sync_xfer()` in `sys/dev/usb/input/usbhid.c` runs one request per
+transfer at a time, others waiting, and gives up after
+`USB_DEFAULT_TIMEOUT`, 5000 ms (`sys/dev/usb/usbdi.h:88`), with `ETIMEDOUT`.
+
+#### K30. Attaching HID drivers (2026-12-22, Read)
+- `hmt_attach()` makes up to three `get_report` calls and then sets the input
+  mode, so a transport must be able to answer during attach.
+- `hms_attach()` and `hkbd_attach()` ignore a failed `set_protocol`, and
+  `hkbd_attach()` a failed `set_idle`.
+- `device_detach()` returns `EBUSY` for a device still attaching
+  (`sys/kern/subr_bus.c`).
+
+#### K31. Suspend, and error numbers (2026-12-22, Read)
+ACPI suspend calls `stop_all_proc()` before `DEVICE_SUSPEND()` and
+`resume_all_proc()` after `DEVICE_RESUME()` (`sys/dev/acpica/acpi.c`: `main`
+3768, 3806, 3865, 3900; 15.1 3394, 3432, 3527, 3555). Kernel-only error
+values are negative, and `ELAST` is the largest real one
+(`sys/sys/errno.h:184-190`). `autofs` answers an unknown request ID with
+`ESRCH` (`autofs_ioctl_done()`, `sys/fs/autofs/autofs.c`).
+
+#### K32. HID over GATT: services, IDs and procedures (2026-12-22, Read)
+- A device may have several HID Services (HIDS §2.5.1), each with one Report
+  Map (§2.6) of at most 512 octets (§2.6.1). Report IDs must be unique across
+  them only when HID ISO is supported (HOGP §3.1.6).
+- The host adds the report ID to data received and removes it from data sent
+  (HOGP §4.8.1).
+- Which GATT procedure serves which report operation: HIDS table 2.5.
+- An ATT transaction times out after 30 seconds (Core, Vol 3 Part F).
+
+#### K33. The HID layer in 15.1 and `main` (2026-12-22, Read)
+`hid_if.m`, `hidbus.c`, `hidraw.c`, `hms.c`, `hconf.c` and `usbhid.c` are the
+same in both. `main` raises two parser limits and corrects the position of
+fields after a truncated item count (`sys/dev/hid/hid.c`).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -290,6 +339,9 @@ what each decision rests on. All were made by the project owner on
 | D18 | libnv for the format, own bounded socket I/O | 3.2 | K11 |
 | D19 | Facts from `fbsd-ble` are confirmed and recorded at their original source | Rule 5 | Owner's rule. K4, K15, K16, K17, K20, K23 and the licence check (K26) were re-sourced under it the same day. |
 | D20 | Direct LE scanning stays open to ordinary users for now; to be revisited | 3.2, 4 | K25 |
+| D21 | The `/dev/bthidbus` interface, version 0, as written in `docs/bthidbus.md`; its limits not taken from K28, K29 or K32 are first guesses | 3.3 | K10, K14, K28 to K33 |
+| D22 | One `/dev/bthidbus` descriptor per HID Service, not per peripheral | 3.3 | K32 |
+| D23 | Output reports still reach `bluetoothd` while the link is down | 3.3 | Judgement: LED state may change meanwhile |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

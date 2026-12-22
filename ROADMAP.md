@@ -112,7 +112,9 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
 * **Privilege Separation (O1, decided):** `bluetoothd` runs in capability mode as a dedicated unprivileged user. Privileged operations go through a small private Casper service, `bluetoothd.casper`, the pattern `syslogd` and `rtsold` use in base. See 3.6.
 
 ### 3.3 Kernel Input Bridge (`bthidbus`)
-* **Cloning Character Device (`/dev/bthidbus`):** Uses `DEVFS_CDEVPRIV` so each `open("/dev/bthidbus")` allocates an isolated file descriptor per connected peripheral, eliminating multi-device packet framing ambiguity.
+The exact interface is specified in [docs/bthidbus.md](docs/bthidbus.md). An LE peripheral with several HID Services uses one descriptor for each, because their report IDs may overlap.
+
+* **Cloning Character Device (`/dev/bthidbus`):** Uses `DEVFS_CDEVPRIV` so each `open("/dev/bthidbus")` allocates an isolated file descriptor per input device, eliminating multi-device packet framing ambiguity.
 * **Transport-Agnostic `libnv` Configuration:** Instead of passing raw L2CAP sockets into the kernel, `bluetoothd` passes device metadata (name, a stable device ID, VID/PID, raw HID Report Descriptor) in a size-limited packed nvlist via a `BTHID_CREATE` `ioctl`. The bus type is always Bluetooth.
 * **Asynchronous Attach:** Some HID drivers issue `GET_REPORT` while attaching. If `BTHID_CREATE` waited for attach, `bluetoothd` would be waiting for itself to answer. The ioctl therefore returns at once and attach runs on a kernel thread; `bluetoothd` learns the outcome by reading the FD.
 * **Bidirectional Non-Blocking I/O:**
@@ -123,8 +125,8 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
   * **Bounded Queue:** `hid_write` never waits. It places the report in a bounded ring read via `kqueue` (`EVFILT_READ`).
   * **Clean Teardown:** Closing the per-device FD (or daemon exit) wakes any waiting request, waits for a pending attach to finish, then calls `device_delete_child()` to detach `bthidX` and its child drivers.
 * **Device Lifetime (O2, decided):** The input device outlives the Bluetooth link. It is created when a paired device first connects, and stays while the device sleeps, is out of range, or the adapter is gone; a USB adapter detaches and re-attaches on every suspend. It is removed when the device is unpaired, when `bluetoothd` stops, or when its report descriptor turns out to have changed, in which case it is created again.
-  * **Link State:** An ioctl tells the driver whether the peripheral is connected. While it is not, the driver fails set/get requests at once and discards output reports, instead of queueing them for a sleeping device.
-  * **Held Keys and Buttons:** On disconnect, `bluetoothd` writes input reports that release everything held. The interface specification must say how for each report type: an all-zero report suits keys, buttons and relative movement, but not absolute axes such as a gamepad stick.
+  * **Link State:** An ioctl tells the driver whether the peripheral is connected. While it is not, the driver fails set/get requests at once. Output reports still reach `bluetoothd`, which keeps the newest LED state and drops the rest.
+  * **Held Keys and Buttons:** On disconnect, `bluetoothd` writes input reports that release everything held. They are based on the last report received, so that absolute axes such as a gamepad stick do not jump.
   * **State After Reconnect:** Keyboard LEDs may have changed meanwhile, so the current output state is sent again.
   * `btctl` shows whether a device is really connected, since its input device no longer does.
 
@@ -309,11 +311,11 @@ A device is paired with one particular adapter and knows it by that adapter's ad
 
 ## 4. Phased Implementation Roadmap
 
-**Status:** Phase 0. The design decisions are made; the specifications are not written yet. There is no code in this repository yet.
+**Status:** Phase 0. The design decisions are made; the `/dev/bthidbus` specification is written, the other two are not. There is no code in this repository yet.
 
 ### Phase 0: Design Decisions
 1. Done: O1 to O7 (section 5).
-2. Write down the `/dev/bthidbus` interface, the `bluetoothd.casper` commands and the client protocol as short specifications, before code.
+2. Write short specifications before code: the `/dev/bthidbus` interface (done, [docs/bthidbus.md](docs/bthidbus.md)), the `bluetoothd.casper` commands, and the client protocol.
 3. Review `blued` for SSP and Capsicum patterns.
 
 ### Phase 1: Kernel Protocol & `bthidbus` Foundation
