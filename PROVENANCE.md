@@ -362,6 +362,41 @@ before entering (`sbin/dhclient/dhclient.c:557-561`).
 `ng_btsocket_l2cap_connect()` uses the first route that fits when the socket
 is not bound (`sys/netgraph/bluetooth/socket/ng_btsocket_l2cap.c`).
 
+#### K40. How stock FreeBSD builds an adapter's graph (2026-12-22, Read)
+`libexec/rc/rc.d/bluetooth`, `bluetooth_setup_stack()`: `ubtN` `hook` to
+`ubtNhci` `drv`; `ubtNhci` `acl` to `ubtNl2cap` `hci`; then `raw`, `ctl` and
+`l2c` to `btsock_hci_raw`, `btsock_l2c_raw` and `btsock_l2c`. HCI set-up
+commands follow. The script is the same file in 15.1.
+
+#### K41. An unbound raw HCI socket receives from every adapter (2026-12-22, Read)
+`ng_btsocket_hci_raw_data_input()` compares node names only for bound sockets
+(`sys/netgraph/bluetooth/socket/ng_btsocket_hci_raw.c`).
+
+#### K42. L2CAP sockets: options and binding (2026-12-22, Read)
+In `sys/netgraph/bluetooth/socket/ng_btsocket_l2cap.c`:
+- Options, including `SO_L2CAP_ENCRYPTED` and the MTU, can be set only in the
+  closed state; otherwise `EACCES` (`ng_btsocket_l2cap_ctloutput()`).
+- Binding a PSM fails with `EADDRINUSE` if any socket with the same source
+  address has it, in whatever state (`ng_btsocket_l2cap_bind()`).
+
+#### K43. L2CAP routes appear once the address is known (2026-12-22, Read)
+A route is added on `NGM_L2CAP_NODE_HOOK_INFO` with a non-zero address
+(`ng_btsocket_l2cap_default_msg_input()`); without one, connect returns
+`EHOSTUNREACH` (same file as K42).
+
+#### K44. Accepted sockets inherit Capsicum rights (2026-12-22, Read)
+`kern_accept4()` copies the listening descriptor's rights
+(`sys/kern/uipc_syscalls.c`). `accept(2)`, `listen(2)` and `setuid(2)` are
+allowed in capability mode; `bind(2)`, `connect(2)`, `open(2)` and
+`setgroups(2)` are not (`sys/kern/syscalls.master`).
+
+#### K45. `sdpd` lets only root change its records (2026-12-22, Read)
+It takes the peer's user from `getpeereid(3)` at accept
+(`usr.sbin/bluetooth/sdpd/server.c:353-363`) and checks it when registering,
+updating or changing a service's state (`srr.c:72`, `sur.c:64`, `scr.c:64`).
+A record can be changed only over the connection that registered it
+(`scr.c`, `provider->fd != fd`).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -395,6 +430,7 @@ what each decision rests on. All were made by the project owner on
 | D23 | Output reports still reach `bluetoothd` while the link is down | 3.3 | Judgement: LED state may change meanwhile |
 | D24 | Vendor, product and version are passed to the kernel only when the vendor number is a USB one | 3.3 | K34 |
 | D25 | `blued` is a reference only; its lessons became rules for the Casper service | 3.6 | K35 to K39 |
+| D26 | The `bluetoothd.casper` commands, version 0, as written in `docs/casper.md` | 3.6 | K4, K6, K35, K36, K38 to K45 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

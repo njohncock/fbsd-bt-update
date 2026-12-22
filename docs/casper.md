@@ -1,0 +1,250 @@
+# `bluetoothd.casper`: privileged commands
+
+**Status:** experimental, version 0. A design document: nothing here has been
+built or run. Facts marked K are in [PROVENANCE.md](../PROVENANCE.md);
+unmarked choices are this project's own.
+
+## 1. The idea
+
+`bluetoothd` reads data from any radio in range, so it runs in a sandbox
+(capability mode) as an ordinary user. The sandbox forbids opening new
+connections (K6). A second, very small process keeps root and does only that:
+it opens something, hands over the descriptor, and forgets it.
+
+```text
+  radio data, clients                    root
+ +---------------------+   command    +-------------------+
+ | bluetoothd          | -----------> | bluetoothd.casper |
+ | sandboxed, all      |              | six commands,     |
+ | parsing and policy  | <----------- | no parsing        |
+ +---------------------+  descriptor  +-------------------+
+```
+
+**The service assumes that `bluetoothd` has been taken over.** Every rule
+below follows from that. What a command cannot express, an attacker cannot
+ask for.
+
+## 2. Rules
+
+1. **It never reads from anything it opens.** The only things it parses are
+   the command and, for `adapter_list`, a reply from the kernel.
+2. **It never waits for a radio.** Connects are started and handed over
+   unfinished. *Why: libcasper runs one command at a time and the caller
+   waits for the answer (K36), so waiting here would freeze every device.*
+3. **It checks before it reads.** A missing key makes libnv abort the program
+   (K36), so presence and type are checked first. An unknown key is refused.
+4. **Names, not numbers, for channels.** The caller says `att`, never a
+   channel number, so a channel that is not in the table cannot be asked for.
+5. **Every descriptor is limited** to the rights listed with its command,
+   before it is sent.
+6. **It keeps nothing open** between commands and has no settings to change.
+
+It is registered with `CREATE_SERVICE("bluetoothd.casper", NULL, ..., 0)`.
+There is no limit function, as in `syslogd` and `rtsold` (K36): limits let a
+program narrow itself later, and here the narrow set is fixed from the start.
+
+## 3. Commands
+
+Requests and replies are nvlists. libcasper adds `cmd` and `error`.
+
+| Command | Gives back | Used for |
+| --- | --- | --- |
+| `adapter_list` | Names | Finding adapters at startup |
+| `adapter_attach` | Raw HCI socket | Setting up an adapter |
+| `adapter_detach` | Nothing | Taking an adapter down |
+| `l2cap_connect` | Connecting socket | Reaching a device |
+| `l2cap_listen` | Listening socket | Classic devices that call us |
+| `hid_open` | `/dev/bthidbus` | One per HID Service |
+
+A seventh, `sdpd_open`, arrives with the Classic engine (section 5).
+
+### Shared argument types
+
+| Type | Accepted |
+| --- | --- |
+| Adapter name | `ubt` and a unit number of 1 to 5 digits, nothing else |
+| Bluetooth address | Binary, exactly 6 bytes, in socket order; not all zero |
+
+### `adapter_list`
+
+No arguments. Returns `adapters`, an array of names of the `ubt` nodes that
+exist, left out when there are none. The kernel's reply is awaited for at
+most 1 second, then `ETIMEDOUT`.
+
+*Why it exists: after a crash, nobody tells the new `bluetoothd` which
+adapters are present. Later arrivals are announced by `devd`.*
+
+### `adapter_attach`
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `adapter` | string | Such as `ubt0` |
+
+1. If the graph for this adapter is complete, use it. If it is partial,
+   remove it and start again. Otherwise build it.
+2. Open a raw HCI socket, bind and connect it to `ubt0hci`.
+3. Limit it and return it.
+
+The graph and its names are exactly those of `/etc/rc.d/bluetooth` (K40),
+because `hccontrol` and `l2control` look for them.
+
+| Returned | Type | Meaning |
+| --- | --- | --- |
+| `hci` | descriptor | Rights: read, write, event, get and set socket options, and the ioctls below |
+| `created` | bool | False if the graph was already there, as after a crash |
+
+Allowed ioctls: `SIOC_HCI_RAW_NODE_` `INIT`, `GET_STATE`, `GET_BDADDR`,
+`GET_FEATURES`, `GET_BUFFER`, `GET_CON_LIST`, `GET_ROLE_SWITCH` and
+`SET_ROLE_SWITCH`.
+
+**Everything after this is `bluetoothd`'s work:** reset, reading the address
+and buffer sizes, name, class. These are HCI commands on the socket it now
+holds, whose privilege was fixed when root opened it (K6). *Why the split:
+replies come from the controller, and the service parses nothing.*
+
+**The socket is always bound.** The sandbox refuses sending to a named
+address (K6), and an unbound raw socket receives from every adapter (K41).
+
+**When the adapter returns after being unplugged,** `bluetoothd` closes the
+old socket and calls this again.
+
+### `adapter_detach`
+
+Takes `adapter`; shuts down `ubt0hci` and `ubt0l2cap`. A missing node is not
+an error, so it is safe to repeat.
+
+### `l2cap_connect`
+
+| Key | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `source` | address | Yes | The adapter to use |
+| `peer` | address | Yes | The device |
+| `peer-type` | string | Yes | `classic`, `le-public` or `le-random` |
+| `channel` | string | Yes | From the table in section 4 |
+| `encrypted` | bool | Yes | Let no data pass until the link is encrypted |
+| `mtu` | number | No | Largest packet we accept; 48 to 65535. Refused for `smp` and `att` |
+
+It creates a non-blocking socket, sets the options, binds to `source`, starts
+the connect and returns `socket` at once, treating `EINPROGRESS` as success.
+Rights: read, write, event, get socket options, get socket and peer name.
+
+- **`source` is required.** Without it the kernel takes the first adapter
+  that fits (K39), maybe not the one holding the bond.
+- **`encrypted` and `mtu` are arguments** because the kernel accepts them
+  only before the connect starts (K42). `encrypted` has no default, so that
+  forgetting it is an error and not an unprotected link. For `smp` it must be
+  false, since pairing is what creates the key.
+- **`encrypted` only waits.** `bluetoothd` still has to start encryption (K4).
+- **The result comes later.** `kqueue` reports the socket writable, and
+  `SO_ERROR` says whether it worked.
+- **`EHOSTUNREACH`** means that the adapter is absent, or that its address has
+  not been read since it was attached: the kernel learns the route then (K43).
+
+### `l2cap_listen`
+
+Takes `source` and `channel`. Binds to that adapter only, listens with a
+backlog of 4, returns `socket`. Rights: accept, plus those of `l2cap_connect`.
+*Why the extra ones: an accepted socket inherits the rights of the listening
+one (K44).* `bluetoothd` accepts by itself, which the sandbox allows.
+
+**Listen before connecting.** The kernel refuses to bind a channel that any
+socket on the same adapter already uses, even an outgoing one (K42). So
+`bluetoothd` opens its listening sockets first.
+
+### `hid_open`
+
+No arguments. Opens `/dev/bthidbus` for reading and writing, non-blocking,
+and returns `hid`. Rights: read, write, event, and only the four ioctls of
+[bthidbus.md](bthidbus.md). The kernel limits how many devices can exist.
+
+## 4. Channels
+
+| Name | Transport | Connect | Listen | From |
+| --- | --- | --- | --- | --- |
+| `att` | LE, CID 4 | Yes | No | Version 0 |
+| `smp` | LE, CID 6 | Yes | No | Version 0 |
+| `sdp` | Classic, PSM 0x0001 | Yes | No, `sdpd` does | Classic engine |
+| `hid-control` | Classic, PSM 0x0011 | Yes | Yes | Classic engine |
+| `hid-interrupt` | Classic, PSM 0x0013 | Yes | Yes | Classic engine |
+| `avctp` | Classic, PSM 0x0017 | Yes | Yes | Media buttons |
+| `avdtp` | Classic, PSM 0x0019 | Yes | Undecided | Audio handoff |
+
+**A row is switched on in the change that first needs it.** Until then it is
+refused like any unknown name. In version 0, therefore, `l2cap_listen` always
+refuses. A name with the wrong `peer-type` is refused too.
+
+Sensors and other BLE devices need nothing new: they all use `att`.
+
+## 5. `sdpd_open`, with the Classic engine
+
+No arguments. Connects to `/var/run/sdp` and returns `socket`. `sdpd` lets
+only root register services, judging by who connected (K45), so the connection
+has to be made here. `libsdp` opens its own connections, so it needs a small
+addition to use this one, and the same for `sdp` in section 4.
+
+## 6. Errors
+
+| Error | Meaning |
+| --- | --- |
+| `EINVAL` | Unknown command; argument missing, unknown, of the wrong type or badly formed |
+| `ENOTCAPABLE` | Well formed, but not allowed, such as a channel not switched on |
+| `ENXIO` | No such adapter |
+| Others | What the system call returned, saved before any cleanup |
+
+On an error no descriptor is returned, and anything half built is removed.
+`EINVAL` and `ENOTCAPABLE` never happen in correct operation, so the service
+logs them: they mean a bug or an attack.
+
+## 7. Starting and stopping
+
+1. `bluetoothd` starts as root and checks that no other stack is running.
+2. It calls `cap_init()` before opening anything else, so that the service
+   inherits nothing, then opens the service and closes the first channel.
+3. It opens its control socket, bond and settings directories, and the log.
+4. It clears the supplementary groups, sets group and user, enters capability
+   mode. *The groups must come first: the sandbox forbids it later (K38).*
+5. Only now does it read bonds or settings, attach adapters or accept
+   clients.
+
+**If the service dies,** the next call fails and `bluetoothd` exits; both are
+restarted together. If `bluetoothd` dies, its channel closes and the service
+ends by itself.
+
+**Without Casper support,** the same functions run inside `bluetoothd`, with
+the same checks and no sandbox, and it says so in the log at startup.
+
+## 8. What a taken-over `bluetoothd` can still do
+
+- Connect to any device in range, on the channels in the table.
+- Control every adapter through raw HCI, and take adapters down.
+- Create input devices, up to the kernel's limit, and type.
+- Read the pairing keys, which it needs for its work.
+- With `sdpd_open`: advertise false services. It cannot touch those of other
+  programs, because `sdpd` ties each to its connection (K45).
+
+It cannot open other files, make network connections, run programs, use other
+Bluetooth channels through the service, or become root by asking.
+
+## 9. Tests
+
+| # | Test | Needs |
+| --- | --- | --- |
+| 1 | Every argument missing, of the wrong type, too long, too short: an error, and the service survives | Nothing |
+| 2 | Unknown command, unknown key, every channel not switched on: refused and logged | Nothing |
+| 3 | Adapter names such as `ubt`, `ubt0x`, `ubt0:hook`, `../ubt0`: refused | Nothing |
+| 4 | Each returned descriptor allows its listed rights and nothing else | Modules |
+| 5 | `hid_open` works from inside the sandbox; a direct `open` does not | `bthidbus` |
+| 6 | Killing either process ends the other | Nothing |
+| 7 | No descriptors build up in the service after 1000 calls, half of them failing | Modules |
+| 8 | Attach, attach again (`created` false), detach twice; a partial graph is rebuilt | Adapter |
+| 9 | `hccontrol` and `l2control` work on the graph | Adapter |
+| 10 | Connecting to an absent device returns at once, and a connected mouse keeps moving | Adapter, mouse |
+| 11 | With two adapters, the connection uses `source` | Two adapters |
+
+## 10. Open questions
+
+None block version 0.
+- If the service hangs, `bluetoothd` hangs with it. No command should wait
+  long, so there is no watchdog. Test 10 will show whether that holds.
+- Whether headphones that call us need `avdtp` listening while `virtual_oss`
+  still makes its own connections. For the audio step.

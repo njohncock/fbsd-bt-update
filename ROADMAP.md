@@ -144,13 +144,15 @@ This is the final form, once the new stack has replaced the old. For the arrange
 
 * **Single Service Entry Point (`/etc/rc.d/bluetooth`):** `service bluetooth start` loads required kernel modules (`ng_ubt`, `ng_hci`, `ng_l2cap`, `ng_btsocket`, `bthidbus`), launches `bluetoothd`, and registers existing adapters.
 * **Early Boot (accepted limit):** Bluetooth input works only once `bluetoothd` runs, so not in the boot loader, at a disk encryption prompt or in single-user mode; the manual page says so. `bluetoothd` starts before the login prompt (`BEFORE: LOGIN`, as `bthidd` does today). Starting Bluetooth before the disk is unlocked was not chosen, because the pairing keys would have to be stored unencrypted.
-* **No Shell-Script Netgraph Races:** `bluetoothd` constructs and tears down `ubtXhci` / `ubtXl2cap` Netgraph graphs internally via `libnetgraph`.
+* **No Shell-Script Netgraph Races:** `bluetoothd` constructs and tears down `ubtXhci` / `ubtXl2cap` Netgraph graphs through `bluetoothd.casper`, which uses `libnetgraph`, and sends the HCI set-up commands itself.
 * **Hotplug & ACPI Suspend/Resume (`/etc/devd/bluetooth.conf`):**
   * `ubt[0-9]+` attach/detach events notify `bluetoothd` over its control socket. They do not start or stop the service.
   * `ACPI` `Suspend` resume notifications invoke `service bluetooth resume`, prompting `bluetoothd` to re-initialise the controller, reload its resolving and accept lists, and resume passive auto-connect scanning. LTKs stay in the host and are supplied when encryption starts.
 * **Coexistence With the Base Stack (O4, decided):** Side by side while testing, a replacement later. See 3.7.
 
 ### 3.6 Privilege Separation Model
+
+The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md).
 
 **Why a service is needed.** Capability mode refuses `connect(2)`, `bind(2)` and sends to a named address, and Bluetooth sockets do not implement `connectat(2)`. A sandboxed `bluetoothd` therefore cannot open Bluetooth connections or send Netgraph control messages itself.
 
@@ -312,11 +314,11 @@ A device is paired with one particular adapter and knows it by that adapter's ad
 
 ## 4. Phased Implementation Roadmap
 
-**Status:** Phase 0. The design decisions are made; the `/dev/bthidbus` specification is written, the other two are not. There is no code in this repository yet.
+**Status:** Phase 0. The design decisions are made; the `/dev/bthidbus` and `bluetoothd.casper` specifications are written, the client protocol is not. There is no code in this repository yet.
 
 ### Phase 0: Design Decisions
 1. Done: O1 to O7 (section 5).
-2. Write short specifications before code: the `/dev/bthidbus` interface (done, [docs/bthidbus.md](docs/bthidbus.md)), the `bluetoothd.casper` commands, and the client protocol.
+2. Write short specifications before code: the `/dev/bthidbus` interface (done, [docs/bthidbus.md](docs/bthidbus.md)), the `bluetoothd.casper` commands (done, [docs/casper.md](docs/casper.md)), and the client protocol.
 3. Done: `blued` reviewed for SSP and Capsicum patterns (PROVENANCE K35).
 
 ### Phase 1: Kernel Protocol & `bthidbus` Foundation
