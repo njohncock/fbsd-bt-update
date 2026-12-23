@@ -533,6 +533,11 @@ sources and headers it read came from `freebsd/`, and nothing from
 added file and a missing base, and left `freebsd/` unchanged. Only
 compiled: nothing was loaded.
 
+#### K63. Where a crash dump would go (2026-12-23, Tested)
+On the laptop, `dumpon -l` names `nda0p3`, a swap partition of 3.9 GB
+(`swapinfo`), and `dumpdev` is `AUTO`. No crash has been tried, so whether a
+dump is actually saved is not known.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

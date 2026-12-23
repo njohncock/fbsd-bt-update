@@ -36,7 +36,7 @@ our Netgraph modules needs the rehearsal as well.
 
 - [x] The testing routine is written.
 - [x] Crash dumps are turned on.
-- [ ] `dumpon -l` names a device.
+- [x] `dumpon -l` names a device (K63).
 - [ ] The laptop is backed up to another disk.
 - [ ] The one-time boot has been rehearsed, and the second restart came back
       to the normal kernel.

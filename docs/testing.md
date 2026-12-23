@@ -109,5 +109,5 @@ addresses left out.
 
 ## 9. Still to find out
 
-- Whether `dumpon -l` names a device.
+- Answered: `dumpon -l` names `nda0p3`, a swap partition (K63).
 - Whether a second computer can reach the laptop over SSH.
