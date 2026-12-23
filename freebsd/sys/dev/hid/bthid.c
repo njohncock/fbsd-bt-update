@@ -37,8 +37,9 @@
  *
  * write(2) carries one input report to hidbus.  Output reports from
  * drivers, such as keyboard LEDs, are queued as OUTPUT records for
- * read(2), with poll(2) and kqueue(2).  Not yet: set and get report,
- * link state.
+ * read(2), with poll(2) and kqueue(2).  Set and get report are questions:
+ * a SET or GET record, answered with BTHID_ANSWER, one at a time, each
+ * within hw.bthid.timeout_ms.  Not yet: link state.
  */
 
 #include <sys/param.h>
@@ -86,6 +87,21 @@ struct bthid_req {
 };
 TAILQ_HEAD(bthid_reqs, bthid_req);
 
+/*
+ * A question from a driver: set or get report (docs/bthid.md, 5).  It
+ * belongs to the thread that asks, which frees it.  The others touch it
+ * only with the instance's mtx held, and only while it is bi->q.
+ */
+struct bthid_question {
+	struct bthid_req	req;	/* The SET or GET record */
+	bool			read;	/* Taken off the queue by read(2) */
+	bool			answered;
+	int			error;	/* From the answer */
+	uint8_t			*buf;	/* GET: where the report goes */
+	hid_size_t		maxlen;	/* GET: its size */
+	hid_size_t		actlen;	/* GET: bytes answered */
+};
+
 /* One per open of /dev/bthid. */
 struct bthid_instance {
 	struct mtx		mtx;	/* Protects the fields marked (m) */
@@ -103,6 +119,12 @@ struct bthid_instance {
 	u_int			nqueued; /* (m) On queue, READY not counted */
 	struct bthid_req	ready;	/* (m) */
 	struct selinfo		rsel;	/* poll and kqueue; knlist uses mtx */
+
+	/* Questions, one at a time. */
+	struct bthid_question	*q;	/* (m) The open question, or NULL */
+	bool			q_busy;	/* (m) A question has its turn */
+	uint32_t		q_seq;	/* (m) Last sequence number used */
+	u_int			users;	/* (m) Threads asking a question */
 
 	/* Set by BTHID_CREATE, then constant. */
 	char			name[BTHID_MAX_NAME + 1];
@@ -192,6 +214,34 @@ SYSCTL_UINT(_hw_bthid, OID_AUTO, max_devices, CTLFLAG_RWTUN,
 SYSCTL_UINT(_hw_bthid, OID_AUTO, devices, CTLFLAG_RD,
     &bthid_ndevices, 0, "Devices that exist now");
 
+/*
+ * Time to answer a question.  The default is usbhid's (K29); it is a
+ * setting until answers from real devices have been measured (D59).
+ */
+#define	BTHID_TIMEOUT_MIN	100
+#define	BTHID_TIMEOUT_MAX	60000
+static u_int bthid_timeout_ms = BTHID_TIMEOUT_MS;
+
+static int
+bthid_sysctl_timeout(SYSCTL_HANDLER_ARGS)
+{
+	u_int val;
+	int error;
+
+	val = atomic_load_int(&bthid_timeout_ms);
+	error = sysctl_handle_int(oidp, &val, 0, req);
+	if (error != 0 || req->newptr == NULL)
+		return (error);
+	if (val < BTHID_TIMEOUT_MIN || val > BTHID_TIMEOUT_MAX)
+		return (EINVAL);
+	atomic_store_int(&bthid_timeout_ms, val);
+	return (0);
+}
+SYSCTL_PROC(_hw_bthid, OID_AUTO, timeout_ms,
+    CTLTYPE_UINT | CTLFLAG_RWTUN | CTLFLAG_MPSAFE, NULL, 0,
+    bthid_sysctl_timeout, "IU",
+    "Milliseconds a driver waits for an answer (100 to 60000)");
+
 /* A copy of a string from a program, safe to print. */
 static void
 bthid_printable(char *dst, const char *src, size_t size)
@@ -214,6 +264,19 @@ bthid_notify(struct bthid_instance *bi)
 	wakeup(bi);
 	selwakeuppri(&bi->rsel, PZERO);
 	KNOTE_LOCKED(&bi->rsel.si_note, 0);
+}
+
+/*
+ * A thread leaves a method that the closing instance must wait for.
+ * Called with the instance's mtx held.
+ */
+static void
+bthid_leave(struct bthid_instance *bi)
+{
+	mtx_assert(&bi->mtx, MA_OWNED);
+	KASSERT(bi->users > 0, ("bthid: users underflow"));
+	if (--bi->users == 0 && bi->closing)
+		wakeup(&bi->users);
 }
 
 /* Frees the records still queued; READY is part of the instance. */
@@ -437,6 +500,116 @@ bthid_hid_write(device_t dev, device_t child __unused, const void *data,
 	return (error);
 }
 
+/*
+ * Asks the program a question and waits for the answer: the driver's
+ * set_report or get_report (docs/bthid.md, 5).  Callers may sleep, as
+ * with usbhid.  One question at a time; waiting one's turn is not
+ * timed, but each question ahead ends within the timeout.  A driver
+ * that holds Giant, such as hmt while attaching, gives it up while
+ * sleeping, and takes it back before the instance's mtx.
+ */
+static int
+bthid_ask(struct bthid_instance *bi, uint8_t op, uint8_t type, uint8_t id,
+    const void *data, hid_size_t len, void *buf, hid_size_t maxlen,
+    hid_size_t *actlen)
+{
+	struct bthid_question *q;
+	sbintime_t end, now;
+	u_int timeout;
+	int error;
+
+	timeout = atomic_load_int(&bthid_timeout_ms);
+	q = malloc(sizeof(*q) + len, M_BTHID, M_WAITOK | M_ZERO);
+	q->req.rec.operation = op;
+	q->req.rec.report_type = type;
+	q->req.rec.report_id = id;
+	if (len > 0) {
+		q->req.data = (uint8_t *)(q + 1);
+		memcpy(q->req.data, data, len);
+		q->req.rec.length = len;
+	}
+	q->buf = buf;
+	q->maxlen = maxlen;
+	q->req.rec.value = maxlen;
+
+	mtx_lock(&bi->mtx);
+	bi->users++;
+	while (bi->q_busy && !bi->closing)
+		mtx_sleep(&bi->q_busy, &bi->mtx, 0, "bthidtn", 0);
+	if (bi->closing) {
+		bthid_leave(bi);
+		mtx_unlock(&bi->mtx);
+		free(q, M_BTHID);
+		return (ENXIO);
+	}
+	bi->q_busy = true;
+
+	/* Numbers go up by one and skip 0. */
+	if (++bi->q_seq == 0)
+		bi->q_seq = 1;
+	q->req.rec.sequence = bi->q_seq;
+	bi->q = q;
+	TAILQ_INSERT_TAIL(&bi->queue, &q->req, link);
+	bthid_notify(bi);
+
+	/* The clock starts now, when the question is queued. */
+	end = getsbinuptime() + SBT_1MS * timeout;
+	error = ETIMEDOUT;
+	while (!q->answered && !bi->closing) {
+		now = getsbinuptime();
+		if (now >= end)
+			break;
+		(void)msleep_sbt(q, &bi->mtx, 0, "bthidq", end - now, 0, 0);
+	}
+	if (q->answered) {
+		error = q->error;
+		if (error == 0 && actlen != NULL)
+			*actlen = q->actlen;
+	} else if (bi->closing) {
+		error = ENXIO;
+	}
+
+	/* If it was never read, it is removed. */
+	if (!q->read)
+		TAILQ_REMOVE(&bi->queue, &q->req, link);
+	bi->q = NULL;
+	bi->q_busy = false;
+	wakeup(&bi->q_busy);
+	bthid_leave(bi);
+	mtx_unlock(&bi->mtx);
+
+	free(q, M_BTHID);
+	return (error);
+}
+
+static int
+bthid_hid_get_report(device_t dev, device_t child __unused, void *data,
+    hid_size_t maxlen, hid_size_t *actlen, uint8_t type, uint8_t id)
+{
+	struct bthid_softc *sc = device_get_softc(dev);
+
+	if (maxlen == 0)
+		return (EINVAL);
+	if (maxlen > BTHID_MAX_REPORT)
+		return (EMSGSIZE);
+	return (bthid_ask(sc->bi, BTHID_OP_GET, type, id, NULL, 0, data,
+	    maxlen, actlen));
+}
+
+static int
+bthid_hid_set_report(device_t dev, device_t child __unused, const void *data,
+    hid_size_t len, uint8_t type, uint8_t id)
+{
+	struct bthid_softc *sc = device_get_softc(dev);
+
+	if (len == 0)
+		return (EINVAL);
+	if (len > BTHID_MAX_REPORT)
+		return (EMSGSIZE);
+	return (bthid_ask(sc->bi, BTHID_OP_SET, type, id, data, len, NULL, 0,
+	    NULL));
+}
+
 static int
 bthid_get_rdesc(device_t dev, device_t child __unused, void *data,
     hid_size_t len)
@@ -464,6 +637,8 @@ static device_method_t bthid_methods[] = {
 	DEVMETHOD(hid_intr_poll,	bthid_intr_poll),
 	DEVMETHOD(hid_get_rdesc,	bthid_get_rdesc),
 	DEVMETHOD(hid_write,		bthid_hid_write),
+	DEVMETHOD(hid_get_report,	bthid_hid_get_report),
+	DEVMETHOD(hid_set_report,	bthid_hid_set_report),
 
 	DEVMETHOD_END
 };
@@ -530,9 +705,15 @@ bthid_dtor(void *data)
 	device_t dev;
 	int error;
 
-	/* 1. Mark the instance as closing. */
+	/*
+	 * 1. Mark the instance as closing.  An open question, and those
+	 * waiting their turn, end at once with ENXIO.
+	 */
 	mtx_lock(&bi->mtx);
 	bi->closing = true;
+	if (bi->q != NULL)
+		wakeup(bi->q);
+	wakeup(&bi->q_busy);
 	mtx_unlock(&bi->mtx);
 
 	/* 2. Wait for attaching to finish; this also ends its thread. */
@@ -562,6 +743,15 @@ bthid_dtor(void *data)
 			return;
 		}
 	}
+
+	/*
+	 * Wait for any thread still in a question: woken in step 1, it
+	 * may not have run yet, and it uses the instance.
+	 */
+	mtx_lock(&bi->mtx);
+	while (bi->users > 0)
+		mtx_sleep(&bi->users, &bi->mtx, 0, "bthidcl", 0);
+	mtx_unlock(&bi->mtx);
 
 	/* 4. Free the instance. */
 	mtx_lock(&bthid_global_mtx);
@@ -626,68 +816,95 @@ bthid_read_ends(struct bthid_instance *bi)
 	    TAILQ_EMPTY(&bi->queue));
 }
 
-/* One record per call (docs/bthid.md, section 4). */
+/*
+ * One record per call (docs/bthid.md, section 4).  The record is copied
+ * to a buffer of our own while the lock is held: a question belongs to
+ * the driver that asks, which may give up and free it at any moment.
+ */
 static int
 bthid_read(struct cdev *dev __unused, struct uio *uio, int ioflag)
 {
 	struct bthid_instance *bi;
+	struct bthid_question *q;
 	struct bthid_req *req;
+	uint8_t *buf;
+	uint32_t seq;
+	size_t len;
 	int error;
 
 	error = devfs_get_cdevpriv((void **)&bi);
 	if (error != 0)
 		return (error);
 
+	buf = malloc(BTHID_MAX_RECORD, M_BTHID, M_WAITOK);
 	mtx_lock(&bi->mtx);
 	if (bi->state == BTHID_STATE_NEW) {
-		mtx_unlock(&bi->mtx);
-		return (EINVAL);
+		error = EINVAL;
+		goto unlock;
 	}
 	while ((req = TAILQ_FIRST(&bi->queue)) == NULL) {
 		if (bthid_read_ends(bi)) {
-			mtx_unlock(&bi->mtx);
-			return (ENXIO);
+			error = ENXIO;
+			goto unlock;
 		}
 		if ((ioflag & O_NONBLOCK) != 0) {
-			mtx_unlock(&bi->mtx);
-			return (EAGAIN);
+			error = EAGAIN;
+			goto unlock;
 		}
 		error = mtx_sleep(bi, &bi->mtx, PCATCH, "bthidrd", 0);
-		if (error != 0) {
-			mtx_unlock(&bi->mtx);
-			return (error);
-		}
+		if (error != 0)
+			goto unlock;
 	}
 
 	/* If the buffer is too small, the record stays. */
-	if (uio->uio_resid < (ssize_t)(sizeof(req->rec) + req->rec.length)) {
-		mtx_unlock(&bi->mtx);
-		return (EMSGSIZE);
+	len = sizeof(req->rec) + req->rec.length;
+	if (uio->uio_resid < (ssize_t)len) {
+		error = EMSGSIZE;
+		goto unlock;
 	}
+	memcpy(buf, &req->rec, sizeof(req->rec));
+	if (req->rec.length > 0)
+		memcpy(buf + sizeof(req->rec), req->data, req->rec.length);
 	TAILQ_REMOVE(&bi->queue, req, link);
-	if (req == &bi->ready)
+	q = bi->q != NULL && req == &bi->q->req ? bi->q : NULL;
+	seq = req->rec.sequence;
+	if (q != NULL)
+		q->read = true;	/* Now it can be answered */
+	else if (req == &bi->ready)
 		bi->ready_read = true;
 	else
 		bi->nqueued--;
 	mtx_unlock(&bi->mtx);
 
-	/* The record is ours alone now; copy it out without the lock. */
-	error = uiomove(&req->rec, sizeof(req->rec), uio);
-	if (error == 0 && req->rec.length > 0)
-		error = uiomove(req->data, req->rec.length, uio);
+	error = uiomove(buf, len, uio);
 
 	if (error != 0) {
 		/* Put it back in front, so that nothing is lost. */
 		mtx_lock(&bi->mtx);
-		TAILQ_INSERT_HEAD(&bi->queue, req, link);
-		if (req == &bi->ready)
-			bi->ready_read = false;
-		else
-			bi->nqueued++;
+		if (q != NULL) {
+			/* Unless the driver has given up meanwhile. */
+			if (bi->q == q && q->req.rec.sequence == seq &&
+			    !q->answered) {
+				q->read = false;
+				TAILQ_INSERT_HEAD(&bi->queue, req, link);
+			}
+		} else {
+			TAILQ_INSERT_HEAD(&bi->queue, req, link);
+			if (req == &bi->ready)
+				bi->ready_read = false;
+			else
+				bi->nqueued++;
+		}
 		mtx_unlock(&bi->mtx);
-	} else if (req != &bi->ready) {
+	} else if (q == NULL && req != &bi->ready) {
 		free(req, M_BTHID);
 	}
+	free(buf, M_BTHID);
+	return (error);
+
+unlock:
+	mtx_unlock(&bi->mtx);
+	free(buf, M_BTHID);
 	return (error);
 }
 
@@ -1012,6 +1229,66 @@ fail:
 	return (error);
 }
 
+/*
+ * BTHID_ANSWER (docs/bthid.md, 4).  The data is copied in before the
+ * lock is taken.  Only the open question, once read, can be answered.
+ */
+static int
+bthid_answer(struct bthid_instance *bi, const struct bthid_answer *ba)
+{
+	struct bthid_question *q;
+	uint8_t *buf = NULL;
+	int error;
+
+	if (ba->reserved != 0 || ba->error > ELAST)
+		return (EINVAL);
+	if (ba->length > BTHID_MAX_REPORT)
+		return (EMSGSIZE);
+	if (ba->length > 0) {
+		if (ba->error != 0)
+			return (EINVAL);
+		buf = malloc(ba->length, M_BTHID, M_WAITOK);
+		error = copyin((const void *)(uintptr_t)ba->data, buf,
+		    ba->length);
+		if (error != 0)
+			goto out;
+	}
+
+	mtx_lock(&bi->mtx);
+	q = bi->q;
+	if (bi->state == BTHID_STATE_NEW) {
+		error = EINVAL;
+	} else if (q == NULL || q->req.rec.sequence != ba->sequence ||
+	    !q->read || q->answered) {
+		/* Too late, not yet read, or never asked. */
+		error = ESRCH;
+	} else if (q->req.rec.operation == BTHID_OP_SET && ba->length != 0) {
+		error = EINVAL;
+	} else if (q->req.rec.operation == BTHID_OP_GET && ba->error == 0 &&
+	    ba->length == 0) {
+		error = EINVAL;
+	} else if (q->req.rec.operation == BTHID_OP_GET &&
+	    ba->length > q->maxlen) {
+		error = EMSGSIZE;
+	} else if (q->req.rec.operation == BTHID_OP_GET && ba->length > 0 &&
+	    q->req.rec.report_id != 0 && buf[0] != q->req.rec.report_id) {
+		error = EINVAL;
+	} else {
+		if (ba->length > 0) {
+			memcpy(q->buf, buf, ba->length);
+			q->actlen = ba->length;
+		}
+		q->error = ba->error;
+		q->answered = true;
+		wakeup(q);
+		error = 0;
+	}
+	mtx_unlock(&bi->mtx);
+out:
+	free(buf, M_BTHID);
+	return (error);
+}
+
 static int
 bthid_ioctl(struct cdev *dev __unused, u_long cmd, caddr_t data,
     int fflag __unused, struct thread *td __unused)
@@ -1034,11 +1311,14 @@ bthid_ioctl(struct cdev *dev __unused, u_long cmd, caddr_t data,
 		info->max_report = BTHID_MAX_REPORT;
 		info->max_record = BTHID_MAX_RECORD;
 		info->queue_length = BTHID_QUEUE_LENGTH;
-		info->timeout_ms = BTHID_TIMEOUT_MS;
+		info->timeout_ms = atomic_load_int(&bthid_timeout_ms);
 		return (0);
 
 	case BTHID_CREATE:
 		return (bthid_create(bi, (const struct bthid_create *)data));
+
+	case BTHID_ANSWER:
+		return (bthid_answer(bi, (const struct bthid_answer *)data));
 
 	case FIONBIO:
 		/* The file's flag is kept above the driver; read(2) checks it. */

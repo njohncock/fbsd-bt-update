@@ -47,7 +47,7 @@
 #define	BTHID_RECORD_HEADER	16	/* Header of a record from read(2) */
 #define	BTHID_MAX_RECORD	(BTHID_RECORD_HEADER + BTHID_MAX_REPORT)
 #define	BTHID_QUEUE_LENGTH	64
-#define	BTHID_TIMEOUT_MS	5000
+#define	BTHID_TIMEOUT_MS	5000	/* Default of hw.bthid.timeout_ms */
 #define	BTHID_MAX_NAME		79	/* Bytes, without the NUL */
 #define	BTHID_MAX_DEVICES	32	/* Default of hw.bthid.max_devices */
 
@@ -100,7 +100,21 @@ _Static_assert(sizeof(struct bthid_record) == BTHID_RECORD_HEADER,
 #define	BTHID_OP_GET		4
 
 /* Group 'B', numbered from 32 (PROVENANCE D51). */
+/*
+ * BTHID_ANSWER: the answer to a SET or GET record (docs/bthid.md, 4).
+ * data is read only for GET with error 0.
+ */
+struct bthid_answer {
+	uint32_t	sequence;	/* From the record */
+	uint32_t	error;		/* 0, or an error number, 1 to ELAST */
+	uint32_t	length;		/* Bytes at data */
+	uint32_t	reserved;	/* 0 */
+	uint64_t	data;		/* Their address */
+};
+_Static_assert(sizeof(struct bthid_answer) == 24, "bthid_answer is 24 bytes");
+
 #define	BTHID_GET_INFO		_IOR('B', 32, struct bthid_info)
 #define	BTHID_CREATE		_IOW('B', 33, struct bthid_create)
+#define	BTHID_ANSWER		_IOW('B', 35, struct bthid_answer)
 
 #endif /* _DEV_HID_BTHID_H_ */

@@ -2,9 +2,9 @@
 
 **Status: experimental, version 0.** Built so far: `BTHID_GET_INFO` (run, K68),
 `BTHID_CREATE` with the `READY` record and closing (task A3, run, K72),
-input reports through `write` (task A4, run, K75), and `OUTPUT` with
-`poll` and `kqueue` (task A5, run, K78). Not yet: `SET`, `GET`
-and link state. It may change without notice
+input reports through `write` (task A4, run, K75), `OUTPUT` with
+`poll` and `kqueue` (task A5, run, K78), and `SET` and `GET` with
+`BTHID_ANSWER` (task A6, compiled only, K80). Not yet: link state. It may change without notice
 until the version reaches 1.
 
 This is this project's own interface, not a published standard. It says how
@@ -93,7 +93,7 @@ The link (section 6) is separate: a Ready device may be connected or not.
 | Name, device ID | 79 bytes and a NUL | `struct hid_device_info` has 80 (K28) |
 | Requests waiting to be read | 64 | Bounded memory. Enough for a burst while `bluetoothd` is busy |
 | Questions awaiting an answer | 1 per instance | See section 5 |
-| Time to answer | 5 seconds | The same as `usbhid` (K29) |
+| Time to answer | 5 seconds, `sysctl hw.bthid.timeout_ms` (100 to 60000) | The same as `usbhid` (K29); a setting until answers are measured (D59) |
 | Devices in total | 32, `sysctl` | A limit on what a compromised `bluetoothd` can create |
 
 The 4096, 8192, 64 and 32 are our own first guesses (D21).
@@ -290,6 +290,10 @@ From HIDS, table 2.5 (K32):
   driver gets `ETIMEDOUT`. If the question was not yet read, it is removed.
 - **Numbers** go up by one for each question and skip 0. An answer is
   accepted only for the question now open, and only once it has been read.
+  An answer to a question not yet read gets `ESRCH`, as for a question
+  never asked (D60).
+- **Waiting one's turn** is not timed. Each question ahead ends within the
+  timeout, so the wait is bounded (D60).
 - **A late answer** gets `ESRCH` and is never given to a newer question. ATT
   allows a peripheral 30 seconds, so `bluetoothd` may still be waiting for the
   old one when the next question arrives. It queues the next one, and answers
@@ -444,3 +448,6 @@ None of these holds up the first mouse.
    centre means guessing the centre.
 3. **The array rule** in section 6 (0 means "no key") must be checked against
    FreeBSD's drivers with test 8.
+4. **The time to answer.** 5 seconds comes from USB. Measure how long real
+   LE and Classic peripherals take to answer through `bluetoothd`, and set
+   the default of `hw.bthid.timeout_ms` from that (D59).

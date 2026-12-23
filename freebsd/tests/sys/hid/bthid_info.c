@@ -36,6 +36,7 @@
 
 #include <sys/types.h>
 #include <sys/ioctl.h>
+#include <sys/sysctl.h>
 #include <sys/stat.h>
 
 #include <dev/hid/bthid.h>
@@ -126,7 +127,15 @@ main(int argc, char **argv)
 	check_value(info.max_report, 1024, "max_report");
 	check_value(info.max_record, 16 + 1024, "max_record");
 	check_value(info.queue_length, 64, "queue_length");
-	check_value(info.timeout_ms, 5000, "timeout_ms");
+	{
+		u_int ms = 0;
+		size_t len = sizeof(ms);
+
+		/* hw.bthid.timeout_ms, 5000 unless changed. */
+		if (sysctlbyname("hw.bthid.timeout_ms", &ms, &len, NULL, 0) != 0)
+			ms = 5000;
+		check_value(info.timeout_ms, ms, "timeout_ms");
+	}
 	check_value(info.reserved, 0, "reserved");
 
 	/* In the state "New", read and write give EINVAL. */

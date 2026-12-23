@@ -26,14 +26,17 @@
  */
 
 /*
- * The fake-device program for bthid (tasks A3 to A5).  It plays a
- * mouse and a keyboard with FreeBSD's own boot-protocol descriptors, so
- * no Bluetooth is needed.  Each must appear as bthid, hidbus and hms or
+ * The fake-device program for bthid (tasks A3 to A6).  It plays a
+ * mouse and a keyboard with FreeBSD's own boot-protocol descriptors, and
+ * a touchpad, so no Bluetooth is needed.  Each must appear as bthid, hidbus and hms or
  * hkbd, with an input device of bus type Bluetooth, carry input reports
  * through write(2), and go away on close.  The keyboard's LEDs must come
  * back as OUTPUT records, seen by read(2), poll(2) and kqueue(2).  It
  * also checks the errors of BTHID_CREATE and write(2), and the queue
- * limit.  Run as root with bthid loaded.  Prints one line per check;
+ * limit.  The touchpad's driver, hmt, asks questions while attaching;
+ * they are answered correctly, with an error, late and not at all, and
+ * the touchpad is closed with a question open.  It sets
+ * hw.bthid.timeout_ms for that, and puts it back.  Run as root with bthid loaded.  Prints one line per check;
  * exits 1 if any check fails.
  *
  *	bthid_fake [-cv] [-p path] [-w seconds]
@@ -65,6 +68,7 @@
 
 #include <errno.h>
 #include <stdint.h>
+#include <time.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
@@ -96,6 +100,85 @@ static const uint8_t kbd_desc[] = { HID_KBD_BOOTPROTO_DESCR() };
  */
 #define	KBD_OUT_LEN		1
 #define	KBD_LED_CAPS		0x02
+
+/*
+ * A touchpad that hmt and hconf accept (hmt_hid_parse() in hmt.c, and
+ * hconf.c), written from FreeBSD's own sources: the item bytes as
+ * hid_get_item() in hid.c reads them (prefix = tag << 4 | type << 2 |
+ * size; Main 0, Global 1, Local 2), the usages from hid.h, and the
+ * collection types from hidrdesc.h.  Input report 1 is one finger, the
+ * contact count and the touchpad's own button.  Feature reports: 2 is
+ * Contact Count Maximum and 3 Button Type, which hmt asks for while
+ * attaching; 4 is Input Mode, which hconf sets for hmt.
+ */
+static const uint8_t touchpad_desc[] = {
+	0x05, 0x0d,		/* Usage Page (Digitizers)		*/
+	0x09, 0x05,		/* Usage (Touch Pad)			*/
+	0xa1, 0x01,		/* Collection (Application)		*/
+	0x85, 0x01,		/*   Report ID (1)			*/
+	0x09, 0x22,		/*   Usage (Finger)			*/
+	0xa1, 0x00,		/*   Collection (Physical)		*/
+	0x09, 0x42,		/*     Usage (Tip Switch)		*/
+	0x15, 0x00,		/*     Logical Minimum (0)		*/
+	0x25, 0x01,		/*     Logical Maximum (1)		*/
+	0x75, 0x01,		/*     Report Size (1)			*/
+	0x95, 0x01,		/*     Report Count (1)			*/
+	0x81, 0x02,		/*     Input (Data,Var,Abs)		*/
+	0x75, 0x07,		/*     Report Size (7)			*/
+	0x81, 0x01,		/*     Input (Const)			*/
+	0x09, 0x51,		/*     Usage (Contact Identifier)	*/
+	0x25, 0x0f,		/*     Logical Maximum (15)		*/
+	0x75, 0x08,		/*     Report Size (8)			*/
+	0x81, 0x02,		/*     Input (Data,Var,Abs)		*/
+	0x05, 0x01,		/*     Usage Page (Generic Desktop)	*/
+	0x09, 0x30,		/*     Usage (X)			*/
+	0x26, 0xff, 0x0f,	/*     Logical Maximum (4095)		*/
+	0x75, 0x10,		/*     Report Size (16)			*/
+	0x81, 0x02,		/*     Input (Data,Var,Abs)		*/
+	0x09, 0x31,		/*     Usage (Y)			*/
+	0x81, 0x02,		/*     Input (Data,Var,Abs)		*/
+	0xc0,			/*   End Collection			*/
+	0x05, 0x0d,		/*   Usage Page (Digitizers)		*/
+	0x09, 0x54,		/*   Usage (Contact Count)		*/
+	0x25, 0x05,		/*   Logical Maximum (5)		*/
+	0x75, 0x08,		/*   Report Size (8)			*/
+	0x81, 0x02,		/*   Input (Data,Var,Abs)		*/
+	0x05, 0x09,		/*   Usage Page (Button)		*/
+	0x09, 0x01,		/*   Usage (Button 1)			*/
+	0x25, 0x01,		/*   Logical Maximum (1)		*/
+	0x75, 0x01,		/*   Report Size (1)			*/
+	0x81, 0x02,		/*   Input (Data,Var,Abs)		*/
+	0x75, 0x07,		/*   Report Size (7)			*/
+	0x81, 0x01,		/*   Input (Const)			*/
+	0x05, 0x0d,		/*   Usage Page (Digitizers)		*/
+	0x85, 0x02,		/*   Report ID (2)			*/
+	0x09, 0x55,		/*   Usage (Contact Count Maximum)	*/
+	0x25, 0x05,		/*   Logical Maximum (5)		*/
+	0x75, 0x08,		/*   Report Size (8)			*/
+	0xb1, 0x02,		/*   Feature (Data,Var,Abs)		*/
+	0x85, 0x03,		/*   Report ID (3)			*/
+	0x09, 0x59,		/*   Usage (Button Type)		*/
+	0xb1, 0x02,		/*   Feature (Data,Var,Abs)		*/
+	0xc0,			/* End Collection			*/
+	0x09, 0x0e,		/* Usage (Device Configuration)		*/
+	0xa1, 0x01,		/* Collection (Application)		*/
+	0x85, 0x04,		/*   Report ID (4)			*/
+	0x09, 0x52,		/*   Usage (Input Mode)			*/
+	0xb1, 0x02,		/*   Feature (Data,Var,Abs)		*/
+	0xc0,			/* End Collection			*/
+};
+
+#define	TP_NAME			"bthid fake touchpad"
+#define	TP_FEATURE		3	/* report_type of a feature report */
+#define	TP_RID_CONT_MAX		2
+#define	TP_RID_BTN_TYPE		3
+#define	TP_RID_INPUT_MODE	4
+#define	TP_INPUT_MODE_MT	3	/* HCONF_INPUT_MODE_MT_TOUCHPAD, hconf.h */
+/*
+ * Contacts when the Contact Count Maximum question fails: hmt keeps the
+ * descriptor's Logical Maximum for it (hmt_hid_parse() in hmt.c).
+ */
+#define	TP_DEFAULT_CONTACTS	5
 
 static const char *path = "/dev/bthid";
 static int failures;
@@ -763,6 +846,382 @@ test_keyboard(const char *id, int wait_caps)
 	check(find_evdev(KBD_NAME) == -1, "keyboard: input device gone");
 }
 
+/* BTHID_ANSWER. */
+static int
+answer_raw(int fd, uint32_t seq, uint32_t error, const void *data,
+    uint32_t len, uint32_t reserved)
+{
+	struct bthid_answer ba;
+
+	ba.sequence = seq;
+	ba.error = error;
+	ba.length = len;
+	ba.reserved = reserved;
+	ba.data = (uint64_t)(uintptr_t)data;
+	return (ioctl(fd, BTHID_ANSWER, &ba));
+}
+
+static int
+answer(int fd, uint32_t seq, uint32_t error, const void *data, uint32_t len)
+{
+	return (answer_raw(fd, seq, error, data, len, 0));
+}
+
+static u_int saved_timeout;
+
+static void
+set_timeout(u_int ms)
+{
+	if (sysctlbyname("hw.bthid.timeout_ms", NULL, NULL, &ms,
+	    sizeof(ms)) != 0) {
+		fprintf(stderr, "bthid_fake: hw.bthid.timeout_ms: %s\n",
+		    strerror(errno));
+		exit(1);
+	}
+}
+
+static void
+restore_timeout(void)
+{
+	if (saved_timeout != 0)
+		set_timeout(saved_timeout);
+}
+
+static double
+now_s(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (ts.tv_sec + ts.tv_nsec / 1e9);
+}
+
+/* Whether rec is the question expected: op, feature report rid. */
+static int
+is_question(const struct bthid_record *rec, int len, int op, int rid)
+{
+	return (len != -1 && rec->operation == op &&
+	    rec->report_type == TP_FEATURE && rec->report_id == rid &&
+	    rec->reserved == 0 && rec->sequence != 0);
+}
+
+/*
+ * The unit of the touchpad's input device: the name hmt gives it starts
+ * with ours.  -1 if there is none.
+ */
+static int
+find_tp_evdev(void)
+{
+	char oid[64], buf[128];
+	struct input_id id;
+	size_t len;
+	int unit;
+
+	for (unit = 0; unit < 256; unit++) {
+		snprintf(oid, sizeof(oid), "kern.evdev.input.%d.name", unit);
+		if (sysctl_string(oid, buf, sizeof(buf)) != 0 ||
+		    strncmp(buf, TP_NAME, strlen(TP_NAME)) != 0)
+			continue;
+		snprintf(oid, sizeof(oid), "kern.evdev.input.%d.id", unit);
+		len = sizeof(id);
+		if (sysctlbyname(oid, &id, &len, NULL, 0) == 0 &&
+		    len == sizeof(id) && id.bustype == BUS_BLUETOOTH)
+			return (unit);
+	}
+	return (-1);
+}
+
+/*
+ * After READY: hmt and hconf attached, and the touchpad has the number
+ * of contacts wanted, seen as the slots of its input device.
+ */
+static void
+check_touchpad(const char *round, int contacts)
+{
+	struct input_absinfo ai;
+	char parent[32], line[160];
+	int unit, hidbus, ev, fd;
+
+	unit = find_bthid(TP_NAME);
+	snprintf(line, sizeof(line), "%s: bthid device found: bthid%d", round,
+	    unit);
+	check(unit != -1, line);
+	if (unit == -1)
+		return;
+	snprintf(parent, sizeof(parent), "bthid%d", unit);
+	hidbus = find_child("hidbus", parent);
+	if (hidbus == -1) {
+		check(0, "hidbus under the touchpad");
+		return;
+	}
+	snprintf(parent, sizeof(parent), "hidbus%d", hidbus);
+	snprintf(line, sizeof(line), "%s: hmt and hconf under %s", round,
+	    parent);
+	check(find_child("hmt", parent) != -1 &&
+	    find_child("hconf", parent) != -1, line);
+
+	ev = find_tp_evdev();
+	snprintf(line, sizeof(line), "/dev/input/event%d", ev);
+	fd = ev == -1 ? -1 : open(line, O_RDONLY | O_NONBLOCK);
+	memset(&ai, 0, sizeof(ai));
+	if (fd == -1 || ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &ai) != 0)
+		ai.maximum = -1;
+	if (fd != -1)
+		close(fd);
+	snprintf(line, sizeof(line), "%s: touchpad with %d contacts "
+	    "(wanted %d)", round, ai.maximum + 1, contacts);
+	check(ai.maximum + 1 == contacts, line);
+}
+
+/* Reads up to READY, throwing away anything else; returns its value. */
+static int
+read_to_ready(int fd, int ms)
+{
+	struct bthid_record rec;
+	uint8_t data[BTHID_MAX_REPORT];
+
+	for (;;) {
+		if (read_record(fd, &rec, data, sizeof(data), ms) == -1)
+			return (-1);
+		if (rec.operation == BTHID_OP_READY)
+			return ((int)rec.value);
+	}
+}
+
+static int
+create_touchpad(const char *id)
+{
+	int fd;
+
+	fd = open_bthid();
+	check_errno(create(fd, device_nvlist(TP_NAME, id, touchpad_desc,
+	    sizeof(touchpad_desc))), 0, "CREATE, the touchpad");
+	return (fd);
+}
+
+/* Round 1: every question answered, after every wrong answer is refused. */
+static void
+touchpad_answered(const char *id)
+{
+	static const uint8_t cont_max[] = { TP_RID_CONT_MAX, 3 };
+	static const uint8_t btn_type[] = { TP_RID_BTN_TYPE, 0 };
+	uint8_t data[BTHID_MAX_REPORT], buf[4];
+	struct bthid_record rec;
+	struct pollfd pfd;
+	char line[160];
+	int fd, len, n;
+
+	set_timeout(5000);
+	fd = create_touchpad(id);
+
+	/* Test 5: an answer before the question was read is refused. */
+	pfd.fd = fd;
+	pfd.events = POLLIN;
+	check(poll(&pfd, 1, 5000) == 1, "answered: a question waits");
+	check_errno(answer(fd, 1, 0, cont_max, sizeof(cont_max)), ESRCH,
+	    "answer before the question was read");
+
+	/* Contact Count Maximum, before READY. */
+	len = read_record(fd, &rec, data, sizeof(data), 5000);
+	snprintf(line, sizeof(line), "GET Contact Count Maximum: operation %u, "
+	    "type %u, ID %u, sequence %u, value %u, length %d", rec.operation,
+	    rec.report_type, rec.report_id, rec.sequence, rec.value, len);
+	check(is_question(&rec, len, BTHID_OP_GET, TP_RID_CONT_MAX) &&
+	    rec.sequence == 1 && rec.value == sizeof(cont_max) &&
+	    rec.length == 0 && len == 0, line);
+
+	/* Every wrong answer is refused, and the question still waits. */
+	check_errno(answer(fd, 99, 0, cont_max, sizeof(cont_max)), ESRCH,
+	    "answer under a wrong number");
+	check_errno(answer_raw(fd, 1, 0, cont_max, sizeof(cont_max), 1),
+	    EINVAL, "answer with reserved not 0");
+	check_errno(answer(fd, 1, ELAST + 1, NULL, 0), EINVAL,
+	    "answer with an error above ELAST");
+	memcpy(buf, cont_max, sizeof(cont_max));
+	buf[2] = 0;
+	check_errno(answer(fd, 1, 0, buf, 3), EMSGSIZE,
+	    "answer longer than asked for");
+	buf[0] = 9;
+	check_errno(answer(fd, 1, 0, buf, 2), EINVAL,
+	    "answer with the wrong report ID");
+	check_errno(answer(fd, 1, 0, NULL, 0), EINVAL,
+	    "GET answered with no data");
+	check_errno(answer(fd, 1, EIO, cont_max, sizeof(cont_max)), EINVAL,
+	    "answer with an error and data");
+	check_errno(answer(fd, 1, 0, (void *)8, 2), EFAULT,
+	    "answer from a bad address");
+	check_errno(answer(fd, 1, 0, cont_max, sizeof(cont_max)), 0,
+	    "answer: 3 contacts");
+	check_errno(answer(fd, 1, 0, cont_max, sizeof(cont_max)), ESRCH,
+	    "the same answer again");
+
+	/* Button Type: 0 means a click-pad. */
+	len = read_record(fd, &rec, data, sizeof(data), 5000);
+	check(is_question(&rec, len, BTHID_OP_GET, TP_RID_BTN_TYPE) &&
+	    rec.sequence == 2, "GET Button Type, sequence 2");
+	check_errno(answer(fd, rec.sequence, 0, btn_type, sizeof(btn_type)),
+	    0, "answer: button type 0");
+
+	/* Input Mode, set by hconf for hmt. */
+	len = read_record(fd, &rec, data, sizeof(data), 5000);
+	snprintf(line, sizeof(line), "SET Input Mode: length %d, data %02x %02x "
+	    "(wanted 2, 04 03)", len, len > 0 ? data[0] : 0,
+	    len > 1 ? data[1] : 0);
+	check(is_question(&rec, len, BTHID_OP_SET, TP_RID_INPUT_MODE) &&
+	    rec.value == 0 && len == 2 && data[0] == TP_RID_INPUT_MODE &&
+	    data[1] == TP_INPUT_MODE_MT, line);
+	check_errno(answer(fd, rec.sequence, 0, data, 1), EINVAL,
+	    "SET answered with data");
+	check_errno(answer(fd, rec.sequence, 0, NULL, 0), 0, "answer: done");
+
+	n = read_to_ready(fd, 5000);
+	snprintf(line, sizeof(line), "answered: READY with %d", n);
+	check(n == 0, line);
+	check_touchpad("answered", 3);
+	close(fd);
+	check(find_bthid(TP_NAME) == -1, "answered: touchpad gone");
+}
+
+/* Round 2: every question answered with an error; hmt still attaches. */
+static void
+touchpad_errors(const char *id)
+{
+	uint8_t data[BTHID_MAX_REPORT];
+	struct bthid_record rec;
+	char line[96];
+	int fd, len, n, asked;
+
+	set_timeout(5000);
+	fd = create_touchpad(id);
+	asked = 0;
+	for (;;) {
+		len = read_record(fd, &rec, data, sizeof(data), 5000);
+		if (len == -1 || rec.operation == BTHID_OP_READY)
+			break;
+		if (rec.sequence != 0 &&
+		    answer(fd, rec.sequence, EIO, NULL, 0) == 0)
+			asked++;
+	}
+	snprintf(line, sizeof(line),
+	    "errors: %d questions answered with EIO (wanted 3)", asked);
+	check(asked == 3, line);
+	n = len == -1 ? -1 : (int)rec.value;
+	snprintf(line, sizeof(line), "errors: READY with %d", n);
+	check(n == 0, line);
+	check_touchpad("errors", TP_DEFAULT_CONTACTS);
+	close(fd);
+	check(find_bthid(TP_NAME) == -1, "errors: touchpad gone");
+}
+
+/* Round 3, test 4: a question left to time out; its late answer. */
+static void
+touchpad_late(const char *id)
+{
+	static const uint8_t btn_type[] = { TP_RID_BTN_TYPE, 0 };
+	uint8_t data[BTHID_MAX_REPORT];
+	struct bthid_record rec;
+	uint32_t first;
+	char line[96];
+	int fd, len, n;
+
+	set_timeout(1000);
+	fd = create_touchpad(id);
+	len = read_record(fd, &rec, data, sizeof(data), 5000);
+	check(is_question(&rec, len, BTHID_OP_GET, TP_RID_CONT_MAX),
+	    "late: GET Contact Count Maximum, not answered");
+	first = rec.sequence;
+
+	/* After a second, it times out and the next question comes. */
+	len = read_record(fd, &rec, data, sizeof(data), 3000);
+	check(is_question(&rec, len, BTHID_OP_GET, TP_RID_BTN_TYPE) &&
+	    rec.sequence == first + 1, "late: then GET Button Type");
+	check_errno(answer(fd, first, EIO, NULL, 0), ESRCH,
+	    "late: the answer to the first question");
+	check_errno(answer(fd, rec.sequence, 0, btn_type, sizeof(btn_type)),
+	    0, "late: the second question takes its own answer");
+
+	/* The third is not answered either. */
+	len = read_record(fd, &rec, data, sizeof(data), 3000);
+	check(is_question(&rec, len, BTHID_OP_SET, TP_RID_INPUT_MODE),
+	    "late: SET Input Mode, not answered");
+	n = read_to_ready(fd, 3000);
+	snprintf(line, sizeof(line), "late: READY with %d", n);
+	check(n == 0, line);
+	check_touchpad("late", TP_DEFAULT_CONTACTS);
+	close(fd);
+	check(find_bthid(TP_NAME) == -1, "late: touchpad gone");
+}
+
+/* Round 4: questions never read are removed when they time out. */
+static void
+touchpad_unread(const char *id)
+{
+	uint8_t data[BTHID_MAX_REPORT];
+	struct bthid_record rec;
+	int fd, len, flags;
+
+	set_timeout(1000);
+	fd = create_touchpad(id);
+	sleep(4);	/* Three questions of a second each */
+	len = read_record(fd, &rec, data, sizeof(data), 3000);
+	check(len != -1 && rec.operation == BTHID_OP_READY && rec.value == 0,
+	    "unread: the questions are gone; READY is first");
+	flags = fcntl(fd, F_GETFL);
+	fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+	check_errno(read(fd, data, sizeof(data)) == -1 ? -1 : 0, EAGAIN,
+	    "unread: nothing else waits");
+	check_touchpad("unread", TP_DEFAULT_CONTACTS);
+	close(fd);
+	check(find_bthid(TP_NAME) == -1, "unread: touchpad gone");
+}
+
+/* Round 5: closing with a question open ends it at once. */
+static void
+touchpad_close(const char *id)
+{
+	uint8_t data[BTHID_MAX_REPORT];
+	struct bthid_record rec;
+	char line[96];
+	double t;
+	int fd, len;
+
+	set_timeout(5000);
+	fd = create_touchpad(id);
+	len = read_record(fd, &rec, data, sizeof(data), 5000);
+	check(is_question(&rec, len, BTHID_OP_GET, TP_RID_CONT_MAX),
+	    "close: a question is open");
+	t = now_s();
+	close(fd);
+	t = now_s() - t;
+	snprintf(line, sizeof(line), "close: took %.2f seconds (wanted under "
+	    "1, the timeout being 5)", t);
+	check(t < 1.0, line);
+	check(find_bthid(TP_NAME) == -1 && find_tp_evdev() == -1,
+	    "close: nothing left");
+}
+
+static void
+test_touchpad(void)
+{
+	char id[64];
+	size_t len = sizeof(saved_timeout);
+
+	if (sysctlbyname("hw.bthid.timeout_ms", &saved_timeout, &len, NULL,
+	    0) != 0) {
+		check(0, "hw.bthid.timeout_ms exists");
+		return;
+	}
+	atexit(restore_timeout);
+
+	snprintf(id, sizeof(id), "bthid-fake-%d-touchpad", (int)getpid());
+	touchpad_answered(id);
+	touchpad_errors(id);
+	touchpad_late(id);
+	touchpad_unread(id);
+	touchpad_close(id);
+	restore_timeout();
+}
+
 int
 main(int argc, char **argv)
 {
@@ -803,6 +1262,8 @@ main(int argc, char **argv)
 
 	snprintf(id, sizeof(id), "bthid-fake-%d-keyboard", (int)getpid());
 	test_keyboard(id, wait_caps);
+
+	test_touchpad();
 
 	printf("%s: %d check%s failed\n", failures == 0 ? "PASS" : "FAIL",
 	    failures, failures == 1 ? "" : "s");

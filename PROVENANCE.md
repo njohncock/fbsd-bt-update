@@ -798,6 +798,53 @@ and pressed Caps Lock twice on the laptop's keyboard: both changes arrived
 as `OUTPUT`, on then off, and the run passed. The module unloaded cleanly;
 the kernel logged only the expected attach and detach lines.
 
+#### K79. How HID drivers ask a device questions, and how a touchpad is described (2026-12-24, Read)
+S1, with the same code in S1a.
+- `get_report(dev, child, data, maxlen, actlen, type, id)` and
+  `set_report(dev, child, data, len, type, id)` (`sys/dev/hid/hid_if.m:135,
+  151`); `hidbus` passes them straight to the transport
+  (`sys/dev/hid/hidbus.c`). `usbhid` lets one request run at a time, waits
+  with a timeout of `USB_DEFAULT_TIMEOUT`, and sets `actlen` to `maxlen`
+  (`sys/dev/usb/input/usbhid.c:478-605`). Mice and keyboards never ask:
+  `hms` and `hkbd` call neither. Drivers that do: `hmt`, `hconf`,
+  `bcm5974`, `ietp`, `hpen`, `ps4dshock`, `ps5dsense`, `xb360gp`, `u2f`.
+- `hmt` attaches to a Digitizer Touch Pad or Touch Screen collection that
+  has a Contact Count Maximum feature, a finger collection with Tip
+  Switch, X, Y and Contact Identifier, a contact count or one finger, and
+  for a touchpad a button (`hmt_hid_parse()`, `sys/dev/hid/hmt.c:655-860`;
+  the required usages at `hmt.c:103`). It takes the contact maximum from
+  the descriptor's Logical Maximum (`hmt.c:707`). While attaching it asks
+  `GET` of the Contact Count Maximum and Button Type feature reports, and
+  keeps the descriptor's values when they fail (`hmt.c:321-358`), then has
+  `hconf` `SET` the Input Mode to 3, multitouch touchpad
+  (`hmt_set_input_mode()`, `hmt.c:865`; `sys/dev/hid/hconf.h:34`;
+  `hconf_set_feature_control()` in `sys/dev/hid/hconf.c`). The report sent
+  starts with its ID. Its evdev device gets `ABS_MT_SLOT` 0 to contacts - 1
+  (`hmt.c:430`). `hconf` attaches to any Device Configuration collection
+  and uses the controls it finds (`hconf.c:131, 209-225`). Both are loaded
+  on the laptop, for its own touchpad.
+- The item bytes of a report descriptor, as FreeBSD reads them
+  (`hid_get_item()`, `sys/dev/hid/hid.c:239`): a prefix of tag << 4 |
+  type << 2 | size, size 3 meaning 4 bytes; type 0 Main (tags 8 Input, 9
+  Output, 10 Collection, 11 Feature, 12 End Collection), 1 Global (0 Usage
+  Page, 1 and 2 Logical Minimum and Maximum, 7 Report Size, 8 Report ID, 9
+  Report Count), 2 Local (0 Usage, 1 and 2 Usage Minimum and Maximum). The
+  usage numbers are in `sys/dev/hid/hid.h:35-164`; collections Application
+  1 and Physical 0 appear in `sys/dev/hid/hidrdesc.h`; data flags
+  `HIO_CONST` 1, `HIO_VARIABLE` 2, `HIO_RELATIVE` 4 (`hid.h:185`).
+- Sleeping with Giant held gives it up, and on waking takes Giant back
+  before the interlock (`_sleep()`, `sys/kern/kern_synch.c`; `DROP_GIANT`
+  and `PICKUP_GIANT`, `sys/sys/mutex.h:543-561`). So a driver that holds the
+  bus topology lock may sleep on a transport's mutex, as with `usbhid`.
+- `ELAST` is 97 in 15.1 (`sys/sys/errno.h:184` in S1a).
+
+#### K80. `bthid` with questions builds on 15.1 (2026-12-24, Tested)
+`tools/build-modules.sh` against S1a: `bthid.ko` (SHA-256
+`5ac6a46752ae7d6b5d1ada40ee1a52ef528263cd225ffd842eaf4b1898d5c9f1`),
+`bthid_fake` and `bthid_info` built with no compiler warnings, and all 87
+symbols `bthid.ko` leaves undefined are in the running kernel. Only
+compiled: nothing was loaded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -865,6 +912,8 @@ for, and are proposals until the owner or a test changes them.
 | D56 | Task A3: `BTHID_CREATE` checks everything before attaching and keeps the instance New on failure. Attaching runs on a task queue of its own for each instance, so one slow device does not hold up another and close can wait for it safely; READY is read with `read(2)`, blocking or `EAGAIN`. The limit of devices is `hw.bthid.max_devices`, default 32, with the count in `hw.bthid.devices`. The `/dev/bthid` module loads after the drivers, so it is unloaded first and can refuse while an instance is open. `write(2)` stays `EINVAL` until A4; `poll` and `kqueue` come with A5. The test program `bthid_fake` uses `HID_MOUSE_BOOTPROTO_DESCR()`. Proposals | 3.3 | K70, K71; `docs/bthid.md` |
 | D57 | Task A4: `write(2)` carries one input report as bthid.md says. The limit is the `rdsize` last given to `hidbus` (its `isize`, capped at 1024), or before that the descriptor's own; whether report IDs are used comes from the same place. The report is copied in first, then delivered with `bthid`'s input lock held, as `hvhid` does. Without a running driver it is dropped and the call succeeds. Output, so keyboard LEDs, fails with `ENXIO` until A5. `bthid_fake` reads its devices' events back from evdev, grabbed so that nothing reaches the desktop, and uses only Shift on the keyboard; `-v` leaves the mouse ungrabbed and moves the pointer round a 50-pixel square. Proposals, the grab and `-v` agreed by the owner | 3.3 | K73, K74 |
 | D58 | Task A5: the `write` method of `hid_if.m` queues an `OUTPUT` record and never waits, taking memory without sleeping (`ENOMEM` if there is none), since its callers may hold locks. `ENOBUFS` past 64 records, `ENXIO` once closing has begun. One queue in order, with `READY` placed in it when attaching ends, in a place of its own: so `OUTPUT` from a driver that attaches may come before `READY`. A record is taken off the queue before it is copied out, and put back in front if the copy fails. `poll` reports readable when a record waits, and readable with `POLLHUP` when `read` would give `ENXIO`; `kqueue` gives the next record's size in `kn_data`, or `EV_EOF`. A New instance is not readable. `report_id` of `OUTPUT` is the first byte if the descriptor's output reports use IDs. `bthid_fake` changes the LEDs through the keyboard's own evdev device, so no key is pressed; `-c` also waits for a real Caps Lock. Proposals, agreed by the owner | 3.3 | K76, K77 |
+| D59 | The time to answer is a setting, `hw.bthid.timeout_ms`, 100 to 60000 ms, default 5000 as `usbhid`. `BTHID_GET_INFO` reports its value. A question keeps the value it had when queued. To be set from measurements of real devices later (bthid.md, open question 4). Decided by the owner | 3.3 | K29, K79 |
+| D60 | Task A6: `set_report` and `get_report` queue a `SET` or `GET` record and wait. An answer to a question not yet read gets `ESRCH`; waiting one's turn is not timed (both agreed by the owner). A `GET` answer's length becomes `actlen`. The asking thread owns the question; `read` copies a record into its own buffer before letting go of the lock, and puts a question back only if it is still open. Closing ends an open question and those waiting their turn with `ENXIO`, then waits until every asking thread has left before freeing the instance. `bthid_fake`'s touchpad descriptor is written from FreeBSD's sources only (K79). Proposals, the two points agreed by the owner | 3.3 | K79, K80 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
