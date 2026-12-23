@@ -190,7 +190,7 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 | Programs | `bluetoothd` and `btctl` install under a configurable prefix, `/usr/local` by default. |
 | Bonds and settings | Own files. Existing pairings are imported by reading the old files, which are never changed. |
 | `bthid` | A separate new module. It registers `hidbus` on `bthid` itself, so the `hidbus` in the standard kernel needs no change. |
-| Netgraph modules | Same names as the base ones, so only one set can be loaded. Ours go in a second kernel directory (such as `/boot/kernel.btupdate`), booted once with `nextboot`; the next reboot returns to stock. It is rebuilt after each kernel update. |
+| Netgraph modules | Same names as the base ones, so only one set can be loaded. Ours go in a second kernel directory (such as `/boot/kernel.btupdate`), booted once with `nextboot`; the next reboot returns to the normal kernel. It is rebuilt after each kernel update. |
 | Startup script | `bth`, enabled with `bth_enable`. Base already has a script called `bluetooth`. |
 | Adapter startup | Stock `devd` runs `service bluetooth quietstart` for every `ubt`. A higher-priority `devd` rule hands the adapter to the active stack instead. |
 | `sdpd` | Shared. It checks who registers a service, so `bluetoothd.casper` opens that connection. |
@@ -200,7 +200,7 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 **Development and test system: FreeBSD 15.1,** on the test machine itself, with its own adapter. It stays 15.1 until the machine is upgraded.
 * **The code is written against `CURRENT`,** whose Bluetooth source is imported unchanged before the first change to it, and built and run on 15.1, as `fbsd-ble` was. This avoids a large port at the end.
 * **Modules are built against the source of the running kernel,** 15.1's. The few places where 15.1 differs are kept together in one list. Known so far: several `NG_HCI_EVMSK_*` constants are wrong in 15.1's `ng_hci.h`, and only `CURRENT` tells `devd` when an adapter is initialised or powered off.
-* **A kernel fault stops the real machine,** so new modules are only ever booted once from their own kernel directory, with a boot environment made first where ZFS is used.
+* **A kernel fault stops the real machine,** so changed Netgraph modules are only ever booted once from their own kernel directory, and `bthid` is loaded by hand, never at boot. The machine uses UFS, which has no boot environments, so a backup and a rehearsal come first. The routine is in [docs/testing.md](docs/testing.md).
 * **`CURRENT` is compared with our copy** every few weeks and before each milestone, and relevant changes are brought in. A trial build and run on `CURRENT` comes before the work is called finished.
 
 **Becoming the replacement.** To keep this a matter of packaging:

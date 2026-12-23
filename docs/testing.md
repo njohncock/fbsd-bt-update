@@ -1,0 +1,107 @@
+# Testing on the laptop
+
+**Status: a plan.** None of this has been run for this project yet. Marks such
+as **K52** refer to [PROVENANCE.md](../PROVENANCE.md).
+
+The test machine is a laptop in daily use: FreeBSD 15.1, UFS, an Intel AX201
+adapter. A kernel fault stops the whole machine, so each kind of test uses the
+least dangerous method that can do the job.
+
+## 1. What "back to normal" means here
+
+`/boot/kernel` on this laptop is not stock. `fbsd-ble` installed its own
+`ng_hci`, `ng_l2cap`, `ng_btsocket` and `ng_ubt` there, and `ng_ubt` holds the
+fix without which the AX201 does not appear as `ubt0`. **The way back from a
+test is therefore to `fbsd-ble`,** which this project never changes.
+
+## 2. Three stages
+
+| Stage | What runs | If it goes wrong |
+| --- | --- | --- |
+| 1. Programs | Unit tests: cryptography, parsing, a simulated device | A program stops |
+| 2. `bthid` with a fake mouse | The new module, loaded by hand. No Bluetooth. | The laptop may crash. Nothing loads the module at boot, so it restarts normally. |
+| 3. Changed Netgraph modules | A second kernel directory, booted once | Restart into the normal kernel (section 4) |
+
+A change goes through every earlier stage that applies to it first.
+
+## 3. Before the first kernel test
+
+1. **Back up.** UFS has no boot environments, so there is no earlier system to
+   boot into if files are damaged. Copy personal files, `/etc`,
+   `/usr/local/etc` and `/var/db/fbsd-ble` to another disk.
+2. **Turn on crash dumps** (`dumpdev="AUTO"` in `rc.conf`) if they are off. The
+   next boot then saves the crash to `/var/crash`, with a readable summary in
+   `core.txt.N`. A dump holds whatever was in memory, possibly keys and
+   passwords, so only relevant lines of the summary are ever shared.
+3. **Have a wired mouse at hand,** and SSH from a second computer if there is
+   one: it often still works when the screen does not.
+4. **Rehearse** (section 5).
+
+## 4. How the one-time boot works on UFS
+
+`nextboot -k` writes `/boot/nextboot.conf`. The loader reads it, marks it as
+used, and only then loads the test kernel, so a hang does not repeat (K52).
+
+**The weak point:** the loader has to write that mark to the disk itself, and
+carries on without a warning if it cannot. The test kernel would then start
+again every time. The rehearsal shows whether the mark works on this laptop.
+
+**If the test kernel ever starts twice:**
+1. In the boot menu, choose `kernel` under the kernel option. The menu lists
+   the kernel directories it finds in `/boot`.
+2. Once running, remove the setting as root with `nextboot -D`.
+
+## 5. The rehearsal
+
+An unchanged copy of the kernel in use, so only the method is tested. As root:
+
+```sh
+cp -Rp /boot/kernel /boot/kernel.btupdate
+nextboot -k kernel.btupdate
+shutdown -r now
+```
+
+After it starts, `sysctl kern.bootfile` should name `/boot/kernel.btupdate`,
+and Bluetooth should work as usual. Restart again, changing nothing: it should
+now name `/boot/kernel`. Then practise choosing a kernel in the boot menu.
+
+**No changed kernel module is booted until all of this has worked.**
+
+## 6. A stage 3 test
+
+1. Save work and close programs.
+2. Build as an ordinary user, against `/usr/src`, which must be the source of
+   the running kernel. The build stops if it is not.
+3. Refresh `/boot/kernel.btupdate` from `/boot/kernel`, and replace only the
+   modules under test. `ng_ubt` comes along with the copy, AX201 fix included.
+4. Note the commit being tested, then boot once as above.
+5. Stop `hcsecd` and `bthidd` by hand for this boot. They start again by
+   themselves at the next normal one, since `rc.conf` is not touched.
+6. Test, save the logs, and restart.
+
+After any FreeBSD update, the test directory is out of date and is made again
+before use.
+
+## 7. A kernel with extra checks
+
+The release kernel leaves out FreeBSD's checks for locking and memory
+mistakes. `GENERIC-DEBUG` turns them on (`WITNESS`, `INVARIANTS`; K52). It is
+slower, but finds faults that would otherwise show up later and at random.
+
+- It goes in its own directory, such as `/boot/kernel.btdebug`, booted once.
+- All its modules are built with it, so `ng_ubt` needs the AX201 fix in the
+  source used.
+- Graphics drivers from packages may not work with it. Tests that need no
+  desktop can use the text console.
+- Stage 2 runs on this kernel as well as the normal one.
+
+## 8. What to record
+
+For each run: the commit, the kernel used, what was tried, what happened, and
+the relevant log lines. Results go into PROVENANCE.md as tests, with device
+addresses left out.
+
+## 9. Still to find out
+
+- Whether crash dumps are already on.
+- Whether a second computer can reach the laptop over SSH.

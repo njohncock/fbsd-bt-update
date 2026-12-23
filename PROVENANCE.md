@@ -432,6 +432,18 @@ Programs mostly do not: `bthidd`, `sdpd`, `btpand`, `hccontrol`, `iscsid` and
 `bhyve` does with `pci_*.c` and `syslogd` with `syslogd_cap*.c`.
 `libbluetooth` functions start with `bt_` (`lib/libbluetooth/hci.c`).
 
+#### K52. One-time kernel boot and debug kernels on 15.1 (2026-12-23, Read)
+FreeBSD `releng/15.1`. On UFS, `nextboot` writes `nextboot_enable="YES"` to
+`/boot/nextboot.conf` (`sbin/reboot/reboot.c`, `write_nextboot()`). The loader
+reads it and rewrites it as `"NO"` before loading the kernel, and ignores any
+error in doing so (`stand/lua/config.lua`). It then puts the chosen kernel's
+directory first in `module_path` (`config.loadKernel()`). The boot menu finds
+kernel directories by itself (`kernels_autodetect`,
+`stand/defaults/loader.conf`). `dumpdev` is `NO` by default, though the
+installer offers to turn it on (`libexec/rc/rc.conf`,
+`usr.sbin/bsdinstall/scripts/services`). `GENERIC-DEBUG` adds `WITNESS` and
+`INVARIANTS` (`sys/amd64/conf/GENERIC-DEBUG`, `sys/conf/std.debug`).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -472,6 +484,7 @@ for, and are proposals until the owner or a test changes them.
 | D29 | The driver, its module and its device file are all named `bthid`, matching `usbhid`. Earlier entries say `bthidbus`; `docs/bthidbus.md` is now `docs/bthid.md`. Confirmed by the owner | 3.3 | `usbhid` and `iichid` are the parents of `hidbus` (`sys/dev/hid/hidbus.c:961-962`); neither name was in use in FreeBSD's kernel, manual pages or Bluetooth tools |
 | D30 | Names: `btctl`; user `_bluetooth`; startup script `bth` until the stack replaces base; "device store" for the bond store, since known devices need no bond; `bthid_open` for `hid_open`; no file named `smp`. Chosen by the owner | 3.6, 3.7, 3.13 | `libexec/rc/rc.d/bluetooth` exists in base; `sys/sys/smp.h` means multiprocessing; users such as `_dhcp` (`etc/master.passwd`) |
 | D31 | Naming rule for files and functions; `bt_engine_ops` becomes `engine_ops`. Confirmed by the owner | 3.13 | K51 |
+| D32 | The laptop testing routine in `docs/testing.md`: three stages, a rehearsal and backup first, and a return to `fbsd-ble`, not stock. Planned at the owner's request; the details are proposals | 3.7 | K52; the laptop uses UFS (owner) and runs `fbsd-ble` |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
