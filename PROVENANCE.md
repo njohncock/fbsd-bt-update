@@ -669,6 +669,27 @@ Every symbol `bthid.ko` leaves undefined is in the running
 `/boot/kernel/kernel`, including `hidbus_driver`. Only compiled: nothing
 was loaded.
 
+#### K72. A fake mouse appears and goes away through `bthid` on 15.1 (2026-12-23, Tested)
+On the laptop, with `doas`, the module built from `f4d30a6` (SHA-256
+`38947c38f55fa5600681d8e5205ae4dc77f5d6aaf13e4ef25335547d9ebad7e1`).
+`kldstat -v` showed `root/bthid`, `bthid/hidbus` and `bthid` loaded in that
+order, and `bthid_info` passed. `bthid_fake` created the mouse: `devinfo`
+showed `bthid0 -> hidbus4 -> hms1`, `hms1` reported "3 buttons and [XY]
+coordinates", `hw.bthid.devices` was 1, and an input device with the
+mouse's name and bus type `0x05` existed. All of it was gone when `close`
+returned. All 12 `BTHID_CREATE` errors, `EBUSY` for a second create,
+`EEXIST` for a duplicate device ID, `EMSGSIZE` and then the `READY` record,
+`EAGAIN` after it, and a close straight after creating behaved as
+`docs/bthid.md` says. Then 20 rounds of `bthid_fake` all passed and left
+nothing behind. `devctl detach`, `devctl delete` and `devctl delete -f` of
+`bthid0` all failed with "Device busy", and the mouse stayed. `kldunload`,
+also with `-f`, failed while `/dev/bthid` was open, then succeeded,
+removing `/dev/bthid` and `hw.bthid`. The kernel logged nothing but the
+expected attach and detach lines. On the first run one check failed in the
+test program itself: a device's `%desc` comes from `sysctl` without a
+closing NUL (16 bytes for a 16-character name), so the program now ends
+such strings by their length. The module was unchanged by that fix.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

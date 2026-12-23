@@ -63,6 +63,21 @@ static const uint8_t mouse_desc[] = { HID_MOUSE_BOOTPROTO_DESCR() };
 static const char *path = "/dev/bthid";
 static int failures;
 
+/*
+ * A string from sysctl, terminated by its length: some, such as a
+ * device's %desc, come without a NUL.
+ */
+static int
+sysctl_string(const char *name, char *buf, size_t size)
+{
+	size_t len = size - 1;
+
+	if (sysctlbyname(name, buf, &len, NULL, 0) != 0)
+		return (-1);
+	buf[len] = '\0';
+	return (0);
+}
+
 static void
 check(int ok, const char *what)
 {
@@ -224,13 +239,11 @@ static int
 find_bthid(void)
 {
 	char name[64], desc[128];
-	size_t len;
 	int unit;
 
 	for (unit = 0; unit < 256; unit++) {
 		snprintf(name, sizeof(name), "dev.bthid.%d.%%desc", unit);
-		len = sizeof(desc);
-		if (sysctlbyname(name, desc, &len, NULL, 0) == 0 &&
+		if (sysctl_string(name, desc, sizeof(desc)) == 0 &&
 		    strcmp(desc, MOUSE_NAME) == 0)
 			return (unit);
 	}
@@ -242,13 +255,11 @@ static int
 find_child(const char *drv, const char *parent)
 {
 	char name[64], buf[64];
-	size_t len;
 	int unit;
 
 	for (unit = 0; unit < 256; unit++) {
 		snprintf(name, sizeof(name), "dev.%s.%d.%%parent", drv, unit);
-		len = sizeof(buf);
-		if (sysctlbyname(name, buf, &len, NULL, 0) == 0 &&
+		if (sysctl_string(name, buf, sizeof(buf)) == 0 &&
 		    strcmp(buf, parent) == 0)
 			return (unit);
 	}
@@ -266,8 +277,7 @@ find_evdev(void)
 
 	for (unit = 0; unit < 256; unit++) {
 		snprintf(name, sizeof(name), "kern.evdev.input.%d.name", unit);
-		len = sizeof(buf);
-		if (sysctlbyname(name, buf, &len, NULL, 0) != 0 ||
+		if (sysctl_string(name, buf, sizeof(buf)) != 0 ||
 		    strcmp(buf, MOUSE_NAME) != 0)
 			continue;
 		snprintf(name, sizeof(name), "kern.evdev.input.%d.id", unit);
