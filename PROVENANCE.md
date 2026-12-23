@@ -971,6 +971,13 @@ assembler objects without a `.note.GNU-stack` section, one an unused
 function in ZFS. The clone was not written to. Nothing was installed.
 `GENERIC-DEBUG` includes `DDB`, so a fault stops at the debugger prompt.
 
+#### K89. The kernel with extra checks is in `/boot/kernel.btdebug` (2026-12-24, Tested)
+Installed with `doas`, with the owner's agreement: `make install
+KODIR=/boot/kernel.btdebug WITHOUT_KERNEL_SYMBOLS=yes` from `obj/debug/kernel`
+(K88), so nothing went to `/usr/lib/debug`. 861 files, about 160 MB.
+`/boot/kernel`, `/boot/kernel.btupdate` and `/boot/kernel.old` were not
+changed, nor `loader.conf`: it starts only when chosen in the boot menu.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
