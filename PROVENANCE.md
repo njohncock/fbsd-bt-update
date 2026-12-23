@@ -487,6 +487,7 @@ for, and are proposals until the owner or a test changes them.
 | D32 | The laptop testing routine in `docs/testing.md`: three stages, a rehearsal and backup first, and a return to `fbsd-ble`, not stock. Planned at the owner's request; the details are proposals | 3.7 | K52; the laptop uses UFS (owner) and runs `fbsd-ble` |
 | D33 | A phase is finished when its list in `docs/checklists.md` is ticked, each tick backed by a recorded test. Asked for by the owner; the items, times and counts are proposals | 4 | The roadmap's own phases and the test lists of D21, D26 and D27 |
 | D34 | Phase 2 is split: 2a makes the daemon safe, 2b completes LE. Phase 2b asks for three full days of use; two weeks are optional there and required at the end of Phase 3. The split and the shorter test confirmed by the owner | 4 | The one-time boot of D32, and Classic devices waiting for Phase 3 (D7) |
+| D35 | Test lengths and repeat counts are left open until the code runs, and are chosen just before each test. Replaces the times and counts of D33 and D34. Decided by the owner | 4 | How long a test needs is not known yet |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

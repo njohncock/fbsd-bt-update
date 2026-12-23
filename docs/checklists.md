@@ -4,7 +4,12 @@ A phase is finished when every box is ticked, not when its code is written.
 Nothing is ticked yet except the planning.
 
 The [roadmap](../ROADMAP.md) says what each phase contains; this file only
-says how we know that it works. Times and counts are first guesses.
+says how we know that it works.
+
+**How long a test runs is left open.** The lists say what a test must show, not
+for how many hours, days or repeats. That is decided once the code runs and we
+have seen how it behaves, just before the test starts, and is written down
+with the result.
 
 **Ticking a box.** Each tick is backed by an entry in the tests table of
 [PROVENANCE.md](../PROVENANCE.md), with the date and the commit. "It should
@@ -38,7 +43,7 @@ A box that turns out to be wrong is changed openly, in its own commit.
 **The kernel input driver**
 - [ ] A fake mouse moves the pointer and a fake keyboard types.
 - [ ] Tests 1 to 12 in [bthid.md](bthid.md) pass on 15.1.
-- [ ] Creating and closing a device 1000 times loses no memory.
+- [ ] Creating and closing a device many times loses no memory.
 - [ ] Killing the test program at any moment never harms the kernel.
 
 **The Bluetooth modules**
@@ -54,14 +59,15 @@ A box that turns out to be wrong is changed openly, in its own commit.
 - [ ] The mouse is found and paired with `btctl`.
 - [ ] It moves the pointer, and its buttons and wheel work, through
       `/dev/bthid`.
-- [ ] After its own sleep, it works again within about 2 seconds of a click.
+- [ ] After its own sleep, a click brings it back without a delay that gets in
+      the way.
 - [ ] Its input device stays the same one through that sleep.
 - [ ] It comes back after a restart without being paired again.
 - [ ] `btctl` can forget it, and it then no longer connects.
 - [ ] The control socket is open to root only.
 - [ ] Every privileged action goes through the one internal interface.
 - [ ] The adapted pairing, GATT and HOGP tests pass.
-- [ ] It has been used for an hour without a fault.
+- [ ] It has been used for a while without a fault.
 
 **Not needed here:** sandbox, groups, GATT cache, several devices, startup
 scripts. If one of these creeps in, it is moved to Phase 2a or 2b.
@@ -103,13 +109,13 @@ This may be done before or after the mouse, but before Phase 2b ends.
 - [ ] `service bth start` and `stop` work, and it can start at boot.
 - [ ] A Bluetooth keyboard works at the login prompt.
 - [ ] It refuses to start beside `hcsecd` or `bthidd`.
-- [ ] Killing `bluetoothd` brings everything back within a few seconds.
+- [ ] Killing `bluetoothd` brings everything back quickly, by itself.
 - [ ] Removing it all leaves the laptop as it was.
-- [ ] It has been used for three full days of normal work, on separate days.
+- [ ] It has been used for normal work, on more than one day.
 
-**Optional:** two weeks of daily use. The test kernel is booted one start at a
-time, and Classic devices such as the speaker do not work with it until
-Phase 3, so this is a choice, not a condition.
+The test kernel is booted one start at a time, and Classic devices such as the
+speaker do not work with it until Phase 3, so long unbroken use is not expected
+here.
 
 ## Phase 3: Classic, audio and hardening
 
@@ -121,11 +127,11 @@ Phase 3, so this is a choice, not a condition.
 - [ ] Play, pause and volume buttons work.
 - [ ] When headphones drop out, sound stays silent, and returns with them.
 - [ ] Two adapters each keep their own devices.
-- [ ] 50 suspends and resumes, with devices connected, without a restart of
-      the daemon.
+- [ ] Repeated suspends and resumes, with devices connected, never need a
+      restart of the daemon.
 - [ ] Everything in roadmap section 3.9 has been tried and works as it says.
 - [ ] All of it has been built and run on `CURRENT`.
-- [ ] It has been in daily use for two weeks, with nothing missing that
+- [ ] It has been in daily use for some time, with nothing missing that
       `fbsd-ble` or the stock programs did.
 
 ## Equipment
