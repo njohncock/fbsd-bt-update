@@ -54,7 +54,7 @@ Requests and replies are nvlists. libcasper adds `cmd` and `error`.
 | `adapter_detach` | Nothing | Taking an adapter down |
 | `l2cap_connect` | Connecting socket | Reaching a device |
 | `l2cap_listen` | Listening socket | Classic devices that call us |
-| `hid_open` | `/dev/bthidbus` | One per HID Service |
+| `hid_open` | `/dev/bthid` | One per HID Service |
 
 A seventh, `sdpd_open`, arrives with the Classic engine (section 5).
 
@@ -153,9 +153,9 @@ socket on the same adapter already uses, even an outgoing one (K42). So
 
 ### `hid_open`
 
-No arguments. Opens `/dev/bthidbus` for reading and writing, non-blocking,
+No arguments. Opens `/dev/bthid` for reading and writing, non-blocking,
 and returns `hid`. Rights: read, write, event, and only the four ioctls of
-[bthidbus.md](bthidbus.md). The kernel limits how many devices can exist.
+[bthid.md](bthid.md). The kernel limits how many devices can exist.
 
 ## 4. Channels
 
@@ -233,7 +233,7 @@ Bluetooth channels through the service, or become root by asking.
 | 2 | Unknown command, unknown key, every channel not switched on: refused and logged | Nothing |
 | 3 | Adapter names such as `ubt`, `ubt0x`, `ubt0:hook`, `../ubt0`: refused | Nothing |
 | 4 | Each returned descriptor allows its listed rights and nothing else | Modules |
-| 5 | `hid_open` works from inside the sandbox; a direct `open` does not | `bthidbus` |
+| 5 | `hid_open` works from inside the sandbox; a direct `open` does not | `bthid` |
 | 6 | Killing either process ends the other | Nothing |
 | 7 | No descriptors build up in the service after 1000 calls, half of them failing | Modules |
 | 8 | Attach, attach again (`created` false), detach twice; a partial graph is rebuilt | Adapter |

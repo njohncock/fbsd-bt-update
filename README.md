@@ -2,7 +2,7 @@
 
 An update to FreeBSD's Bluetooth system: one sandboxed daemon,
 `bluetoothd`, for pairing and connections over both Bluetooth Classic and
-Bluetooth LE, and a small kernel bridge, `/dev/bthidbus`, that lets
+Bluetooth LE, and a small kernel bridge, `/dev/bthid`, that lets
 Bluetooth keyboards and mice use FreeBSD's own HID drivers. It builds on
 the existing Netgraph Bluetooth stack.
 
@@ -15,7 +15,7 @@ The first goal is one Bluetooth LE mouse working from pairing to pointer.
   `bluetoothd`.
 - [docs/casper.md](docs/casper.md): the few things the sandboxed
   `bluetoothd` can ask its privileged helper to do.
-- [docs/bthidbus.md](docs/bthidbus.md): how `bluetoothd` and the kernel
+- [docs/bthid.md](docs/bthid.md): how `bluetoothd` and the kernel
   driver talk to each other.
 - [PROVENANCE.md](PROVENANCE.md): where every fact and decision comes from,
   which sources may be used, and which are excluded.

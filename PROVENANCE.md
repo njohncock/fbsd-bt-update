@@ -98,7 +98,7 @@ entry named.
 
 **Read before exclusion.** The driver files in X3 were read in full while
 the design was being made, and part of `firmware.c` in X4 was read during
-the licence check. Nothing was copied from either. A new `bthidbus` driver
+the licence check. Nothing was copied from either. A new `bthid` driver
 is therefore written from the FreeBSD interfaces (S1) and this project's
 own specification, but it cannot be called clean-room.
 
@@ -462,6 +462,7 @@ for, and are proposals until the owner or a test changes them.
 | D26 | The `bluetoothd.casper` commands, version 0, as written in `docs/casper.md` | 3.6 | K4, K6, K35, K36, K38 to K45 |
 | D27 | The client protocol, version 0, as written in `docs/client.md`; its limits are first guesses | 3.2, 3.11 | K11, K12, K17, K19, K36, K46 to K49 |
 | D28 | The HID Service is closed to GATT clients, root included; root uses `hidraw`. Confirmed by the owner | 3.2 | K50; its reports reveal what is typed |
+| D29 | The driver, its module and its device file are all named `bthid`, matching `usbhid`. Earlier entries say `bthidbus`; `docs/bthidbus.md` is now `docs/bthid.md`. Confirmed by the owner | 3.3 | `usbhid` and `iichid` are the parents of `hidbus` (`sys/dev/hid/hidbus.c:961-962`); neither name was in use in FreeBSD's kernel, manual pages or Bluetooth tools |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

@@ -91,7 +91,7 @@ level, so that a GUI can explain this.
 not take it apart.
 - For a known device it is the random ID in its record. It stays the same
   across restarts, belongs to one adapter, and is the one given to
-  `/dev/bthidbus`, so a client can match it to the input device.
+  `/dev/bthid`, so a client can match it to the input device.
 - For a device only found by scanning, it is valid until that scan ends, or
   until pairing or connecting gives the device a record, which keeps the ID.
 

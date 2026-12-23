@@ -1,10 +1,10 @@
-# The `/dev/bthidbus` interface
+# The `/dev/bthid` interface
 
 **Status: experimental, version 0.** Nothing here has been built or run yet.
 It may change without notice until the version reaches 1.
 
 This is this project's own interface, not a published standard. It says how
-`bluetoothd` (a program) and the `bthidbus` driver (in the kernel) talk to
+`bluetoothd` (a program) and the `bthid` driver (in the kernel) talk to
 each other, so that Bluetooth keyboards, mice and other input devices can use
 FreeBSD's own HID drivers.
 
@@ -14,11 +14,11 @@ K is a fact with its source; D is a decision of ours.
 ## 1. The idea
 
 ```text
- peripheral <--radio--> bluetoothd <--/dev/bthidbus--> bthid -> hidbus -> hms, hkbd, ...
-                        (program)                      (------- kernel -------)
+ peripheral <--radio--> bluetoothd <--/dev/bthid--> bthid -> hidbus -> hms, hkbd, ...
+                        (program)                   (------- kernel -------)
 ```
 
-`bluetoothd` opens `/dev/bthidbus`, describes one input device, and then:
+`bluetoothd` opens `/dev/bthid`, describes one input device, and then:
 
 | Direction | How | What |
 | --- | --- | --- |
@@ -36,6 +36,11 @@ ours to change.
 **What stays out of the kernel.** The driver knows nothing about pairing,
 GATT, Classic or LE. It never parses a report. Working out what a device
 sent is `bluetoothd`'s job, inside its sandbox.
+
+**One name for all of it.** The module is `bthid`, the file is `/dev/bthid`,
+and each device it creates is `bthid0`, `bthid1` and so on, with `hidbus`
+attached: what `usbhid` is for USB. It is not `bthidd`, with two d's, which is
+the old Bluetooth HID daemon in base.
 
 ## 2. One descriptor, one device
 

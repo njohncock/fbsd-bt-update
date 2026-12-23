@@ -8,7 +8,7 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
 
 1. **Kernel Protocol Foundation (from `fbsd-ble`, plus new work):** Extends FreeBSD's existing Netgraph Bluetooth modules (`ng_hci`, `ng_l2cap`, `ng_btsocket`) and uses `ng_ubt` as it is. `fbsd-ble` supplies LE auto-connect and LE connection-parameter forwarding. LE flow control and full Secure Simple Pairing (SSP) event handling are not in `fbsd-ble` and are new work. SMP itself runs in userland.
 2. **Userland Coordinator Daemon (`bluetoothd`):** A lightweight, privilege-separated C daemon built strictly on FreeBSD base libraries (`libnv`, `kqueue`, `libnetgraph`, `libcrypto`, `libcasper`/Capsicum) that owns HCI state, Netgraph graph lifecycle, Classic/LE protocol engines, pairing key persistence, GATT/ATT multiplexing, and client IPC.
-3. **Kernel HID Input Bridge (`bthidbus`, new code):** A cloning character device (`/dev/bthidbus`) that takes a HID descriptor and reports from `bluetoothd` and presents both Classic HID and BLE HID-over-GATT (HOGP) to FreeBSD's native `hidbus(4)` drivers (`hkbd`, `hms`, `hgame`) and `evdev`. The `bthidbus` -> `bthid` -> `hidbus` layering is the idea taken from `freebsd-bthid`.
+3. **Kernel HID Input Bridge (`bthid`, new code):** A cloning character device (`/dev/bthid`) that takes a HID descriptor and reports from `bluetoothd` and presents both Classic HID and BLE HID-over-GATT (HOGP) to FreeBSD's native `hidbus(4)` drivers (`hkbd`, `hms`, `hgame`) and `evdev`. The `bthidbus` -> `bthid` -> `hidbus` layering is the idea taken from `freebsd-bthid`.
 
 **Scope assumption.** The Bluetooth adapter is already recognised by FreeBSD and available through `ng_ubt(4)` as `ubtN`. Adapter drivers, firmware loading and support for new adapters are outside this project.
 
@@ -48,12 +48,12 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
 |  +-------------+-------------+  +-------------------+--------------------+  |
 +----------------|------------------------------------|-----------------------+
                  | Per-Device Cloning FD              | PF_BLUETOOTH Sockets
-                 | /dev/bthidbus (libnv + HID msgs)   | & libnetgraph Control
+                 | /dev/bthid (libnv + HID msgs)      | & libnetgraph Control
                  v                                    v
 +-----------------------------------+  +--------------------------------------+
 | KERNEL INPUT BRIDGE               |  | NETGRAPH BLUETOOTH CORE              |
-| (bthidbus, new)                   |  |                                      |
-| - /dev/bthidbus (DEVFS_CDEVPRIV)  |  | - ng_btsocket (LE, SO_L2CAP_ENCRYPT.)|
+| (bthid, new)                      |  |                                      |
+| - /dev/bthid (DEVFS_CDEVPRIV)     |  | - ng_btsocket (LE, SO_L2CAP_ENCRYPT.)|
 | - bthid Transport Driver          |  | - ng_l2cap (LE Flow Ctrl / Params)   |
 | - hidbus(4) -> hkbd, hms, hgame   |  | - ng_hci (SSP / LE Security Events)  |
 | - Standard /dev/input/event*      |  | - ng_ubt (USB Radio, unchanged)      |
@@ -111,10 +111,10 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
 * **Interactive Pairing Agent:** The client that starts a pairing is its agent: `bluetoothd` sends it the questions, and it shows them to the user. See 3.11.
 * **Privilege Separation (O1, decided):** `bluetoothd` runs in capability mode as a dedicated unprivileged user. Privileged operations go through a small private Casper service, `bluetoothd.casper`, the pattern `syslogd` and `rtsold` use in base. See 3.6.
 
-### 3.3 Kernel Input Bridge (`bthidbus`)
-The exact interface is specified in [docs/bthidbus.md](docs/bthidbus.md). An LE peripheral with several HID Services uses one descriptor for each, because their report IDs may overlap.
+### 3.3 Kernel Input Bridge (`bthid`)
+The exact interface is specified in [docs/bthid.md](docs/bthid.md). An LE peripheral with several HID Services uses one descriptor for each, because their report IDs may overlap.
 
-* **Cloning Character Device (`/dev/bthidbus`):** Uses `DEVFS_CDEVPRIV` so each `open("/dev/bthidbus")` allocates an isolated file descriptor per input device, eliminating multi-device packet framing ambiguity.
+* **Cloning Character Device (`/dev/bthid`):** Uses `DEVFS_CDEVPRIV` so each `open("/dev/bthid")` allocates an isolated file descriptor per input device, eliminating multi-device packet framing ambiguity.
 * **Transport-Agnostic `libnv` Configuration:** Instead of passing raw L2CAP sockets into the kernel, `bluetoothd` passes device metadata (name, a stable device ID, VID/PID, raw HID Report Descriptor) in a size-limited packed nvlist via a `BTHID_CREATE` `ioctl`. The bus type is always Bluetooth.
 * **Asynchronous Attach:** Some HID drivers issue `GET_REPORT` while attaching. If `BTHID_CREATE` waited for attach, `bluetoothd` would be waiting for itself to answer. The ioctl therefore returns at once and attach runs on a kernel thread; `bluetoothd` learns the outcome by reading the FD.
 * **Bidirectional Non-Blocking I/O:**
@@ -142,7 +142,7 @@ The exact interface is specified in [docs/bthidbus.md](docs/bthidbus.md). An LE 
 ### 3.5 System Integration (`rc.d` & `devd`)
 This is the final form, once the new stack has replaced the old. For the arrangement during testing, see 3.7.
 
-* **Single Service Entry Point (`/etc/rc.d/bluetooth`):** `service bluetooth start` loads required kernel modules (`ng_ubt`, `ng_hci`, `ng_l2cap`, `ng_btsocket`, `bthidbus`), launches `bluetoothd`, and registers existing adapters.
+* **Single Service Entry Point (`/etc/rc.d/bluetooth`):** `service bluetooth start` loads required kernel modules (`ng_ubt`, `ng_hci`, `ng_l2cap`, `ng_btsocket`, `bthid`), launches `bluetoothd`, and registers existing adapters.
 * **Early Boot (accepted limit):** Bluetooth input works only once `bluetoothd` runs, so not in the boot loader, at a disk encryption prompt or in single-user mode; the manual page says so. `bluetoothd` starts before the login prompt (`BEFORE: LOGIN`, as `bthidd` does today). Starting Bluetooth before the disk is unlocked was not chosen, because the pairing keys would have to be stored unencrypted.
 * **No Shell-Script Netgraph Races:** `bluetoothd` constructs and tears down `ubtXhci` / `ubtXl2cap` Netgraph graphs through `bluetoothd.casper`, which uses `libnetgraph`, and sends the HCI set-up commands itself.
 * **Hotplug & ACPI Suspend/Resume (`/etc/devd/bluetooth.conf`):**
@@ -163,7 +163,7 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 | All parsing: HCI events, SMP, ATT/GATT, SDP, AVDTP/AVRCP, HID descriptors, client messages | Open the raw HCI socket for an adapter |
 | Policy, engines, pairing agent, bond store | Connect or listen on L2CAP, on allowed channels only |
 | All traffic on descriptors already open | Netgraph adapter setup and teardown |
-| | Open `/dev/bthidbus` |
+| | Open `/dev/bthid` |
 
 **Rules**
 1. **The service never parses radio data.** It has a few typed commands, checks every argument itself, and refuses any PSM or CID not on its list. New profiles add to that list explicitly. It checks that each argument is present and of the right type before reading it, because libnv aborts the program otherwise.
@@ -189,7 +189,7 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 | --- | --- |
 | Programs | `bluetoothd` and `btctl` install under a configurable prefix, `/usr/local` by default. |
 | Bonds and settings | Own files. Existing pairings are imported by reading the old files, which are never changed. |
-| `bthidbus` | A separate new module. It registers `hidbus` on `bthid` itself, so the `hidbus` in the standard kernel needs no change. |
+| `bthid` | A separate new module. It registers `hidbus` on `bthid` itself, so the `hidbus` in the standard kernel needs no change. |
 | Netgraph modules | Same names as the base ones, so only one set can be loaded. Ours go in a second kernel directory (such as `/boot/kernel.btupdate`), booted once with `nextboot`; the next reboot returns to stock. It is rebuilt after each kernel update. |
 | Adapter startup | Stock `devd` runs `service bluetooth quietstart` for every `ubt`. A higher-priority `devd` rule hands the adapter to the active stack instead. |
 | `sdpd` | Shared. It checks who registers a service, so `bluetoothd.casper` opens that connection. |
@@ -212,7 +212,7 @@ Then the programs move into base, the kernel changes are merged, and `hcsecd` an
 
 ### 3.8 Room for Other BLE Devices
 
-HID comes first, but nothing in the design may assume that a BLE device is a HID device. Only `bthidbus` and the HOGP code know about HID.
+HID comes first, but nothing in the design may assume that a BLE device is a HID device. Only `bthid` and the HOGP code know about HID.
 
 | Kind of device | What it needs | Status |
 | --- | --- | --- |
@@ -318,20 +318,20 @@ A device is paired with one particular adapter and knows it by that adapter's ad
 
 ### Phase 0: Design Decisions
 1. Done: O1 to O7 (section 5).
-2. Write short specifications before code: the `/dev/bthidbus` interface (done, [docs/bthidbus.md](docs/bthidbus.md)), the `bluetoothd.casper` commands (done, [docs/casper.md](docs/casper.md)), and the client protocol (done, [docs/client.md](docs/client.md)).
+2. Write short specifications before code: the `/dev/bthid` interface (done, [docs/bthid.md](docs/bthid.md)), the `bluetoothd.casper` commands (done, [docs/casper.md](docs/casper.md)), and the client protocol (done, [docs/client.md](docs/client.md)).
 3. Done: `blued` reviewed for SSP and Capsicum patterns (PROVENANCE K35).
 
-### Phase 1: Kernel Protocol & `bthidbus` Foundation
+### Phase 1: Kernel Protocol & `bthid` Foundation
 1. Bring the `fbsd-ble` Netgraph changes onto the `CURRENT` (`main`) source, building and running on 15.1 (3.7): LE auto-connect and connection-parameter forwarding.
 2. Fix the LE event mask constants, let the kernel accept the remaining SSP events quietly (raw HCI sockets already receive them), and add LE flow control.
-3. Write `bthidbus`/`bthid`: cloning device, `BTHID_CREATE`, asynchronous attach, framed requests, bounded queue, link state, teardown on close.
+3. Write `bthid`: cloning device, `BTHID_CREATE`, asynchronous attach, framed requests, bounded queue, link state, teardown on close.
 4. Test the bridge with a small userland program that plays a fake keyboard and mouse, so it can be proven without any Bluetooth hardware. Cover requests during attach, late answers, and closing the device mid-request: this path is new, since `freebsd-bthid` handled input only.
 5. As its own patch, require privilege to connect to ATT and SMP (O6), with tests for root, an ordinary user, and the `sysctl` turned off.
 
 ### Milestone: One Working Mouse
 The shortest path through the new design to a real device, before the full daemon is built.
 
-* **Goal:** the LE test mouse, paired through a slim `bluetoothd`, moves the pointer through `/dev/bthidbus` and `hidbus`, and reconnects after sleeping without its input device being recreated (O2).
+* **Goal:** the LE test mouse, paired through a slim `bluetoothd`, moves the pointer through `/dev/bthid` and `hidbus`, and reconnects after sleeping without its input device being recreated (O2).
 * **Needs from Phase 1:** steps 1, 3 and 4. LE flow control, SSP events and the ATT/SMP privilege patch (steps 2 and 5) can follow it.
 * **Reuses from `fbsd-ble`:** SMP (`btsm.c`, `btsm_crypto.c`), the GATT client and HOGP, with their tests.
 * **Included:** one adapter, one device, pairing started from a minimal `btctl`, and a saved bond.
