@@ -546,6 +546,7 @@ for, and are proposals until the owner or a test changes them.
 | D43 | Coding moves to a session on the FreeBSD laptop; `CLAUDE.md` carries the rules there, and anything touching the running system is asked first. The move was decided by the owner; the details are proposals | 4 | D32, D42 |
 | D44 | The original risk list was checked against the plan. Added: a device with both transports connects over one at a time, and tests for a slow device and an unplugged adapter. The check was asked for by the owner; the rule is a proposal | 4 | S13 |
 | D45 | All documents were read against each other before moving to the laptop, at the owner's request. Corrected: the allowed ioctls, saved abilities, which phase some tests and the battery level belong to, and when the rehearsal is needed. Open questions are now listed in one place | All | K58, K27, K56 |
+| D46 | `LICENSE` holds the BSD-2-Clause text, copied word for word from the first licence in FreeBSD's `COPYRIGHT` file, with the copyright line "2026 fbsd-bt-update contributors" for now. The holder's name was chosen by the owner and may change | 1 | Rule 1; S1, `COPYRIGHT`, lines 7 to 26, compared on 2026-12-23 with a copy fetched by commit ID from FreeBSD's GitHub mirror |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
