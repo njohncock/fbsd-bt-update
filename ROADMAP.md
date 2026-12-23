@@ -384,6 +384,8 @@ While testing, the installed files go under the prefix of 3.7.
 3. Done: `blued` reviewed for SSP and Capsicum patterns (PROVENANCE K35).
 
 ### Phase 1: Kernel Protocol & `bthid` Foundation
+The first tasks, in small steps, are in [docs/tasks.md](docs/tasks.md).
+
 1. Bring the `fbsd-ble` Netgraph changes onto the `CURRENT` (`main`) source, building and running on 15.1 (3.7): LE auto-connect and connection-parameter forwarding.
 2. Stop the kernel from using a link that no longer exists when an Encryption Change arrives (K57). Fix the LE event mask constants, let the kernel accept the remaining SSP events quietly (raw HCI sockets already receive them), and add LE flow control.
 3. Write `bthid`: cloning device, `BTHID_CREATE`, asynchronous attach, framed requests, bounded queue, link state, teardown on close.

@@ -535,6 +535,7 @@ for, and are proposals until the owner or a test changes them.
 | D39 | When a device refuses its saved key, the key is kept and the device waits for the user; clients are told and can offer "Pair again". Confirmed by the owner | 3.2, 3.11 | D37 |
 | D40 | Only input devices reconnect by themselves at first; the user can change it for any device, and how is documented for users (`docs/settings.md`, later `btctl(1)`). Decided by the owner | 3.8 | K19 |
 | D41 | Classic was checked against the design at the owner's request. Corrected: `encrypted` in the Casper command, event routing, the Classic encryption rule, and how a device with both transports is saved | 3.2, 4 | K56, K57 |
+| D42 | The first tasks and working rules in `docs/tasks.md`. Asked for by the owner; the order and details are proposals | 4 | D21, D32, D33, D36 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
