@@ -26,17 +26,24 @@
  */
 
 /*
- * The fake-device program for bthid (task A3 onwards).  It plays a
- * mouse with FreeBSD's own boot-protocol descriptor, so no Bluetooth
- * is needed: the mouse must appear as bthid, hidbus and hms, with an
- * input device of bus type Bluetooth, and go away on close.  It also
- * checks the errors of BTHID_CREATE.  Run as root with bthid loaded.
- * Prints one line per check; exits 1 if any check fails.
+ * The fake-device program for bthid (tasks A3 and A4).  It plays a
+ * mouse and a keyboard with FreeBSD's own boot-protocol descriptors, so
+ * no Bluetooth is needed.  Each must appear as bthid, hidbus and hms or
+ * hkbd, with an input device of bus type Bluetooth, carry input reports
+ * through write(2), and go away on close.  It also checks the errors of
+ * BTHID_CREATE and write(2).  Run as root with bthid loaded.  Prints one
+ * line per check; exits 1 if any check fails.
  *
- *	bthid_fake [-p path] [-w seconds]
+ *	bthid_fake [-v] [-p path] [-w seconds]
  *
+ * The input devices are grabbed (EVIOCGRAB), so their events reach only
+ * this program and nothing is typed or moved on the desktop; hkbd then
+ * also keeps the keys from the console.  The only key used is Shift.
+ *
+ * -v leaves the mouse ungrabbed and moves the pointer slowly round a
+ *    small square, without clicking, so that it can be watched.
  * -w waits that long while the mouse exists, so that it can be looked
- * at with devinfo(8) or dmesg(8).
+ *    at with devinfo(8) or dmesg(8).
  */
 
 #include <sys/types.h>
@@ -44,21 +51,34 @@
 #include <sys/nv.h>
 #include <sys/sysctl.h>
 
+#include <dev/evdev/input.h>
 #include <dev/hid/bthid.h>
 #include <dev/hid/hidrdesc.h>
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-/* The same descriptor that hms uses for boot-protocol mice (hms.c). */
+/* The descriptors hms and hkbd use for boot-protocol devices. */
 static const uint8_t mouse_desc[] = { HID_MOUSE_BOOTPROTO_DESCR() };
+static const uint8_t kbd_desc[] = { HID_KBD_BOOTPROTO_DESCR() };
 
 #define	MOUSE_NAME	"bthid fake mouse"
-#define	BUS_BLUETOOTH	0x05	/* sys/dev/evdev/input.h */
+#define	KBD_NAME	"bthid fake keyboard"
+
+/*
+ * Input reports of those descriptors.  Mouse: buttons (3 bits, padded
+ * to a byte), then X and Y, each a signed byte.  Keyboard: the eight
+ * modifier keys, usages 0xE0 to 0xE7, one bit each; a constant byte;
+ * six key codes.  Left Shift is usage 0xE1 (hkbd.c), so bit 1.
+ */
+#define	MOUSE_REPORT_LEN	3
+#define	KBD_REPORT_LEN		8
+#define	KBD_MOD_LEFT_SHIFT	0x02
 
 static const char *path = "/dev/bthid";
 static int failures;
@@ -112,17 +132,17 @@ open_bthid(void)
 	return (fd);
 }
 
-/* The nvlist of a valid mouse; callers change it to make bad ones. */
+/* The nvlist of a valid device; callers change it to make bad ones. */
 static nvlist_t *
-mouse_nvlist(const char *device_id)
+device_nvlist(const char *name, const char *device_id, const void *desc,
+    size_t desc_len)
 {
 	nvlist_t *nvl;
 
 	nvl = nvlist_create(0);
-	nvlist_add_string(nvl, BTHID_KEY_NAME, MOUSE_NAME);
+	nvlist_add_string(nvl, BTHID_KEY_NAME, name);
 	nvlist_add_string(nvl, BTHID_KEY_DEVICE_ID, device_id);
-	nvlist_add_binary(nvl, BTHID_KEY_DESCRIPTOR, mouse_desc,
-	    sizeof(mouse_desc));
+	nvlist_add_binary(nvl, BTHID_KEY_DESCRIPTOR, desc, desc_len);
 	nvlist_add_number(nvl, BTHID_KEY_VENDOR, 0);
 	nvlist_add_number(nvl, BTHID_KEY_PRODUCT, 0);
 	nvlist_add_number(nvl, BTHID_KEY_VERSION, 0);
@@ -132,6 +152,13 @@ mouse_nvlist(const char *device_id)
 		exit(1);
 	}
 	return (nvl);
+}
+
+static nvlist_t *
+mouse_nvlist(const char *device_id)
+{
+	return (device_nvlist(MOUSE_NAME, device_id, mouse_desc,
+	    sizeof(mouse_desc)));
 }
 
 /* BTHID_CREATE with the nvlist packed; destroys it. */
@@ -231,20 +258,22 @@ check_create_errors(void)
 	/* After all those, the instance is still New. */
 	check_errno(read(fd, junk, sizeof(junk)) == -1 ? -1 : 0, EINVAL,
 	    "read after failed CREATEs");
+	check_errno(write(fd, junk, 3) == -1 ? -1 : 0, EINVAL,
+	    "write after failed CREATEs");
 	close(fd);
 }
 
-/* The unit of the bthid device whose description is MOUSE_NAME, or -1. */
+/* The unit of the bthid device described as name, or -1. */
 static int
-find_bthid(void)
+find_bthid(const char *name)
 {
-	char name[64], desc[128];
+	char oid[64], desc[128];
 	int unit;
 
 	for (unit = 0; unit < 256; unit++) {
-		snprintf(name, sizeof(name), "dev.bthid.%d.%%desc", unit);
-		if (sysctl_string(name, desc, sizeof(desc)) == 0 &&
-		    strcmp(desc, MOUSE_NAME) == 0)
+		snprintf(oid, sizeof(oid), "dev.bthid.%d.%%desc", unit);
+		if (sysctl_string(oid, desc, sizeof(desc)) == 0 &&
+		    strcmp(desc, name) == 0)
 			return (unit);
 	}
 	return (-1);
@@ -254,70 +283,165 @@ find_bthid(void)
 static int
 find_child(const char *drv, const char *parent)
 {
-	char name[64], buf[64];
+	char oid[64], buf[64];
 	int unit;
 
 	for (unit = 0; unit < 256; unit++) {
-		snprintf(name, sizeof(name), "dev.%s.%d.%%parent", drv, unit);
-		if (sysctl_string(name, buf, sizeof(buf)) == 0 &&
+		snprintf(oid, sizeof(oid), "dev.%s.%d.%%parent", drv, unit);
+		if (sysctl_string(oid, buf, sizeof(buf)) == 0 &&
 		    strcmp(buf, parent) == 0)
 			return (unit);
 	}
 	return (-1);
 }
 
-/* Whether an evdev input device has our name and bus type Bluetooth. */
+/* The unit of the evdev device called name, of bus type Bluetooth, or -1. */
 static int
-find_evdev(void)
+find_evdev(const char *name)
 {
-	char name[64], buf[128];
-	uint16_t id[4];		/* struct input_id: bustype first */
+	char oid[64], buf[128];
+	struct input_id id;
 	size_t len;
 	int unit;
 
 	for (unit = 0; unit < 256; unit++) {
-		snprintf(name, sizeof(name), "kern.evdev.input.%d.name", unit);
-		if (sysctl_string(name, buf, sizeof(buf)) != 0 ||
-		    strcmp(buf, MOUSE_NAME) != 0)
+		snprintf(oid, sizeof(oid), "kern.evdev.input.%d.name", unit);
+		if (sysctl_string(oid, buf, sizeof(buf)) != 0 ||
+		    strcmp(buf, name) != 0)
 			continue;
-		snprintf(name, sizeof(name), "kern.evdev.input.%d.id", unit);
+		snprintf(oid, sizeof(oid), "kern.evdev.input.%d.id", unit);
 		len = sizeof(id);
-		if (sysctlbyname(name, id, &len, NULL, 0) == 0 &&
-		    len == sizeof(id) && id[0] == BUS_BLUETOOTH)
-			return (1);
+		if (sysctlbyname(oid, &id, &len, NULL, 0) == 0 &&
+		    len == sizeof(id) && id.bustype == BUS_BLUETOOTH)
+			return (unit);
 	}
+	return (-1);
+}
+
+/*
+ * Checks the device tree bthidN -> hidbusK -> drv, and the input
+ * device.  Returns the evdev unit, or -1.
+ */
+static int
+check_tree(const char *name, const char *drv)
+{
+	char parent[32], line[160];
+	int unit, hidbus, child, ev;
+
+	unit = find_bthid(name);
+	snprintf(line, sizeof(line), "%s: bthid device found: bthid%d", name,
+	    unit);
+	check(unit != -1, line);
+	if (unit == -1)
+		return (-1);
+	snprintf(parent, sizeof(parent), "bthid%d", unit);
+	hidbus = find_child("hidbus", parent);
+	snprintf(line, sizeof(line), "hidbus under %s: hidbus%d", parent,
+	    hidbus);
+	check(hidbus != -1, line);
+	if (hidbus == -1)
+		return (-1);
+	snprintf(parent, sizeof(parent), "hidbus%d", hidbus);
+	child = find_child(drv, parent);
+	snprintf(line, sizeof(line), "%s under %s: %s%d", drv, parent, drv,
+	    child);
+	check(child != -1, line);
+	ev = find_evdev(name);
+	snprintf(line, sizeof(line),
+	    "input device with the name and bus Bluetooth: event%d", ev);
+	check(ev != -1, line);
+	return (ev);
+}
+
+/* Opens /dev/input/event<unit>, grabbed unless grab is false. */
+static int
+open_evdev(int unit, int grab)
+{
+	char name[64], line[96];
+	int fd, on;
+
+	snprintf(name, sizeof(name), "/dev/input/event%d", unit);
+	fd = open(name, O_RDONLY | O_NONBLOCK);
+	snprintf(line, sizeof(line), "open %s", name);
+	check_errno(fd == -1 ? -1 : 0, 0, line);
+	if (fd == -1 || !grab)
+		return (fd);
+	on = 1;
+	check_errno(ioctl(fd, EVIOCGRAB, on), 0, "grab it (EVIOCGRAB)");
+	return (fd);
+}
+
+/*
+ * Reads events up to and including the next SYN_REPORT, waiting up to
+ * a second.  Returns the number of events stored in ev, or -1.
+ */
+static int
+read_frame(int fd, struct input_event *ev, int max)
+{
+	struct pollfd pfd;
+	int n;
+
+	n = 0;
+	for (;;) {
+		pfd.fd = fd;
+		pfd.events = POLLIN;
+		if (poll(&pfd, 1, 1000) <= 0)
+			return (-1);
+		if (read(fd, &ev[n], sizeof(ev[n])) != (ssize_t)sizeof(ev[n]))
+			continue;
+		if (ev[n].type == EV_SYN && ev[n].code == SYN_REPORT)
+			return (n);
+		if (n < max - 1)
+			n++;
+	}
+}
+
+/* Whether the frame holds an event of this type, code and value. */
+static int
+has_event(const struct input_event *ev, int n, int type, int code, int value)
+{
+	int i;
+
+	for (i = 0; i < n; i++)
+		if (ev[i].type == type && ev[i].code == code &&
+		    ev[i].value == value)
+			return (1);
 	return (0);
 }
 
-int
-main(int argc, char **argv)
+/* Errors of write(2) on a created device whose reports are len long. */
+static void
+check_write_errors(int fd, size_t len)
 {
+	static uint8_t buf[BTHID_MAX_REPORT + 1];
+	char line[96];
+
+	check_errno(write(fd, buf, 0) == -1 ? -1 : 0, EINVAL, "write 0 bytes");
+	snprintf(line, sizeof(line), "write %zu bytes, one too many",
+	    len + 1);
+	check_errno(write(fd, buf, len + 1) == -1 ? -1 : 0, EMSGSIZE, line);
+	check_errno(write(fd, buf, sizeof(buf)) == -1 ? -1 : 0, EMSGSIZE,
+	    "write 1025 bytes");
+}
+
+static void
+mouse_write(int fd, int8_t dx, int8_t dy, const char *what)
+{
+	uint8_t r[MOUSE_REPORT_LEN] = { 0, (uint8_t)dx, (uint8_t)dy };
+
+	check_errno(write(fd, r, sizeof(r)) == (ssize_t)sizeof(r) ? 0 : -1, 0,
+	    what);
+}
+
+/* Creates the mouse, checks it, moves it, and closes it. */
+static void
+test_mouse(const char *id, int visible, int wait_s)
+{
+	struct input_event ev[16];
 	struct bthid_record rec;
-	char parent[32], line[160], small[8], id[64];
-	int ch, fd, fd2, unit, hidbus, hms, wait_s, flags;
+	char line[160], small[8];
+	int fd, fd2, evunit, evfd, flags, n, i, side;
 
-	wait_s = 0;
-	while ((ch = getopt(argc, argv, "p:w:")) != -1) {
-		switch (ch) {
-		case 'p':
-			path = optarg;
-			break;
-		case 'w':
-			wait_s = atoi(optarg);
-			break;
-		default:
-			fprintf(stderr,
-			    "usage: bthid_fake [-p path] [-w seconds]\n");
-			return (2);
-		}
-	}
-
-	check(find_bthid() == -1, "no fake mouse exists before the test");
-
-	check_create_errors();
-
-	/* Create the mouse. */
-	snprintf(id, sizeof(id), "bthid-fake-%d", (int)getpid());
 	fd = open_bthid();
 	check_errno(create(fd, mouse_nvlist(id)), 0, "CREATE, the mouse");
 	check_errno(create(fd, mouse_nvlist(id)), EBUSY, "CREATE, again");
@@ -346,26 +470,38 @@ main(int argc, char **argv)
 	    "CREATE, same device ID on another instance");
 	close(fd2);
 
-	/* The device tree: bthidN -> hidbusK -> hmsJ. */
-	unit = find_bthid();
-	snprintf(line, sizeof(line), "bthid device found: bthid%d", unit);
-	check(unit != -1, line);
-	hidbus = hms = -1;
-	if (unit != -1) {
-		snprintf(parent, sizeof(parent), "bthid%d", unit);
-		hidbus = find_child("hidbus", parent);
-		snprintf(line, sizeof(line), "hidbus under %s: hidbus%d",
-		    parent, hidbus);
-		check(hidbus != -1, line);
+	evunit = check_tree(MOUSE_NAME, "hms");
+	evfd = evunit == -1 ? -1 : open_evdev(evunit, !visible);
+
+	check_write_errors(fd, MOUSE_REPORT_LEN);
+
+	if (evfd != -1 && !visible) {
+		/* Right 5 and up 3, then back; both must come out of evdev. */
+		mouse_write(fd, 5, -3, "write: move right 5, up 3");
+		n = read_frame(evfd, ev, 16);
+		check(n > 0 && has_event(ev, n, EV_REL, REL_X, 5) &&
+		    has_event(ev, n, EV_REL, REL_Y, -3),
+		    "evdev: REL_X 5 and REL_Y -3");
+		mouse_write(fd, -5, 3, "write: move back");
+		n = read_frame(evfd, ev, 16);
+		check(n > 0 && has_event(ev, n, EV_REL, REL_X, -5) &&
+		    has_event(ev, n, EV_REL, REL_Y, 3),
+		    "evdev: REL_X -5 and REL_Y 3");
 	}
-	if (hidbus != -1) {
-		snprintf(parent, sizeof(parent), "hidbus%d", hidbus);
-		hms = find_child("hms", parent);
-		snprintf(line, sizeof(line), "hms under %s: hms%d", parent,
-		    hms);
-		check(hms != -1, line);
+	if (visible) {
+		/* Round a square of 4 x 10 x 5 = 50 pixels a side, slowly. */
+		printf("moving the pointer round a small square\n");
+		for (side = 0; side < 4; side++) {
+			for (i = 0; i < 10; i++) {
+				mouse_write(fd, side == 0 ? 5 : side == 2 ? -5 : 0,
+				    side == 1 ? 5 : side == 3 ? -5 : 0,
+				    "write: one step");
+				usleep(50000);
+			}
+		}
 	}
-	check(find_evdev(), "input device with our name and bus Bluetooth");
+	if (evfd != -1)
+		close(evfd);
 
 	if (wait_s > 0) {
 		printf("waiting %d seconds; look with devinfo(8)\n", wait_s);
@@ -374,19 +510,100 @@ main(int argc, char **argv)
 
 	/* Closing removes it all before close(2) returns. */
 	close(fd);
-	check(find_bthid() == -1, "bthid device gone after close");
-	if (hms != -1) {
-		snprintf(parent, sizeof(parent), "hidbus%d", hidbus);
-		check(find_child("hms", parent) == -1, "hms gone after close");
-	}
-	check(!find_evdev(), "input device gone after close");
+	check(find_bthid(MOUSE_NAME) == -1, "mouse: bthid device gone");
+	check(find_evdev(MOUSE_NAME) == -1, "mouse: input device gone");
 
 	/* Close at once after CREATE, while attaching may be under way. */
 	fd = open_bthid();
 	check_errno(create(fd, mouse_nvlist(id)), 0,
 	    "CREATE, then close at once");
+	check_errno(write(fd, "\0\0\0", MOUSE_REPORT_LEN) ==
+	    MOUSE_REPORT_LEN ? 0 : -1, 0,
+	    "write while attaching (dropped or delivered)");
 	close(fd);
-	check(find_bthid() == -1, "nothing left after the early close");
+	check(find_bthid(MOUSE_NAME) == -1, "nothing left after the early close");
+}
+
+/* Creates the keyboard, presses and releases Left Shift, closes it. */
+static void
+test_keyboard(const char *id)
+{
+	uint8_t r[KBD_REPORT_LEN];
+	struct input_event ev[16];
+	struct bthid_record rec;
+	int fd, evunit, evfd, n;
+
+	fd = open_bthid();
+	check_errno(create(fd, device_nvlist(KBD_NAME, id, kbd_desc,
+	    sizeof(kbd_desc))), 0, "CREATE, the keyboard");
+	check(read(fd, &rec, sizeof(rec)) == (ssize_t)sizeof(rec) &&
+	    rec.operation == BTHID_OP_READY && rec.value == 0,
+	    "keyboard: READY with 0");
+
+	evunit = check_tree(KBD_NAME, "hkbd");
+	evfd = evunit == -1 ? -1 : open_evdev(evunit, 1);
+
+	check_write_errors(fd, KBD_REPORT_LEN);
+
+	if (evfd != -1) {
+		memset(r, 0, sizeof(r));
+		r[0] = KBD_MOD_LEFT_SHIFT;
+		check_errno(write(fd, r, sizeof(r)) == (ssize_t)sizeof(r) ?
+		    0 : -1, 0, "write: Left Shift down");
+		n = read_frame(evfd, ev, 16);
+		check(n > 0 && has_event(ev, n, EV_KEY, KEY_LEFTSHIFT, 1),
+		    "evdev: KEY_LEFTSHIFT pressed");
+
+		memset(r, 0, sizeof(r));
+		check_errno(write(fd, r, sizeof(r)) == (ssize_t)sizeof(r) ?
+		    0 : -1, 0, "write: all keys released");
+		n = read_frame(evfd, ev, 16);
+		check(n > 0 && has_event(ev, n, EV_KEY, KEY_LEFTSHIFT, 0),
+		    "evdev: KEY_LEFTSHIFT released");
+		close(evfd);
+	}
+
+	close(fd);
+	check(find_bthid(KBD_NAME) == -1, "keyboard: bthid device gone");
+	check(find_evdev(KBD_NAME) == -1, "keyboard: input device gone");
+}
+
+int
+main(int argc, char **argv)
+{
+	char id[64];
+	int ch, visible, wait_s;
+
+	visible = 0;
+	wait_s = 0;
+	while ((ch = getopt(argc, argv, "p:vw:")) != -1) {
+		switch (ch) {
+		case 'p':
+			path = optarg;
+			break;
+		case 'v':
+			visible = 1;
+			break;
+		case 'w':
+			wait_s = atoi(optarg);
+			break;
+		default:
+			fprintf(stderr,
+			    "usage: bthid_fake [-v] [-p path] [-w seconds]\n");
+			return (2);
+		}
+	}
+
+	check(find_bthid(MOUSE_NAME) == -1 && find_bthid(KBD_NAME) == -1,
+	    "no fake device exists before the test");
+
+	check_create_errors();
+
+	snprintf(id, sizeof(id), "bthid-fake-%d-mouse", (int)getpid());
+	test_mouse(id, visible, wait_s);
+
+	snprintf(id, sizeof(id), "bthid-fake-%d-keyboard", (int)getpid());
+	test_keyboard(id);
 
 	printf("%s: %d check%s failed\n", failures == 0 ? "PASS" : "FAIL",
 	    failures, failures == 1 ? "" : "s");

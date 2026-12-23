@@ -690,6 +690,44 @@ test program itself: a device's `%desc` comes from `sysctl` without a
 closing NUL (16 bytes for a 16-character name), so the program now ends
 such strings by their length. The module was unchanged by that fix.
 
+#### K73. How input reaches HID drivers, and how to watch it (2026-12-23, Read)
+S1, with the same code in S1a.
+- A transport calls the `hid_intr_t` it got from `intr_setup` with one report
+  (`sys/dev/hid/hid.h:314`). `hidbus_intr()` passes it to every active
+  driver, taking each driver's mutex in turn (`sys/dev/hid/hidbus.c:559`).
+  `hvhid` calls it with its own mutex held (`sys/dev/hyperv/input/hv_hid.c:
+  318`). `hidbus_intr_start()` and `hidbus_intr_stop()` release the driver's
+  mutex before calling the transport, holding only an `sx` lock, so the
+  transport's lock is only ever taken before a driver's.
+- `isize` is `hid_report_size_max()` of the input reports, which adds a byte
+  for the report ID when IDs are used and returns whole bytes
+  (`sys/dev/hid/hid.c:619-667`). `hidbus` caps it at 1024. `hidraw_intr()`
+  copies `len` bytes into a slot of `rdsize` bytes without comparing them
+  (`sys/dev/hid/hidraw.c:280`; K28).
+- A method a transport does not provide returns `ENXIO`
+  (`kobj_error_method()`, `sys/kern/subr_kobj.c:91`). `hkbd` sets its LEDs
+  through `hid_write` while attaching and ignores the error
+  (`sys/dev/hid/hkbd.c`, `KDSETLED` in `hkbd_attach()`), and ignores failed
+  `set_protocol` and `set_idle`.
+- `HID_KBD_BOOTPROTO_DESCR()` (`sys/dev/hid/hidrdesc.h:336`): the first input
+  byte holds usages 0xE0 to 0xE7, one bit each, then a constant byte and six
+  key codes. `hkbd.c:2059` names 0xE1 Left Shift, and evdev maps it to
+  `KEY_LEFTSHIFT` (`sys/dev/evdev/evdev_utils.c:44`, entry 225). The mouse
+  descriptor's report is three buttons padded to a byte, then X and Y as
+  signed bytes (`hidrdesc.h:307`).
+- `EVIOCGRAB` gives one evdev client all of a device's events
+  (`sys/dev/evdev/cdev.c:542`, `sys/dev/evdev/evdev.c:884, 1089`). While
+  its evdev device is grabbed, `hkbd` does not pass keys to the keyboard
+  system (`hkbd.c:409, 562`). It pushes evdev events only if
+  `kern.evdev.rcpt_mask` has `EVDEV_RCPT_HW_KBD` (8,
+  `sys/dev/evdev/evdev.h:55`). On the laptop it is 12, which has it.
+
+#### K74. `bthid` with input reports builds on 15.1 (2026-12-23, Tested)
+`tools/build-modules.sh` against S1a: `bthid.ko` and the new `bthid_fake`
+built with no compiler warnings, and every symbol `bthid.ko` leaves
+undefined, now including `hid_report_size_max`, is in the running kernel.
+Only compiled: nothing was loaded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -755,6 +793,7 @@ for, and are proposals until the owner or a test changes them.
 | D54 | Each `bthid` device sits directly under `root`, as `nvmf` places devices made by an ioctl: `root -> bthidN -> hidbus`. Not a separate `bthidbus` parent, which would still need `root` or `nexus` above it, and not `nexus`, whose children are fixed and which differs by architecture. Only one precedent in base, so FreeBSD's reviewers may ask for another; the change would touch only the `DRIVER_MODULE` and `device_add_child` lines. Decided by the owner | 3.3 | K70 |
 | D55 | Only the last close of `/dev/bthid` removes its device. `bthid`'s detach refuses with `EBUSY` otherwise, so `devctl detach` and `devctl delete` fail, and the "Gone" state is removed from `docs/bthid.md`. If deleting a device ever fails, its instance is kept and stays counted, so the module cannot be unloaded beneath it. A proposal | 3.3 | K70 |
 | D56 | Task A3: `BTHID_CREATE` checks everything before attaching and keeps the instance New on failure. Attaching runs on a task queue of its own for each instance, so one slow device does not hold up another and close can wait for it safely; READY is read with `read(2)`, blocking or `EAGAIN`. The limit of devices is `hw.bthid.max_devices`, default 32, with the count in `hw.bthid.devices`. The `/dev/bthid` module loads after the drivers, so it is unloaded first and can refuse while an instance is open. `write(2)` stays `EINVAL` until A4; `poll` and `kqueue` come with A5. The test program `bthid_fake` uses `HID_MOUSE_BOOTPROTO_DESCR()`. Proposals | 3.3 | K70, K71; `docs/bthid.md` |
+| D57 | Task A4: `write(2)` carries one input report as bthid.md says. The limit is the `rdsize` last given to `hidbus` (its `isize`, capped at 1024), or before that the descriptor's own; whether report IDs are used comes from the same place. The report is copied in first, then delivered with `bthid`'s input lock held, as `hvhid` does. Without a running driver it is dropped and the call succeeds. Output, so keyboard LEDs, fails with `ENXIO` until A5. `bthid_fake` reads its devices' events back from evdev, grabbed so that nothing reaches the desktop, and uses only Shift on the keyboard; `-v` leaves the mouse ungrabbed and moves the pointer round a 50-pixel square. Proposals, the grab and `-v` agreed by the owner | 3.3 | K73, K74 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

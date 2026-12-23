@@ -35,8 +35,8 @@
  * The last close deletes the device.  Only that close removes it: a
  * detach from outside, such as "devctl detach", is refused.
  *
- * Not yet: input reports (write), requests from drivers (output, set
- * and get report), link state, poll and kqueue.
+ * write(2) carries one input report to hidbus.  Not yet: requests from
+ * drivers (output, set and get report), link state, poll and kqueue.
  */
 
 #include <sys/param.h>
@@ -91,6 +91,8 @@ struct bthid_instance {
 	uint16_t		version;
 	void			*rdesc;
 	hid_size_t		rdesc_len;
+	hid_size_t		isize;	/* Longest input report, ID included */
+	bool			uses_ids; /* Input reports start with an ID */
 	struct taskqueue	*tq;
 	struct task		attach_task;
 
@@ -105,10 +107,16 @@ struct bthid_softc {
 	struct bthid_instance	*bi;
 	struct hid_device_info	hw;
 
+	/*
+	 * Input.  intr_mtx is held while a report is delivered, so that
+	 * stopping input waits for one in flight (docs/bthid.md, 8).
+	 */
 	struct mtx		intr_mtx;
 	hid_intr_t		*intr;
 	void			*intr_ctx;
 	bool			intr_on;
+	hid_size_t		rdsize;	/* Write limit, last given to hidbus */
+	bool			uses_ids;
 };
 
 static d_open_t		bthid_open;
@@ -198,6 +206,8 @@ bthid_attach(device_t dev)
 	sc->hw.idProduct = bi->product;
 	sc->hw.idVersion = bi->version;
 	sc->hw.rdescsize = bi->rdesc_len;
+	sc->rdsize = MIN(bi->isize, BTHID_MAX_REPORT);
+	sc->uses_ids = bi->uses_ids;
 
 	bthid_printable(id, bi->device_id, sizeof(id));
 	device_printf(dev, "device ID %s, vendor 0x%04x, product 0x%04x\n",
@@ -257,20 +267,24 @@ bthid_intr_setup(device_t dev, device_t child __unused, hid_intr_t intr,
 	if (intr == NULL)
 		return;
 
+	/*
+	 * The longest input report is the limit for write(2), so that
+	 * hidraw's copy into slots of rdsize bytes cannot overflow
+	 * (docs/bthid.md, section 4).  A driver that replaces the
+	 * descriptor sets up again, with new sizes.
+	 */
+	rdesc->rdsize = MIN(rdesc->isize, BTHID_MAX_REPORT);
+	rdesc->wrsize = BTHID_MAX_REPORT;
+	rdesc->grsize = BTHID_MAX_REPORT;
+	rdesc->srsize = BTHID_MAX_REPORT;
+
 	mtx_lock(&sc->intr_mtx);
 	sc->intr = intr;
 	sc->intr_ctx = context;
 	sc->intr_on = false;
+	sc->rdsize = rdesc->rdsize;
+	sc->uses_ids = rdesc->iid != 0;
 	mtx_unlock(&sc->intr_mtx);
-
-	/*
-	 * The longest input report is the limit for write(2) later, so
-	 * that hidraw's copy cannot overflow (docs/bthid.md, section 4).
-	 */
-	rdesc->rdsize = rdesc->isize;
-	rdesc->wrsize = BTHID_MAX_REPORT;
-	rdesc->grsize = BTHID_MAX_REPORT;
-	rdesc->srsize = BTHID_MAX_REPORT;
 }
 
 static void
@@ -537,19 +551,84 @@ bthid_read(struct cdev *dev __unused, struct uio *uio, int ioflag)
 	return (error);
 }
 
+/*
+ * One input report per call (docs/bthid.md, section 4).  It never
+ * waits: before a driver has started input, the report is dropped.
+ */
 static int
-bthid_write(struct cdev *dev __unused, struct uio *uio __unused,
-    int ioflag __unused)
+bthid_write(struct cdev *dev __unused, struct uio *uio, int ioflag __unused)
 {
 	struct bthid_instance *bi;
+	struct bthid_softc *sc;
+	uint8_t small[64], *buf;
+	hid_size_t limit;
+	size_t len;
+	bool uses_ids;
 	int error;
 
 	error = devfs_get_cdevpriv((void **)&bi);
 	if (error != 0)
 		return (error);
 
-	/* Input reports come with task A4. */
-	return (EINVAL);
+	mtx_lock(&bi->mtx);
+	switch (bi->state) {
+	case BTHID_STATE_NEW:
+		error = EINVAL;
+		break;
+	case BTHID_STATE_FAILED:
+		error = ENXIO;
+		break;
+	default:
+		break;
+	}
+	mtx_unlock(&bi->mtx);
+	if (error != 0)
+		return (error);
+
+	len = uio->uio_resid;
+	if (len == 0)
+		return (EINVAL);
+	if (len > BTHID_MAX_REPORT)
+		return (EMSGSIZE);
+
+	/* Copy from the program before taking a lock. */
+	buf = len <= sizeof(small) ? small : malloc(len, M_BTHID, M_WAITOK);
+	error = uiomove(buf, len, uio);
+	if (error != 0)
+		goto out;
+
+	/*
+	 * While attaching, the device may not exist yet: check against the
+	 * descriptor as given, and drop the report.  The device cannot go
+	 * away during this call, since only the last close deletes it.
+	 */
+	mtx_lock(&bi->mtx);
+	sc = bi->dev != NULL ? device_get_softc(bi->dev) : NULL;
+	mtx_unlock(&bi->mtx);
+
+	if (sc == NULL) {
+		limit = MIN(bi->isize, BTHID_MAX_REPORT);
+		uses_ids = bi->uses_ids;
+		if (uses_ids && buf[0] == 0)
+			error = EINVAL;
+		else if (len > limit)
+			error = EMSGSIZE;
+		goto out;
+	}
+
+	mtx_lock(&sc->intr_mtx);
+	if (sc->uses_ids && buf[0] == 0)
+		error = EINVAL;
+	else if (len > sc->rdsize)
+		error = EMSGSIZE;
+	else if (sc->intr != NULL && sc->intr_on)
+		sc->intr(sc->intr_ctx, buf, len);
+	mtx_unlock(&sc->intr_mtx);
+
+out:
+	if (buf != small)
+		free(buf, M_BTHID);
+	return (error);
 }
 
 /* Checks the nvlist of BTHID_CREATE and copies it into the instance. */
@@ -561,6 +640,7 @@ bthid_parse_create(nvlist_t *nvl, struct bthid_instance *bi)
 	void *cookie;
 	uint64_t n;
 	size_t len;
+	uint8_t id;
 	int type;
 
 	cookie = NULL;
@@ -610,6 +690,8 @@ bthid_parse_create(nvlist_t *nvl, struct bthid_instance *bi)
 	bi->rdesc = malloc(len, M_BTHID, M_WAITOK);
 	memcpy(bi->rdesc, desc, len);
 	bi->rdesc_len = len;
+	bi->isize = hid_report_size_max(bi->rdesc, len, hid_input, &id);
+	bi->uses_ids = id != 0;
 
 	n = nvlist_exists_number(nvl, BTHID_KEY_VENDOR) ?
 	    nvlist_get_number(nvl, BTHID_KEY_VENDOR) : 0;
