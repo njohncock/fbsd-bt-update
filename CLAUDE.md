@@ -1,0 +1,59 @@
+# fbsd-bt-update: start here
+
+An update to FreeBSD's Bluetooth system. README.md says what each document is
+for. This file holds the rules for every working session.
+
+## Where things stand
+
+- **The design is finished; no code has been written.** Do not start coding
+  until the owner says so. The first tasks are in docs/tasks.md.
+- Work on the `dev` branch and push there. No pull requests unless asked.
+- Development and testing are on **FreeBSD 15.1**, written against `CURRENT`.
+  Stay on 15.1 until the owner says that the laptop has been upgraded.
+
+Read ROADMAP.md, docs/tasks.md and PROVENANCE.md sections 1 to 5 first, then
+the document for the task at hand.
+
+## Sources (strict; the full rules are in PROVENANCE.md)
+
+- Only Bluetooth SIG specifications, FreeBSD's source, public-domain material
+  and code under BSD, MIT, ISC or Apache 2.0, checked file by file.
+- Never open, search for or quote GPL code or pages about it: no BlueZ, no
+  Linux kernel Bluetooth or `uhid`. Never use `takawata/FreeBSD-BLE` or its
+  derivatives. See the exclusions list.
+- Formats, constants and cryptographic steps are looked up, never remembered.
+  If a document is missing from `refs/`, ask for it.
+- What came through `fbsd-ble` is confirmed at the original source, and that
+  source is recorded.
+- Every new source, fact and decision goes into PROVENANCE.md in the same
+  commit as the work. Entries are corrected by new ones, not rewritten.
+
+## Working with the owner
+
+- Discuss, then act once they agree. One small task at a time.
+- Explain in plain words what a change does and why.
+- Say what was tested, what was only compiled, and what was only read.
+- Test lengths are left open, and chosen just before a test.
+- One roadmap, without version numbers, kept up to date.
+
+## This may be a laptop in daily use
+
+- Read docs/testing.md before anything that touches the kernel.
+- **Ask first, every time,** before loading or unloading a module, rebooting,
+  stopping or starting a Bluetooth service, or changing `/boot`, `/etc` or
+  `/var/db`. Never run `hccontrol reset` without asking.
+- **Do not work as root.** Build and edit as an ordinary user. Commands that
+  need root are shown to the owner first.
+- **Before any kernel test: commit, push, and write down what is about to
+  happen.** A crash ends the session and can lose unsaved work.
+- `/boot/kernel` and `/usr/src` already contain `fbsd-ble`'s changes. Neither is
+  a clean copy of FreeBSD.
+- Device addresses and keys do not belong in the repository.
+
+## Reference material, outside git
+
+| What | Where |
+| --- | --- |
+| Specifications: Core v7.0, HOGP v1.2, HIDS v1.1, Assigned Numbers, DIS v1.2 | `refs/`, ignored by git. Check them against the checksums in PROVENANCE.md, section 3 |
+| FreeBSD source, `main` and `releng/15.1` | A clone beside this one, at the commits in section 3 |
+| `fbsd-ble` | A clone beside this one, **including the branch `claude/quirky-maxwell-l69d71`** (docs/reuse.md) |

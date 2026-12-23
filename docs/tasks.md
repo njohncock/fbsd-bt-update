@@ -10,9 +10,14 @@ kernel; later tasks are planned when these have taught us something.
 | --- | --- | --- |
 | Writes code and documents | Yes | If they like |
 | Explains each change in plain words | Yes | Asks until it is clear |
-| Compiles it against FreeBSD's source, runs what does not need FreeBSD | Yes | |
-| Builds and runs it on FreeBSD | No, has no FreeBSD | Yes |
+| Builds it and runs tests that touch neither the kernel nor Bluetooth | Yes, on the FreeBSD laptop | |
+| Loads modules, reboots, stops or starts services | Only after asking, each time | Agrees, or does it |
+| Moves the mouse, types, listens, and says how it felt | No | Yes |
 | Decides that a task is done | No | Yes |
+
+Coding is planned to happen in a session on the laptop itself, which starts
+from [CLAUDE.md](../CLAUDE.md). A session elsewhere can still write and read, but not
+run anything on FreeBSD.
 
 **A compile check is not a test.** It finds typing mistakes, not wrong
 behaviour. The two are never reported as the same thing.
@@ -23,7 +28,9 @@ behaviour. The two are never reported as the same thing.
 2. It writes the code and its tests, in small commits.
 3. It says what was checked, what was not, and what could go wrong.
 4. It gives the exact steps to try it, and the way back.
-5. The owner tries it and reports what happened, good or bad.
+5. It is tried, by whoever section 1 says, and the result is told as it was.
+   **Everything is committed and pushed before a kernel test,** because a crash
+   also ends the assistant's session.
 6. The result goes into PROVENANCE.md. The task is ticked, or fixed first.
 
 **If a document turns out to be wrong,** the document is changed in the same
@@ -60,7 +67,7 @@ can go on whenever the laptop must not be restarted.
 
 | # | Task | Done when |
 | --- | --- | --- |
-| 1 | Licence file, and a short `CLAUDE.md` so that every later session follows these rules | They are in the repository |
+| 1 | Licence file (`CLAUDE.md`, the rules for every session, is done) | It is in the repository |
 | 2 | Import FreeBSD's Netgraph Bluetooth source from `CURRENT`, unchanged | It is identical to the original, file by file |
 | 3 | A build script: makes modules from our source against `/usr/src`, installs nothing | The unchanged source builds on 15.1 |
 | 4 | Rehearsal, with the laptop's own kernel copied unchanged ([testing.md](testing.md), section 5) | The second restart returns to normal |
@@ -105,8 +112,5 @@ Bluetooth. Track B fills the days when the laptop is needed for other things.
 
 ## 7. Open
 
-- Whether track B's tests also run on the assistant's own system, which is
-  Linux. They use a few FreeBSD headers and its test library. Worth trying in
-  B1; the laptop's result counts either way.
 - A `main` branch: suggested once the first mouse works, so that `main` always
   holds something that runs.

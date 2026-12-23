@@ -1,0 +1,9 @@
+# Specifications: copyrighted, kept locally only (PROVENANCE.md, rule 12)
+refs/
+# Build output
+obj/
+*.o
+*.ko
+*.full
+*.debug
+.depend*
