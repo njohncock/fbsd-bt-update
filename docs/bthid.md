@@ -4,7 +4,7 @@
 `BTHID_CREATE` with the `READY` record and closing (task A3, run, K72),
 input reports through `write` (task A4, run, K75), `OUTPUT` with
 `poll` and `kqueue` (task A5, run, K78), and `SET` and `GET` with
-`BTHID_ANSWER` (task A6, compiled only, K80). Not yet: link state. It may change without notice
+`BTHID_ANSWER` (task A6, run, K81). Not yet: link state. It may change without notice
 until the version reaches 1.
 
 This is this project's own interface, not a published standard. It says how

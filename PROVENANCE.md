@@ -845,6 +845,27 @@ S1, with the same code in S1a.
 symbols `bthid.ko` leaves undefined are in the running kernel. Only
 compiled: nothing was loaded.
 
+#### K81. Questions and answers work with a fake touchpad on 15.1 (2026-12-24, Tested)
+On the laptop, with `doas`, the module built from `41e58df` (SHA-256
+`5ac6a46752ae7d6b5d1ada40ee1a52ef528263cd225ffd842eaf4b1898d5c9f1`).
+`bthid_info` passed. `bthid_fake` passed every check at the first run, in
+about 6 seconds. `hmt` and `hconf` attached to the fake touchpad and asked
+`GET` of feature reports 2 and 3 and `SET` of report 4 (`04 03`) before
+`READY`. An answer before the question was read, under a wrong number,
+with reserved set, with an error above 97, too long, with the wrong ID,
+empty, with an error and data, and from a bad address were refused with
+`ESRCH`, `EINVAL`, `EMSGSIZE` and `EFAULT`; the right answer gave a
+touchpad of 3 contacts. Answered with `EIO`, late, or not read at all,
+the touchpad still attached, with the descriptor's 5. A late answer got
+`ESRCH` and the next question took its own answer; unread questions were
+gone when they timed out. Closing with a question open took under 0.01
+seconds with the timeout at 5. 10 more runs passed; `hw.bthid.timeout_ms`
+was back at 5000, and `vmstat -m` showed no `bthid` memory in use after
+2457 allocations. The kernel logged 55 fake touchpads, 11 with 3
+contacts and 44 with 5, and nothing unexpected. The real Bluetooth mouse,
+on the old stack, disconnected from its side and reconnected during the
+runs; `bthid` does not touch Bluetooth.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
