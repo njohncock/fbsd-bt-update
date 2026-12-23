@@ -492,6 +492,15 @@ off. They are code from S2 that this project takes over, and are not in S1. A
 sandboxed descriptor refuses any ioctl that is not on its list, so the list in
 `docs/casper.md` has to name them.
 
+#### K59. Licences of the files imported for task 2 (2026-12-23, Read)
+S1: 58 files under `sys/netgraph/bluetooth` (48),
+`sys/modules/netgraph/bluetooth` (8) and `share/man/man4/ng_hci.4` and
+`ng_btsocket.4`. 45 carry the SPDX tag BSD-2-Clause. The two manual pages
+carry the two-clause BSD text without a tag. Eleven carry no licence
+notice: the eight module Makefiles, of 1 to 17 lines, and three `TODO`
+notes in `hci/`, `l2cap/` and `socket/`. Their `$Id$` lines name the
+same author as the rest of the stack. None of the 58 mentions the GPL.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -547,6 +556,8 @@ for, and are proposals until the owner or a test changes them.
 | D44 | The original risk list was checked against the plan. Added: a device with both transports connects over one at a time, and tests for a slow device and an unplugged adapter. The check was asked for by the owner; the rule is a proposal | 4 | S13 |
 | D45 | All documents were read against each other before moving to the laptop, at the owner's request. Corrected: the allowed ioctls, saved abilities, which phase some tests and the battery level belong to, and when the rehearsal is needed. Open questions are now listed in one place | All | K58, K27, K56 |
 | D46 | `LICENSE` holds the BSD-2-Clause text, copied word for word from the first licence in FreeBSD's `COPYRIGHT` file, with the copyright line "2026 fbsd-bt-update contributors" for now. The holder's name was chosen by the owner and may change | 1 | Rule 1; S1, `COPYRIGHT`, lines 7 to 26, compared on 2026-12-23 with a copy fetched by commit ID from FreeBSD's GitHub mirror |
+| D47 | Files of the FreeBSD source tree itself (S1, S1a) that carry no licence notice may be used: their origin is clear and FreeBSD's `COPYRIGHT` covers them, which is the "clear origin" of rule 3. This does not reach other repositories, even forks of FreeBSD: `freebsd-bthid` stays excluded (K9, X3). Decided by the owner | 3.7 | K59; S1, `COPYRIGHT` |
+| D48 | Task 2: FreeBSD's Netgraph Bluetooth source is imported unchanged under `freebsd/`, with its module Makefiles and the manual pages `ng_hci.4` and `ng_btsocket.4`, so that every file we later change first appears as FreeBSD has it. Taken with `git archive` at S1 and checked file by file by git object ID: all 58 equal. `ng_ubt` comes along but is not changed (`docs/reuse.md`). The scope was decided by the owner | 4 | K59, D47 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
