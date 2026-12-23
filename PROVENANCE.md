@@ -941,6 +941,23 @@ too: `bthid_stress` is new, and the touchpad descriptor moved to
 warnings. `bthid.ko` is byte-identical to the module tested in K84 (`cmp`):
 A8a changes no kernel code. Only compiled: nothing was run.
 
+#### K87. Closing and killing at every moment, and the limits, on 15.1 (2026-12-24, Tested)
+On the laptop, with `doas`, the module tested in K84 (byte-identical,
+`ccae5f2f...56b6c6`), with `hidraw.ko` and `hgame.ko` loaded. `bthid_info`
+passed. `bthid_stress` passed every check at the first run, in about one
+second. Killed with `SIGKILL`, and closed, while attaching, with a
+question open, with two `hidraw` questions from another process in
+flight, and while another thread wrote input: each time the end took at
+most 0.10 seconds with the timeout at 5, both `hidraw` questions ended with
+`ENXIO`, and nothing was left. While `hidraw` read the device, a 4-byte
+report arrived and a 5-byte one was refused with `EMSGSIZE`. 32 devices
+existed at once and the 33rd got `ENOSPC`; with `hw.bthid.max_devices` at
+2, the third got `ENOSPC`; the setting was put back. Four threads created
+and closed 50 devices each without a failure. `bthid_fake` passed too.
+Then both programs ran 5 more times each and passed; `vmstat -m` showed no
+`bthid` memory in use after 7482 allocations. All three modules unloaded
+cleanly, and the kernel logged no warning, error or panic.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
