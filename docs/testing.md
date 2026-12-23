@@ -106,6 +106,13 @@ slower, but finds faults that would otherwise show up later and at random.
 - Graphics drivers from packages may not work with it. Tests that need no
   desktop can use the text console.
 - Stage 2 runs on this kernel as well as the normal one.
+- For `bthid` (task A8b): `tools/build-debug.sh` builds it, its modules and
+  a matching `bthid.ko` from the clean `releng/15.1` clone, as an ordinary
+  user, under `obj/debug`. It is installed with `make -C obj/debug/kernel
+  install KODIR=/boot/kernel.btdebug` (root, asked for first), booted
+  single-user from the boot menu, and tested with `tools/a8b-console.sh`,
+  typed at the console, which saves its log in `/var/tmp` (D62). If the
+  screen stops at `db>`: type `bt`, photograph it, then `reset`.
 
 ## 8. What to record
 

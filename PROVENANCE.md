@@ -958,6 +958,19 @@ Then both programs ran 5 more times each and passed; `vmstat -m` showed no
 `bthid` memory in use after 7482 allocations. All three modules unloaded
 cleanly, and the kernel logged no warning, error or panic.
 
+#### K88. `GENERIC-DEBUG` and a matching `bthid.ko` build as an ordinary user (2026-12-24, Tested)
+`tools/build-debug.sh`: `config -d` and `make` of `GENERIC-DEBUG` from S1a,
+the clean `releng/15.1` clone at the running kernel's commit, into
+`obj/debug`, in under 3 minutes on the laptop. The kernel and 857 modules
+built; its `opt_global.h` defines `INVARIANTS`, `INVARIANT_SUPPORT` and
+`WITNESS`. `bthid.ko` built against it (`KERNBUILDDIR`), with its own
+`KASSERT` messages compiled in (SHA-256
+`3823ba4213689a456af965161b616e6721d2445e5892cd2534abd6d41f923abd`). 68
+compiler warnings, none in `bthid`: 66 are the linker noting firmware and
+assembler objects without a `.note.GNU-stack` section, one an unused
+function in ZFS. The clone was not written to. Nothing was installed.
+`GENERIC-DEBUG` includes `DDB`, so a fault stops at the debugger prompt.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
