@@ -114,7 +114,7 @@ own specification, but it cannot be called clean-room.
 | **Reported** | Someone else's statement, not checked. |
 | **Judgement** | A choice or an estimate, with its reasons. |
 
-Nothing has been **Tested** by this project yet. K entries are facts and D
+The first **Tested** entries are K61 and K62. K entries are facts and D
 entries are decisions. Newest last.
 
 ### Facts
@@ -501,6 +501,38 @@ notice: the eight module Makefiles, of 1 to 17 lines, and three `TODO`
 notes in `hci/`, `l2cap/` and `socket/`. Their `$Id$` lines name the
 same author as the rest of the stack. None of the 58 mentions the GPL.
 
+#### K60. What `/usr/src` on the laptop is (2026-12-23, Read)
+`uname -v` names the running kernel's source as
+`releng/15.1-n283714-3eb35a58c777`, which is S1a. `/usr/src` has git records
+for `stable/15` at `06c2e9b7685b`, 2025-12-03, with many files shown as
+changed, so its records do not describe its contents. Compared with S1a,
+`/usr/src/sys` and `/usr/src/share/mk` hold the same files with the same
+contents, except `sys/netgraph/bluetooth/drivers/ubt/ng_ubt_intel.c` (the
+AX201 fix) and 16 directories that S1a does not have, such as `sys/dev/aq`
+and `sys/modules/ntsync`. So in the kernel source, `fbsd-ble`'s only change
+there is the AX201 fix; its other kernel changes are in `/boot/kernel` only.
+
+#### K61. Building modules outside FreeBSD's tree (2026-12-23, Read and Tested)
+S1a: `MAKEOBJDIRPREFIX` works only from the environment
+(`share/mk/bsd.obj.mk:18-23`), and without an object directory the build
+writes into the source directory. `sys/conf/config.mk:90-93` lists the
+`*_if.m` files with `find ${SYSDIR:tA}`, which does not follow links in a
+tree of links. Tested: with the module Makefiles linked from `freebsd/`,
+`make` took `bluetooth/Makefile.inc`'s `.include "../Makefile.inc"` back to
+the same file and spun without end, because it works in the directory's
+real location, where `freebsd/sys/modules/netgraph/` has no `Makefile.inc`.
+Copying the module Makefiles into the tree avoids it.
+
+#### K62. The unchanged import builds on 15.1 (2026-12-23, Tested)
+`tools/build-modules.sh`, as added with this entry, on the laptop, against
+S1a, from the import of D48. All six modules built (`ng_bluetooth`,
+`ng_hci`, `ng_l2cap`, `ng_btsocket`, `ng_ubt`, `ubtbcmfw`) with no compiler
+warnings. The compiler's dependency lists show that all 45 Bluetooth
+sources and headers it read came from `freebsd/`, and nothing from
+`/usr/src`. The script refused a base at another commit, a base with an
+added file and a missing base, and left `freebsd/` unchanged. Only
+compiled: nothing was loaded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -558,6 +590,7 @@ for, and are proposals until the owner or a test changes them.
 | D46 | `LICENSE` holds the BSD-2-Clause text, copied word for word from the first licence in FreeBSD's `COPYRIGHT` file, with the copyright line "2026 fbsd-bt-update contributors" for now. The holder's name was chosen by the owner and may change | 1 | Rule 1; S1, `COPYRIGHT`, lines 7 to 26, compared on 2026-12-23 with a copy fetched by commit ID from FreeBSD's GitHub mirror |
 | D47 | Files of the FreeBSD source tree itself (S1, S1a) that carry no licence notice may be used: their origin is clear and FreeBSD's `COPYRIGHT` covers them, which is the "clear origin" of rule 3. This does not reach other repositories, even forks of FreeBSD: `freebsd-bthid` stays excluded (K9, X3). Decided by the owner | 3.7 | K59; S1, `COPYRIGHT` |
 | D48 | Task 2: FreeBSD's Netgraph Bluetooth source is imported unchanged under `freebsd/`, with its module Makefiles and the manual pages `ng_hci.4` and `ng_btsocket.4`, so that every file we later change first appears as FreeBSD has it. Taken with `git archive` at S1 and checked file by file by git object ID: all 58 equal. `ng_ubt` comes along but is not changed (`docs/reuse.md`). The scope was decided by the owner | 4 | K59, D47 |
+| D49 | Modules are built by `tools/build-modules.sh` against a clean checkout of the commit the running kernel names, by default `../freebsd-src-15.1`, and not against `/usr/src`; the script stops if the commit differs or the checkout has changes. It adapts `fbsd-ble`'s link-tree method (S2, `tools/local-install.sh`) and keeps its notice (rule 10). It lives in `tools/`, outside `freebsd/`, since it is not part of FreeBSD. The base was chosen by the owner; the rest is a proposal | 3.7 | K60, K61, K62 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

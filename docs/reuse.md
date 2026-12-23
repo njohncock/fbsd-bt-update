@@ -116,7 +116,7 @@ Check: HOGP v1.2, 4; HIDS v1.1, 2; DIS v1.2, 3.
 | Changes to `hcsecd` and `bthidd` themselves | Replaced by `bluetoothd`. They stay installed on the laptop as the way back. |
 | Turning reports into `uinput` and `vkbd` events | `hidbus` and its drivers do this |
 | `bthidcontrol/le.c` | `btctl` replaces it. Its scan parsing is a useful example. |
-| `local-install.sh` | It replaces system files, which we do not. **How it builds modules against `/usr/src` is reused** in the test routine. |
+| `local-install.sh` | It replaces system files, which we do not. **How it builds modules against `/usr/src` is reused** in `tools/build-modules.sh`, against a clean copy instead (D49). |
 | `attprobe`, `gattprobe`, `lecancel` | One-off tools |
 | Changes to `rc.d` scripts and `hccontrol` | Ours start separately; `hccontrol` is used unchanged |
 

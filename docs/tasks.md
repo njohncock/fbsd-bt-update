@@ -69,7 +69,7 @@ can go on whenever the laptop must not be restarted.
 | --- | --- | --- |
 | 1 | Licence file (`CLAUDE.md`, the rules for every session, is done) | It is in the repository |
 | 2 | Import FreeBSD's Netgraph Bluetooth source from `CURRENT`, unchanged | It is identical to the original, file by file |
-| 3 | A build script: makes modules from our source against `/usr/src`, installs nothing | The unchanged source builds on 15.1 |
+| 3 | A build script, `tools/build-modules.sh`: makes modules from our source against a clean copy of the running kernel's source, installs nothing (not `/usr/src`: PROVENANCE D49) | The unchanged source builds on 15.1 |
 | 4 | Rehearsal, with the laptop's own kernel copied unchanged ([testing.md](testing.md), section 5) | The second restart returns to normal |
 
 ### Track A: kernel

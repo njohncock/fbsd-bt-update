@@ -73,8 +73,11 @@ now name `/boot/kernel`. Then practise choosing a kernel in the boot menu.
 ## 6. A stage 3 test
 
 1. Save work and close programs.
-2. Build as an ordinary user, against `/usr/src`, which must be the source of
-   the running kernel. The build stops if it is not.
+2. Build as an ordinary user with `tools/build-modules.sh`. It builds against
+   a clean copy of the exact commit the running kernel was built from, by
+   default `../freebsd-src-15.1`, and stops if the commit differs or the copy
+   has changes. Not against `/usr/src`, whose contents cannot be identified
+   reliably (D49).
 3. Refresh `/boot/kernel.btupdate` from `/boot/kernel`, and replace only the
    modules under test. `ng_ubt` comes along with the copy, AX201 fix included.
 4. Note the commit being tested, then boot once as above.
