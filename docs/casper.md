@@ -94,8 +94,11 @@ because `hccontrol` and `l2control` look for them.
 | `created` | bool | False if the graph was already there, as after a crash |
 
 Allowed ioctls: `SIOC_HCI_RAW_NODE_` `INIT`, `GET_STATE`, `GET_BDADDR`,
-`GET_FEATURES`, `GET_BUFFER`, `GET_CON_LIST`, `GET_ROLE_SWITCH` and
-`SET_ROLE_SWITCH`.
+`GET_FEATURES`, `GET_BUFFER`, `GET_CON_LIST`, `GET_ROLE_SWITCH`,
+`SET_ROLE_SWITCH`, `GET_LE_AUTOCONNECT` and `SET_LE_AUTOCONNECT`. The last two
+come with our kernel changes (K58); without them no device could reconnect by
+itself. Stock modules lack them, which is also how `bluetoothd` can tell that it
+runs on the wrong ones.
 
 **Everything after this is `bluetoothd`'s work:** reset, reading the address
 and buffer sizes, name, class. These are HCI commands on the socket it now
@@ -239,7 +242,7 @@ Bluetooth channels through the service, or become root by asking.
 | 4 | Each returned descriptor allows its listed rights and nothing else | Modules |
 | 5 | `bthid_open` works from inside the sandbox; a direct `open` does not | `bthid` |
 | 6 | Killing either process ends the other | Nothing |
-| 7 | No descriptors build up in the service after 1000 calls, half of them failing | Modules |
+| 7 | No descriptors build up in the service after many calls, half of them failing | Modules |
 | 8 | Attach, attach again (`created` false), detach twice; a partial graph is rebuilt | Adapter |
 | 9 | `hccontrol` and `l2control` work on the graph | Adapter |
 | 10 | Connecting to an absent device returns at once, and a connected mouse keeps moving | Adapter, mouse |

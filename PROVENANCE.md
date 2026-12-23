@@ -485,6 +485,13 @@ yet the function goes on to read `con->encryption_mode`, which would crash the
 kernel. The same in `releng/15.1`, and in S2. Not tried, and it is not known
 whether an adapter ever sends this.
 
+#### K58. The control calls for LE auto-connect (2026-12-23, Read)
+S2, `include/ng_btsocket.h`: `SIOC_HCI_RAW_NODE_GET_LE_AUTOCONNECT` and
+`SIOC_HCI_RAW_NODE_SET_LE_AUTOCONNECT` turn the kernel's auto-connect on and
+off. They are code from S2 that this project takes over, and are not in S1. A
+sandboxed descriptor refuses any ioctl that is not on its list, so the list in
+`docs/casper.md` has to name them.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -538,6 +545,7 @@ for, and are proposals until the owner or a test changes them.
 | D42 | The first tasks and working rules in `docs/tasks.md`. Asked for by the owner; the order and details are proposals | 4 | D21, D32, D33, D36 |
 | D43 | Coding moves to a session on the FreeBSD laptop; `CLAUDE.md` carries the rules there, and anything touching the running system is asked first. The move was decided by the owner; the details are proposals | 4 | D32, D42 |
 | D44 | The original risk list was checked against the plan. Added: a device with both transports connects over one at a time, and tests for a slow device and an unplugged adapter. The check was asked for by the owner; the rule is a proposal | 4 | S13 |
+| D45 | All documents were read against each other before moving to the laptop, at the owner's request. Corrected: the allowed ioctls, saved abilities, which phase some tests and the battery level belong to, and when the rehearsal is needed. Open questions are now listed in one place | All | K58, K27, K56 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

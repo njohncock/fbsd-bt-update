@@ -37,7 +37,8 @@ A change goes through every earlier stage that applies to it first.
    passwords, so only relevant lines of the summary are ever shared.
 3. **Have a wired mouse at hand,** and SSH from a second computer if there is
    one: it often still works when the screen does not.
-4. **Rehearse** (section 5).
+4. **Rehearse** (section 5). This one is needed before booting any other kernel,
+   not before loading `bthid` by hand.
 
 ## 4. How the one-time boot works on UFS
 

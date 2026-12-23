@@ -147,8 +147,8 @@ Neither the kernel nor the engine assumes a mouse (K19). The daemon picks one:
 | `normal` | Everything else, and all devices until we know what they are |
 | `slow` | A sensor that is only watched now and then |
 
-A device may ask for other timing. The engine accepts it within the limits of
-the specification, since the device knows its own battery best.
+A device may ask for other timing. The kernel passes the request on to the
+adapter (K27), since the device knows its own battery best.
 
 ## 7. Memory and limits
 

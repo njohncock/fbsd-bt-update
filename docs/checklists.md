@@ -31,6 +31,9 @@ A box that turns out to be wrong is changed openly, in its own commit.
 
 ## Before the first kernel test
 
+Loading `bthid` needs the backup and the dump device. Booting another kernel or
+our Netgraph modules needs the rehearsal as well.
+
 - [x] The testing routine is written.
 - [x] Crash dumps are turned on.
 - [ ] `dumpon -l` names a device.
@@ -53,6 +56,7 @@ A box that turns out to be wrong is changed openly, in its own commit.
 - [ ] `hcsecd` and `bthidd` from `fbsd-ble` still work the mouse on them, which
       shows that the old programs are not broken.
 - [ ] The mouse reconnects by auto-connect after being switched off and on.
+- [ ] An Encryption Change for a link that is gone is ignored (K57).
 
 ## Milestone: one working mouse
 
@@ -75,7 +79,6 @@ scripts. If one of these creeps in, it is moved to Phase 2a or 2b.
 ## Phase 1b: the rest of the kernel work
 
 - [ ] The event constants match the specification.
-- [ ] An Encryption Change for a link that is gone is ignored.
 - [ ] LE data never exceeds the buffers that the adapter reports.
 - [ ] The remaining SSP events no longer cause errors in the kernel.
 - [ ] Root can open ATT and SMP, an ordinary user cannot, and turning the
@@ -90,7 +93,7 @@ This may be done before or after the mouse, but before Phase 2b ends.
       socket is now open to all, with permissions checked.
 - [ ] Tests 1 to 10 in [casper.md](casper.md) pass; test 11 waits for a
       second adapter.
-- [ ] Tests 1 to 7, 9 and 11 in [client.md](client.md) pass.
+- [ ] Tests 1 to 7 and 9 in [client.md](client.md) pass.
 - [ ] Damaged radio data, from the simulated device, never stops the daemon.
 
 ## Phase 2b: complete LE support
@@ -106,12 +109,13 @@ This may be done before or after the mouse, but before Phase 2b ends.
       (needs a second adapter).
 - [ ] Waking does not read the GATT layout again.
 - [ ] A device that changes its private address is still recognised.
+- [ ] `btctl` shows the battery level of a device that reports it.
 - [ ] A BLE device that is not HID can be read with `btctl`.
 - [ ] Input devices reconnect by themselves, others do not, and
       `btctl set` changes this for one device and lasts across a restart.
 - [ ] `btctl(1)` explains it, and following [settings.md](settings.md) word for
       word works.
-- [ ] Tests 8 and 10 in [client.md](client.md) pass, leaving out the
+- [ ] Tests 8, 10 and 11 in [client.md](client.md) pass, leaving out the
       questions that only Classic devices ask.
 
 **Running it**

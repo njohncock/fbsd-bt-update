@@ -129,7 +129,7 @@ Keys in the nvlist:
 - **It returns at once.** Checks are made first; attaching then happens on a
   kernel thread. *Why: some drivers ask the device a question while attaching
   (K30). If this call waited, `bluetoothd` would be waiting for itself.*
-- **The device ID** comes from the bond record and is a random value, not the
+- **The device ID** comes from the device's record ([store.md](store.md)) and is a random value, not the
   Bluetooth address, because it ends up as the serial number that programs
   can read from the input device. One peripheral with several HID Services
   adds the service's index.
@@ -140,7 +140,7 @@ Keys in the nvlist:
   leaves all three at 0. *Why: FreeBSD has one vendor field and names its
   vendors by USB number, so a Bluetooth number could be mistaken for another
   company's.* For LE, it reads the PnP ID from the primary Device Information
-  Service, which describes the device itself, and keeps it with the bond.
+  Service, which describes the device itself, and saves it with the device.
 - **An unknown key is refused**, so a mistyped or too-new key is noticed.
 - **The version must match exactly** while the interface is experimental.
 - **Call it only when the peripheral can answer:** connected, encrypted, and

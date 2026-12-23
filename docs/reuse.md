@@ -46,7 +46,7 @@ except where noted.
 | --- | --- | --- |
 | `btsm_crypto.c`, 583 lines | `le_crypto.c` | Keep |
 | `btsm.c`, 832 lines | `le_pairing.c` | Change |
-| `le.c`, 1030 lines | `le.c`, `device.c`, `client.c` | Rewrite |
+| `le.c`, 1030 lines | `le.c`, `hci.c`, `device.c`, `client.c` | Rewrite |
 | `le_accept.c`, 323 lines | `le.c` | Change |
 | `le_keys.c`, 463 lines | `device_store.c` | Rewrite; its waiting time after failures is kept |
 
@@ -75,7 +75,7 @@ open before the daemon started (K16), but it is built around `hcsecd`.
 | --- | --- | --- |
 | `gatt.c`, 1024 lines | `att.c`, `gatt.c` | Change |
 | `hogp.c`, 580 lines | `hogp.c` | Change |
-| `le_session.c`, 528 lines | `device.c`, `le.c` | Rewrite |
+| `le_session.c`, 528 lines | `device.c`, `hid.c`, `le.c` | Rewrite |
 
 **`gatt.c`** already sends one request at a time, confirms indications and
 answers the few questions a device may ask us. It needs:

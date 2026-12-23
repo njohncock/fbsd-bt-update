@@ -36,6 +36,7 @@ address c0:11:22:33:44:55 random-static
 transport le
 name MX%20Example
 kind mouse
+abilities pointer,keyboard
 reconnect yes
 hid 046d 0000 0001
 key ltk 9f3a... size 16 authenticated no sc yes
@@ -53,6 +54,8 @@ and it needs no library. The parser is small and gets its own tests.*
 | `transport` | `le`, `classic` or `both` |
 | `name`, `alias` | From the device; from the user. Everything except letters, digits and `-._` is written as `%xx`, so that a hostile name cannot add a line |
 | `kind` | What it claimed to be |
+| `last` | For `both`: the transport last used, `le` or `classic` |
+| `abilities` | What it turned out to do, such as `pointer,keyboard`. Kept here and not in the cache, so that a change is still noticed when the cache is gone |
 | `reconnect` | `yes` or `no`. Starts as `yes` if the device turns out to have a HID service, otherwise `no`; after that only the user changes it ([settings.md](settings.md)) |
 | `hid` | Vendor, product, version, if issued by USB (K34) |
 | `key ltk` | LE key, with `size`, `authenticated`, `sc`; for older devices also `ediv` and `rand` |

@@ -326,7 +326,7 @@ None of the first six needs an adapter.
 | --- | --- |
 | First working mouse | `hello`, `devices`, `scan`, `pair`, `answer`, `forget`; root only |
 | Phase 2a | Everything else, except the parts below |
-| Phase 2b | `show-code`, `compare`, `enter-code`; the `gatt-` requests |
+| Phase 2b | `show-code`, `compare`, `enter-code`; the `gatt-` requests; `battery` |
 | Phase 3 | `pair-incoming`, `enter-pin`, `incoming` |
 
 **Open, but blocking nothing:** whether to offer a small C library, so that

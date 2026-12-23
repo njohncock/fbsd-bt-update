@@ -77,20 +77,20 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
 * **LE Flow Control (new work):** The kernel ignores the result of `LE_Read_Buffer_Size` and counts LE packets against the Classic ACL buffers. `ng_hci` and `ng_l2cap` need a separate LE pool, falling back to the shared one when the controller reports a length of zero (Core v7.0, Vol 4 Part E, §7.8.2).
 * **SSP Events (new work):** `ng_hci` recognises only two of the SSP events and rejects the replies to the rest. A daemon on a raw HCI socket sees them all regardless, so this is mostly correctness and log noise; the pairing logic belongs in `bluetoothd`.
 * **LE Event Mask Constants (bug fix):** In `ng_hci.h`, the constants from `NG_HCI_LEEVMSK_CONNLESS_IQ_REP` up are four bits too low (§7.8.1). Nothing in the tree uses them yet.
-* **Encryption Race Prevention (`SO_L2CAP_ENCRYPTED`):** Already in stock FreeBSD. `bluetoothd` opens ATT (`CID 0x0004`) to a bonded device with it set, so no GATT traffic passes before the link is encrypted. The option only *waits* for encryption; something else has to start it (next item).
+* **Encryption Race Prevention (`SO_L2CAP_ENCRYPTED`):** Already in stock FreeBSD, for LE only (K56). `bluetoothd` opens ATT (`CID 0x0004`) to a bonded device with it set, so no GATT traffic passes before the link is encrypted. The option only *waits* for encryption; something else has to start it (next item).
 * **Reconnecting a Sleeping Peripheral:** A waking mouse or keyboard advertises; the controller's auto-connect accepts it and we are the Central. `bluetoothd` must then **start** encryption with `LE_Enable_Encryption` and the stored LTK. `LE_Long_Term_Key_Request` is generated only when the local device is the Peripheral (Vol 4 Part E, §7.7.65.5), so answering it matters only if FreeBSD later acts as a peripheral.
 * **Adapter-Driven Reconnect:** From `fbsd-ble`, where it worked on hardware (AX201 and a BLE mouse, connected about a second after a click). The kernel keeps one LE connection request pending against the controller's accept list, so sleeping devices reconnect without scanning. `bluetoothd` decides which devices are on the list.
 * **LE Connection-Parameter Updates:** From `fbsd-ble`. Forwards peripheral connection-parameter update requests (interval, latency, supervision timeout) to the controller to prevent high-polling-rate mice from stalling or disconnecting.
-* **Connection Parameters Are Per Device:** `fbsd-ble` made the kernel open every LE connection with timing meant for a mouse (7.5-15 ms interval, 2 s timeout), which would drain a battery sensor that does not ask for something slower. The kernel default becomes moderate, and `bluetoothd` sets the timing for each device after connecting: fast for HID, slow for sensors.
+* **Connection Parameters Are Per Device:** `fbsd-ble` made the kernel open every LE connection with timing meant for a mouse (7.5-15 ms interval, 2 s timeout), which would drain a battery sensor that does not ask for something slower. The kernel default becomes moderate, and `bluetoothd` sets the timing for each device after connecting ([docs/engine.md](docs/engine.md), section 6).
 * **Fixed-Channel Access (O6, decided):** Today only *raw* Bluetooth sockets are privilege-checked, so any local user could connect to a device's SMP or ATT channel, bypassing the rules in 3.2 or taking the channel before `bluetoothd` does. `ng_btsocket_l2cap.c` will require `PRIV_NETBLUETOOTH_RAW` to connect to either channel, with a `sysctl` to turn the check off. Other channels stay open to everyone. It is a separate patch, and `bluetoothd` does not depend on it: `bluetoothd.casper` opens these channels as root either way.
 
 ### 3.2 Userland Coordinator Daemon (`bluetoothd`)
-* **Modular Engine Split (`engine_ops`):** Separates daemon policy (device registry, auto-reconnect, IPC, persistence) from transport-specific protocol engines. Policy code never sees whether a device is Classic or LE: both engines share one typed address (address + public/random), one pairing-prompt shape and one bond record. The engines are modules in one process, because they share a controller, a raw HCI socket and a key store. The split is in [docs/engine.md](docs/engine.md).
+* **Modular Engine Split (`engine_ops`):** Separates daemon policy (device registry, auto-reconnect, IPC, persistence) from transport-specific protocol engines. Policy code never sees whether a device is Classic or LE: both engines share one typed address (address + public/random), one pairing-prompt shape and one device record. The engines are modules in one process, because they share a controller, a raw HCI socket and a key store. The split is in [docs/engine.md](docs/engine.md).
   * **Classic Engine:** Manages Inquiry scans (`GIAC` + `Remote_Name_Request`), Link Key storage, interactive SSP (Numeric Comparison, Passkey Entry, Just Works), legacy PIN pairing for older devices, and a minimal AVRCP Target (`PSM 0x0017`) for headset Play/Pause/Volume buttons.
   * **LE Engine:** Manages GAP scanning/connections, SMP pairing/bonding, ATT transaction queuing (`CID 0x0004`), GATT service/characteristic caching, and GATT Battery Service (`0x180F`) polling/notifications. It uses the kernel's fixed-channel L2CAP sockets (CID 4 and 6), not raw ACL hooks, so Classic traffic is unaffected.
 * **ATT Transaction Queue & Event Routing:** Serializes ATT requests from all users of a connection. Notifications (`0x1B`) and indications (`0x1D`) skip the queue and go to whoever subscribed to that handle: the HID code is one subscriber, BLE apps are others. Indications are always confirmed. HID reports are held back until every Report characteristic has been matched to its report ID and type (Report Reference, `0x2908`), or restored from the cache; this affects HID handles only. A slow client loses its own events and never delays anyone else.
-* **GATT Cache:** Stored with the bond, so a waking device needs no discovery; `fbsd-ble` repeated it on every reconnect. It is dropped when the device reports Service Changed or its Database Hash differs (Vol 3 Part C, §10.3.2). For a device that is known but not bonded, it may be reused only after checking the Database Hash (Vol 3 Part G, attribute caching).
-* **Unified Dual-Mode Device Store (`/var/db/bluetooth`):** One record per logical device on each adapter (3.12), found by identity address, with Resolvable Private Addresses resolved through the stored IRK. It holds the link key, LTK, EDIV, Rand, IRK and CSRK, and for each key its size, whether it was authenticated (MITM) and whether Secure Connections made it. Those last three are required, not optional: Cross-Transport Key Derivation (CTKD) must not replace a key with a weaker one (Vol 3 Part C, §14.1). Files belong to `_bluetooth`, are closed to everyone else, and are replaced atomically. The format is in [docs/store.md](docs/store.md). **Keys are optional:** many sensors never pair, so a record can describe a known device without any, with its own settings such as whether to reconnect automatically and which timing to use.
+* **GATT Cache:** Saved beside the device's record, so a waking device needs no discovery; `fbsd-ble` repeated it on every reconnect. It is dropped when the device reports Service Changed or its Database Hash differs (Vol 3 Part C, §10.3.2). For a device that is known but not bonded, it may be reused only after checking the Database Hash (Vol 3 Part G, attribute caching).
+* **Unified Dual-Mode Device Store (`/var/db/bluetooth`):** One record per logical device on each adapter (3.12), found by identity address, with Resolvable Private Addresses resolved through the stored IRK. It holds the link key, LTK, EDIV, Rand, IRK and CSRK, and for each key its size, whether it was authenticated (MITM) and whether Secure Connections made it. Those last three are required, not optional: Cross-Transport Key Derivation (CTKD) must not replace a key with a weaker one (Vol 3 Part C, §14.1). Files belong to `_bluetooth`, are closed to everyone else, and are replaced atomically. The format is in [docs/store.md](docs/store.md). **Keys are optional:** many sensors never pair, so a record can describe a known device without any, with its own settings such as whether to reconnect automatically.
 * **Base-Only IPC (`libnv` + `SOCK_SEQPACKET`):** Exposes `/var/run/bluetoothd.sock`. Clients connect without D-Bus. The messages are in [docs/client.md](docs/client.md).
   * **One message is one record.** The daemon does not call `nvlist_send()`/`nvlist_recv()`: they block until the peer finishes, set no record boundary, and allocate whatever size the peer's header claims, so one bad client could stall every device. It uses `nvlist_pack()` and `sendmsg(MSG_EOR)`, and a bounded non-blocking `recvmsg()` with `nvlist_unpack()`. A record can still be sent or received in pieces on FreeBSD (K46), so both sides carry on until `MSG_EOR`.
   * **Descriptors travel as `SCM_RIGHTS`** in that same message, since `nvlist_pack()` refuses an nvlist holding descriptors.
@@ -193,6 +193,7 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 | Netgraph modules | Same names as the base ones, so only one set can be loaded. Ours go in a second kernel directory (such as `/boot/kernel.btupdate`), booted once with `nextboot`; the next reboot returns to the normal kernel. It is rebuilt after each kernel update. |
 | Startup script | `bth`, enabled with `bth_enable`. Base already has a script called `bluetooth`. |
 | Adapter startup | Stock `devd` runs `service bluetooth quietstart` for every `ubt`. A higher-priority `devd` rule hands the adapter to the active stack instead. |
+| User and group | The install adds the user `_bluetooth` and the group `bluetooth`, and creates `/var/db/bluetooth`. Removing the new stack removes them. |
 | `sdpd` | Shared. It checks who registers a service, so `bluetoothd.casper` opens that connection. |
 
 **Only one stack runs.** `bluetoothd` refuses to start with the stock Netgraph modules, or while `hcsecd` or `bthidd` is running, and the startup scripts check the same. Switching stacks takes a reboot, because `ng_btsocket` cannot be unloaded.
@@ -200,7 +201,7 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 **Development and test system: FreeBSD 15.1,** on the test machine itself, with its own adapter. It stays 15.1 until the machine is upgraded.
 * **The code is written against `CURRENT`,** whose Bluetooth source is imported unchanged before the first change to it, and built and run on 15.1, as `fbsd-ble` was. This avoids a large port at the end.
 * **Modules are built against the source of the running kernel,** 15.1's. The few places where 15.1 differs are kept together in one list. Known so far: several `NG_HCI_EVMSK_*` constants are wrong in 15.1's `ng_hci.h`, and only `CURRENT` tells `devd` when an adapter is initialised or powered off.
-* **A kernel fault stops the real machine,** so changed Netgraph modules are only ever booted once from their own kernel directory, and `bthid` is loaded by hand, never at boot. The machine uses UFS, which has no boot environments, so a backup and a rehearsal come first. The routine is in [docs/testing.md](docs/testing.md).
+* **A kernel fault stops the real machine,** so changed Netgraph modules are only ever booted once from their own kernel directory, and `bthid` is loaded by hand, never at boot, until the startup script of Phase 2b loads it on that kernel. The machine uses UFS, which has no boot environments, so a backup and a rehearsal come first. The routine is in [docs/testing.md](docs/testing.md).
 * **`CURRENT` is compared with our copy** every few weeks and before each milestone, and relevant changes are brought in. A trial build and run on `CURRENT` comes before the work is called finished.
 
 **Becoming the replacement.** To keep this a matter of packaging:
@@ -268,7 +269,7 @@ A crash should be a short interruption that repairs itself. When `bluetoothd` di
 | Failure | Response |
 | --- | --- |
 | `bluetoothd` crashes | Restarted after about a second by `daemon(8)`. |
-| It keeps crashing | Give up after a few tries and log it clearly; a faulty device or an attacker may be the cause. `daemon(8)` limits the total number of restarts, so the specification must say how the count starts afresh after a healthy period. |
+| It keeps crashing | Give up after a few tries and log it clearly; a faulty device or an attacker may be the cause. `daemon(8)` limits the total number of restarts (`-C`, at most 128), so a way to start the count afresh after a healthy period is still to be found (section 5). |
 | `bluetoothd.casper` dies | `bluetoothd` exits, and both restart together. |
 | The adapter disappears or resets | `bluetoothd` keeps running and keeps input devices (O2), and sets the adapter up again when it is back. |
 | One device misbehaves | Only that device is dropped, with a growing delay between retries. |
@@ -365,7 +366,8 @@ The likely files, from the top layer down, in the places FreeBSD uses for simila
    /var/db/bluetooth/               saved devices and keys
 ```
 
-While testing, the installed files go under the prefix of 3.7. 
+While testing, the installed files go under the prefix of 3.7.
+
 **Naming,** following FreeBSD's own habits (PROVENANCE K51):
 * **Kernel files** always carry their driver's name: `ng_hci_*`, `bthid.c`.
 * **Daemon files** have no common prefix. One is used only to group related files, such as `le_` and `classic_`.
@@ -396,7 +398,7 @@ The first tasks, in small steps, are in [docs/tasks.md](docs/tasks.md).
 The shortest path through the new design to a real device, before the full daemon is built.
 
 * **Goal:** the LE test mouse, paired through a slim `bluetoothd`, moves the pointer through `/dev/bthid` and `hidbus`, and reconnects after sleeping without its input device being recreated (O2).
-* **Needs from Phase 1:** steps 1, 3 and 4. LE flow control, SSP events and the ATT/SMP privilege patch (steps 2 and 5) can follow it.
+* **Needs from Phase 1:** steps 1, 3 and 4. The missing-link fix of step 2 comes along with step 1. LE flow control, SSP events and the ATT/SMP privilege patch (the rest of step 2, and step 5) can follow.
 * **Reuses from `fbsd-ble`:** SMP (`btsm.c`, `btsm_crypto.c`), the GATT client and HOGP, with their tests. The full map is in [docs/reuse.md](docs/reuse.md).
 * **Included:** one adapter, one device, pairing started from a minimal `btctl`, and a saved bond.
 * **Left for Phases 2a and 2b:** the Casper service and sandbox, the full client protocol and its permissions, the GATT cache, several devices, and `rc.d`/`devd` integration. Until permissions exist, the control socket is for root only.
@@ -412,7 +414,7 @@ The same mouse as in the milestone, now served by the real `bluetoothd`.
 ### Phase 2b: Complete LE Support
 Something that can be used day to day for LE devices.
 
-1. Complete the LE engine, adapting the `fbsd-ble` code and its tests: GAP scanning, SMP pairing/bonding (LTK + IRK), pairing with a code, RPA resolution, ATT queue, GATT cache.
+1. Complete the LE engine, adapting the `fbsd-ble` code and its tests: GAP scanning, SMP pairing/bonding (LTK + IRK), pairing with a code, RPA resolution, ATT queue, GATT cache, Battery Service (`0x180F`).
 2. Extend the milestone's HOGP path to several devices at once: BLE mice and keyboards that survive sleep and laptop suspend.
 3. Implement the `rc.d` script and `devd` rule in their side-by-side form (3.7). Run `bluetoothd` under `daemon(8)`, with the clean start of 3.10.
 4. Read a non-HID BLE device through `btctl`, using only the generic GATT interface, to prove that the engine does not depend on HID.
@@ -421,7 +423,7 @@ Something that can be used day to day for LE devices.
 A quick check on 2026-12-23 found nothing in the design that blocks Classic. Known points for this phase: the engine must check encryption itself (K56); devices call us, so we listen before connecting; the HID descriptor comes from SDP, which needs the small `libsdp` addition; and it is open whether headphones that call us need a listener while `virtual_oss` still makes its own connections.
 
 1. Implement the Classic engine: Inquiry, Link Key authentication, SSP with the pairing agent, legacy PIN pairing, Classic HID framing. First check the pending FreeBSD work on SSP noted by `fbsd-ble`. Then dual-mode bonds and CTKD, which need both engines.
-2. Confirm that unmodified `virtual_oss` plays to headphones paired by `bluetoothd`. Then add minimal AVRCP Target (`PSM 0x0017`), Battery Service (`0x180F`), and last the `virtual_oss` FD handoff, including the `libsdp` addition.
+2. Confirm that unmodified `virtual_oss` plays to headphones paired by `bluetoothd`. Then add minimal AVRCP Target (`PSM 0x0017`), and last the `virtual_oss` FD handoff, including the `libsdp` addition.
 3. Add resume recovery and run multi-adapter / suspend-resume stress tests, on the test system and on `CURRENT`, including killing `bluetoothd` and `bluetoothd.casper` with devices connected.
 4. Compatibility check (3.9): run the existing base tools, and settings and pairings from a stock system, against the new stack. Nothing in base is replaced until this passes.
 5. Prepare the move into base (3.7): patches, manual pages, and the retirement of `hcsecd` and `bthidd`.
@@ -455,3 +457,18 @@ The project began with a list of six places where an earlier sketch of this desi
 | O5 | Who may scan, pair and forget devices? | Root or members of a new `bluetooth` group; any local user may view status (3.2). A paired keyboard can type as whoever is logged in. Not chosen: any local user may do everything; the existing `operator` group, which also gives access to disks and shutdown. |
 | O6 | Should opening ATT or SMP directly need privilege? | Yes, for both, as a separate kernel patch with a `sysctl` (3.1). BLE apps go through `bluetoothd`. The nearest precedent is low TCP and UDP ports: an open socket type with some numbers reserved, and a `sysctl` to change it. Ours applies on connect rather than bind, because only one program can hold each channel per device. Not chosen: SMP only, which leaves devices open to interference; no change, which leaves O5 easy to bypass. |
 | O7 | Which engine first? | LE. `fbsd-ble` has working, tested code for pairing, GATT and HOGP, proven with a BLE mouse, so failures are more likely to be in the new parts. LE also makes the harder demands on the engine interface. Not chosen: Classic first, where SSP must be written from scratch. |
+
+### Still Open
+
+None of these holds up the first mouse. They are answered in the phase named.
+
+| Question | Phase |
+| --- | --- |
+| How `daemon(8)`'s restart count starts afresh after a healthy period (3.10) | 2b |
+| Which stack starts at boot, when `rc.conf` enables both and the kernel may be either one (3.7) | 2b |
+| Touchpad settings after sleep, a held gamepad stick, and "no key" in lists of keys ([docs/bthid.md](docs/bthid.md), section 12) | 2b |
+| A C library for clients ([docs/client.md](docs/client.md), section 11) | After 2b |
+| Classic devices that cannot encrypt ([docs/engine.md](docs/engine.md), rule 9) | 3 |
+| Whether headphones and speakers reconnect by themselves ([docs/settings.md](docs/settings.md)) | 3 |
+| Listening for headphones that call us, and how `virtual_oss` gets its sockets ([docs/casper.md](docs/casper.md), section 10) | 3 |
+| Whether PIN pairing is written before SSP. Suggested, not decided | 3 |
