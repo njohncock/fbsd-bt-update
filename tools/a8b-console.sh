@@ -57,7 +57,10 @@ GENERIC-DEBUG) ;;
 *)	say "a8b: this is not the GENERIC-DEBUG kernel; stopping"
 	exit 1 ;;
 esac
-say "commit: $(cd "$REPO" && git rev-parse --short=12 HEAD 2>/dev/null)"
+# As root, git refuses a repository owned by another user unless it is
+# marked safe; -c marks it for this one command and changes no file.
+say "commit: $(git -c safe.directory="$REPO" -C "$REPO" \
+    rev-parse --short=12 HEAD 2>&1)"
 say "bthid.ko: $(sha256 -q "$REPO/obj/debug/bthid.ko")"
 say "kern.evdev.rcpt_mask: $(sysctl -n kern.evdev.rcpt_mask)"
 
