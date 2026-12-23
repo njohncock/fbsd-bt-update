@@ -41,7 +41,7 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
 |                                                                             |
 |  +---------------------------+  +----------------------------------------+  |
 |  | Policy & State Layer      |  | Protocol Engines (bt_engine_ops)       |  |
-|  | - Unified Bond Store      |  | - Classic Engine (Inquiry, Link Keys,  |  |
+|  | - Unified Device Store    |  | - Classic Engine (Inquiry, Link Keys,  |  |
 |  |   (Link Key, LTK, IRK)    |  |   SSP Numeric Comp / Passkey, AVRCP)   |  |
 |  | - Interactive Pair Agent  |  | - LE Engine (GAP, SMP, ATT Mux CID 4,  |  |
 |  | - ACPI Suspend Recovery   |  |   GATT Cache, SO_L2CAP_ENCRYPTED)      |  |
@@ -90,7 +90,7 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
   * **LE Engine:** Manages GAP scanning/connections, SMP pairing/bonding, ATT transaction queuing (`CID 0x0004`), GATT service/characteristic caching, and GATT Battery Service (`0x180F`) polling/notifications. It uses the kernel's fixed-channel L2CAP sockets (CID 4 and 6), not raw ACL hooks, so Classic traffic is unaffected.
 * **ATT Transaction Queue & Event Routing:** Serializes ATT requests from all users of a connection. Notifications (`0x1B`) and indications (`0x1D`) skip the queue and go to whoever subscribed to that handle: the HID code is one subscriber, BLE apps are others. Indications are always confirmed. HID reports are held back until every Report characteristic has been matched to its report ID and type (Report Reference, `0x2908`), or restored from the cache; this affects HID handles only. A slow client loses its own events and never delays anyone else.
 * **GATT Cache:** Stored with the bond, so a waking device needs no discovery; `fbsd-ble` repeated it on every reconnect. It is dropped when the device reports Service Changed or its Database Hash differs (Vol 3 Part C, §10.3.2). For a device that is known but not bonded, it may be reused only after checking the Database Hash (Vol 3 Part G, attribute caching).
-* **Unified Dual-Mode Bond Store (`/var/db/bluetooth`):** One record per logical device on each adapter (3.12), found by identity address, with Resolvable Private Addresses resolved through the stored IRK. It holds the link key, LTK, EDIV, Rand, IRK and CSRK, and for each key its size, whether it was authenticated (MITM) and whether Secure Connections made it. Those last three are required, not optional: Cross-Transport Key Derivation (CTKD) must not replace a key with a weaker one (Vol 3 Part C, §14.1). Files are root-only and replaced atomically. **Keys are optional:** many sensors never pair, so a record can describe a known device without any, with its own settings such as whether to reconnect automatically and which timing to use.
+* **Unified Dual-Mode Device Store (`/var/db/bluetooth`):** One record per logical device on each adapter (3.12), found by identity address, with Resolvable Private Addresses resolved through the stored IRK. It holds the link key, LTK, EDIV, Rand, IRK and CSRK, and for each key its size, whether it was authenticated (MITM) and whether Secure Connections made it. Those last three are required, not optional: Cross-Transport Key Derivation (CTKD) must not replace a key with a weaker one (Vol 3 Part C, §14.1). Files are root-only and replaced atomically. **Keys are optional:** many sensors never pair, so a record can describe a known device without any, with its own settings such as whether to reconnect automatically and which timing to use.
 * **Base-Only IPC (`libnv` + `SOCK_SEQPACKET`):** Exposes `/var/run/bluetoothd.sock`. Clients connect without D-Bus. The messages are in [docs/client.md](docs/client.md).
   * **One message is one record.** The daemon does not call `nvlist_send()`/`nvlist_recv()`: they block until the peer finishes, set no record boundary, and allocate whatever size the peer's header claims, so one bad client could stall every device. It uses `nvlist_pack()` and `sendmsg(MSG_EOR)`, and a bounded non-blocking `recvmsg()` with `nvlist_unpack()`. A record can still be sent or received in pieces on FreeBSD (K46), so both sides carry on until `MSG_EOR`.
   * **Descriptors travel as `SCM_RIGHTS`** in that same message, since `nvlist_pack()` refuses an nvlist holding descriptors.
@@ -109,7 +109,7 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
 
   Pairing keys are never sent to any client, and the GATT interface refuses the HID Service to everyone, since watching a keyboard's reports would reveal what is typed. The peer credentials carry at most 16 groups; the client specification says what happens for users in more.
 * **Interactive Pairing Agent:** The client that starts a pairing is its agent: `bluetoothd` sends it the questions, and it shows them to the user. See 3.11.
-* **Privilege Separation (O1, decided):** `bluetoothd` runs in capability mode as a dedicated unprivileged user. Privileged operations go through a small private Casper service, `bluetoothd.casper`, the pattern `syslogd` and `rtsold` use in base. See 3.6.
+* **Privilege Separation (O1, decided):** `bluetoothd` runs in capability mode as its own unprivileged user, `_bluetooth` (not to be confused with the group `bluetooth`, which is for people). Privileged operations go through a small private Casper service, `bluetoothd.casper`, the pattern `syslogd` and `rtsold` use in base. See 3.6.
 
 ### 3.3 Kernel Input Bridge (`bthid`)
 The exact interface is specified in [docs/bthid.md](docs/bthid.md). An LE peripheral with several HID Services uses one descriptor for each, because their report IDs may overlap.
@@ -161,7 +161,7 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 | `bluetoothd` (sandboxed, unprivileged user) | `bluetoothd.casper` (privileged) |
 | --- | --- |
 | All parsing: HCI events, SMP, ATT/GATT, SDP, AVDTP/AVRCP, HID descriptors, client messages | Open the raw HCI socket for an adapter |
-| Policy, engines, pairing agent, bond store | Connect or listen on L2CAP, on allowed channels only |
+| Policy, engines, pairing agent, device store | Connect or listen on L2CAP, on allowed channels only |
 | All traffic on descriptors already open | Netgraph adapter setup and teardown |
 | | Open `/dev/bthid` |
 
@@ -179,7 +179,7 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 **Consequences elsewhere**
 * `libsdp` opens its own connections, so it needs a small addition to use a socket that is already open.
 * `bluetoothd` does not start `virtual_oss`, since the sandbox cannot run programs. `virtual_oss` runs separately and connects to `/var/run/bluetoothd.sock`.
-* Bonds are written through a directory descriptor opened at startup. Hotplug and resume use service calls.
+* Saved devices are written through a directory descriptor opened at startup. Hotplug and resume use service calls.
 
 ### 3.7 Side by Side First, Replacement Later
 
@@ -191,6 +191,7 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 | Bonds and settings | Own files. Existing pairings are imported by reading the old files, which are never changed. |
 | `bthid` | A separate new module. It registers `hidbus` on `bthid` itself, so the `hidbus` in the standard kernel needs no change. |
 | Netgraph modules | Same names as the base ones, so only one set can be loaded. Ours go in a second kernel directory (such as `/boot/kernel.btupdate`), booted once with `nextboot`; the next reboot returns to stock. It is rebuilt after each kernel update. |
+| Startup script | `bth`, enabled with `bth_enable`. Base already has a script called `bluetooth`. |
 | Adapter startup | Stock `devd` runs `service bluetooth quietstart` for every `ubt`. A higher-priority `devd` rule hands the adapter to the active stack instead. |
 | `sdpd` | Shared. It checks who registers a service, so `bluetoothd.casper` opens that connection. |
 
@@ -205,7 +206,7 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 **Becoming the replacement.** To keep this a matter of packaging:
 1. The source is laid out like the FreeBSD tree, so kernel changes are ready-made patches.
 2. No path is hard-coded; the prefix is a build setting.
-3. Program, service and setting names are final from the start.
+3. Program and setting names are final from the start. The one exception is the startup script, `bth`, which would then be renamed `bluetooth`, and `bth_enable` with it.
 4. Kernel changes stay compatible with `hcsecd` and `bthidd`.
 
 Then the programs move into base, the kernel changes are merged, and `hcsecd` and `bthidd` are retired. When that happens is for FreeBSD to decide.
@@ -310,6 +311,60 @@ A device is paired with one particular adapter and knows it by that adapter's ad
 * **With one adapter, the user never has to name it.** With several, clients use a default adapter unless told otherwise.
 * **Bonds of an absent adapter are kept,** and `btctl` says that they belong to an adapter that is not present.
 
+### 3.13 Source Layout
+
+The likely files, from the top layer down, in the places FreeBSD uses for similar code. Folders are settled; file names inside the daemon may change as it is written.
+
+```text
+1. WHAT PEOPLE USE
+   usr.bin/bluetooth/btctl/         btctl.c  btctl.1
+        |
+        |  /var/run/bluetoothd.sock
+        v
+2. THE DAEMON (sandboxed, user _bluetooth)
+   usr.sbin/bluetooth/bluetoothd/
+     bluetoothd.c  bluetoothd.8     start-up and main loop
+     client.c                       messages from btctl and GUIs
+     adapter.c                      adapters
+     device.c                       connecting and reconnecting
+     pairing.c                      pairing rules and questions
+     device_store.c                 saved devices and keys
+
+3. PROTOCOL ENGINES (inside the daemon)
+     engine.h                       what both engines provide
+     le.c                           LE scanning and connections
+     le_pairing.c  le_crypto.c      LE pairing (SMP)
+     att.c  gatt.c                  reading and writing LE devices
+     hogp.c                         LE mice and keyboards
+     classic.c                      later: Classic scan and connect
+     classic_pairing.c              later: PIN and SSP
+     classic_hid.c  avrcp.c         later: input, media buttons
+     tests/                         tests, and a simulated device
+
+4. THE PRIVILEGED HELPER
+     bluetoothd_cap.c               the Casper commands
+        |                    |
+        |  /dev/bthid        |  Bluetooth sockets
+        v                    v
+5. KERNEL: INPUT             KERNEL: BLUETOOTH (existing, changed)
+   sys/dev/hid/              sys/netgraph/bluetooth/
+     bthid.c  bthid.h          socket/   ng_btsocket
+   sys/modules/hid/bthid/      l2cap/    ng_l2cap
+   share/man/man4/bthid.4      hci/      ng_hci
+   tests/sys/hid/            (ng_ubt is used unchanged)
+        |
+        v
+   hidbus -> mouse and keyboard drivers (existing)
+
+6. START-UP AND SETTINGS
+   libexec/rc/rc.d/bth              would become bluetooth
+   sbin/devd/bth.conf               would merge into bluetooth.conf
+   /etc/bluetooth/                  settings
+   /var/db/bluetooth/               saved devices and keys
+```
+
+While testing, the installed files go under the prefix of 3.7. Files are not named `smp`, which in FreeBSD means multiple processors.
+
 ---
 
 ## 4. Phased Implementation Roadmap
@@ -340,7 +395,7 @@ The shortest path through the new design to a real device, before the full daemo
 * **For testing only:** this version parses radio data without a sandbox, so it is not for daily use.
 
 ### Phase 2: `bluetoothd` Core and LE Engine
-1. Turn the milestone's daemon into the full `bluetoothd`, starting with **the sandbox, before other features are added**: `bluetoothd.casper`, `kqueue` loop, `libnetgraph` adapter bring-up, `/var/db/bluetooth` bond store, `/var/run/bluetoothd.sock`.
+1. Turn the milestone's daemon into the full `bluetoothd`, starting with **the sandbox, before other features are added**: `bluetoothd.casper`, `kqueue` loop, `libnetgraph` adapter bring-up, `/var/db/bluetooth` device store, `/var/run/bluetoothd.sock`.
 2. Implement the `rc.d` script and `devd` rule in their side-by-side form (3.7), and the `btctl` CLI client. Run `bluetoothd` under `daemon(8)`, with the clean start of 3.10.
 3. Complete the LE engine, adapting the `fbsd-ble` code and its tests: GAP scanning, SMP pairing/bonding (LTK + IRK), RPA resolution, ATT queue, GATT cache.
 4. Extend the milestone's HOGP path to several devices at once: BLE mice and keyboards that survive sleep and laptop suspend.

@@ -463,6 +463,7 @@ for, and are proposals until the owner or a test changes them.
 | D27 | The client protocol, version 0, as written in `docs/client.md`; its limits are first guesses | 3.2, 3.11 | K11, K12, K17, K19, K36, K46 to K49 |
 | D28 | The HID Service is closed to GATT clients, root included; root uses `hidraw`. Confirmed by the owner | 3.2 | K50; its reports reveal what is typed |
 | D29 | The driver, its module and its device file are all named `bthid`, matching `usbhid`. Earlier entries say `bthidbus`; `docs/bthidbus.md` is now `docs/bthid.md`. Confirmed by the owner | 3.3 | `usbhid` and `iichid` are the parents of `hidbus` (`sys/dev/hid/hidbus.c:961-962`); neither name was in use in FreeBSD's kernel, manual pages or Bluetooth tools |
+| D30 | Names: `btctl`; user `_bluetooth`; startup script `bth` until the stack replaces base; "device store" for the bond store, since known devices need no bond; `bthid_open` for `hid_open`; no file named `smp`. Chosen by the owner | 3.6, 3.7, 3.13 | `libexec/rc/rc.d/bluetooth` exists in base; `sys/sys/smp.h` means multiprocessing; users such as `_dhcp` (`etc/master.passwd`) |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

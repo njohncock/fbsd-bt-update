@@ -7,7 +7,7 @@ unmarked choices are this project's own.
 ## 1. The idea
 
 `bluetoothd` reads data from any radio in range, so it runs in a sandbox
-(capability mode) as an ordinary user. The sandbox forbids opening new
+(capability mode) as the unprivileged user `_bluetooth`. The sandbox forbids opening new
 connections (K6). A second, very small process keeps root and does only that:
 it opens something, hands over the descriptor, and forgets it.
 
@@ -54,7 +54,7 @@ Requests and replies are nvlists. libcasper adds `cmd` and `error`.
 | `adapter_detach` | Nothing | Taking an adapter down |
 | `l2cap_connect` | Connecting socket | Reaching a device |
 | `l2cap_listen` | Listening socket | Classic devices that call us |
-| `hid_open` | `/dev/bthid` | One per HID Service |
+| `bthid_open` | `/dev/bthid` | One per HID Service |
 
 A seventh, `sdpd_open`, arrives with the Classic engine (section 5).
 
@@ -151,7 +151,7 @@ one (K44).* `bluetoothd` accepts by itself, which the sandbox allows.
 socket on the same adapter already uses, even an outgoing one (K42). So
 `bluetoothd` opens its listening sockets first.
 
-### `hid_open`
+### `bthid_open`
 
 No arguments. Opens `/dev/bthid` for reading and writing, non-blocking,
 and returns `hid`. Rights: read, write, event, and only the four ioctls of
@@ -200,10 +200,10 @@ logs them: they mean a bug or an attack.
 1. `bluetoothd` starts as root and checks that no other stack is running.
 2. It calls `cap_init()` before opening anything else, so that the service
    inherits nothing, then opens the service and closes the first channel.
-3. It opens its control socket, bond and settings directories, and the log.
+3. It opens its control socket, device store and settings directories, and the log.
 4. It clears the supplementary groups, sets group and user, enters capability
    mode. *The groups must come first: the sandbox forbids it later (K38).*
-5. Only now does it read bonds or settings, attach adapters or accept
+5. Only now does it read saved devices or settings, attach adapters or accept
    clients.
 
 **If the service dies,** the next call fails and `bluetoothd` exits; both are
@@ -233,7 +233,7 @@ Bluetooth channels through the service, or become root by asking.
 | 2 | Unknown command, unknown key, every channel not switched on: refused and logged | Nothing |
 | 3 | Adapter names such as `ubt`, `ubt0x`, `ubt0:hook`, `../ubt0`: refused | Nothing |
 | 4 | Each returned descriptor allows its listed rights and nothing else | Modules |
-| 5 | `hid_open` works from inside the sandbox; a direct `open` does not | `bthid` |
+| 5 | `bthid_open` works from inside the sandbox; a direct `open` does not | `bthid` |
 | 6 | Killing either process ends the other | Nothing |
 | 7 | No descriptors build up in the service after 1000 calls, half of them failing | Modules |
 | 8 | Attach, attach again (`created` false), detach twice; a partial graph is rebuilt | Adapter |
