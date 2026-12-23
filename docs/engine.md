@@ -109,7 +109,9 @@ open is secured or dropped, then the real list is set (roadmap 3.10).
 
 **`key_refused` never deletes a key.** The device may have been reset, or
 something may be imitating it. The key is kept, the device is not reconnected
-for now, and clients are told. Only a user can pair it again or forget it.
+for now, and clients are told with the `key-refused` warning, so that they can
+offer "Pair again". Only a user can pair it again or forget it. The old key is
+replaced only once the new pairing has succeeded.
 
 **Input devices**
 - `hid.c` opens one `/dev/bthid` for each `hid_service`, once `hid_ready`

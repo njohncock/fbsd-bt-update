@@ -226,6 +226,12 @@ and `warnings`:
 (K17). Another warning, `abilities-changed`, comes later in a `device` event,
 when a paired device starts to declare something new.
 
+`key-refused` also comes in a `device` event: a paired device no longer
+accepts the saved key. It may have been reset or paired elsewhere, or something
+may be imitating it. `bluetoothd` keeps the key and stops reconnecting. A
+client should say so and offer to pair again, which is an ordinary `pair` that
+the user has to start; it must never do that by itself.
+
 **Pairing keys are never sent to any client,** root included.
 
 ## 7. Events
