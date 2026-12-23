@@ -1,0 +1,131 @@
+# When each phase is done
+
+A phase is finished when every box is ticked, not when its code is written.
+Nothing is ticked yet except the planning.
+
+The [roadmap](../ROADMAP.md) says what each phase contains; this file only
+says how we know that it works. Times and counts are first guesses.
+
+**Ticking a box.** Each tick is backed by an entry in the tests table of
+[PROVENANCE.md](../PROVENANCE.md), with the date and the commit. "It should
+work" is not a tick. If a later change breaks something, its box is unticked.
+A box that turns out to be wrong is changed openly, in its own commit.
+
+## Every phase
+
+- [ ] It builds on 15.1 without new compiler warnings.
+- [ ] All earlier unit tests still pass.
+- [ ] The kernel part has run on the kernel with extra checks, with no
+      complaints from it ([testing.md](testing.md), section 7).
+- [ ] `CURRENT` has been compared with our copy, and relevant changes taken.
+- [ ] PROVENANCE.md covers everything used, and adapted files keep their
+      notices.
+- [ ] The documents describe what was built, not what was planned.
+- [ ] The owner has read the changes and can say what each part does.
+- [ ] README.md says what works and what does not.
+
+## Before the first kernel test
+
+- [x] The testing routine is written.
+- [x] Crash dumps are turned on.
+- [ ] `dumpon -l` names a device.
+- [ ] The laptop is backed up to another disk.
+- [ ] The one-time boot has been rehearsed, and the second restart came back
+      to the normal kernel.
+
+## Phase 1a: what the first mouse needs
+
+**The kernel input driver**
+- [ ] A fake mouse moves the pointer and a fake keyboard types.
+- [ ] Tests 1 to 12 in [bthid.md](bthid.md) pass on 15.1.
+- [ ] Creating and closing a device 1000 times loses no memory.
+- [ ] Killing the test program at any moment never harms the kernel.
+
+**The Bluetooth modules**
+- [ ] FreeBSD's source was imported unchanged, in a commit of its own.
+- [ ] Each change after that is its own commit, with its reason and source.
+- [ ] The modules boot from their own directory, and `ubt0` appears.
+- [ ] `hcsecd` and `bthidd` from `fbsd-ble` still work the mouse on them, which
+      shows that the old programs are not broken.
+- [ ] The mouse reconnects by auto-connect after being switched off and on.
+
+## Milestone: one working mouse
+
+- [ ] The mouse is found and paired with `btctl`.
+- [ ] It moves the pointer, and its buttons and wheel work, through
+      `/dev/bthid`.
+- [ ] After its own sleep, it works again within about 2 seconds of a click.
+- [ ] Its input device stays the same one through that sleep.
+- [ ] It comes back after a restart without being paired again.
+- [ ] `btctl` can forget it, and it then no longer connects.
+- [ ] The control socket is open to root only.
+- [ ] Every privileged action goes through the one internal interface.
+- [ ] The adapted pairing, GATT and HOGP tests pass.
+- [ ] It has been used for an hour without a fault.
+
+**Not needed here:** sandbox, groups, GATT cache, several devices, startup
+scripts. If one of these creeps in, it is moved to Phase 2.
+
+## Phase 1b: the rest of the kernel work
+
+- [ ] The event constants match the specification.
+- [ ] LE data never exceeds the buffers that the adapter reports.
+- [ ] The remaining SSP events no longer cause errors in the kernel.
+- [ ] Root can open ATT and SMP, an ordinary user cannot, and turning the
+      `sysctl` off allows it again.
+
+This may be done before or after the mouse, but before Phase 2 ends.
+
+## Phase 2: the full daemon and LE
+
+**Safety**
+- [ ] `bluetoothd` runs as `_bluetooth`, inside the sandbox.
+- [ ] Tests 1 to 10 in [casper.md](casper.md) pass; test 11 waits for a
+      second adapter.
+- [ ] Tests 1 to 11 in [client.md](client.md) pass.
+- [ ] Damaged radio data, from the simulated device, never stops the daemon.
+
+**Devices**
+- [ ] A mouse and a keyboard work at once, and sleep and wake separately.
+- [ ] A keyboard is paired with a 6-digit code.
+- [ ] No key stays held down when a keyboard drops out while typing.
+- [ ] Both survive laptop suspend and resume.
+- [ ] Waking does not read the GATT layout again.
+- [ ] A device that changes its private address is still recognised.
+- [ ] A BLE device that is not HID can be read with `btctl`.
+
+**Running it**
+- [ ] `service bth start` and `stop` work, and it can start at boot.
+- [ ] A Bluetooth keyboard works at the login prompt.
+- [ ] It refuses to start beside `hcsecd` or `bthidd`.
+- [ ] Killing `bluetoothd` brings everything back within a few seconds.
+- [ ] Removing it all leaves the laptop as it was.
+- [ ] It has been in daily use for two weeks without `fbsd-ble`.
+
+## Phase 3: Classic, audio and hardening
+
+- [ ] An older device pairs with a PIN.
+- [ ] A phone or computer pairs with matching numbers.
+- [ ] A Classic keyboard or mouse works through `/dev/bthid`.
+- [ ] Classic and LE devices work at the same time.
+- [ ] Unmodified `virtual_oss` plays music to paired headphones.
+- [ ] Play, pause and volume buttons work.
+- [ ] When headphones drop out, sound stays silent, and returns with them.
+- [ ] Two adapters each keep their own devices.
+- [ ] 50 suspends and resumes, with devices connected, without a restart of
+      the daemon.
+- [ ] Everything in roadmap section 3.9 has been tried and works as it says.
+- [ ] All of it has been built and run on `CURRENT`.
+
+## What cannot be tested yet
+
+These need equipment beyond the test mouse and laptop, so each is noted here
+instead of being skipped quietly:
+
+| Box | Needs |
+| --- | --- |
+| Reading a device that is not HID | A sensor or similar |
+| Two adapters | A second adapter |
+| Classic keyboard or mouse | One of either |
+| Play, pause and volume buttons | Headphones or a speaker that has them |
+| `CURRENT` | A `CURRENT` system with an adapter |

@@ -374,7 +374,7 @@ While testing, the installed files go under the prefix of 3.7.
 
 ## 4. Phased Implementation Roadmap
 
-**Status:** Phase 0. The design decisions are made; all three specifications are written, and `blued` is reviewed, so Phase 0 is complete. There is no code in this repository yet.
+**Status:** Phase 0. The design decisions are made; all three specifications are written, and `blued` is reviewed, so Phase 0 is complete. There is no code in this repository yet. What must work before each phase counts as finished is in [docs/checklists.md](docs/checklists.md).
 
 ### Phase 0: Design Decisions
 1. Done: O1 to O7 (section 5).
