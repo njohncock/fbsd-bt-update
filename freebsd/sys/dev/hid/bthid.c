@@ -35,8 +35,10 @@
  * The last close deletes the device.  Only that close removes it: a
  * detach from outside, such as "devctl detach", is refused.
  *
- * write(2) carries one input report to hidbus.  Not yet: requests from
- * drivers (output, set and get report), link state, poll and kqueue.
+ * write(2) carries one input report to hidbus.  Output reports from
+ * drivers, such as keyboard LEDs, are queued as OUTPUT records for
+ * read(2), with poll(2) and kqueue(2).  Not yet: set and get report,
+ * link state.
  */
 
 #include <sys/param.h>
@@ -44,6 +46,7 @@
 #include <sys/bus.h>
 #include <sys/cnv.h>
 #include <sys/conf.h>
+#include <sys/event.h>
 #include <sys/fcntl.h>
 #include <sys/filio.h>
 #include <sys/kernel.h>
@@ -52,8 +55,10 @@
 #include <sys/module.h>
 #include <sys/mutex.h>
 #include <sys/nv.h>
+#include <sys/poll.h>
 #include <sys/priority.h>
 #include <sys/queue.h>
+#include <sys/selinfo.h>
 #include <sys/sysctl.h>
 #include <sys/taskqueue.h>
 #include <sys/uio.h>
@@ -73,6 +78,14 @@ enum bthid_state {
 	BTHID_STATE_FAILED,	/* Attaching failed */
 };
 
+/* A record waiting for read(2): the header, then length bytes. */
+struct bthid_req {
+	TAILQ_ENTRY(bthid_req)	link;
+	struct bthid_record	rec;
+	uint8_t			*data;	/* rec.length bytes, or NULL */
+};
+TAILQ_HEAD(bthid_reqs, bthid_req);
+
 /* One per open of /dev/bthid. */
 struct bthid_instance {
 	struct mtx		mtx;	/* Protects the fields marked (m) */
@@ -80,8 +93,16 @@ struct bthid_instance {
 	bool			closing; /* (m) Last close has begun */
 	bool			creating; /* (m) BTHID_CREATE is running */
 	bool			ready_read; /* (m) READY was returned */
-	int			ready_error; /* (m) value of READY */
 	device_t		dev;	/* (m) The bthid device, or NULL */
+
+	/*
+	 * Records for read(2), in the order they were made.  READY has a
+	 * place of its own, so it is never refused (docs/bthid.md, 5).
+	 */
+	struct bthid_reqs	queue;	/* (m) */
+	u_int			nqueued; /* (m) On queue, READY not counted */
+	struct bthid_req	ready;	/* (m) */
+	struct selinfo		rsel;	/* poll and kqueue; knlist uses mtx */
 
 	/* Set by BTHID_CREATE, then constant. */
 	char			name[BTHID_MAX_NAME + 1];
@@ -93,6 +114,7 @@ struct bthid_instance {
 	hid_size_t		rdesc_len;
 	hid_size_t		isize;	/* Longest input report, ID included */
 	bool			uses_ids; /* Input reports start with an ID */
+	bool			out_ids; /* Output reports start with an ID */
 	struct taskqueue	*tq;
 	struct task		attach_task;
 
@@ -123,6 +145,8 @@ static d_open_t		bthid_open;
 static d_read_t		bthid_read;
 static d_write_t	bthid_write;
 static d_ioctl_t	bthid_ioctl;
+static d_poll_t		bthid_poll;
+static d_kqfilter_t	bthid_kqfilter;
 
 static struct cdevsw bthid_cdevsw = {
 	.d_version =	D_VERSION,
@@ -130,7 +154,19 @@ static struct cdevsw bthid_cdevsw = {
 	.d_read =	bthid_read,
 	.d_write =	bthid_write,
 	.d_ioctl =	bthid_ioctl,
+	.d_poll =	bthid_poll,
+	.d_kqfilter =	bthid_kqfilter,
 	.d_name =	"bthid",
+};
+
+static int	bthid_kqread(struct knote *kn, long hint);
+static void	bthid_kqdetach(struct knote *kn);
+
+static const struct filterops bthid_filterops_read = {
+	.f_isfd =	1,
+	.f_detach =	bthid_kqdetach,
+	.f_event =	bthid_kqread,
+	.f_copy =	knote_triv_copy,
 };
 
 static struct cdev *bthid_cdev;
@@ -165,6 +201,33 @@ bthid_printable(char *dst, const char *src, size_t size)
 	for (i = 0; i + 1 < size && src[i] != '\0'; i++)
 		dst[i] = (src[i] >= 0x20 && src[i] < 0x7f) ? src[i] : '?';
 	dst[i] = '\0';
+}
+
+/*
+ * Tells read(2), poll(2) and kqueue(2) that a record waits.  Called with
+ * the instance's mtx held.
+ */
+static void
+bthid_notify(struct bthid_instance *bi)
+{
+	mtx_assert(&bi->mtx, MA_OWNED);
+	wakeup(bi);
+	selwakeuppri(&bi->rsel, PZERO);
+	KNOTE_LOCKED(&bi->rsel.si_note, 0);
+}
+
+/* Frees the records still queued; READY is part of the instance. */
+static void
+bthid_free_queue(struct bthid_instance *bi)
+{
+	struct bthid_req *req;
+
+	while ((req = TAILQ_FIRST(&bi->queue)) != NULL) {
+		TAILQ_REMOVE(&bi->queue, req, link);
+		if (req != &bi->ready)
+			free(req, M_BTHID);
+	}
+	bi->nqueued = 0;
 }
 
 /*
@@ -327,6 +390,53 @@ bthid_intr_poll(device_t dev __unused, device_t child __unused)
 	/* No program runs when polling is needed (docs/bthid.md, 9). */
 }
 
+/*
+ * An output report from a driver, such as hkbd setting its LEDs.  It is
+ * queued as an OUTPUT record and never waits (docs/bthid.md, 5): the
+ * callers may hold locks, so the memory is taken without sleeping.
+ */
+static int
+bthid_hid_write(device_t dev, device_t child __unused, const void *data,
+    hid_size_t len)
+{
+	struct bthid_softc *sc = device_get_softc(dev);
+	struct bthid_instance *bi = sc->bi;
+	struct bthid_req *req;
+	int error;
+
+	if (len == 0)
+		return (EINVAL);
+	if (len > BTHID_MAX_REPORT)
+		return (EMSGSIZE);
+
+	req = malloc(sizeof(*req) + len, M_BTHID, M_NOWAIT | M_ZERO);
+	if (req == NULL)
+		return (ENOMEM);
+	req->data = (uint8_t *)(req + 1);
+	memcpy(req->data, data, len);
+	req->rec.operation = BTHID_OP_OUTPUT;
+	req->rec.report_type = HID_OUTPUT_REPORT;
+	req->rec.report_id = bi->out_ids ? req->data[0] : 0;
+	req->rec.length = len;
+
+	mtx_lock(&bi->mtx);
+	if (bi->closing) {
+		error = ENXIO;
+	} else if (bi->nqueued >= BTHID_QUEUE_LENGTH) {
+		error = ENOBUFS;
+	} else {
+		TAILQ_INSERT_TAIL(&bi->queue, req, link);
+		bi->nqueued++;
+		bthid_notify(bi);
+		req = NULL;
+		error = 0;
+	}
+	mtx_unlock(&bi->mtx);
+
+	free(req, M_BTHID);
+	return (error);
+}
+
 static int
 bthid_get_rdesc(device_t dev, device_t child __unused, void *data,
     hid_size_t len)
@@ -353,6 +463,7 @@ static device_method_t bthid_methods[] = {
 	DEVMETHOD(hid_intr_stop,	bthid_intr_stop),
 	DEVMETHOD(hid_intr_poll,	bthid_intr_poll),
 	DEVMETHOD(hid_get_rdesc,	bthid_get_rdesc),
+	DEVMETHOD(hid_write,		bthid_hid_write),
 
 	DEVMETHOD_END
 };
@@ -397,11 +508,14 @@ bthid_attach_task(void *arg, int pending __unused)
 		bus_topo_unlock();
 	}
 
+	/* READY goes after any records the drivers queued while attaching. */
 	mtx_lock(&bi->mtx);
 	bi->dev = dev;
-	bi->ready_error = error;
 	bi->state = error == 0 ? BTHID_STATE_READY : BTHID_STATE_FAILED;
-	wakeup(bi);
+	bi->ready.rec.operation = BTHID_OP_READY;
+	bi->ready.rec.value = error;
+	TAILQ_INSERT_TAIL(&bi->queue, &bi->ready, link);
+	bthid_notify(bi);
 	mtx_unlock(&bi->mtx);
 }
 
@@ -459,6 +573,10 @@ bthid_dtor(void *data)
 	bthid_instances--;
 	mtx_unlock(&bthid_global_mtx);
 
+	bthid_free_queue(bi);
+	knlist_clear(&bi->rsel.si_note, 0);
+	seldrain(&bi->rsel);
+	knlist_destroy(&bi->rsel.si_note);
 	free(bi->rdesc, M_BTHID);
 	mtx_destroy(&bi->mtx);
 	free(bi, M_BTHID);
@@ -482,11 +600,14 @@ bthid_open(struct cdev *dev __unused, int oflags __unused,
 	bi = malloc(sizeof(*bi), M_BTHID, M_WAITOK | M_ZERO);
 	mtx_init(&bi->mtx, "bthid instance", NULL, MTX_DEF);
 	bi->state = BTHID_STATE_NEW;
+	TAILQ_INIT(&bi->queue);
+	knlist_init_mtx(&bi->rsel.si_note, &bi->mtx);
 	TASK_INIT(&bi->attach_task, 0, bthid_attach_task, bi);
 
 	error = devfs_set_cdevpriv(bi, bthid_dtor);
 	if (error != 0) {
 		/* The destructor was not set, so undo its work here. */
+		knlist_destroy(&bi->rsel.si_note);
 		mtx_destroy(&bi->mtx);
 		free(bi, M_BTHID);
 		mtx_lock(&bthid_global_mtx);
@@ -496,11 +617,21 @@ bthid_open(struct cdev *dev __unused, int oflags __unused,
 	return (error);
 }
 
+/* Whether read(2) would return at once with an error: Failed, READY read. */
+static bool
+bthid_read_ends(struct bthid_instance *bi)
+{
+	mtx_assert(&bi->mtx, MA_OWNED);
+	return (bi->state == BTHID_STATE_FAILED && bi->ready_read &&
+	    TAILQ_EMPTY(&bi->queue));
+}
+
+/* One record per call (docs/bthid.md, section 4). */
 static int
 bthid_read(struct cdev *dev __unused, struct uio *uio, int ioflag)
 {
 	struct bthid_instance *bi;
-	struct bthid_record rec;
+	struct bthid_req *req;
 	int error;
 
 	error = devfs_get_cdevpriv((void **)&bi);
@@ -512,14 +643,11 @@ bthid_read(struct cdev *dev __unused, struct uio *uio, int ioflag)
 		mtx_unlock(&bi->mtx);
 		return (EINVAL);
 	}
-	for (;;) {
-		if (bi->state != BTHID_STATE_ATTACHING && !bi->ready_read)
-			break;
-		if (bi->state == BTHID_STATE_FAILED) {
+	while ((req = TAILQ_FIRST(&bi->queue)) == NULL) {
+		if (bthid_read_ends(bi)) {
 			mtx_unlock(&bi->mtx);
 			return (ENXIO);
 		}
-		/* Nothing waits: attaching, or no request yet. */
 		if ((ioflag & O_NONBLOCK) != 0) {
 			mtx_unlock(&bi->mtx);
 			return (EAGAIN);
@@ -531,24 +659,110 @@ bthid_read(struct cdev *dev __unused, struct uio *uio, int ioflag)
 		}
 	}
 
-	/* The READY record; if the buffer is too small, it stays. */
-	if (uio->uio_resid < (ssize_t)sizeof(rec)) {
+	/* If the buffer is too small, the record stays. */
+	if (uio->uio_resid < (ssize_t)(sizeof(req->rec) + req->rec.length)) {
 		mtx_unlock(&bi->mtx);
 		return (EMSGSIZE);
 	}
-	memset(&rec, 0, sizeof(rec));
-	rec.operation = BTHID_OP_READY;
-	rec.value = bi->ready_error;
-	bi->ready_read = true;
+	TAILQ_REMOVE(&bi->queue, req, link);
+	if (req == &bi->ready)
+		bi->ready_read = true;
+	else
+		bi->nqueued--;
 	mtx_unlock(&bi->mtx);
 
-	error = uiomove(&rec, sizeof(rec), uio);
+	/* The record is ours alone now; copy it out without the lock. */
+	error = uiomove(&req->rec, sizeof(req->rec), uio);
+	if (error == 0 && req->rec.length > 0)
+		error = uiomove(req->data, req->rec.length, uio);
+
 	if (error != 0) {
+		/* Put it back in front, so that nothing is lost. */
 		mtx_lock(&bi->mtx);
-		bi->ready_read = false;
+		TAILQ_INSERT_HEAD(&bi->queue, req, link);
+		if (req == &bi->ready)
+			bi->ready_read = false;
+		else
+			bi->nqueued++;
 		mtx_unlock(&bi->mtx);
+	} else if (req != &bi->ready) {
+		free(req, M_BTHID);
 	}
 	return (error);
+}
+
+/*
+ * poll(2) and select(2): readable when a record waits, or when read(2)
+ * would end with ENXIO.  write(2) never waits.
+ */
+static int
+bthid_poll(struct cdev *dev __unused, int events, struct thread *td)
+{
+	struct bthid_instance *bi;
+	int revents = 0;
+
+	if (devfs_get_cdevpriv((void **)&bi) != 0)
+		return (POLLNVAL);
+
+	revents |= events & (POLLOUT | POLLWRNORM);
+	if ((events & (POLLIN | POLLRDNORM)) != 0) {
+		mtx_lock(&bi->mtx);
+		if (!TAILQ_EMPTY(&bi->queue))
+			revents |= events & (POLLIN | POLLRDNORM);
+		else if (bthid_read_ends(bi))
+			revents |= (events & (POLLIN | POLLRDNORM)) | POLLHUP;
+		else
+			selrecord(td, &bi->rsel);
+		mtx_unlock(&bi->mtx);
+	}
+	return (revents);
+}
+
+/* kqueue(2): EVFILT_READ only, as hidraw and uinput do. */
+static int
+bthid_kqfilter(struct cdev *dev __unused, struct knote *kn)
+{
+	struct bthid_instance *bi;
+	int error;
+
+	error = devfs_get_cdevpriv((void **)&bi);
+	if (error != 0)
+		return (error);
+	if (kn->kn_filter != EVFILT_READ)
+		return (EINVAL);
+	kn->kn_fop = &bthid_filterops_read;
+	kn->kn_hook = bi;
+	knlist_add(&bi->rsel.si_note, kn, 0);
+	return (0);
+}
+
+/* kn_data is the size of the next record; Failed reports EV_EOF. */
+static int
+bthid_kqread(struct knote *kn, long hint __unused)
+{
+	struct bthid_instance *bi = kn->kn_hook;
+	struct bthid_req *req;
+
+	mtx_assert(&bi->mtx, MA_OWNED);
+	req = TAILQ_FIRST(&bi->queue);
+	if (req != NULL) {
+		kn->kn_data = sizeof(req->rec) + req->rec.length;
+		return (1);
+	}
+	if (bthid_read_ends(bi)) {
+		kn->kn_flags |= EV_EOF;
+		kn->kn_data = 0;
+		return (1);
+	}
+	return (0);
+}
+
+static void
+bthid_kqdetach(struct knote *kn)
+{
+	struct bthid_instance *bi = kn->kn_hook;
+
+	knlist_remove(&bi->rsel.si_note, kn, 0);
 }
 
 /*
@@ -692,6 +906,8 @@ bthid_parse_create(nvlist_t *nvl, struct bthid_instance *bi)
 	bi->rdesc_len = len;
 	bi->isize = hid_report_size_max(bi->rdesc, len, hid_input, &id);
 	bi->uses_ids = id != 0;
+	(void)hid_report_size_max(bi->rdesc, len, hid_output, &id);
+	bi->out_ids = id != 0;
 
 	n = nvlist_exists_number(nvl, BTHID_KEY_VENDOR) ?
 	    nvlist_get_number(nvl, BTHID_KEY_VENDOR) : 0;

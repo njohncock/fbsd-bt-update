@@ -2,8 +2,9 @@
 
 **Status: experimental, version 0.** Built so far: `BTHID_GET_INFO` (run, K68),
 `BTHID_CREATE` with the `READY` record and closing (task A3, run, K72),
-and input reports through `write` (task A4, run, K75). Not yet:
-requests, link state, `poll` and `kqueue`. It may change without notice
+input reports through `write` (task A4, run, K75), and `OUTPUT` with
+`poll` and `kqueue` (task A5, compiled only, K77). Not yet: `SET`, `GET`
+and link state. It may change without notice
 until the version reaches 1.
 
 This is this project's own interface, not a published standard. It says how

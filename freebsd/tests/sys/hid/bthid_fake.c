@@ -26,20 +26,27 @@
  */
 
 /*
- * The fake-device program for bthid (tasks A3 and A4).  It plays a
+ * The fake-device program for bthid (tasks A3 to A5).  It plays a
  * mouse and a keyboard with FreeBSD's own boot-protocol descriptors, so
  * no Bluetooth is needed.  Each must appear as bthid, hidbus and hms or
  * hkbd, with an input device of bus type Bluetooth, carry input reports
- * through write(2), and go away on close.  It also checks the errors of
- * BTHID_CREATE and write(2).  Run as root with bthid loaded.  Prints one
- * line per check; exits 1 if any check fails.
+ * through write(2), and go away on close.  The keyboard's LEDs must come
+ * back as OUTPUT records, seen by read(2), poll(2) and kqueue(2).  It
+ * also checks the errors of BTHID_CREATE and write(2), and the queue
+ * limit.  Run as root with bthid loaded.  Prints one line per check;
+ * exits 1 if any check fails.
  *
- *	bthid_fake [-v] [-p path] [-w seconds]
+ *	bthid_fake [-cv] [-p path] [-w seconds]
  *
  * The input devices are grabbed (EVIOCGRAB), so their events reach only
  * this program and nothing is typed or moved on the desktop; hkbd then
  * also keeps the keys from the console.  The only key used is Shift.
  *
+ * The LEDs are changed by writing to the fake keyboard's own input
+ * device, which goes through hkbd and the console's keyboard code.
+ *
+ * -c also waits up to 15 seconds for Caps Lock to be pressed twice on a
+ *    real keyboard, and checks that the LED changes arrive.
  * -v leaves the mouse ungrabbed and moves the pointer slowly round a
  *    small square, without clicking, so that it can be watched.
  * -w waits that long while the mouse exists, so that it can be looked
@@ -47,6 +54,7 @@
  */
 
 #include <sys/types.h>
+#include <sys/event.h>
 #include <sys/ioctl.h>
 #include <sys/nv.h>
 #include <sys/sysctl.h>
@@ -56,6 +64,7 @@
 #include <dev/hid/hidrdesc.h>
 
 #include <errno.h>
+#include <stdint.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
@@ -79,6 +88,14 @@ static const uint8_t kbd_desc[] = { HID_KBD_BOOTPROTO_DESCR() };
 #define	MOUSE_REPORT_LEN	3
 #define	KBD_REPORT_LEN		8
 #define	KBD_MOD_LEFT_SHIFT	0x02
+
+/*
+ * The keyboard's output report: Num Lock, Caps Lock and Scroll Lock, one
+ * bit each, usages 1 to 3 of the LED page, padded to a byte, no ID
+ * (hidrdesc.h).  hkbd finds Caps Lock as usage 2 (hkbd.c), so bit 1.
+ */
+#define	KBD_OUT_LEN		1
+#define	KBD_LED_CAPS		0x02
 
 static const char *path = "/dev/bthid";
 static int failures;
@@ -361,7 +378,7 @@ open_evdev(int unit, int grab)
 	int fd, on;
 
 	snprintf(name, sizeof(name), "/dev/input/event%d", unit);
-	fd = open(name, O_RDONLY | O_NONBLOCK);
+	fd = open(name, O_RDWR | O_NONBLOCK);
 	snprintf(line, sizeof(line), "open %s", name);
 	check_errno(fd == -1 ? -1 : 0, 0, line);
 	if (fd == -1 || !grab)
@@ -407,6 +424,164 @@ has_event(const struct input_event *ev, int n, int type, int code, int value)
 		    ev[i].value == value)
 			return (1);
 	return (0);
+}
+
+/*
+ * Reads one record, waiting up to ms milliseconds.  Returns the bytes
+ * of data after the header, or -1 if none came.
+ */
+static int
+read_record(int fd, struct bthid_record *rec, uint8_t *data, size_t size,
+    int ms)
+{
+	uint8_t buf[sizeof(*rec) + BTHID_MAX_REPORT];
+	struct pollfd pfd;
+	ssize_t n;
+	size_t len;
+
+	pfd.fd = fd;
+	pfd.events = POLLIN;
+	if (poll(&pfd, 1, ms) <= 0)
+		return (-1);
+	n = read(fd, buf, sizeof(buf));
+	if (n < (ssize_t)sizeof(*rec))
+		return (-1);
+	memcpy(rec, buf, sizeof(*rec));
+	len = n - sizeof(*rec);
+	memcpy(data, buf + sizeof(*rec), len < size ? len : size);
+	return ((int)len);
+}
+
+/* Whether rec is an OUTPUT record of a keyboard LED report. */
+static int
+is_led_output(const struct bthid_record *rec, int len)
+{
+	return (rec->operation == BTHID_OP_OUTPUT && rec->report_type == 2 &&
+	    rec->report_id == 0 && rec->reserved == 0 && rec->sequence == 0 &&
+	    rec->value == 0 && rec->length == KBD_OUT_LEN &&
+	    len == KBD_OUT_LEN);
+}
+
+/* Reads and throws away what waits; returns how many records. */
+static int
+drain(int fd)
+{
+	struct bthid_record rec;
+	uint8_t data[BTHID_MAX_REPORT];
+	int n = 0;
+
+	while (read_record(fd, &rec, data, sizeof(data), 100) != -1)
+		n++;
+	return (n);
+}
+
+/* Changes an LED through the keyboard's input device. */
+static int
+set_led(int evfd, int code, int on)
+{
+	struct input_event ev[2];
+
+	memset(ev, 0, sizeof(ev));
+	ev[0].type = EV_LED;
+	ev[0].code = code;
+	ev[0].value = on;
+	ev[1].type = EV_SYN;
+	ev[1].code = SYN_REPORT;
+	return (write(evfd, ev, sizeof(ev)) == (ssize_t)sizeof(ev) ? 0 : -1);
+}
+
+/* The LED checks; the keyboard exists and READY has been read. */
+static void
+check_leds(int fd, int evfd, int wait_caps)
+{
+	struct bthid_record rec;
+	struct kevent kev;
+	struct timespec ts;
+	struct pollfd pfd;
+	uint8_t data[BTHID_MAX_REPORT];
+	char line[160];
+	int kq, len, i, n, seen;
+
+	/* Start from Caps Lock off, whatever the console's state was. */
+	set_led(evfd, LED_CAPSL, 0);
+	drain(fd);
+
+	pfd.fd = fd;
+	pfd.events = POLLIN;
+	check(poll(&pfd, 1, 0) == 0, "poll: nothing waits");
+	kq = kqueue();
+	EV_SET(&kev, fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
+	check_errno(kevent(kq, &kev, 1, NULL, 0, NULL), 0,
+	    "kqueue: EVFILT_READ added");
+	ts.tv_sec = 0;
+	ts.tv_nsec = 0;
+	check(kevent(kq, NULL, 0, &kev, 1, &ts) == 0, "kqueue: nothing waits");
+
+	check_errno(set_led(evfd, LED_CAPSL, 1), 0,
+	    "evdev: Caps Lock LED on");
+	check(poll(&pfd, 1, 1000) == 1 && (pfd.revents & POLLIN) != 0,
+	    "poll: a record waits");
+	ts.tv_sec = 1;
+	n = kevent(kq, NULL, 0, &kev, 1, &ts);
+	snprintf(line, sizeof(line), "kqueue: a record of %jd bytes waits "
+	    "(wanted 17)", n == 1 ? (intmax_t)kev.data : (intmax_t)-1);
+	check(n == 1 && kev.filter == EVFILT_READ && kev.data == 17 &&
+	    (kev.flags & EV_EOF) == 0, line);
+
+	len = read_record(fd, &rec, data, sizeof(data), 1000);
+	snprintf(line, sizeof(line), "OUTPUT with Caps Lock on: operation %u, "
+	    "type %u, length %d, data 0x%02x", rec.operation, rec.report_type,
+	    len, len > 0 ? data[0] : 0);
+	check(len != -1 && is_led_output(&rec, len) &&
+	    (data[0] & KBD_LED_CAPS) != 0, line);
+
+	check_errno(set_led(evfd, LED_CAPSL, 0), 0,
+	    "evdev: Caps Lock LED off");
+	len = read_record(fd, &rec, data, sizeof(data), 1000);
+	snprintf(line, sizeof(line), "OUTPUT with Caps Lock off: data 0x%02x",
+	    len > 0 ? data[0] : 0);
+	check(len != -1 && is_led_output(&rec, len) &&
+	    (data[0] & KBD_LED_CAPS) == 0, line);
+	check(kevent(kq, NULL, 0, &kev, 1, &(struct timespec){ 0, 0 }) == 0,
+	    "kqueue: nothing waits after reading");
+	close(kq);
+
+	/* The queue holds 64; later ones are refused, and the first stay. */
+	for (i = 0; i < 70; i++)
+		set_led(evfd, LED_CAPSL, (i & 1) == 0);
+	n = 0;
+	seen = 1;
+	while ((len = read_record(fd, &rec, data, sizeof(data), 100)) != -1) {
+		if (!is_led_output(&rec, len) ||
+		    ((data[0] & KBD_LED_CAPS) != 0) != ((n & 1) == 0))
+			seen = 0;
+		n++;
+	}
+	snprintf(line, sizeof(line),
+	    "queue: 70 LED changes, %d records kept (wanted 64)", n);
+	check(n == BTHID_QUEUE_LENGTH, line);
+	check(seen, "queue: the kept records are the first, in order");
+	set_led(evfd, LED_CAPSL, 0);
+	drain(fd);
+
+	if (!wait_caps)
+		return;
+	printf("press Caps Lock twice on the laptop's keyboard "
+	    "(15 seconds)\n");
+	fflush(stdout);
+	n = 0;
+	seen = 0;
+	for (i = 0; i < 150 && n < 2; i++) {
+		len = read_record(fd, &rec, data, sizeof(data), 100);
+		if (len == -1 || !is_led_output(&rec, len))
+			continue;
+		printf("      OUTPUT: Caps Lock %s\n",
+		    (data[0] & KBD_LED_CAPS) != 0 ? "on" : "off");
+		if ((data[0] & KBD_LED_CAPS) != 0)
+			seen = 1;
+		n++;
+	}
+	check(seen, "a real Caps Lock reached the fake keyboard as OUTPUT");
 }
 
 /* Errors of write(2) on a created device whose reports are len long. */
@@ -524,21 +699,39 @@ test_mouse(const char *id, int visible, int wait_s)
 	check(find_bthid(MOUSE_NAME) == -1, "nothing left after the early close");
 }
 
-/* Creates the keyboard, presses and releases Left Shift, closes it. */
+/*
+ * Creates the keyboard, presses and releases Left Shift, checks its
+ * LEDs, and closes it.
+ */
 static void
-test_keyboard(const char *id)
+test_keyboard(const char *id, int wait_caps)
 {
-	uint8_t r[KBD_REPORT_LEN];
+	uint8_t r[KBD_REPORT_LEN], data[BTHID_MAX_REPORT];
 	struct input_event ev[16];
 	struct bthid_record rec;
-	int fd, evunit, evfd, n;
+	char line[160];
+	int fd, evunit, evfd, n, len, outputs, others;
 
 	fd = open_bthid();
 	check_errno(create(fd, device_nvlist(KBD_NAME, id, kbd_desc,
 	    sizeof(kbd_desc))), 0, "CREATE, the keyboard");
-	check(read(fd, &rec, sizeof(rec)) == (ssize_t)sizeof(rec) &&
-	    rec.operation == BTHID_OP_READY && rec.value == 0,
-	    "keyboard: READY with 0");
+
+	/* hkbd sets its LEDs while attaching, so OUTPUT comes first. */
+	outputs = others = 0;
+	for (;;) {
+		len = read_record(fd, &rec, data, sizeof(data), 5000);
+		if (len == -1 || rec.operation == BTHID_OP_READY)
+			break;
+		if (is_led_output(&rec, len))
+			outputs++;
+		else
+			others++;
+	}
+	check(len != -1 && rec.operation == BTHID_OP_READY &&
+	    rec.value == 0 && rec.length == 0, "keyboard: READY with 0");
+	snprintf(line, sizeof(line), "keyboard: %d LED OUTPUT records before "
+	    "READY, %d others (wanted 1 or more, 0)", outputs, others);
+	check(outputs >= 1 && others == 0, line);
 
 	evunit = check_tree(KBD_NAME, "hkbd");
 	evfd = evunit == -1 ? -1 : open_evdev(evunit, 1);
@@ -560,6 +753,8 @@ test_keyboard(const char *id)
 		n = read_frame(evfd, ev, 16);
 		check(n > 0 && has_event(ev, n, EV_KEY, KEY_LEFTSHIFT, 0),
 		    "evdev: KEY_LEFTSHIFT released");
+
+		check_leds(fd, evfd, wait_caps);
 		close(evfd);
 	}
 
@@ -572,12 +767,16 @@ int
 main(int argc, char **argv)
 {
 	char id[64];
-	int ch, visible, wait_s;
+	int ch, visible, wait_caps, wait_s;
 
 	visible = 0;
+	wait_caps = 0;
 	wait_s = 0;
-	while ((ch = getopt(argc, argv, "p:vw:")) != -1) {
+	while ((ch = getopt(argc, argv, "cp:vw:")) != -1) {
 		switch (ch) {
+		case 'c':
+			wait_caps = 1;
+			break;
 		case 'p':
 			path = optarg;
 			break;
@@ -589,7 +788,7 @@ main(int argc, char **argv)
 			break;
 		default:
 			fprintf(stderr,
-			    "usage: bthid_fake [-v] [-p path] [-w seconds]\n");
+			    "usage: bthid_fake [-cv] [-p path] [-w seconds]\n");
 			return (2);
 		}
 	}
@@ -603,7 +802,7 @@ main(int argc, char **argv)
 	test_mouse(id, visible, wait_s);
 
 	snprintf(id, sizeof(id), "bthid-fake-%d-keyboard", (int)getpid());
-	test_keyboard(id);
+	test_keyboard(id, wait_caps);
 
 	printf("%s: %d check%s failed\n", failures == 0 ? "PASS" : "FAIL",
 	    failures, failures == 1 ? "" : "s");

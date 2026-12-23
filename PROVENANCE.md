@@ -742,6 +742,47 @@ Then 20 rounds of the grabbed test passed and left nothing behind. The
 module unloaded cleanly; the kernel logged only the expected attach and
 detach lines.
 
+#### K76. How LED requests reach a transport, and how drivers wake readers (2026-12-23, Read)
+S1, with the same code in S1a.
+- `hkbd_set_leds()` builds the LED output report and calls `hid_write()` with
+  the console lock (Giant) released (`sys/dev/hid/hkbd.c`, `SYSCONS_UNLOCK()`
+  before `hid_write`). `hid_write()` calls the parent's `write` method
+  (`sys/dev/hid/hid.c:1072`), and `hidbus_write()` passes it to the
+  transport's `write` unless the device has the `HQ_NOWRITE` quirk
+  (`sys/dev/hid/hidbus.c:758`). The method is `write(dev, child, data,
+  len)` (`sys/dev/hid/hid_if.m:120`).
+- `hkbd` sets its LEDs once while attaching (`KDSETLED` in `hkbd_attach()`,
+  `hkbd.c:1065`). A failed `KDSETLED` returns before the new state is stored
+  (`hkbd.c:1682-1694`). Caps Lock is usage 2 of the LED page
+  (`hkbd.c:953`); the boot keyboard's output report is Num, Caps and Scroll
+  Lock, one bit each, padded to a byte, without an ID
+  (`sys/dev/hid/hidrdesc.h:352`).
+- Every keyboard that registers joins `kbdmux` (`kbd_register()`,
+  `sys/dev/kbd/kbd.c:202-231`), which puts it in raw mode
+  (`sys/dev/kbdmux/kbdmux.c:1020`) and sends `KDSETLED` to all its members
+  (`kbdmux.c:1143`). `hkbd` swaps the Caps Lock LED for AltGr only in
+  translated mode (`hkbd.c:1673`).
+- Writing an `EV_LED` event to an evdev device calls the driver's
+  `ev_event` method with no evdev lock held (`sys/dev/evdev/cdev.c`,
+  `evdev_write()`; `sys/dev/evdev/evdev.c:1004`). `hkbd_ev_event()` takes
+  Giant and calls `kbd_ev_event()`, which sends `KDSETLED` when the state
+  changes (`sys/dev/kbd/kbd.c:1475-1495`). `LED_CAPSL` is 1
+  (`input-event-codes.h:859`).
+- `poll` and `kqueue` in drivers that queue records for a program:
+  `hidraw` (`sys/dev/hid/hidraw.c:947, 973, 1026`, BSD-2-Clause) and
+  `uinput` (`sys/dev/evdev/uinput.c:375, 404`, BSD two-clause text). A
+  `selinfo` whose knlist uses the driver's mutex; `selrecord` when nothing
+  waits; on a new record `wakeup`, `selwakeuppri` and `KNOTE_LOCKED`; on
+  teardown `knlist_clear`, `seldrain`, `knlist_destroy`. `struct filterops`
+  has `f_copy`, set to `knote_triv_copy` in both 15.1 and `main`
+  (`sys/sys/event.h:289` in S1a). evdev sets `kn_data` to the bytes waiting
+  (`sys/dev/evdev/cdev.c:376`).
+
+#### K77. `bthid` with output records builds on 15.1 (2026-12-23, Tested)
+`tools/build-modules.sh` against S1a: `bthid.ko` and `bthid_fake` built with
+no compiler warnings, and all 84 symbols `bthid.ko` leaves undefined are in
+the running kernel. Only compiled: nothing was loaded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -808,6 +849,7 @@ for, and are proposals until the owner or a test changes them.
 | D55 | Only the last close of `/dev/bthid` removes its device. `bthid`'s detach refuses with `EBUSY` otherwise, so `devctl detach` and `devctl delete` fail, and the "Gone" state is removed from `docs/bthid.md`. If deleting a device ever fails, its instance is kept and stays counted, so the module cannot be unloaded beneath it. A proposal | 3.3 | K70 |
 | D56 | Task A3: `BTHID_CREATE` checks everything before attaching and keeps the instance New on failure. Attaching runs on a task queue of its own for each instance, so one slow device does not hold up another and close can wait for it safely; READY is read with `read(2)`, blocking or `EAGAIN`. The limit of devices is `hw.bthid.max_devices`, default 32, with the count in `hw.bthid.devices`. The `/dev/bthid` module loads after the drivers, so it is unloaded first and can refuse while an instance is open. `write(2)` stays `EINVAL` until A4; `poll` and `kqueue` come with A5. The test program `bthid_fake` uses `HID_MOUSE_BOOTPROTO_DESCR()`. Proposals | 3.3 | K70, K71; `docs/bthid.md` |
 | D57 | Task A4: `write(2)` carries one input report as bthid.md says. The limit is the `rdsize` last given to `hidbus` (its `isize`, capped at 1024), or before that the descriptor's own; whether report IDs are used comes from the same place. The report is copied in first, then delivered with `bthid`'s input lock held, as `hvhid` does. Without a running driver it is dropped and the call succeeds. Output, so keyboard LEDs, fails with `ENXIO` until A5. `bthid_fake` reads its devices' events back from evdev, grabbed so that nothing reaches the desktop, and uses only Shift on the keyboard; `-v` leaves the mouse ungrabbed and moves the pointer round a 50-pixel square. Proposals, the grab and `-v` agreed by the owner | 3.3 | K73, K74 |
+| D58 | Task A5: the `write` method of `hid_if.m` queues an `OUTPUT` record and never waits, taking memory without sleeping (`ENOMEM` if there is none), since its callers may hold locks. `ENOBUFS` past 64 records, `ENXIO` once closing has begun. One queue in order, with `READY` placed in it when attaching ends, in a place of its own: so `OUTPUT` from a driver that attaches may come before `READY`. A record is taken off the queue before it is copied out, and put back in front if the copy fails. `poll` reports readable when a record waits, and readable with `POLLHUP` when `read` would give `ENXIO`; `kqueue` gives the next record's size in `kn_data`, or `EV_EOF`. A New instance is not readable. `report_id` of `OUTPUT` is the first byte if the descriptor's output reports use IDs. `bthid_fake` changes the LEDs through the keyboard's own evdev device, so no key is pressed; `-c` also waits for a real Caps Lock. Proposals, agreed by the owner | 3.3 | K76, K77 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
