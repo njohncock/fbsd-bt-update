@@ -444,6 +444,16 @@ installer offers to turn it on (`libexec/rc/rc.conf`,
 `usr.sbin/bsdinstall/scripts/services`). `GENERIC-DEBUG` adds `WITNESS` and
 `INVARIANTS` (`sys/amd64/conf/GENERIC-DEBUG`, `sys/conf/std.debug`).
 
+#### K53. What `fbsd-ble`'s LE code does not do yet (2026-12-23, Read)
+S2, about the code we take from it. `hogp.c` uses only the first HID Service's
+reports, as its test `two_hid_services` states, and handles no Feature Reports.
+`btsm.c` offers "display only", so it shows a code to keyboards and otherwise
+pairs without one, with no step at which the user could agree
+(`got_response()`). It acts only as the connecting side. `gatt.c` passes every
+notification to a single receiver. The fix that allows one socket per fixed
+channel and device is only on the branch `claude/quirky-maxwell-l69d71`, at
+`7528046e150e27161cf808fcb85873c179d9a3fc`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -488,6 +498,7 @@ for, and are proposals until the owner or a test changes them.
 | D33 | A phase is finished when its list in `docs/checklists.md` is ticked, each tick backed by a recorded test. Asked for by the owner; the items, times and counts are proposals | 4 | The roadmap's own phases and the test lists of D21, D26 and D27 |
 | D34 | Phase 2 is split: 2a makes the daemon safe, 2b completes LE. Phase 2b asks for three full days of use; two weeks are optional there and required at the end of Phase 3. The split and the shorter test confirmed by the owner | 4 | The one-time boot of D32, and Classic devices waiting for Phase 3 (D7) |
 | D35 | Test lengths and repeat counts are left open until the code runs, and are chosen just before each test. Replaces the times and counts of D33 and D34. Decided by the owner | 4 | How long a test needs is not known yet |
+| D36 | What is kept, changed, rewritten or dropped from `fbsd-ble`, as in `docs/reuse.md`, copied unchanged first and then altered. Asked for by the owner; the details are proposals | 4 | K53, K16, K19, K27, K34 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

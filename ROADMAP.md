@@ -393,7 +393,7 @@ The shortest path through the new design to a real device, before the full daemo
 
 * **Goal:** the LE test mouse, paired through a slim `bluetoothd`, moves the pointer through `/dev/bthid` and `hidbus`, and reconnects after sleeping without its input device being recreated (O2).
 * **Needs from Phase 1:** steps 1, 3 and 4. LE flow control, SSP events and the ATT/SMP privilege patch (steps 2 and 5) can follow it.
-* **Reuses from `fbsd-ble`:** SMP (`btsm.c`, `btsm_crypto.c`), the GATT client and HOGP, with their tests.
+* **Reuses from `fbsd-ble`:** SMP (`btsm.c`, `btsm_crypto.c`), the GATT client and HOGP, with their tests. The full map is in [docs/reuse.md](docs/reuse.md).
 * **Included:** one adapter, one device, pairing started from a minimal `btctl`, and a saved bond.
 * **Left for Phases 2a and 2b:** the Casper service and sandbox, the full client protocol and its permissions, the GATT cache, several devices, and `rc.d`/`devd` integration. Until permissions exist, the control socket is for root only.
 * **Kept from day one:** every privileged action goes through the one internal interface of 3.6, so that the sandbox can be added without touching the engine.
