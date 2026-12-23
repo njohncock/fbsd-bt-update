@@ -38,8 +38,8 @@ our Netgraph modules needs the rehearsal as well.
 - [x] Crash dumps are turned on.
 - [x] `dumpon -l` names a device (K63).
 - [ ] The laptop is backed up to another disk.
-- [ ] The one-time boot has been rehearsed, and the second restart came back
-      to the normal kernel.
+- [ ] Booting a test kernel once from the boot menu has been rehearsed, and
+      the next restart came back to the normal kernel (D50).
 
 ## Phase 1a: what the first mouse needs
 
