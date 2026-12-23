@@ -64,7 +64,7 @@ A box that turns out to be wrong is changed openly, in its own commit.
 - [ ] It has been used for an hour without a fault.
 
 **Not needed here:** sandbox, groups, GATT cache, several devices, startup
-scripts. If one of these creeps in, it is moved to Phase 2.
+scripts. If one of these creeps in, it is moved to Phase 2a or 2b.
 
 ## Phase 1b: the rest of the kernel work
 
@@ -74,16 +74,19 @@ scripts. If one of these creeps in, it is moved to Phase 2.
 - [ ] Root can open ATT and SMP, an ordinary user cannot, and turning the
       `sysctl` off allows it again.
 
-This may be done before or after the mouse, but before Phase 2 ends.
+This may be done before or after the mouse, but before Phase 2b ends.
 
-## Phase 2: the full daemon and LE
+## Phase 2a: a safe daemon
 
-**Safety**
 - [ ] `bluetoothd` runs as `_bluetooth`, inside the sandbox.
+- [ ] Every box of the first milestone still holds, except that the control
+      socket is now open to all, with permissions checked.
 - [ ] Tests 1 to 10 in [casper.md](casper.md) pass; test 11 waits for a
       second adapter.
-- [ ] Tests 1 to 11 in [client.md](client.md) pass.
+- [ ] Tests 1 to 7, 9 and 11 in [client.md](client.md) pass.
 - [ ] Damaged radio data, from the simulated device, never stops the daemon.
+
+## Phase 2b: complete LE support
 
 **Devices**
 - [ ] A mouse and a keyboard work at once, and sleep and wake separately.
@@ -93,6 +96,8 @@ This may be done before or after the mouse, but before Phase 2 ends.
 - [ ] Waking does not read the GATT layout again.
 - [ ] A device that changes its private address is still recognised.
 - [ ] A BLE device that is not HID can be read with `btctl`.
+- [ ] Tests 8 and 10 in [client.md](client.md) pass, leaving out the
+      questions that only Classic devices ask.
 
 **Running it**
 - [ ] `service bth start` and `stop` work, and it can start at boot.
@@ -100,7 +105,11 @@ This may be done before or after the mouse, but before Phase 2 ends.
 - [ ] It refuses to start beside `hcsecd` or `bthidd`.
 - [ ] Killing `bluetoothd` brings everything back within a few seconds.
 - [ ] Removing it all leaves the laptop as it was.
-- [ ] It has been in daily use for two weeks without `fbsd-ble`.
+- [ ] It has been used for three full days of normal work, on separate days.
+
+**Optional:** two weeks of daily use. The test kernel is booted one start at a
+time, and Classic devices such as the speaker do not work with it until
+Phase 3, so this is a choice, not a condition.
 
 ## Phase 3: Classic, audio and hardening
 
@@ -116,6 +125,8 @@ This may be done before or after the mouse, but before Phase 2 ends.
       the daemon.
 - [ ] Everything in roadmap section 3.9 has been tried and works as it says.
 - [ ] All of it has been built and run on `CURRENT`.
+- [ ] It has been in daily use for two weeks, with nothing missing that
+      `fbsd-ble` or the stock programs did.
 
 ## Equipment
 
@@ -124,7 +135,7 @@ This may be done before or after the mouse, but before Phase 2 ends.
 | Device | Used for |
 | --- | --- |
 | BLE mouse | The first working mouse, and everything after it |
-| BLE keyboard | Phase 2: pairing with a code, two devices at once, held keys |
+| BLE keyboard | Phase 2b: pairing with a code, two devices at once, held keys |
 | Xbox controllers, if they turn out to use BLE | A gamepad on `/dev/bthid`, and the stick question in [bthid.md](bthid.md), section 12 |
 | UE Boom 2 speaker (Classic) | Phase 3: pairing with a PIN, music, silence when it drops out, and perhaps volume buttons |
 

@@ -395,16 +395,23 @@ The shortest path through the new design to a real device, before the full daemo
 * **Needs from Phase 1:** steps 1, 3 and 4. LE flow control, SSP events and the ATT/SMP privilege patch (steps 2 and 5) can follow it.
 * **Reuses from `fbsd-ble`:** SMP (`btsm.c`, `btsm_crypto.c`), the GATT client and HOGP, with their tests.
 * **Included:** one adapter, one device, pairing started from a minimal `btctl`, and a saved bond.
-* **Left for Phase 2:** the Casper service and sandbox, the full client protocol and its permissions, the GATT cache, several devices, and `rc.d`/`devd` integration. Until permissions exist, the control socket is for root only.
+* **Left for Phases 2a and 2b:** the Casper service and sandbox, the full client protocol and its permissions, the GATT cache, several devices, and `rc.d`/`devd` integration. Until permissions exist, the control socket is for root only.
 * **Kept from day one:** every privileged action goes through the one internal interface of 3.6, so that the sandbox can be added without touching the engine.
 * **For testing only:** this version parses radio data without a sandbox, so it is not for daily use.
 
-### Phase 2: `bluetoothd` Core and LE Engine
-1. Turn the milestone's daemon into the full `bluetoothd`, starting with **the sandbox, before other features are added**: `bluetoothd.casper`, `kqueue` loop, `libnetgraph` adapter bring-up, `/var/db/bluetooth` device store, `/var/run/bluetoothd.sock`.
-2. Implement the `rc.d` script and `devd` rule in their side-by-side form (3.7), and the `btctl` CLI client. Run `bluetoothd` under `daemon(8)`, with the clean start of 3.10.
-3. Complete the LE engine, adapting the `fbsd-ble` code and its tests: GAP scanning, SMP pairing/bonding (LTK + IRK), RPA resolution, ATT queue, GATT cache.
-4. Extend the milestone's HOGP path to several devices at once: BLE mice and keyboards that survive sleep and laptop suspend.
-5. Read a non-HID BLE device through `btctl`, using only the generic GATT interface, to prove that the engine does not depend on HID.
+### Phase 2a: A Safe Daemon
+The same mouse as in the milestone, now served by the real `bluetoothd`.
+
+1. Turn the milestone's daemon into the full `bluetoothd`, starting with **the sandbox, before other features are added**: `bluetoothd.casper`, the user `_bluetooth`, `kqueue` loop, `libnetgraph` adapter bring-up, `/var/db/bluetooth` device store.
+2. Complete the client protocol ([docs/client.md](docs/client.md)), except its Classic and generic GATT parts: `/var/run/bluetoothd.sock`, its permission levels, and `btctl`.
+
+### Phase 2b: Complete LE Support
+Something that can be used day to day for LE devices.
+
+1. Complete the LE engine, adapting the `fbsd-ble` code and its tests: GAP scanning, SMP pairing/bonding (LTK + IRK), pairing with a code, RPA resolution, ATT queue, GATT cache.
+2. Extend the milestone's HOGP path to several devices at once: BLE mice and keyboards that survive sleep and laptop suspend.
+3. Implement the `rc.d` script and `devd` rule in their side-by-side form (3.7). Run `bluetoothd` under `daemon(8)`, with the clean start of 3.10.
+4. Read a non-HID BLE device through `btctl`, using only the generic GATT interface, to prove that the engine does not depend on HID.
 
 ### Phase 3: Classic Engine, Audio & Hardening
 1. Implement the Classic engine: Inquiry, Link Key authentication, SSP with the pairing agent, legacy PIN pairing, Classic HID framing. First check the pending FreeBSD work on SSP noted by `fbsd-ble`. Then dual-mode bonds and CTKD, which need both engines.
