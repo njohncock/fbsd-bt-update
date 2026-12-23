@@ -39,7 +39,9 @@
  * drivers, such as keyboard LEDs, are queued as OUTPUT records for
  * read(2), with poll(2) and kqueue(2).  Set and get report are questions:
  * a SET or GET record, answered with BTHID_ANSWER, one at a time, each
- * within hw.bthid.timeout_ms.  Not yet: link state.
+ * within hw.bthid.timeout_ms.  While the link is down (BTHID_SET_LINK),
+ * and from suspend until the drivers have resumed, questions fail at
+ * once with ENOTCONN: nobody could answer them.
  */
 
 #include <sys/param.h>
@@ -109,6 +111,8 @@ struct bthid_instance {
 	bool			closing; /* (m) Last close has begun */
 	bool			creating; /* (m) BTHID_CREATE is running */
 	bool			ready_read; /* (m) READY was returned */
+	bool			link_up; /* (m) The peripheral is connected */
+	bool			suspended; /* (m) Suspend until resumed */
 	device_t		dev;	/* (m) The bthid device, or NULL */
 
 	/*
@@ -277,6 +281,27 @@ bthid_leave(struct bthid_instance *bi)
 	KASSERT(bi->users > 0, ("bthid: users underflow"));
 	if (--bi->users == 0 && bi->closing)
 		wakeup(&bi->users);
+}
+
+/* Whether a question could be answered now (docs/bthid.md, 6 and 7). */
+static bool
+bthid_can_ask(struct bthid_instance *bi)
+{
+	mtx_assert(&bi->mtx, MA_OWNED);
+	return (bi->link_up && !bi->suspended);
+}
+
+/*
+ * Ends the open question and those waiting their turn: closing, the link
+ * gone, or suspend.  Called with the instance's mtx held.
+ */
+static void
+bthid_wake_questions(struct bthid_instance *bi)
+{
+	mtx_assert(&bi->mtx, MA_OWNED);
+	if (bi->q != NULL)
+		wakeup(bi->q);
+	wakeup(&bi->q_busy);
 }
 
 /* Frees the records still queued; READY is part of the instance. */
@@ -534,13 +559,14 @@ bthid_ask(struct bthid_instance *bi, uint8_t op, uint8_t type, uint8_t id,
 
 	mtx_lock(&bi->mtx);
 	bi->users++;
-	while (bi->q_busy && !bi->closing)
+	while (bi->q_busy && !bi->closing && bthid_can_ask(bi))
 		mtx_sleep(&bi->q_busy, &bi->mtx, 0, "bthidtn", 0);
-	if (bi->closing) {
+	if (bi->closing || !bthid_can_ask(bi)) {
+		error = bi->closing ? ENXIO : ENOTCONN;
 		bthid_leave(bi);
 		mtx_unlock(&bi->mtx);
 		free(q, M_BTHID);
-		return (ENXIO);
+		return (error);
 	}
 	bi->q_busy = true;
 
@@ -555,7 +581,7 @@ bthid_ask(struct bthid_instance *bi, uint8_t op, uint8_t type, uint8_t id,
 	/* The clock starts now, when the question is queued. */
 	end = getsbinuptime() + SBT_1MS * timeout;
 	error = ETIMEDOUT;
-	while (!q->answered && !bi->closing) {
+	while (!q->answered && !bi->closing && bthid_can_ask(bi)) {
 		now = getsbinuptime();
 		if (now >= end)
 			break;
@@ -567,6 +593,8 @@ bthid_ask(struct bthid_instance *bi, uint8_t op, uint8_t type, uint8_t id,
 			*actlen = q->actlen;
 	} else if (bi->closing) {
 		error = ENXIO;
+	} else if (!bthid_can_ask(bi)) {
+		error = ENOTCONN;
 	}
 
 	/* If it was never read, it is removed. */
@@ -610,6 +638,48 @@ bthid_hid_set_report(device_t dev, device_t child __unused, const void *data,
 	    NULL));
 }
 
+/*
+ * Suspend and resume (docs/bthid.md, 7).  Programs are stopped before
+ * devices suspend and started after they resume (K31), so from here
+ * until the drivers below have resumed, questions fail at once.  The
+ * drivers are told, so that hkbd clears held keys and hconf can try to
+ * set the touchpad's mode again.
+ */
+static int
+bthid_suspend(device_t dev)
+{
+	struct bthid_softc *sc = device_get_softc(dev);
+	struct bthid_instance *bi = sc->bi;
+	int error;
+
+	mtx_lock(&bi->mtx);
+	bi->suspended = true;
+	bthid_wake_questions(bi);
+	mtx_unlock(&bi->mtx);
+
+	error = bus_generic_suspend(dev);
+	if (error != 0) {
+		mtx_lock(&bi->mtx);
+		bi->suspended = false;
+		mtx_unlock(&bi->mtx);
+	}
+	return (error);
+}
+
+static int
+bthid_resume(device_t dev)
+{
+	struct bthid_softc *sc = device_get_softc(dev);
+	struct bthid_instance *bi = sc->bi;
+
+	(void)bus_generic_resume(dev);
+
+	mtx_lock(&bi->mtx);
+	bi->suspended = false;
+	mtx_unlock(&bi->mtx);
+	return (0);
+}
+
 static int
 bthid_get_rdesc(device_t dev, device_t child __unused, void *data,
     hid_size_t len)
@@ -629,6 +699,8 @@ static device_method_t bthid_methods[] = {
 	DEVMETHOD(device_probe,		bthid_probe),
 	DEVMETHOD(device_attach,	bthid_attach),
 	DEVMETHOD(device_detach,	bthid_detach),
+	DEVMETHOD(device_suspend,	bthid_suspend),
+	DEVMETHOD(device_resume,	bthid_resume),
 
 	DEVMETHOD(hid_intr_setup,	bthid_intr_setup),
 	DEVMETHOD(hid_intr_unsetup,	bthid_intr_unsetup),
@@ -711,9 +783,7 @@ bthid_dtor(void *data)
 	 */
 	mtx_lock(&bi->mtx);
 	bi->closing = true;
-	if (bi->q != NULL)
-		wakeup(bi->q);
-	wakeup(&bi->q_busy);
+	bthid_wake_questions(bi);
 	mtx_unlock(&bi->mtx);
 
 	/* 2. Wait for attaching to finish; this also ends its thread. */
@@ -790,6 +860,7 @@ bthid_open(struct cdev *dev __unused, int oflags __unused,
 	bi = malloc(sizeof(*bi), M_BTHID, M_WAITOK | M_ZERO);
 	mtx_init(&bi->mtx, "bthid instance", NULL, MTX_DEF);
 	bi->state = BTHID_STATE_NEW;
+	bi->link_up = true;	/* The link starts out as connected */
 	TAILQ_INIT(&bi->queue);
 	knlist_init_mtx(&bi->rsel.si_note, &bi->mtx);
 	TASK_INIT(&bi->attach_task, 0, bthid_attach_task, bi);
@@ -1289,6 +1360,30 @@ out:
 	return (error);
 }
 
+/*
+ * BTHID_SET_LINK (docs/bthid.md, 4 and 6).  Repeating the current value
+ * is not an error.  With the link down, the open question and those
+ * waiting their turn end with ENOTCONN; input and OUTPUT go on.
+ */
+static int
+bthid_set_link(struct bthid_instance *bi, uint32_t up)
+{
+	int error = 0;
+
+	if (up > 1)
+		return (EINVAL);
+	mtx_lock(&bi->mtx);
+	if (bi->state == BTHID_STATE_NEW) {
+		error = EINVAL;
+	} else {
+		bi->link_up = up != 0;
+		if (!bi->link_up)
+			bthid_wake_questions(bi);
+	}
+	mtx_unlock(&bi->mtx);
+	return (error);
+}
+
 static int
 bthid_ioctl(struct cdev *dev __unused, u_long cmd, caddr_t data,
     int fflag __unused, struct thread *td __unused)
@@ -1319,6 +1414,9 @@ bthid_ioctl(struct cdev *dev __unused, u_long cmd, caddr_t data,
 
 	case BTHID_ANSWER:
 		return (bthid_answer(bi, (const struct bthid_answer *)data));
+
+	case BTHID_SET_LINK:
+		return (bthid_set_link(bi, *(uint32_t *)data));
 
 	case FIONBIO:
 		/* The file's flag is kept above the driver; read(2) checks it. */

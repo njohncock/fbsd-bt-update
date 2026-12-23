@@ -26,9 +26,9 @@
  */
 
 /*
- * The fake-device program for bthid (tasks A3 to A6).  It plays a
- * mouse and a keyboard with FreeBSD's own boot-protocol descriptors, and
- * a touchpad, so no Bluetooth is needed.  Each must appear as bthid, hidbus and hms or
+ * The fake-device program for bthid (tasks A3 to A7).  It plays a
+ * mouse and a keyboard with FreeBSD's own boot-protocol descriptors, a
+ * touchpad and a gamepad, so no Bluetooth is needed.  Each must appear as bthid, hidbus and hms or
  * hkbd, with an input device of bus type Bluetooth, carry input reports
  * through write(2), and go away on close.  The keyboard's LEDs must come
  * back as OUTPUT records, seen by read(2), poll(2) and kqueue(2).  It
@@ -36,7 +36,11 @@
  * limit.  The touchpad's driver, hmt, asks questions while attaching;
  * they are answered correctly, with an error, late and not at all, and
  * the touchpad is closed with a question open.  It sets
- * hw.bthid.timeout_ms for that, and puts it back.  Run as root with bthid loaded.  Prints one line per check;
+ * hw.bthid.timeout_ms for that, and puts it back.  The link is taken
+ * down with a question open and with an LED change; held buttons, keys
+ * and a stick are released as docs/bthid.md, section 6, says; and
+ * devices are suspended and resumed with devctl(8)'s library.  The
+ * gamepad needs the hgame driver loaded.  Run as root with bthid loaded.  Prints one line per check;
  * exits 1 if any check fails.
  *
  *	bthid_fake [-cv] [-p path] [-w seconds]
@@ -63,6 +67,7 @@
 #include <sys/sysctl.h>
 
 #include <dev/evdev/input.h>
+#include <devctl.h>
 #include <dev/hid/bthid.h>
 #include <dev/hid/hidrdesc.h>
 
@@ -179,6 +184,45 @@ static const uint8_t touchpad_desc[] = {
  * descriptor's Logical Maximum for it (hmt_hid_parse() in hmt.c).
  */
 #define	TP_DEFAULT_CONTACTS	5
+
+/*
+ * A gamepad that hgame accepts (hgame.c), written like the touchpad:
+ * two buttons, a stick (X, Y) and a hat switch with a null state, so
+ * that a value of 8 means "not pressed" (hgame_hat_switch_cb()).
+ * Report: buttons, X, Y, hat; no ID.
+ */
+static const uint8_t gamepad_desc[] = {
+	0x05, 0x01,		/* Usage Page (Generic Desktop)		*/
+	0x09, 0x05,		/* Usage (Game Pad)			*/
+	0xa1, 0x01,		/* Collection (Application)		*/
+	0x05, 0x09,		/*   Usage Page (Button)		*/
+	0x19, 0x01,		/*   Usage Minimum (1)			*/
+	0x29, 0x02,		/*   Usage Maximum (2)			*/
+	0x15, 0x00,		/*   Logical Minimum (0)		*/
+	0x25, 0x01,		/*   Logical Maximum (1)		*/
+	0x75, 0x01,		/*   Report Size (1)			*/
+	0x95, 0x02,		/*   Report Count (2)			*/
+	0x81, 0x02,		/*   Input (Data,Var,Abs)		*/
+	0x75, 0x06,		/*   Report Size (6)			*/
+	0x95, 0x01,		/*   Report Count (1)			*/
+	0x81, 0x01,		/*   Input (Const)			*/
+	0x05, 0x01,		/*   Usage Page (Generic Desktop)	*/
+	0x09, 0x30,		/*   Usage (X)				*/
+	0x09, 0x31,		/*   Usage (Y)				*/
+	0x26, 0xff, 0x00,	/*   Logical Maximum (255)		*/
+	0x75, 0x08,		/*   Report Size (8)			*/
+	0x95, 0x02,		/*   Report Count (2)			*/
+	0x81, 0x02,		/*   Input (Data,Var,Abs)		*/
+	0x09, 0x39,		/*   Usage (Hat Switch)			*/
+	0x25, 0x07,		/*   Logical Maximum (7)		*/
+	0x75, 0x04,		/*   Report Size (4)			*/
+	0x95, 0x01,		/*   Report Count (1)			*/
+	0x81, 0x42,		/*   Input (Data,Var,Abs,Null State)	*/
+	0x81, 0x01,		/*   Input (Const)			*/
+	0xc0,			/* End Collection			*/
+};
+
+#define	GP_NAME			"bthid fake gamepad"
 
 static const char *path = "/dev/bthid";
 static int failures;
@@ -667,6 +711,116 @@ check_leds(int fd, int evfd, int wait_caps)
 	check(seen, "a real Caps Lock reached the fake keyboard as OUTPUT");
 }
 
+static int
+set_link(int fd, uint32_t up)
+{
+	return (ioctl(fd, BTHID_SET_LINK, &up));
+}
+
+/* Writes a report and returns the frame of events it made, or -1. */
+static int
+write_frame(int fd, int evfd, const void *r, size_t len,
+    struct input_event *ev, int max)
+{
+	if (write(fd, r, len) != (ssize_t)len)
+		return (-1);
+	return (read_frame(evfd, ev, max));
+}
+
+/* Whether the frame holds any event of this type and code. */
+static int
+has_code(const struct input_event *ev, int n, int type, int code)
+{
+	int i;
+
+	for (i = 0; i < n; i++)
+		if (ev[i].type == type && ev[i].code == code)
+			return (1);
+	return (0);
+}
+
+/*
+ * Suspends and resumes bthidN through devctl(8)'s library; returns the
+ * seconds the resume took, or -1.
+ */
+static double now_s(void);
+
+static double
+suspend_resume(const char *name, const char *what)
+{
+	char dev[32], line[96];
+	double t;
+	int unit;
+
+	unit = find_bthid(name);
+	snprintf(dev, sizeof(dev), "bthid%d", unit);
+	snprintf(line, sizeof(line), "%s: devctl suspend %s", what, dev);
+	check_errno(unit == -1 ? -1 : devctl_suspend(dev), 0, line);
+	t = now_s();
+	snprintf(line, sizeof(line), "%s: devctl resume %s", what, dev);
+	check_errno(unit == -1 ? -1 : devctl_resume(dev), 0, line);
+	return (now_s() - t);
+}
+
+/*
+ * The keyboard, task A7: input and OUTPUT go on while the link is
+ * down; a held key in the key array is released by a report of zeros
+ * (docs/bthid.md, 6); Shift still works after suspend and resume.
+ */
+static void
+check_keyboard_a7(int fd, int evfd)
+{
+	struct input_event ev[16];
+	struct bthid_record rec;
+	uint8_t r[KBD_REPORT_LEN], data[BTHID_MAX_REPORT];
+	int n, len;
+
+	check_errno(set_link(fd, 0), 0, "link down");
+	check_errno(set_led(evfd, LED_CAPSL, 1), 0,
+	    "link down: Caps Lock LED on");
+	len = read_record(fd, &rec, data, sizeof(data), 1000);
+	check(len != -1 && is_led_output(&rec, len) &&
+	    (data[0] & KBD_LED_CAPS) != 0, "link down: OUTPUT still queued");
+	set_led(evfd, LED_CAPSL, 0);
+	drain(fd);
+	memset(r, 0, sizeof(r));
+	r[0] = KBD_MOD_LEFT_SHIFT;
+	n = write_frame(fd, evfd, r, sizeof(r), ev, 16);
+	check(n > 0 && has_event(ev, n, EV_KEY, KEY_LEFTSHIFT, 1),
+	    "link down: input still delivered");
+	memset(r, 0, sizeof(r));
+	n = write_frame(fd, evfd, r, sizeof(r), ev, 16);
+	check(n > 0 && has_event(ev, n, EV_KEY, KEY_LEFTSHIFT, 0),
+	    "link down: and released");
+	check_errno(set_link(fd, 1), 0, "link up");
+	check_errno(set_link(fd, 1), 0, "link up again, not an error");
+	check_errno(set_link(fd, 2), EINVAL, "link set to 2");
+
+	/*
+	 * F13 (usage 0x68; KEY_F13 in evdev_utils.c) held in the key
+	 * array, then the release report: the same, with the array 0.
+	 */
+	memset(r, 0, sizeof(r));
+	r[2] = 0x68;
+	n = write_frame(fd, evfd, r, sizeof(r), ev, 16);
+	check(n > 0 && has_event(ev, n, EV_KEY, KEY_F13, 1),
+	    "release: F13 held");
+	r[2] = 0;
+	n = write_frame(fd, evfd, r, sizeof(r), ev, 16);
+	check(n > 0 && has_event(ev, n, EV_KEY, KEY_F13, 0),
+	    "release: a key array of 0 releases F13");
+
+	(void)suspend_resume(KBD_NAME, "keyboard");
+	drain(fd);	/* LEDs set again on resume, if any */
+	memset(r, 0, sizeof(r));
+	r[0] = KBD_MOD_LEFT_SHIFT;
+	n = write_frame(fd, evfd, r, sizeof(r), ev, 16);
+	check(n > 0 && has_event(ev, n, EV_KEY, KEY_LEFTSHIFT, 1),
+	    "after resume: Shift works");
+	memset(r, 0, sizeof(r));
+	(void)write_frame(fd, evfd, r, sizeof(r), ev, 16);
+}
+
 /* Errors of write(2) on a created device whose reports are len long. */
 static void
 check_write_errors(int fd, size_t len)
@@ -745,6 +899,19 @@ test_mouse(const char *id, int visible, int wait_s)
 		check(n > 0 && has_event(ev, n, EV_REL, REL_X, -5) &&
 		    has_event(ev, n, EV_REL, REL_Y, 3),
 		    "evdev: REL_X -5 and REL_Y 3");
+
+		/* Left button held, then the release report (section 6). */
+		{
+			uint8_t r1[MOUSE_REPORT_LEN] = { 0x01, 0, 0 };
+			uint8_t r0[MOUSE_REPORT_LEN] = { 0, 0, 0 };
+
+			n = write_frame(fd, evfd, r1, sizeof(r1), ev, 16);
+			check(n > 0 && has_event(ev, n, EV_KEY, BTN_LEFT, 1),
+			    "release: left button held (grabbed)");
+			n = write_frame(fd, evfd, r0, sizeof(r0), ev, 16);
+			check(n > 0 && has_event(ev, n, EV_KEY, BTN_LEFT, 0),
+			    "release: buttons 0 release it");
+		}
 	}
 	if (visible) {
 		/* Round a square of 4 x 10 x 5 = 50 pixels a side, slowly. */
@@ -838,6 +1005,7 @@ test_keyboard(const char *id, int wait_caps)
 		    "evdev: KEY_LEFTSHIFT released");
 
 		check_leds(fd, evfd, wait_caps);
+		check_keyboard_a7(fd, evfd);
 		close(evfd);
 	}
 
@@ -1200,6 +1368,191 @@ touchpad_close(const char *id)
 	    "close: nothing left");
 }
 
+/* Answers the touchpad's three questions correctly; returns READY's value. */
+static int
+answer_all(int fd)
+{
+	static const uint8_t cont_max[] = { TP_RID_CONT_MAX, 3 };
+	static const uint8_t btn_type[] = { TP_RID_BTN_TYPE, 0 };
+	uint8_t data[BTHID_MAX_REPORT];
+	struct bthid_record rec;
+	int len;
+
+	for (;;) {
+		len = read_record(fd, &rec, data, sizeof(data), 5000);
+		if (len == -1)
+			return (-1);
+		if (rec.operation == BTHID_OP_READY)
+			return ((int)rec.value);
+		if (rec.sequence == 0)
+			continue;
+		if (rec.operation == BTHID_OP_GET &&
+		    rec.report_id == TP_RID_CONT_MAX)
+			answer(fd, rec.sequence, 0, cont_max, sizeof(cont_max));
+		else if (rec.operation == BTHID_OP_GET &&
+		    rec.report_id == TP_RID_BTN_TYPE)
+			answer(fd, rec.sequence, 0, btn_type, sizeof(btn_type));
+		else
+			answer(fd, rec.sequence, 0, NULL, 0);
+	}
+}
+
+/* Test 7: the link goes down with a question open (docs/bthid.md, 6). */
+static void
+touchpad_link(const char *id)
+{
+	static const uint8_t cont_max[] = { TP_RID_CONT_MAX, 3 };
+	uint8_t data[BTHID_MAX_REPORT];
+	struct bthid_record rec;
+	char line[128];
+	uint32_t first;
+	double t;
+	int fd, len, asked, n;
+
+	set_timeout(5000);
+	fd = open_bthid();
+	check_errno(set_link(fd, 0), EINVAL, "link set before CREATE");
+	close(fd);
+
+	fd = create_touchpad(id);
+	len = read_record(fd, &rec, data, sizeof(data), 5000);
+	check(is_question(&rec, len, BTHID_OP_GET, TP_RID_CONT_MAX),
+	    "link: a question is open");
+	first = rec.sequence;
+	t = now_s();
+	check_errno(set_link(fd, 0), 0, "link: down");
+
+	/* The others fail without being asked; READY comes at once. */
+	asked = 0;
+	for (;;) {
+		len = read_record(fd, &rec, data, sizeof(data), 3000);
+		if (len == -1 || rec.operation == BTHID_OP_READY)
+			break;
+		if (rec.sequence != 0)
+			asked++;
+	}
+	t = now_s() - t;
+	n = len == -1 ? -1 : (int)rec.value;
+	snprintf(line, sizeof(line), "link: READY with %d after %.2f seconds, "
+	    "%d more questions (wanted 0, under 1, 0)", n, t, asked);
+	check(n == 0 && t < 1.0 && asked == 0, line);
+	check_errno(answer(fd, first, 0, cont_max, sizeof(cont_max)), ESRCH,
+	    "link: the open question was ended");
+	check_touchpad("link", TP_DEFAULT_CONTACTS);
+	check_errno(set_link(fd, 1), 0, "link: up");
+	close(fd);
+	check(find_bthid(TP_NAME) == -1, "link: touchpad gone");
+}
+
+/*
+ * Test 11: suspend and resume.  hconf sets the input mode again on
+ * resume, which fails at once, since the program would be stopped.
+ */
+static void
+touchpad_suspend(const char *id)
+{
+	struct pollfd pfd;
+	char dev[32], line[128];
+	double t;
+	int fd, n, unit;
+
+	set_timeout(5000);
+	fd = create_touchpad(id);
+	n = answer_all(fd);
+	check(n == 0, "suspend: touchpad ready, questions answered");
+	t = suspend_resume(TP_NAME, "suspend");
+	pfd.fd = fd;
+	pfd.events = POLLIN;
+	n = poll(&pfd, 1, 200);
+	snprintf(line, sizeof(line), "suspend: resume took %.2f seconds, "
+	    "nothing asked (wanted under 1)", t);
+	check(t >= 0 && t < 1.0 && n == 0, line);
+	check_touchpad("suspend", 3);
+
+	/* Closing while suspended removes it all. */
+	unit = find_bthid(TP_NAME);
+	snprintf(dev, sizeof(dev), "bthid%d", unit);
+	check_errno(unit == -1 ? -1 : devctl_suspend(dev), 0,
+	    "suspend: suspended again");
+	close(fd);
+	check(find_bthid(TP_NAME) == -1 && find_tp_evdev() == -1,
+	    "suspend: closed while suspended, nothing left");
+}
+
+/* The unit of an input device whose name starts with prefix, or -1. */
+static int
+find_evdev_prefix(const char *prefix)
+{
+	char oid[64], buf[128];
+	struct input_id id;
+	size_t len;
+	int unit;
+
+	for (unit = 0; unit < 256; unit++) {
+		snprintf(oid, sizeof(oid), "kern.evdev.input.%d.name", unit);
+		if (sysctl_string(oid, buf, sizeof(buf)) != 0 ||
+		    strncmp(buf, prefix, strlen(prefix)) != 0)
+			continue;
+		snprintf(oid, sizeof(oid), "kern.evdev.input.%d.id", unit);
+		len = sizeof(id);
+		if (sysctlbyname(oid, &id, &len, NULL, 0) == 0 &&
+		    len == sizeof(id) && id.bustype == BUS_BLUETOOTH)
+			return (unit);
+	}
+	return (-1);
+}
+
+/*
+ * Test 8, the gamepad: a button held, the stick pushed right and the hat
+ * pointing right; the release report keeps the stick, sets the buttons
+ * to 0 and the hat to 8, outside its range (docs/bthid.md, 6).
+ */
+static void
+test_gamepad(void)
+{
+	uint8_t held[4] = { 0x01, 255, 128, 2 };
+	uint8_t rel[4] = { 0x00, 255, 128, 8 };
+	struct input_event ev[16];
+	struct bthid_record rec;
+	char id[64], parent[32], line[128];
+	int fd, unit, hidbus, evunit, evfd, n;
+
+	snprintf(id, sizeof(id), "bthid-fake-%d-gamepad", (int)getpid());
+	fd = open_bthid();
+	check_errno(create(fd, device_nvlist(GP_NAME, id, gamepad_desc,
+	    sizeof(gamepad_desc))), 0, "CREATE, the gamepad");
+	check(read(fd, &rec, sizeof(rec)) == (ssize_t)sizeof(rec) &&
+	    rec.operation == BTHID_OP_READY && rec.value == 0,
+	    "gamepad: READY with 0");
+	unit = find_bthid(GP_NAME);
+	snprintf(parent, sizeof(parent), "bthid%d", unit);
+	hidbus = unit == -1 ? -1 : find_child("hidbus", parent);
+	snprintf(parent, sizeof(parent), "hidbus%d", hidbus);
+	n = hidbus == -1 ? -1 : find_child("hgame", parent);
+	snprintf(line, sizeof(line), "gamepad: hgame under %s (needs hgame.ko)",
+	    parent);
+	check(n != -1, line);
+	evunit = find_evdev_prefix(GP_NAME);
+	evfd = evunit == -1 ? -1 : open_evdev(evunit, 1);
+	if (evfd != -1) {
+		n = write_frame(fd, evfd, held, sizeof(held), ev, 16);
+		check(n > 0 && has_event(ev, n, EV_KEY, BTN_TRIGGER, 1) &&
+		    has_event(ev, n, EV_ABS, ABS_X, 255) &&
+		    has_event(ev, n, EV_ABS, ABS_HAT0X, 1),
+		    "release: button, stick right, hat right");
+		n = write_frame(fd, evfd, rel, sizeof(rel), ev, 16);
+		check(n > 0 && has_event(ev, n, EV_KEY, BTN_TRIGGER, 0),
+		    "release: the button comes up");
+		check(n > 0 && has_event(ev, n, EV_ABS, ABS_HAT0X, 0),
+		    "release: hat 8 centres the hat");
+		check(n > 0 && !has_code(ev, n, EV_ABS, ABS_X),
+		    "release: the stick stays where it was");
+		close(evfd);
+	}
+	close(fd);
+	check(find_bthid(GP_NAME) == -1, "gamepad: gone");
+}
+
 static void
 test_touchpad(void)
 {
@@ -1219,6 +1572,8 @@ test_touchpad(void)
 	touchpad_late(id);
 	touchpad_unread(id);
 	touchpad_close(id);
+	touchpad_link(id);
+	touchpad_suspend(id);
 	restore_timeout();
 }
 
@@ -1264,6 +1619,8 @@ main(int argc, char **argv)
 	test_keyboard(id, wait_caps);
 
 	test_touchpad();
+
+	test_gamepad();
 
 	printf("%s: %d check%s failed\n", failures == 0 ? "PASS" : "FAIL",
 	    failures, failures == 1 ? "" : "s");

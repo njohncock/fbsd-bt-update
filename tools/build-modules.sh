@@ -166,7 +166,7 @@ build_tests() {
 		out=$OBJ/tests/$(basename "$t" .c)
 		echo "cc $t" >> "$LOG"
 		cc -std=c11 -O2 -Wall -Wextra -Werror=implicit-function-declaration \
-		    -I"$TREE/sys" -o "$out" "$TREE/$t" -lnv >> "$LOG" 2>&1 ||
+		    -I"$TREE/sys" -o "$out" "$TREE/$t" -lnv -ldevctl >> "$LOG" 2>&1 ||
 		    die "cc $t failed: see $LOG"
 	done
 }

@@ -866,6 +866,42 @@ contacts and 44 with 5, and nothing unexpected. The real Bluetooth mouse,
 on the old stack, disconnected from its side and reconnected during the
 runs; `bthid` does not touch Bluetooth.
 
+#### K82. Suspend, resume and release reports in FreeBSD's HID drivers (2026-12-24, Read)
+S1, with the same code in S1a.
+- `device_suspend` and `device_resume` default to doing nothing
+  (`null_suspend`, `null_resume`; `sys/kern/device_if.m:289, 311`), so a
+  transport that does not provide them never passes suspend to `hidbus`,
+  which uses `bus_generic_suspend` and `bus_generic_resume`
+  (`sys/dev/hid/hidbus.c:923`). On resume `hconf` sets again every control
+  not at its default, such as the input mode (`hconf_resume()`,
+  `sys/dev/hid/hconf.c`), and `hkbd` clears its key state (`hkbd_resume()`,
+  `sys/dev/hid/hkbd.c`).
+- `devctl suspend` and `devctl resume` call `BUS_SUSPEND_CHILD` and
+  `BUS_RESUME_CHILD` of the parent, by default `DEVICE_SUSPEND` and
+  `DEVICE_RESUME` of that device alone (`sys/kern/subr_bus.c:3606-3634,
+  5880-5900`; `sys/kern/bus_if.m:839, 850`). `libdevctl` offers
+  `devctl_suspend()` and `devctl_resume()` (`/usr/include/devctl.h:36`).
+  Unlike ACPI suspend (K31), this does not stop programs.
+- `hgame` attaches to Joystick and Game Pad collections (`hgame_devs`,
+  `sys/dev/hid/hgame.c:77`; BSD-2-Clause) and maps X to `ABS_X` and the hat
+  switch through a callback that turns 0 to 7 into directions and any
+  larger value into the centre (`hgame_hat_switch_cb()`, `hgame.c:85-105`).
+  `hidmap` passes a callback the raw value, in range or not, and leaves a
+  variable with a null state unchanged when its value is out of range
+  (`sys/dev/hid/hidmap.c:225-262`). `HIO_NULLSTATE` is 0x40
+  (`sys/dev/hid/hid.h:191`). `hgame.ko` is on the laptop but not loaded.
+- `HUG_GAME_PAD` 5, `HUG_HAT_SWITCH` 0x39 (`hid.h:73, 87`). Evdev:
+  `BTN_LEFT` 0x110, `BTN_TRIGGER` 0x120, `ABS_X` 0, `ABS_HAT0X` 0x10,
+  `KEY_F13` 183 (`input-event-codes.h:254-787`); evdev maps HID usage 0x68
+  to `KEY_F13` (`sys/dev/evdev/evdev_utils.c:44`, entry 104).
+
+#### K83. `bthid` with link state and suspend builds on 15.1 (2026-12-24, Tested)
+`tools/build-modules.sh` against S1a, now linking the tests with
+`-ldevctl`: `bthid.ko` (SHA-256
+`ccae5f2f12576e0ba9a0a924eb1aa6d1e7e665a5c73e1243502cf8736056b6c6`) and the
+tests built with no compiler warnings, and all 91 symbols `bthid.ko` leaves
+undefined are in the running kernel. Only compiled: nothing was loaded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -935,6 +971,7 @@ for, and are proposals until the owner or a test changes them.
 | D58 | Task A5: the `write` method of `hid_if.m` queues an `OUTPUT` record and never waits, taking memory without sleeping (`ENOMEM` if there is none), since its callers may hold locks. `ENOBUFS` past 64 records, `ENXIO` once closing has begun. One queue in order, with `READY` placed in it when attaching ends, in a place of its own: so `OUTPUT` from a driver that attaches may come before `READY`. A record is taken off the queue before it is copied out, and put back in front if the copy fails. `poll` reports readable when a record waits, and readable with `POLLHUP` when `read` would give `ENXIO`; `kqueue` gives the next record's size in `kn_data`, or `EV_EOF`. A New instance is not readable. `report_id` of `OUTPUT` is the first byte if the descriptor's output reports use IDs. `bthid_fake` changes the LEDs through the keyboard's own evdev device, so no key is pressed; `-c` also waits for a real Caps Lock. Proposals, agreed by the owner | 3.3 | K76, K77 |
 | D59 | The time to answer is a setting, `hw.bthid.timeout_ms`, 100 to 60000 ms, default 5000 as `usbhid`. `BTHID_GET_INFO` reports its value. A question keeps the value it had when queued. To be set from measurements of real devices later (bthid.md, open question 4). Decided by the owner | 3.3 | K29, K79 |
 | D60 | Task A6: `set_report` and `get_report` queue a `SET` or `GET` record and wait. An answer to a question not yet read gets `ESRCH`; waiting one's turn is not timed (both agreed by the owner). A `GET` answer's length becomes `actlen`. The asking thread owns the question; `read` copies a record into its own buffer before letting go of the lock, and puts a question back only if it is still open. Closing ends an open question and those waiting their turn with `ENXIO`, then waits until every asking thread has left before freeing the instance. `bthid_fake`'s touchpad descriptor is written from FreeBSD's sources only (K79). Proposals, the two points agreed by the owner | 3.3 | K79, K80 |
+| D61 | Task A7: `BTHID_SET_LINK` (`'B'` 34, a u32 of 0 or 1); the link starts connected. While it is down, and from `bthid`'s suspend until its drivers have resumed, `SET` and `GET` fail at once with `ENOTCONN`, including the open question and those waiting their turn; input and `OUTPUT` go on. `bthid` passes suspend and resume to `hidbus`. Suspend is tested with `devctl` only, not a laptop suspend; `hgame.ko` is loaded for the gamepad part of the release test (both agreed by the owner). `bthid_fake`'s gamepad descriptor is written from FreeBSD's sources only (K79, K82) | 3.3 | K82, K83 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

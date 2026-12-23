@@ -115,6 +115,8 @@ _Static_assert(sizeof(struct bthid_answer) == 24, "bthid_answer is 24 bytes");
 
 #define	BTHID_GET_INFO		_IOR('B', 32, struct bthid_info)
 #define	BTHID_CREATE		_IOW('B', 33, struct bthid_create)
+/* BTHID_SET_LINK: 1 when the peripheral is connected, 0 when not. */
+#define	BTHID_SET_LINK		_IOW('B', 34, uint32_t)
 #define	BTHID_ANSWER		_IOW('B', 35, struct bthid_answer)
 
 #endif /* _DEV_HID_BTHID_H_ */
