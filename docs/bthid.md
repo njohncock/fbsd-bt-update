@@ -6,7 +6,7 @@ input reports through `write` (task A4, run, K75), `OUTPUT` with
 `poll` and `kqueue` (task A5, run, K78), and `SET` and `GET` with
 `BTHID_ANSWER` (task A6, run, K81), and `BTHID_SET_LINK` with suspend
 and resume (task A7, run, K84). Limits and closing or killing at every
-moment are tested by `bthid_stress` (task A8a, run, K87). It may change without notice
+moment are tested by `bthid_stress` (task A8a, run, K87), also on the kernel with extra checks (task A8b, run, K90). It may change without notice
 until the version reaches 1.
 
 This is this project's own interface, not a published standard. It says how

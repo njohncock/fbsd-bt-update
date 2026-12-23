@@ -978,6 +978,23 @@ KODIR=/boot/kernel.btdebug WITHOUT_KERNEL_SYMBOLS=yes` from `obj/debug/kernel`
 `/boot/kernel`, `/boot/kernel.btupdate` and `/boot/kernel.old` were not
 changed, nor `loader.conf`: it starts only when chosen in the boot menu.
 
+#### K90. `bthid`'s tests on `GENERIC-DEBUG` (2026-12-24, Tested)
+The owner booted `/boot/kernel.btdebug` single-user from the boot menu and
+ran `tools/a8b-console.sh` at the console, which loaded the `bthid.ko` of
+K88 (SHA-256 checked in the log: `3823ba42...923abd`) with `hms`, `hmt`,
+`hconf`, `hidmap`, `hgame` and `hidraw`. `bthid_info`, `bthid_fake` and
+`bthid_stress` passed, then 5 rounds of `bthid_stress -r 200` and
+`bthid_fake` passed: 13 runs, none failed. `vmstat -m` showed no `bthid`
+memory in use after 19480 allocations, and `bthid` unloaded cleanly. No
+`INVARIANTS` assertion fired, the kernel did not stop at the debugger, and
+`WITNESS` recorded no lock order reversal (`debug.witness.badstacks`
+lists none) and printed no warning naming `bthid`. The only kernel
+warnings were the laptop's usual ACPI firmware messages at boot. The
+log's `commit:` line is empty: `git` run as root gave nothing in a
+repository owned by the owner; the test ran at commit `1caba51`, and the
+module's checksum ties it to K88. The log stays in `/var/tmp`, outside the
+repository. The normal kernel started again afterwards.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
