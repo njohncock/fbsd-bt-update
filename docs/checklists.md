@@ -117,15 +117,24 @@ This may be done before or after the mouse, but before Phase 2 ends.
 - [ ] Everything in roadmap section 3.9 has been tried and works as it says.
 - [ ] All of it has been built and run on `CURRENT`.
 
-## What cannot be tested yet
+## Equipment
 
-These need equipment beyond the test mouse and laptop, so each is noted here
-instead of being skipped quietly:
+**Available** (from the owner, 2026-12-23)
+
+| Device | Used for |
+| --- | --- |
+| BLE mouse | The first working mouse, and everything after it |
+| BLE keyboard | Phase 2: pairing with a code, two devices at once, held keys |
+| Xbox controllers, if they turn out to use BLE | A gamepad on `/dev/bthid`, and the stick question in [bthid.md](bthid.md), section 12 |
+| UE Boom 2 speaker (Classic) | Phase 3: pairing with a PIN, music, silence when it drops out, and perhaps volume buttons |
+
+**Missing.** These boxes stay open, and are listed so that they are not
+skipped quietly:
 
 | Box | Needs |
 | --- | --- |
-| Reading a device that is not HID | A sensor or similar |
+| Reading a device that is not HID | A sensor, or perhaps a phone app that plays one |
 | Two adapters | A second adapter |
 | Classic keyboard or mouse | One of either |
-| Play, pause and volume buttons | Headphones or a speaker that has them |
+| Play and pause buttons | Headphones or a speaker that has them |
 | `CURRENT` | A `CURRENT` system with an adapter |
