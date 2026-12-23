@@ -717,11 +717,20 @@ set_link(int fd, uint32_t up)
 	return (ioctl(fd, BTHID_SET_LINK, &up));
 }
 
-/* Writes a report and returns the frame of events it made, or -1. */
+/*
+ * Writes a report and returns the frame of events it made, or -1.
+ * Events already waiting are thrown away first: hkbd echoes every LED
+ * change into its input device (evdev_push_leds() in hkbd.c), and
+ * nothing else reads them.
+ */
 static int
 write_frame(int fd, int evfd, const void *r, size_t len,
     struct input_event *ev, int max)
 {
+	struct input_event old;
+
+	while (read(evfd, &old, sizeof(old)) == (ssize_t)sizeof(old))
+		;
 	if (write(fd, r, len) != (ssize_t)len)
 		return (-1);
 	return (read_frame(evfd, ev, max));

@@ -902,6 +902,29 @@ S1, with the same code in S1a.
 tests built with no compiler warnings, and all 91 symbols `bthid.ko` leaves
 undefined are in the running kernel. Only compiled: nothing was loaded.
 
+#### K84. Link state, release reports and suspend work on 15.1 (2026-12-24, Tested)
+On the laptop, with `doas`, the module built from `7f7501f` (SHA-256
+`ccae5f2f12576e0ba9a0a924eb1aa6d1e7e665a5c73e1243502cf8736056b6c6`), with
+`hgame.ko` loaded. `bthid_info` passed. The first run of `bthid_fake`
+failed 5 checks, all on the keyboard after the LED checks: `hkbd` echoes
+each LED change into its evdev device (`evdev_push_leds()`,
+`sys/dev/hid/hkbd.c:1689`), nothing read them, the queue filled and evdev
+replaced it with `SYN_DROPPED` (`sys/dev/evdev/cdev.c:833-840`), so the
+program read stale frames. The program was fixed to empty the evdev queue
+before each check; the module was byte-identical (`cmp`). Then every check
+passed: link down ended the touchpad's open question at once, no further
+question was asked and `READY` followed within 0.01 seconds; with the link
+down an LED change still came as `OUTPUT` and input was delivered;
+`SET_LINK` refused 2 and use before `CREATE`. Release reports freed the
+mouse's left button, F13 in the keyboard's key array, and the gamepad's
+button, with its hat centred by the value 8 and no event for the stick.
+`devctl` suspend and resume of the touchpad took under 0.01 seconds with
+nothing asked, the touchpad kept its 3 contacts, Shift worked after the
+keyboard's resume, and closing while suspended left nothing. 10 more runs
+passed; `vmstat -m` showed no `bthid` memory in use after 3052
+allocations. Both modules unloaded cleanly, and the kernel logged nothing
+unexpected.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

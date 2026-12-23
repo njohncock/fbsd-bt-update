@@ -5,7 +5,7 @@
 input reports through `write` (task A4, run, K75), `OUTPUT` with
 `poll` and `kqueue` (task A5, run, K78), and `SET` and `GET` with
 `BTHID_ANSWER` (task A6, run, K81), and `BTHID_SET_LINK` with suspend
-and resume (task A7, compiled only, K83). It may change without notice
+and resume (task A7, run, K84). It may change without notice
 until the version reaches 1.
 
 This is this project's own interface, not a published standard. It says how
