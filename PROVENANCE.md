@@ -783,6 +783,21 @@ S1, with the same code in S1a.
 no compiler warnings, and all 84 symbols `bthid.ko` leaves undefined are in
 the running kernel. Only compiled: nothing was loaded.
 
+#### K78. Keyboard LEDs reach the program as `OUTPUT` on 15.1 (2026-12-23, Tested)
+On the laptop, with `doas`, the module built from `f2c110b` (SHA-256
+`9b88bd58ab1485cfdfb7a895df43130feb0d00452db64d9155e6bd2f09e685fb`).
+`bthid_info` passed, and `bthid_fake` passed every check at the first run.
+The fake keyboard sent 2 LED `OUTPUT` records before `READY`, while
+attaching. Caps Lock set through its evdev device arrived as `OUTPUT`
+(type 2, ID 0, one byte: `0x03` on and `0x01` off, Num Lock being on), and
+`poll` and `kqueue` saw it, with `kn_data` 17, and saw nothing when the
+queue was empty. 70 LED changes left exactly the first 64 records, in
+order. 20 more rounds passed; afterwards `vmstat -m` showed no `bthid`
+memory in use after 1976 allocations. The owner then ran `bthid_fake -c`
+and pressed Caps Lock twice on the laptop's keyboard: both changes arrived
+as `OUTPUT`, on then off, and the run passed. The module unloaded cleanly;
+the kernel logged only the expected attach and detach lines.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
