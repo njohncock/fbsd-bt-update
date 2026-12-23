@@ -454,6 +454,22 @@ notification to a single receiver. The fix that allows one socket per fixed
 channel and device is only on the branch `claude/quirky-maxwell-l69d71`, at
 `7528046e150e27161cf808fcb85873c179d9a3fc`.
 
+#### K54. What the Database Hash leaves out (2026-12-23, Read)
+S3 (Core v7.0), Vol 3, Part G, 7.3.1: the hash covers the declarations of
+services and characteristics, and the handle and type of some descriptors.
+Every other attribute is ignored. That leaves out the value of the HID Report
+Map and the Report Reference descriptors, so an equal hash does not prove that
+a HID device still speaks the same way. Part G, 2.5.2: with a bond, the cache
+is valid across connections; without one, it needs the hash checked on each
+connection.
+
+#### K55. Replacing a file safely in the sandbox (2026-12-23, Read)
+FreeBSD `releng/15.1`. `rename(2)` guarantees that an existing target name
+always refers to a file, even across a crash (`lib/libsys/rename.2`).
+`openat`, `renameat`, `unlinkat`, `mkdirat` and `fsync` are allowed in
+capability mode (`sys/kern/syscalls.master`). `renameat` needs `CAP_UNLINKAT`
+on the target directory as well when it replaces a file (`rights(4)`).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -499,6 +515,8 @@ for, and are proposals until the owner or a test changes them.
 | D34 | Phase 2 is split: 2a makes the daemon safe, 2b completes LE. Phase 2b asks for three full days of use; two weeks are optional there and required at the end of Phase 3. The split and the shorter test confirmed by the owner | 4 | The one-time boot of D32, and Classic devices waiting for Phase 3 (D7) |
 | D35 | Test lengths and repeat counts are left open until the code runs, and are chosen just before each test. Replaces the times and counts of D33 and D34. Decided by the owner | 4 | How long a test needs is not known yet |
 | D36 | What is kept, changed, rewritten or dropped from `fbsd-ble`, as in `docs/reuse.md`, copied unchanged first and then altered. Asked for by the owner; the details are proposals | 4 | K53, K16, K19, K27, K34 |
+| D37 | The daemon decides and an engine does, as in `docs/engine.md`; a refused key is never deleted by itself. Asked for by the owner; the details are proposals | 3.2 | K19, K53; the split itself is from S8 |
+| D38 | Saved devices as in `docs/store.md`: text, one file each, owned by `_bluetooth` and not root, the cache apart, and the HID descriptor checked again in the background. Asked for by the owner; the details are proposals | 3.2, 3.12 | K18, K34, K54, K55 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

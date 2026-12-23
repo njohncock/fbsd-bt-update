@@ -17,6 +17,9 @@ The first goal is one Bluetooth LE mouse working from pairing to pointer.
   `bluetoothd` can ask its privileged helper to do.
 - [docs/bthid.md](docs/bthid.md): how `bluetoothd` and the kernel
   driver talk to each other.
+- [docs/engine.md](docs/engine.md): how the daemon and its LE and Classic
+  engines share the work.
+- [docs/store.md](docs/store.md): how paired and known devices are saved.
 - [docs/reuse.md](docs/reuse.md): what is taken from `fbsd-ble`, and what is
   not.
 - [docs/checklists.md](docs/checklists.md): what must work before each phase
