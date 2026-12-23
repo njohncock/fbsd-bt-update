@@ -126,6 +126,14 @@ replaced only once the new pairing has succeeded.
 - If a device comes back with a different descriptor, its input device is
   made again, and clients get `abilities-changed`.
 
+**A device with both Classic and LE** is one device with one record.
+- It is reconnected over one transport only, the one last used, so it is in the
+  reconnect list of one engine and never of both.
+- It gets input devices from one transport at a time. *Why: otherwise every key
+  press could arrive twice.*
+- The second transport is opened only for something that the first cannot do,
+  such as music from a device already connected over LE.
+
 **A device that misbehaves** is dropped, with a growing wait before the next
 try. The others notice nothing.
 

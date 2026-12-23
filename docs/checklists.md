@@ -100,6 +100,10 @@ This may be done before or after the mouse, but before Phase 2b ends.
 - [ ] A keyboard is paired with a 6-digit code.
 - [ ] No key stays held down when a keyboard drops out while typing.
 - [ ] Both survive laptop suspend and resume.
+- [ ] The mouse stays smooth while another device is slow to answer, out of
+      range, or being read by a program.
+- [ ] Pulling out a USB adapter in use, and putting it back, needs no restart
+      (needs a second adapter).
 - [ ] Waking does not read the GATT layout again.
 - [ ] A device that changes its private address is still recognised.
 - [ ] A BLE device that is not HID can be read with `btctl`.
@@ -129,6 +133,8 @@ here.
 - [ ] A Classic keyboard or mouse works through `/dev/bthid`.
 - [ ] Classic and LE devices work at the same time.
 - [ ] Unmodified `virtual_oss` plays music to paired headphones.
+- [ ] A device with both Classic and LE has one entry, one connection and one set
+      of input devices (needs such a device).
 - [ ] Play, pause and volume buttons work.
 - [ ] When headphones drop out, sound stays silent, and returns with them.
 - [ ] Two adapters each keep their own devices.

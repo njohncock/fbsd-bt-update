@@ -426,6 +426,18 @@ A quick check on 2026-12-23 found nothing in the design that blocks Classic. Kno
 4. Compatibility check (3.9): run the existing base tools, and settings and pairings from a stock system, against the new stack. Nothing in base is replaced until this passes.
 5. Prepare the move into base (3.7): patches, manual pages, and the retirement of `hcsecd` and `bthidd`.
 
+### The Risks We Started From
+The project began with a list of six places where an earlier sketch of this design would break. Where each is answered:
+
+| Risk | Answer | Shown by |
+| --- | --- | --- |
+| 1. One `/dev` file for many devices | Each open is one input device (3.3, [docs/bthid.md](docs/bthid.md)) | `bthid` tests, Phase 1a |
+| 2. Start-up scripts racing the daemon; adapters coming and going | `bluetoothd` sets up adapters itself through the Casper service; `devd` only tells it that something changed (3.5, [docs/casper.md](docs/casper.md)) | Unplugging, Phase 2b |
+| 3. One ATT request at a time; reports arriving before they are understood | A request queue that notifications skip; HID reports held until report IDs are known (3.2) | Phase 2b |
+| 4. A slow device freezing the others | Nothing waits, in the kernel queue or in the daemon (3.3, [docs/engine.md](docs/engine.md)) | A slow device beside a mouse, Phase 2b |
+| 5. Devices with both Classic and LE | One record, one connection, no key replaced by a weaker one (3.2, [docs/engine.md](docs/engine.md), section 5) | Phase 3 |
+| 6. Audio reconnecting and switching profiles | `bluetoothd` keeps the control channel and passes on the music channel (3.4). Microphones are out of scope, so switching to them does not arise yet | Phase 3 |
+
 ### Revisit Later
 * **Direct LE scanning by ordinary users** (3.2). Left open for now, so that existing tools keep working. Requiring privilege would be a small kernel change, like O6. Look again once `bluetoothd` scans, and it is clear how much another scan disturbs it.
 * **Falling back to the system speaker,** once sound is working. Idea so far: a small helper outside the sandbox hears from `bluetoothd` that the device is gone, waits about 5 seconds, and changes the output with `virtual_oss_cmd -P`, then changes it back on reconnect. It would be a per-device setting, because headphones that fall back can play private sound out loud. It affects only programs that play through `virtual_oss`.

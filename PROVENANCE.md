@@ -537,6 +537,7 @@ for, and are proposals until the owner or a test changes them.
 | D41 | Classic was checked against the design at the owner's request. Corrected: `encrypted` in the Casper command, event routing, the Classic encryption rule, and how a device with both transports is saved | 3.2, 4 | K56, K57 |
 | D42 | The first tasks and working rules in `docs/tasks.md`. Asked for by the owner; the order and details are proposals | 4 | D21, D32, D33, D36 |
 | D43 | Coding moves to a session on the FreeBSD laptop; `CLAUDE.md` carries the rules there, and anything touching the running system is asked first. The move was decided by the owner; the details are proposals | 4 | D32, D42 |
+| D44 | The original risk list was checked against the plan. Added: a device with both transports connects over one at a time, and tests for a slow device and an unplugged adapter. The check was asked for by the owner; the rule is a proposal | 4 | S13 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
