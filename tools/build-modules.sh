@@ -63,10 +63,12 @@ LOG=$OBJ/build.log
 # and includes it without end.
 # Entries are directories or single files.  A single file is used where
 # BASE's directory holds FreeBSD's own files as well, such as sys/dev/hid.
-LINKS="sys/netgraph/bluetooth sys/dev/hid/bthid.c sys/dev/hid/bthid.h"
+LINKS="sys/netgraph/bluetooth sys/dev/hid/bthid.c sys/dev/hid/bthid.h
+    tests/sys/hid/bthid_descs.h"
 COPIES="sys/modules/netgraph/bluetooth sys/modules/hid/bthid"
 MODULES="sys/modules/netgraph/bluetooth sys/modules/hid/bthid"
-TESTS="tests/sys/hid/bthid_info.c tests/sys/hid/bthid_fake.c"
+TESTS="tests/sys/hid/bthid_info.c tests/sys/hid/bthid_fake.c
+    tests/sys/hid/bthid_stress.c"
 
 die() {
 	echo "build-modules: $*" >&2
@@ -166,7 +168,7 @@ build_tests() {
 		out=$OBJ/tests/$(basename "$t" .c)
 		echo "cc $t" >> "$LOG"
 		cc -std=c11 -O2 -Wall -Wextra -Werror=implicit-function-declaration \
-		    -I"$TREE/sys" -o "$out" "$TREE/$t" -lnv -ldevctl >> "$LOG" 2>&1 ||
+		    -I"$TREE/sys" -o "$out" "$TREE/$t" -lnv -ldevctl -lpthread >> "$LOG" 2>&1 ||
 		    die "cc $t failed: see $LOG"
 	done
 }

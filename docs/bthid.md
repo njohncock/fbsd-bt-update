@@ -5,7 +5,8 @@
 input reports through `write` (task A4, run, K75), `OUTPUT` with
 `poll` and `kqueue` (task A5, run, K78), and `SET` and `GET` with
 `BTHID_ANSWER` (task A6, run, K81), and `BTHID_SET_LINK` with suspend
-and resume (task A7, run, K84). It may change without notice
+and resume (task A7, run, K84). Limits and closing or killing at every
+moment are tested by `bthid_stress` (task A8a, compiled only, K86). It may change without notice
 until the version reaches 1.
 
 This is this project's own interface, not a published standard. It says how
@@ -452,3 +453,6 @@ None of these holds up the first mouse.
 4. **The time to answer.** 5 seconds comes from USB. Measure how long real
    LE and Classic peripherals take to answer through `bluetoothd`, and set
    the default of `hw.bthid.timeout_ms` from that (D59).
+5. **Damaged descriptors.** Feeding the kernel's HID parser deliberately
+   broken descriptors is left out of the tests on 15.1, whose parser `main`
+   has since corrected (K33). Try it on `main` (D62).

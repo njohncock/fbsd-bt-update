@@ -925,6 +925,22 @@ passed; `vmstat -m` showed no `bthid` memory in use after 3052
 allocations. Both modules unloaded cleanly, and the kernel logged nothing
 unexpected.
 
+#### K85. How `hidraw` reaches a device (2026-12-24, Read)
+S1, with the same code in S1a. `hidraw` adds a child of its own to every
+`hidbus` (`hidraw_identify()`, `sys/dev/hid/hidraw.c:189`), with the
+`hidbus`'s unit number and an index of 0xFF (`hidraw.c:77`), and attaches
+only to that (`hidraw_probe()`). Its `HIDIOCGFEATURE` takes the report ID
+from the first byte of the buffer and, when it is 0, asks for the rest
+(`hidraw.c:903-930`); it does not serialise requests, so two threads can
+ask at once. `hidraw.ko` is on the laptop but not loaded.
+
+#### K86. The A8a tests build on 15.1 (2026-12-24, Tested)
+`tools/build-modules.sh` against S1a, linking the tests with `-lpthread`
+too: `bthid_stress` is new, and the touchpad descriptor moved to
+`tests/sys/hid/bthid_descs.h` with a vendor-defined one. No compiler
+warnings. `bthid.ko` is byte-identical to the module tested in K84 (`cmp`):
+A8a changes no kernel code. Only compiled: nothing was run.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -995,6 +1011,7 @@ for, and are proposals until the owner or a test changes them.
 | D59 | The time to answer is a setting, `hw.bthid.timeout_ms`, 100 to 60000 ms, default 5000 as `usbhid`. `BTHID_GET_INFO` reports its value. A question keeps the value it had when queued. To be set from measurements of real devices later (bthid.md, open question 4). Decided by the owner | 3.3 | K29, K79 |
 | D60 | Task A6: `set_report` and `get_report` queue a `SET` or `GET` record and wait. An answer to a question not yet read gets `ESRCH`; waiting one's turn is not timed (both agreed by the owner). A `GET` answer's length becomes `actlen`. The asking thread owns the question; `read` copies a record into its own buffer before letting go of the lock, and puts a question back only if it is still open. Closing ends an open question and those waiting their turn with `ENXIO`, then waits until every asking thread has left before freeing the instance. `bthid_fake`'s touchpad descriptor is written from FreeBSD's sources only (K79). Proposals, the two points agreed by the owner | 3.3 | K79, K80 |
 | D61 | Task A7: `BTHID_SET_LINK` (`'B'` 34, a u32 of 0 or 1); the link starts connected. While it is down, and from `bthid`'s suspend until its drivers have resumed, `SET` and `GET` fail at once with `ENOTCONN`, including the open question and those waiting their turn; input and `OUTPUT` go on. `bthid` passes suspend and resume to `hidbus`. Suspend is tested with `devctl` only, not a laptop suspend; `hgame.ko` is loaded for the gamepad part of the release test (both agreed by the owner). `bthid_fake`'s gamepad descriptor is written from FreeBSD's sources only (K79, K82) | 3.3 | K82, K83 |
+| D62 | Task A8 is split: A8a on the normal kernel, A8b on `GENERIC-DEBUG` (docs/tasks.md). `hidraw.ko` is loaded during A8a, for questions from another program and the over-long report while `hidraw` reads. A8b: `GENERIC-DEBUG` built as an ordinary user from the clean `releng/15.1` clone (S1a, the running kernel's commit), with `bthid.ko` built against it; installed in `/boot/kernel.btdebug`; booted single-user from the boot menu, since `i915kms` from packages may not work with it; the owner runs one script at the console, which saves its log to `/var/tmp`. Deliberately broken descriptors are left out of A8 (bthid.md, open question 5). Decided by the owner | 3.3 | K33, K52, K85 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

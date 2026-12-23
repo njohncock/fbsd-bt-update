@@ -83,7 +83,8 @@ can go on whenever the laptop must not be restarted.
 | A5 | Requests from the kernel: LEDs | Caps Lock reaches the test program |
 | A6 | Questions and answers, with late and missing ones | Tests 3 to 5 in [bthid.md](bthid.md) |
 | A7 | Link state, releasing keys, suspend | Tests 7, 8 and 11 |
-| A8 | Limits, damage, closing at every moment | All tests, also on the kernel with extra checks |
+| A8a | Limits, damage, closing and killing at every moment, on the normal kernel | Tests 6, 9 and 10 in [bthid.md](bthid.md), with `hidraw` loaded |
+| A8b | The same, on the kernel with extra checks (`GENERIC-DEBUG`, booted single-user) | Test 12: no fault and no `WITNESS` warning about `bthid` |
 | A9 | The `fbsd-ble` kernel changes, one commit each, in the order of [reuse.md](reuse.md), and the fix for a missing link (K57) | The mouse reconnects by itself, using `fbsd-ble`'s old programs |
 
 A2 to A8 do not touch Bluetooth at all. A2 needs the dump device
