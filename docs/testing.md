@@ -29,8 +29,10 @@ A change goes through every earlier stage that applies to it first.
 1. **Back up.** UFS has no boot environments, so there is no earlier system to
    boot into if files are damaged. Copy personal files, `/etc`,
    `/usr/local/etc` and `/var/db/fbsd-ble` to another disk.
-2. **Turn on crash dumps** (`dumpdev="AUTO"` in `rc.conf`) if they are off. The
-   next boot then saves the crash to `/var/crash`, with a readable summary in
+2. **Crash dumps are on** (`dumpdev` is `AUTO`, checked by the owner on
+   2026-12-23). `AUTO` needs a swap partition to write to; `dumpon -l` names
+   the device in use. After a crash, the next boot saves it to `/var/crash`,
+   with a readable summary in
    `core.txt.N`. A dump holds whatever was in memory, possibly keys and
    passwords, so only relevant lines of the summary are ever shared.
 3. **Have a wired mouse at hand,** and SSH from a second computer if there is
@@ -103,5 +105,5 @@ addresses left out.
 
 ## 9. Still to find out
 
-- Whether crash dumps are already on.
+- Whether `dumpon -l` names a device.
 - Whether a second computer can reach the laptop over SSH.
