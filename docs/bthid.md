@@ -1,7 +1,7 @@
 # The `/dev/bthid` interface
 
-**Status: experimental, version 0.** Only `BTHID_GET_INFO` has been built so
-far (task A2, K67); nothing has been run yet. It may change without notice
+**Status: experimental, version 0.** Only `BTHID_GET_INFO` has been built and
+run so far (task A2, K68). It may change without notice
 until the version reaches 1.
 
 This is this project's own interface, not a published standard. It says how

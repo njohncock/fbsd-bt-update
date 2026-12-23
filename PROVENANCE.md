@@ -592,6 +592,19 @@ does not exist and exits 1. The changed check for writes into `freebsd/`
 reported a file touched after the start mark. Only compiled: nothing was
 loaded.
 
+#### K68. The empty `bthid` loads, answers and unloads on 15.1 (2026-12-23, Tested)
+On the laptop, with `doas`, the module built from `c971e7f` (`bthid.ko`,
+SHA-256 `d7a64cc17d4728bff0af736fcbaf0f85cb2124f41dd6307ade00a259d2993e31`).
+`kldload` made `/dev/bthid`, `crw------- root wheel`. `bthid_info` passed all
+23 checks: the values of `BTHID_GET_INFO`, `EINVAL` from `read` and `write`,
+`ENOTTY` for an unknown ioctl, non-blocking mode, `FIOASYNC` refused on and
+accepted off, and a second instance. With `/dev/bthid` held open,
+`kldunload` and `kldunload -f` both failed with "Device busy". After it was
+closed, `kldunload` removed the module and `/dev/bthid`. Then 100 rounds of
+`kldload`, `bthid_info` and `kldunload` all succeeded. The system log had no
+new kernel messages during the test; `hdac1` timeouts shown by `dmesg` were
+logged before it, the last at 21:50. Memory use was not measured.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
