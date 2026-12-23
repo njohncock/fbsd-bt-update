@@ -62,7 +62,7 @@ Original code and changes in this repository are BSD-2-Clause
 | S4 | HID over GATT Profile | v1.2, version date 2026-04-21, SHA-256 `dd35da33c68ab7a002dd4af5d136511e2721931852ec24fcf351f150f13bfce3` | © Bluetooth SIG | HOGP |
 | S5 | HID Service | v1.1, version date 2026-04-21, SHA-256 `6aedf9a034670c5ea69e151290732122bdf88f6f78eec92605062197cf1a9982` | © Bluetooth SIG | HOGP |
 | S6 | Assigned Numbers | version date 2026-12-09, SHA-256 `3da270cedd8ba5158fdc96fe6f48bd7f5f158a37a1adb3a7ed367e5a8d4d7a9e` | © Bluetooth SIG | UUIDs, appearance values |
-| S7 | `majintosh/freebsd-bthid` | commits `e0d265448` (final version) and two development branches | **None in the driver files** (K9) | Idea only: the `bthidbus` -> `bthid` -> `hidbus` layering. No code may be taken (X3). |
+| S7 | **Layering considered and not used (D54); licence re-checked (K69).** `majintosh/freebsd-bthid` | commits `e0d265448` (final version) and two development branches | **None in the driver files** (K9) | Idea only: the `bthidbus` -> `bthid` -> `hidbus` layering. No code may be taken (X3). |
 | S8 | `nextbsd/nextbsd-userland`, `src/Bluetooth/` | commit `773a329baa3101b39abf428627ded2dacbe91c86`, 2026-12-21 | Repository is BSD-2-Clause; 77 of its 84 top-level Bluetooth source files carry no notice of their own | Reference only: engine split, unified bond record, AVRCP scope. No code taken. Parts excluded (X4). |
 | S9 | `kempe/blued` | `git.lysator.liu.se/kempe/blued`, commit `26dfd3d74c82f429cb290c45fa73825130f54041`, 2023-06-15, and branch `deny-not-pairing-fix-secure-simple-pairing` at `11cbe50` | Repository is BSD-2-Clause (`LICENSE`); most source files carry no notice of their own, except HID files that come from `bthidd` | Reference only, no code taken (D25). Reviewed 2026-12-22 (K35) |
 | S10 | "martinfilla/bluetooth", FreeBSD Wiki | last edited 2026-08-13; read from a saved copy | None stated for the text; no code used | Orientation, and which gaps others see |
@@ -605,6 +605,70 @@ closed, `kldunload` removed the module and `/dev/bthid`. Then 100 rounds of
 new kernel messages during the test; `hdac1` timeouts shown by `dmesg` were
 logged before it, the last at 21:50. Memory use was not measured.
 
+#### K69. `freebsd-bthid`'s licence, as its repository shows it (2026-12-23, Read)
+GitHub's API, read on 2026-12-23: the repository is a fork of
+`freebsd/freebsd-src`, described as "Repo for gsoc 2026 bthid project", with
+branches `main`, `gsoc`, `bthidd_mod` and `final_patch`. Its only licence
+file is FreeBSD's `COPYRIGHT`, which GitHub reports as "Other". On
+`final_patch`, `bthid.[ch]` and `bthidbus.[ch]` begin with `#include` or
+`#ifndef`, with no licence text, and neither do the patch prepared for
+FreeBSD nor the commit titles. Only the first lines of each file and the
+commit titles were read, to check the licence. The code was not. Its
+commit titles show a design in which `bthidd` passes its socket
+descriptors to the kernel, which reads reports from them. Its four files
+add about 525 lines. Nothing of it is in S1. This confirms K9: X3 stands
+unless the author adds a licence.
+
+#### K70. How a program-made device can sit in the device tree (2026-12-23, Read)
+S1, with the same code in S1a unless a line is given.
+- `nvmf` adds a device under `root` from an ioctl on its control device,
+  under `bus_topo_lock()`, with the nvlist as ivars
+  (`sys/dev/nvmf/host/nvmf_ctldev.c:21-48`, BSD-2-Clause, Chelsio), and
+  registers its driver on `root` (`sys/dev/nvmf/host/nvmf.c:1304`). It
+  copies in and unpacks the nvlist with `nvlist_unpack(..., 0)`
+  (`sys/dev/nvmf/nvmf_transport.c:271-291`). Only `nexus` and `nvmf`
+  register on `root`. `cryptosoft`, `aesni` and `ossl` sit under `nexus`,
+  added once at load. `nexus` is a separate file for each architecture, and
+  `root_bus` one for all (`sys/kern/subr_bus.c:5222`).
+- `hidbus` takes a `struct hid_device_info` as ivars and asks for
+  `rdescsize` bytes of descriptor with `get_rdesc`
+  (`sys/dev/hid/hidbus.c:341-381`). `hidbus_driver` is not static
+  (`hidbus.c:951`), and each parent registers it with `DRIVER_MODULE`
+  (`:959-962`). `usbhid` adds `hidbus` and calls `bus_attach_children()`
+  (`sys/dev/usb/input/usbhid.c:817-850`). `hvhid` (BSD-2-Clause, Microsoft
+  and Yuri) is a transport fed by messages: its `intr_setup` ignores a NULL
+  callback and sets `rdsize` from `isize`, and it has no output or request
+  methods (`sys/dev/hyperv/input/hv_hid.c:474-563`). Struct
+  `hid_rdesc_info` holds the four maximum sizes (`sys/dev/hid/hid.h:298-312`).
+  `BUS_BLUETOOTH` is `0x05` (`sys/dev/evdev/input.h:126`).
+- `HID_MOUSE_BOOTPROTO_DESCR()` in `sys/dev/hid/hidrdesc.h:307`
+  (BSD-2-Clause) is the descriptor `hms` uses for boot-protocol mice
+  (`sys/dev/hid/hms.c:51`).
+- `devctl detach` and `devctl delete` both end in the driver's detach
+  method, and stop if it fails (`sys/kern/subr_bus.c:5817-5828, 5998-6013`).
+  `bus_generic_detach()` detaches and deletes the children
+  (`subr_bus.c:3534`; S1a `:3521`).
+- `bus_topo_lock()` is Giant (`subr_bus.c:427`), which a sleeping thread
+  gives up (`sys/kern/kern_synch.c:186, 261`).
+- On unload, `driver_module_handler()` removes the driver before calling the
+  module's own handler (`subr_bus.c:5282`; S1a `:5269`). A file's modules
+  are unloaded in the reverse order of loading
+  (`sys/kern/kern_module.c:134`).
+- libnv is in every kernel (`sys/conf/files:627-630`). `nvlist_unpack()`
+  fails if the packed list's flags differ from those asked for, and on a
+  duplicate name unless `NV_FLAG_NO_UNIQUE` is set
+  (`sys/contrib/libnv/nvlist.c:1121, 1213, 1656-1661`).
+- `taskqueue_free()` waits for the queue's tasks and threads, which run in
+  the kernel's own code. A thread from `kthread_add()` runs the module's
+  code until it exits (`kthread(9)`).
+
+#### K71. `bthid` with `BTHID_CREATE` builds on 15.1 (2026-12-23, Tested)
+`tools/build-modules.sh`, as changed with this entry, against S1a:
+`bthid.ko`, `bthid_info` and `bthid_fake` built with no compiler warnings.
+Every symbol `bthid.ko` leaves undefined is in the running
+`/boot/kernel/kernel`, including `hidbus_driver`. Only compiled: nothing
+was loaded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -667,6 +731,9 @@ for, and are proposals until the owner or a test changes them.
 | D51 | The `/dev/bthid` ioctls are in group `'B'`, for Bluetooth, numbered from 32: `BTHID_GET_INFO` 32, then `CREATE` 33, `SET_LINK` 34, `ANSWER` 35. No header uses `'B'` with those numbers, and no other driver's `'B'` ioctls can reach `bthid`. Fixed only from version 1 of the interface; until then it may change. The letter chosen by the owner, the numbers a proposal | 3.3 | K65 |
 | D52 | Task A2, the empty `bthid`: `/dev/bthid` `root:wheel 0600`, one instance per open, `BTHID_GET_INFO` only. `read` and `write` give `EINVAL` (state New), unknown ioctls `ENOTTY`. `FIONBIO` is accepted, as `bluetoothd` uses non-blocking mode; `FIOASYNC` is accepted off and refused on, since `bthid` sends no SIGIO. `max_record` is 16 + 1024, the header and the largest report. Unloading gives `EBUSY` while an instance is open, from both `MOD_QUIESCE` and `MOD_UNLOAD`. The test program is plain C in `freebsd/tests/sys/hid/` for now. `tools/build-modules.sh` now grafts single files and builds test programs, and its check for writes into `freebsd/` compares with a mark made at the start, so files not yet committed are allowed. Proposals | 3.3 | K66, K67; `docs/bthid.md` |
 | D53 | No backup to another disk is required before kernel tests. The owner accepts that a fault damaging files on UFS has no earlier system to return to. This replaces the backup step of D32 and `docs/testing.md`. Decided by the owner | 3.7 | D32 |
+| D54 | Each `bthid` device sits directly under `root`, as `nvmf` places devices made by an ioctl: `root -> bthidN -> hidbus`. Not a separate `bthidbus` parent, which would still need `root` or `nexus` above it, and not `nexus`, whose children are fixed and which differs by architecture. Only one precedent in base, so FreeBSD's reviewers may ask for another; the change would touch only the `DRIVER_MODULE` and `device_add_child` lines. Decided by the owner | 3.3 | K70 |
+| D55 | Only the last close of `/dev/bthid` removes its device. `bthid`'s detach refuses with `EBUSY` otherwise, so `devctl detach` and `devctl delete` fail, and the "Gone" state is removed from `docs/bthid.md`. If deleting a device ever fails, its instance is kept and stays counted, so the module cannot be unloaded beneath it. A proposal | 3.3 | K70 |
+| D56 | Task A3: `BTHID_CREATE` checks everything before attaching and keeps the instance New on failure. Attaching runs on a task queue of its own for each instance, so one slow device does not hold up another and close can wait for it safely; READY is read with `read(2)`, blocking or `EAGAIN`. The limit of devices is `hw.bthid.max_devices`, default 32, with the count in `hw.bthid.devices`. The `/dev/bthid` module loads after the drivers, so it is unloaded first and can refuse while an instance is open. `write(2)` stays `EINVAL` until A4; `poll` and `kqueue` come with A5. The test program `bthid_fake` uses `HID_MOUSE_BOOTPROTO_DESCR()`. Proposals | 3.3 | K70, K71; `docs/bthid.md` |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

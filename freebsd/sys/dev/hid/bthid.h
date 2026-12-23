@@ -48,6 +48,16 @@
 #define	BTHID_MAX_RECORD	(BTHID_RECORD_HEADER + BTHID_MAX_REPORT)
 #define	BTHID_QUEUE_LENGTH	64
 #define	BTHID_TIMEOUT_MS	5000
+#define	BTHID_MAX_NAME		79	/* Bytes, without the NUL */
+#define	BTHID_MAX_DEVICES	32	/* Default of hw.bthid.max_devices */
+
+/* Keys of the nvlist given to BTHID_CREATE. */
+#define	BTHID_KEY_NAME		"name"
+#define	BTHID_KEY_DEVICE_ID	"device-id"
+#define	BTHID_KEY_DESCRIPTOR	"descriptor"
+#define	BTHID_KEY_VENDOR	"vendor"
+#define	BTHID_KEY_PRODUCT	"product"
+#define	BTHID_KEY_VERSION	"version"
 
 struct bthid_info {
 	uint32_t	version;
@@ -62,7 +72,35 @@ struct bthid_info {
 
 _Static_assert(sizeof(struct bthid_info) == 32, "bthid_info is 32 bytes");
 
+struct bthid_create {
+	uint32_t	version;	/* BTHID_VERSION */
+	uint32_t	length;		/* Size of the packed nvlist */
+	uint64_t	data;		/* Its address */
+};
+
+_Static_assert(sizeof(struct bthid_create) == 16, "bthid_create is 16 bytes");
+
+/* One record returned by read(2): this header, then length bytes. */
+struct bthid_record {
+	uint8_t		operation;	/* BTHID_OP_* */
+	uint8_t		report_type;	/* 1 input, 2 output, 3 feature */
+	uint8_t		report_id;
+	uint8_t		reserved;
+	uint32_t	sequence;	/* 0 when no answer is wanted */
+	uint32_t	length;		/* Bytes that follow */
+	uint32_t	value;		/* Depends on the operation */
+};
+
+_Static_assert(sizeof(struct bthid_record) == BTHID_RECORD_HEADER,
+    "bthid_record is 16 bytes");
+
+#define	BTHID_OP_READY		1	/* value: 0, or why attaching failed */
+#define	BTHID_OP_OUTPUT		2
+#define	BTHID_OP_SET		3
+#define	BTHID_OP_GET		4
+
 /* Group 'B', numbered from 32 (PROVENANCE D51). */
 #define	BTHID_GET_INFO		_IOR('B', 32, struct bthid_info)
+#define	BTHID_CREATE		_IOW('B', 33, struct bthid_create)
 
 #endif /* _DEV_HID_BTHID_H_ */

@@ -1,7 +1,8 @@
 # The `/dev/bthid` interface
 
-**Status: experimental, version 0.** Only `BTHID_GET_INFO` has been built and
-run so far (task A2, K68). It may change without notice
+**Status: experimental, version 0.** Built so far: `BTHID_GET_INFO` (run, K68)
+and `BTHID_CREATE` with the `READY` record and closing (task A3, compiled
+only, K71). Not yet: input reports, requests, link state, `poll` and `kqueue`. It may change without notice
 until the version reaches 1.
 
 This is this project's own interface, not a published standard. It says how
@@ -65,10 +66,18 @@ the old Bluetooth HID daemon in base.
 | Attaching | `BTHID_CREATE` succeeds | Works | Dropped until a driver starts input |
 | Ready | The `READY` record is queued, error 0 | Works | Delivered |
 | Failed | The `READY` record is queued, error not 0 | That record, then `ENXIO` | `ENXIO` |
-| Gone | An administrator detached the device | `ENXIO` | `ENXIO` |
 
-From any state, closing the last descriptor ends the instance. In Failed and
-Gone, that is the only useful thing left to do.
+From any state, closing the last descriptor ends the instance. In Failed,
+that is the only useful thing left to do.
+
+**Only closing removes the device.** An administrator's `devctl detach` or
+`devctl delete` of `bthidN` is refused with `EBUSY`, so `bluetoothd` never
+holds an instance whose device has gone (D55). Stopping `bluetoothd` removes
+its devices.
+
+**Where it sits.** Each device is `bthidN` directly under `root`, with
+`hidbus` below it: `root -> bthid0 -> hidbus -> hms`. FreeBSD's `nvmf`
+places devices created by an ioctl the same way (D54).
 
 The link (section 6) is separate: a Ready device may be connected or not.
 

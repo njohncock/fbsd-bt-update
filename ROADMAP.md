@@ -8,7 +8,7 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
 
 1. **Kernel Protocol Foundation (from `fbsd-ble`, plus new work):** Extends FreeBSD's existing Netgraph Bluetooth modules (`ng_hci`, `ng_l2cap`, `ng_btsocket`) and uses `ng_ubt` as it is. `fbsd-ble` supplies LE auto-connect and LE connection-parameter forwarding. LE flow control and full Secure Simple Pairing (SSP) event handling are not in `fbsd-ble` and are new work. SMP itself runs in userland.
 2. **Userland Coordinator Daemon (`bluetoothd`):** A lightweight, privilege-separated C daemon built strictly on FreeBSD base libraries (`libnv`, `kqueue`, `libnetgraph`, `libcrypto`, `libcasper`/Capsicum) that owns HCI state, Netgraph graph lifecycle, Classic/LE protocol engines, pairing key persistence, GATT/ATT multiplexing, and client IPC.
-3. **Kernel HID Input Bridge (`bthid`, new code):** A cloning character device (`/dev/bthid`) that takes a HID descriptor and reports from `bluetoothd` and presents both Classic HID and BLE HID-over-GATT (HOGP) to FreeBSD's native `hidbus(4)` drivers (`hkbd`, `hms`, `hgame`) and `evdev`. The `bthidbus` -> `bthid` -> `hidbus` layering is the idea taken from `freebsd-bthid`.
+3. **Kernel HID Input Bridge (`bthid`, new code):** A cloning character device (`/dev/bthid`) that takes a HID descriptor and reports from `bluetoothd` and presents both Classic HID and BLE HID-over-GATT (HOGP) to FreeBSD's native `hidbus(4)` drivers (`hkbd`, `hms`, `hgame`) and `evdev`. Each device is `bthidN` under `root`, with `hidbus` below it, as FreeBSD's `nvmf` places devices made by an ioctl (PROVENANCE D54). `freebsd-bthid`'s `bthidbus` -> `bthid` -> `hidbus` layering was considered and not used.
 
 **Scope assumption.** The Bluetooth adapter is already recognised by FreeBSD and available through `ng_ubt(4)` as `ubtN`. Adapter drivers, firmware loading and support for new adapters are outside this project.
 
@@ -18,7 +18,7 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
 | --- | --- | --- |
 | FreeBSD base | Netgraph stack, `hidbus(4)`, `usbhid`/`iichid` as transport models, `lib/virtual_oss/bt` | Extended in place |
 | `fbsd-ble` | Kernel LE changes; SMP, GATT and HOGP code | Code, moved into `bluetoothd`. Its design of extending `hcsecd` and `bthidd` is **not** carried over. It has no Classic SSP. |
-| `freebsd-bthid` | The bridge layering | Idea only. Its driver files have no licence header, so its code is excluded unless the author adds one. |
+| `freebsd-bthid` | The bridge layering, considered and not used (D54) | Its driver files have no licence header, so its code is excluded unless the author adds one (K69). |
 | NextBSD | Engine split, unified bond record, AVRCP scope, kernel gaps it documented | Reference only. It borrows heavily from macOS (IOKit, CoreFoundation, Mach/MIG, SCPreferences), so its IPC, storage and HID delivery do not carry over. |
 | `blued` | Shape of a sandboxed Classic daemon: Casper services that hand back sockets, and the SSP sequence | Reference only, no code. Reviewed; its lessons are in 3.6 |
 

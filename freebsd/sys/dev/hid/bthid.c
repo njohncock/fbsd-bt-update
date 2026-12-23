@@ -29,29 +29,86 @@
  * bthid: Bluetooth input devices for hidbus, driven from a program
  * through /dev/bthid.  See docs/bthid.md in fbsd-bt-update.
  *
- * So far only the empty frame: /dev/bthid, one instance per open, and
- * BTHID_GET_INFO.  No device is created yet, so every instance stays
- * in the state "New".
+ * Each open of /dev/bthid is an instance.  BTHID_CREATE gives it a
+ * report descriptor; a kernel thread then adds a bthid device under
+ * root, with hidbus below it, and queues a READY record for read(2).
+ * The last close deletes the device.  Only that close removes it: a
+ * detach from outside, such as "devctl detach", is refused.
+ *
+ * Not yet: input reports (write), requests from drivers (output, set
+ * and get report), link state, poll and kqueue.
  */
 
 #include <sys/param.h>
 #include <sys/systm.h>
+#include <sys/bus.h>
+#include <sys/cnv.h>
 #include <sys/conf.h>
+#include <sys/fcntl.h>
 #include <sys/filio.h>
 #include <sys/kernel.h>
 #include <sys/lock.h>
 #include <sys/malloc.h>
 #include <sys/module.h>
 #include <sys/mutex.h>
+#include <sys/nv.h>
+#include <sys/priority.h>
+#include <sys/queue.h>
+#include <sys/sysctl.h>
+#include <sys/taskqueue.h>
+#include <sys/uio.h>
 
+#include <dev/evdev/input.h>
+#include <dev/hid/hid.h>
 #include <dev/hid/bthid.h>
+
+#include "hid_if.h"
 
 static MALLOC_DEFINE(M_BTHID, "bthid", "Bluetooth HID instances");
 
+enum bthid_state {
+	BTHID_STATE_NEW,	/* Opened, nothing created */
+	BTHID_STATE_ATTACHING,	/* BTHID_CREATE done, READY not yet queued */
+	BTHID_STATE_READY,	/* hidbus attached */
+	BTHID_STATE_FAILED,	/* Attaching failed */
+};
+
 /* One per open of /dev/bthid. */
 struct bthid_instance {
-	int	state;
-#define	BTHID_STATE_NEW	0
+	struct mtx		mtx;	/* Protects the fields marked (m) */
+	enum bthid_state	state;	/* (m) */
+	bool			closing; /* (m) Last close has begun */
+	bool			creating; /* (m) BTHID_CREATE is running */
+	bool			ready_read; /* (m) READY was returned */
+	int			ready_error; /* (m) value of READY */
+	device_t		dev;	/* (m) The bthid device, or NULL */
+
+	/* Set by BTHID_CREATE, then constant. */
+	char			name[BTHID_MAX_NAME + 1];
+	char			device_id[BTHID_MAX_NAME + 1];
+	uint16_t		vendor;
+	uint16_t		product;
+	uint16_t		version;
+	void			*rdesc;
+	hid_size_t		rdesc_len;
+	struct taskqueue	*tq;
+	struct task		attach_task;
+
+	/* Protected by bthid_global_mtx. */
+	LIST_ENTRY(bthid_instance) link; /* On bthid_devices once created */
+	bool			listed;
+};
+
+/* One per bthid device. */
+struct bthid_softc {
+	device_t		dev;
+	struct bthid_instance	*bi;
+	struct hid_device_info	hw;
+
+	struct mtx		intr_mtx;
+	hid_intr_t		*intr;
+	void			*intr_ctx;
+	bool			intr_on;
 };
 
 static d_open_t		bthid_open;
@@ -71,25 +128,326 @@ static struct cdevsw bthid_cdevsw = {
 static struct cdev *bthid_cdev;
 
 /*
- * The number of open instances, and whether the module is going away.
- * Unloading is refused while an instance is open (docs/bthid.md,
- * section 8); once it has begun, a new open fails.
+ * Global state.  The lock order is bthid_global_mtx, then an
+ * instance's mtx.  Neither is held while taking the bus topology lock
+ * (Giant); bthid_detach() takes an instance's mtx below it.
  */
 static struct mtx bthid_global_mtx;
-static u_int bthid_instances;
+static u_int bthid_instances;		/* Open instances */
+static u_int bthid_ndevices;		/* Instances on bthid_devices */
 static bool bthid_unloading;
+static LIST_HEAD(, bthid_instance) bthid_devices =
+    LIST_HEAD_INITIALIZER(bthid_devices);
+
+static SYSCTL_NODE(_hw, OID_AUTO, bthid, CTLFLAG_RD | CTLFLAG_MPSAFE, 0,
+    "Bluetooth HID devices made by a program");
+
+static u_int bthid_max_devices = BTHID_MAX_DEVICES;
+SYSCTL_UINT(_hw_bthid, OID_AUTO, max_devices, CTLFLAG_RWTUN,
+    &bthid_max_devices, 0, "Most devices that can exist at once");
+SYSCTL_UINT(_hw_bthid, OID_AUTO, devices, CTLFLAG_RD,
+    &bthid_ndevices, 0, "Devices that exist now");
+
+/* A copy of a string from a program, safe to print. */
+static void
+bthid_printable(char *dst, const char *src, size_t size)
+{
+	size_t i;
+
+	for (i = 0; i + 1 < size && src[i] != '\0'; i++)
+		dst[i] = (src[i] >= 0x20 && src[i] < 0x7f) ? src[i] : '?';
+	dst[i] = '\0';
+}
+
+/*
+ * Newbus: the bthid device under root.
+ */
+
+static int
+bthid_probe(device_t dev)
+{
+	struct bthid_instance *bi = device_get_ivars(dev);
+	char desc[BTHID_MAX_NAME + 1];
+
+	/* Only devices that bthid_attach_task() added, by that name. */
+	if (bi == NULL || device_get_name(dev) == NULL ||
+	    strcmp(device_get_name(dev), "bthid") != 0)
+		return (ENXIO);
+
+	bthid_printable(desc, bi->name, sizeof(desc));
+	device_set_desc_copy(dev, desc);
+	return (BUS_PROBE_DEFAULT);
+}
+
+static int
+bthid_attach(device_t dev)
+{
+	struct bthid_softc *sc = device_get_softc(dev);
+	struct bthid_instance *bi = device_get_ivars(dev);
+	char id[BTHID_MAX_NAME + 1];
+	device_t child;
+
+	sc->dev = dev;
+	sc->bi = bi;
+	mtx_init(&sc->intr_mtx, "bthid intr", NULL, MTX_DEF);
+
+	strlcpy(sc->hw.name, bi->name, sizeof(sc->hw.name));
+	strlcpy(sc->hw.serial, bi->device_id, sizeof(sc->hw.serial));
+	sc->hw.idBus = BUS_BLUETOOTH;
+	sc->hw.idVendor = bi->vendor;
+	sc->hw.idProduct = bi->product;
+	sc->hw.idVersion = bi->version;
+	sc->hw.rdescsize = bi->rdesc_len;
+
+	bthid_printable(id, bi->device_id, sizeof(id));
+	device_printf(dev, "device ID %s, vendor 0x%04x, product 0x%04x\n",
+	    id, bi->vendor, bi->product);
+
+	child = device_add_child(dev, "hidbus", DEVICE_UNIT_ANY);
+	if (child == NULL) {
+		mtx_destroy(&sc->intr_mtx);
+		return (ENOMEM);
+	}
+	device_set_ivars(child, &sc->hw);
+	bus_attach_children(dev);
+
+	/* READY with 0 promises that hidbus attached (docs/bthid.md). */
+	if (!device_is_attached(child)) {
+		device_delete_children(dev);
+		mtx_destroy(&sc->intr_mtx);
+		return (ENXIO);
+	}
+	return (0);
+}
+
+static int
+bthid_detach(device_t dev)
+{
+	struct bthid_softc *sc = device_get_softc(dev);
+	struct bthid_instance *bi = sc->bi;
+	int error;
+
+	/* Only the last close of /dev/bthid removes the device. */
+	mtx_lock(&bi->mtx);
+	if (!bi->closing) {
+		mtx_unlock(&bi->mtx);
+		return (EBUSY);
+	}
+	mtx_unlock(&bi->mtx);
+
+	error = bus_generic_detach(dev);
+	if (error != 0)
+		return (error);
+
+	mtx_destroy(&sc->intr_mtx);
+	return (0);
+}
+
+/*
+ * hid_if methods, called by hidbus.
+ */
+
+static void
+bthid_intr_setup(device_t dev, device_t child __unused, hid_intr_t intr,
+    void *context, struct hid_rdesc_info *rdesc)
+{
+	struct bthid_softc *sc = device_get_softc(dev);
+
+	/* A NULL callback only asks whether polling works: change nothing. */
+	if (intr == NULL)
+		return;
+
+	mtx_lock(&sc->intr_mtx);
+	sc->intr = intr;
+	sc->intr_ctx = context;
+	sc->intr_on = false;
+	mtx_unlock(&sc->intr_mtx);
+
+	/*
+	 * The longest input report is the limit for write(2) later, so
+	 * that hidraw's copy cannot overflow (docs/bthid.md, section 4).
+	 */
+	rdesc->rdsize = rdesc->isize;
+	rdesc->wrsize = BTHID_MAX_REPORT;
+	rdesc->grsize = BTHID_MAX_REPORT;
+	rdesc->srsize = BTHID_MAX_REPORT;
+}
+
+static void
+bthid_intr_unsetup(device_t dev, device_t child __unused)
+{
+	struct bthid_softc *sc = device_get_softc(dev);
+
+	mtx_lock(&sc->intr_mtx);
+	sc->intr = NULL;
+	sc->intr_ctx = NULL;
+	sc->intr_on = false;
+	mtx_unlock(&sc->intr_mtx);
+}
+
+static int
+bthid_intr_start(device_t dev, device_t child __unused)
+{
+	struct bthid_softc *sc = device_get_softc(dev);
+
+	mtx_lock(&sc->intr_mtx);
+	sc->intr_on = true;
+	mtx_unlock(&sc->intr_mtx);
+	return (0);
+}
+
+static int
+bthid_intr_stop(device_t dev, device_t child __unused)
+{
+	struct bthid_softc *sc = device_get_softc(dev);
+
+	mtx_lock(&sc->intr_mtx);
+	sc->intr_on = false;
+	mtx_unlock(&sc->intr_mtx);
+	return (0);
+}
+
+static void
+bthid_intr_poll(device_t dev __unused, device_t child __unused)
+{
+	/* No program runs when polling is needed (docs/bthid.md, 9). */
+}
+
+static int
+bthid_get_rdesc(device_t dev, device_t child __unused, void *data,
+    hid_size_t len)
+{
+	struct bthid_softc *sc = device_get_softc(dev);
+	struct bthid_instance *bi = sc->bi;
+
+	if (len < bi->rdesc_len)
+		return (EMSGSIZE);
+	memcpy(data, bi->rdesc, bi->rdesc_len);
+	if (len > bi->rdesc_len)
+		memset((char *)data + bi->rdesc_len, 0, len - bi->rdesc_len);
+	return (0);
+}
+
+static device_method_t bthid_methods[] = {
+	DEVMETHOD(device_probe,		bthid_probe),
+	DEVMETHOD(device_attach,	bthid_attach),
+	DEVMETHOD(device_detach,	bthid_detach),
+
+	DEVMETHOD(hid_intr_setup,	bthid_intr_setup),
+	DEVMETHOD(hid_intr_unsetup,	bthid_intr_unsetup),
+	DEVMETHOD(hid_intr_start,	bthid_intr_start),
+	DEVMETHOD(hid_intr_stop,	bthid_intr_stop),
+	DEVMETHOD(hid_intr_poll,	bthid_intr_poll),
+	DEVMETHOD(hid_get_rdesc,	bthid_get_rdesc),
+
+	DEVMETHOD_END
+};
+
+static driver_t bthid_driver = {
+	"bthid",
+	bthid_methods,
+	sizeof(struct bthid_softc),
+};
+
+/*
+ * Attaching, on the instance's own thread, so that BTHID_CREATE
+ * returns at once and one slow device does not delay another.
+ */
+static void
+bthid_attach_task(void *arg, int pending __unused)
+{
+	struct bthid_instance *bi = arg;
+	device_t dev = NULL;
+	bool closing;
+	int error;
+
+	mtx_lock(&bi->mtx);
+	closing = bi->closing;
+	mtx_unlock(&bi->mtx);
+
+	if (closing) {
+		error = ENXIO;
+	} else {
+		bus_topo_lock();
+		dev = device_add_child(root_bus, "bthid", DEVICE_UNIT_ANY);
+		if (dev == NULL) {
+			error = ENOMEM;
+		} else {
+			device_set_ivars(dev, bi);
+			error = device_probe_and_attach(dev);
+			if (error != 0) {
+				device_delete_child(root_bus, dev);
+				dev = NULL;
+			}
+		}
+		bus_topo_unlock();
+	}
+
+	mtx_lock(&bi->mtx);
+	bi->dev = dev;
+	bi->ready_error = error;
+	bi->state = error == 0 ? BTHID_STATE_READY : BTHID_STATE_FAILED;
+	wakeup(bi);
+	mtx_unlock(&bi->mtx);
+}
+
+/*
+ * The character device /dev/bthid.
+ */
 
 static void
 bthid_dtor(void *data)
 {
 	struct bthid_instance *bi = data;
+	device_t dev;
+	int error;
 
-	free(bi, M_BTHID);
+	/* 1. Mark the instance as closing. */
+	mtx_lock(&bi->mtx);
+	bi->closing = true;
+	mtx_unlock(&bi->mtx);
 
+	/* 2. Wait for attaching to finish; this also ends its thread. */
+	if (bi->tq != NULL) {
+		taskqueue_drain(bi->tq, &bi->attach_task);
+		taskqueue_free(bi->tq);
+	}
+
+	/* 3. Delete the device, which also removes hidbus and drivers. */
+	mtx_lock(&bi->mtx);
+	dev = bi->dev;
+	bi->dev = NULL;
+	mtx_unlock(&bi->mtx);
+	if (dev != NULL) {
+		bus_topo_lock();
+		error = device_delete_child(root_bus, dev);
+		if (error != 0)
+			device_printf(dev, "could not be deleted (error %d); "
+			    "kept until restart\n", error);
+		bus_topo_unlock();
+		if (error != 0) {
+			/*
+			 * The device still points at the instance, so it is
+			 * never freed, and it stays counted, so that the
+			 * module cannot be unloaded beneath the device.
+			 */
+			return;
+		}
+	}
+
+	/* 4. Free the instance. */
 	mtx_lock(&bthid_global_mtx);
+	if (bi->listed) {
+		LIST_REMOVE(bi, link);
+		bthid_ndevices--;
+	}
 	KASSERT(bthid_instances > 0, ("bthid: instance count underflow"));
 	bthid_instances--;
 	mtx_unlock(&bthid_global_mtx);
+
+	free(bi->rdesc, M_BTHID);
+	mtx_destroy(&bi->mtx);
+	free(bi, M_BTHID);
 }
 
 static int
@@ -108,11 +466,14 @@ bthid_open(struct cdev *dev __unused, int oflags __unused,
 	mtx_unlock(&bthid_global_mtx);
 
 	bi = malloc(sizeof(*bi), M_BTHID, M_WAITOK | M_ZERO);
+	mtx_init(&bi->mtx, "bthid instance", NULL, MTX_DEF);
 	bi->state = BTHID_STATE_NEW;
+	TASK_INIT(&bi->attach_task, 0, bthid_attach_task, bi);
 
 	error = devfs_set_cdevpriv(bi, bthid_dtor);
 	if (error != 0) {
 		/* The destructor was not set, so undo its work here. */
+		mtx_destroy(&bi->mtx);
 		free(bi, M_BTHID);
 		mtx_lock(&bthid_global_mtx);
 		bthid_instances--;
@@ -122,18 +483,58 @@ bthid_open(struct cdev *dev __unused, int oflags __unused,
 }
 
 static int
-bthid_read(struct cdev *dev __unused, struct uio *uio __unused,
-    int ioflag __unused)
+bthid_read(struct cdev *dev __unused, struct uio *uio, int ioflag)
 {
 	struct bthid_instance *bi;
+	struct bthid_record rec;
 	int error;
 
 	error = devfs_get_cdevpriv((void **)&bi);
 	if (error != 0)
 		return (error);
 
-	/* Nothing can be read before BTHID_CREATE. */
-	return (EINVAL);
+	mtx_lock(&bi->mtx);
+	if (bi->state == BTHID_STATE_NEW) {
+		mtx_unlock(&bi->mtx);
+		return (EINVAL);
+	}
+	for (;;) {
+		if (bi->state != BTHID_STATE_ATTACHING && !bi->ready_read)
+			break;
+		if (bi->state == BTHID_STATE_FAILED) {
+			mtx_unlock(&bi->mtx);
+			return (ENXIO);
+		}
+		/* Nothing waits: attaching, or no request yet. */
+		if ((ioflag & O_NONBLOCK) != 0) {
+			mtx_unlock(&bi->mtx);
+			return (EAGAIN);
+		}
+		error = mtx_sleep(bi, &bi->mtx, PCATCH, "bthidrd", 0);
+		if (error != 0) {
+			mtx_unlock(&bi->mtx);
+			return (error);
+		}
+	}
+
+	/* The READY record; if the buffer is too small, it stays. */
+	if (uio->uio_resid < (ssize_t)sizeof(rec)) {
+		mtx_unlock(&bi->mtx);
+		return (EMSGSIZE);
+	}
+	memset(&rec, 0, sizeof(rec));
+	rec.operation = BTHID_OP_READY;
+	rec.value = bi->ready_error;
+	bi->ready_read = true;
+	mtx_unlock(&bi->mtx);
+
+	error = uiomove(&rec, sizeof(rec), uio);
+	if (error != 0) {
+		mtx_lock(&bi->mtx);
+		bi->ready_read = false;
+		mtx_unlock(&bi->mtx);
+	}
+	return (error);
 }
 
 static int
@@ -147,8 +548,170 @@ bthid_write(struct cdev *dev __unused, struct uio *uio __unused,
 	if (error != 0)
 		return (error);
 
-	/* Nothing can be written before BTHID_CREATE. */
+	/* Input reports come with task A4. */
 	return (EINVAL);
+}
+
+/* Checks the nvlist of BTHID_CREATE and copies it into the instance. */
+static int
+bthid_parse_create(nvlist_t *nvl, struct bthid_instance *bi)
+{
+	const char *key, *s;
+	const void *desc;
+	void *cookie;
+	uint64_t n;
+	size_t len;
+	int type;
+
+	cookie = NULL;
+	while ((key = nvlist_next(nvl, &type, &cookie)) != NULL) {
+		if (strcmp(key, BTHID_KEY_NAME) == 0 ||
+		    strcmp(key, BTHID_KEY_DEVICE_ID) == 0) {
+			if (type != NV_TYPE_STRING)
+				return (EINVAL);
+		} else if (strcmp(key, BTHID_KEY_DESCRIPTOR) == 0) {
+			if (type != NV_TYPE_BINARY)
+				return (EINVAL);
+		} else if (strcmp(key, BTHID_KEY_VENDOR) == 0 ||
+		    strcmp(key, BTHID_KEY_PRODUCT) == 0 ||
+		    strcmp(key, BTHID_KEY_VERSION) == 0) {
+			if (type != NV_TYPE_NUMBER)
+				return (EINVAL);
+			if (cnvlist_get_number(cookie) > UINT16_MAX)
+				return (EINVAL);
+		} else {
+			/* An unknown key is refused. */
+			return (EINVAL);
+		}
+	}
+
+	if (!nvlist_exists_string(nvl, BTHID_KEY_NAME) ||
+	    !nvlist_exists_string(nvl, BTHID_KEY_DEVICE_ID) ||
+	    !nvlist_exists_binary(nvl, BTHID_KEY_DESCRIPTOR))
+		return (EINVAL);
+
+	s = nvlist_get_string(nvl, BTHID_KEY_NAME);
+	len = strlen(s);
+	if (len == 0 || len > BTHID_MAX_NAME)
+		return (EINVAL);
+	strlcpy(bi->name, s, sizeof(bi->name));
+
+	s = nvlist_get_string(nvl, BTHID_KEY_DEVICE_ID);
+	len = strlen(s);
+	if (len == 0 || len > BTHID_MAX_NAME)
+		return (EINVAL);
+	strlcpy(bi->device_id, s, sizeof(bi->device_id));
+
+	desc = nvlist_get_binary(nvl, BTHID_KEY_DESCRIPTOR, &len);
+	if (len == 0)
+		return (EINVAL);
+	if (len > BTHID_MAX_DESCRIPTOR)
+		return (E2BIG);
+	bi->rdesc = malloc(len, M_BTHID, M_WAITOK);
+	memcpy(bi->rdesc, desc, len);
+	bi->rdesc_len = len;
+
+	n = nvlist_exists_number(nvl, BTHID_KEY_VENDOR) ?
+	    nvlist_get_number(nvl, BTHID_KEY_VENDOR) : 0;
+	bi->vendor = n;
+	n = nvlist_exists_number(nvl, BTHID_KEY_PRODUCT) ?
+	    nvlist_get_number(nvl, BTHID_KEY_PRODUCT) : 0;
+	bi->product = n;
+	n = nvlist_exists_number(nvl, BTHID_KEY_VERSION) ?
+	    nvlist_get_number(nvl, BTHID_KEY_VERSION) : 0;
+	bi->version = n;
+	return (0);
+}
+
+static int
+bthid_create(struct bthid_instance *bi, const struct bthid_create *bc)
+{
+	struct bthid_instance *other;
+	nvlist_t *nvl;
+	void *packed;
+	int error;
+
+	if (bc->version != BTHID_VERSION)
+		return (EPROTONOSUPPORT);
+	if (bc->length == 0)
+		return (EINVAL);
+	if (bc->length > BTHID_MAX_NVLIST)
+		return (E2BIG);
+
+	/* Only once per instance, and one call at a time. */
+	mtx_lock(&bi->mtx);
+	if (bi->state != BTHID_STATE_NEW || bi->creating) {
+		mtx_unlock(&bi->mtx);
+		return (EBUSY);
+	}
+	bi->creating = true;
+	mtx_unlock(&bi->mtx);
+
+	/* Copy everything from the program before taking a lock. */
+	packed = malloc(bc->length, M_BTHID, M_WAITOK);
+	error = copyin((const void *)(uintptr_t)bc->data, packed, bc->length);
+	if (error != 0) {
+		free(packed, M_BTHID);
+		goto fail;
+	}
+	nvl = nvlist_unpack(packed, bc->length, 0);
+	free(packed, M_BTHID);
+	if (nvl == NULL) {
+		error = EINVAL;
+		goto fail;
+	}
+	error = bthid_parse_create(nvl, bi);
+	nvlist_destroy(nvl);
+	if (error != 0)
+		goto fail;
+
+	/* While creating is set, nothing else touches tq or the config. */
+	bi->tq = taskqueue_create("bthid", M_WAITOK, taskqueue_thread_enqueue,
+	    &bi->tq);
+	error = taskqueue_start_threads(&bi->tq, 1, PWAIT, "bthid attach");
+	if (error != 0)
+		goto fail;
+
+	mtx_lock(&bthid_global_mtx);
+	if (bthid_ndevices >= bthid_max_devices) {
+		error = ENOSPC;
+	} else {
+		LIST_FOREACH(other, &bthid_devices, link) {
+			if (strcmp(other->device_id, bi->device_id) == 0) {
+				error = EEXIST;
+				break;
+			}
+		}
+	}
+	if (error == 0) {
+		LIST_INSERT_HEAD(&bthid_devices, bi, link);
+		bi->listed = true;
+		bthid_ndevices++;
+		mtx_lock(&bi->mtx);
+		bi->state = BTHID_STATE_ATTACHING;
+		bi->creating = false;
+		mtx_unlock(&bi->mtx);
+	}
+	mtx_unlock(&bthid_global_mtx);
+	if (error != 0)
+		goto fail;
+
+	taskqueue_enqueue(bi->tq, &bi->attach_task);
+	return (0);
+
+fail:
+	/* The instance stays New, so the program may try again. */
+	if (bi->tq != NULL) {
+		taskqueue_free(bi->tq);
+		bi->tq = NULL;
+	}
+	free(bi->rdesc, M_BTHID);
+	bi->rdesc = NULL;
+	bi->rdesc_len = 0;
+	mtx_lock(&bi->mtx);
+	bi->creating = false;
+	mtx_unlock(&bi->mtx);
+	return (error);
 }
 
 static int
@@ -176,6 +739,9 @@ bthid_ioctl(struct cdev *dev __unused, u_long cmd, caddr_t data,
 		info->timeout_ms = BTHID_TIMEOUT_MS;
 		return (0);
 
+	case BTHID_CREATE:
+		return (bthid_create(bi, (const struct bthid_create *)data));
+
 	case FIONBIO:
 		/* The file's flag is kept above the driver; read(2) checks it. */
 		return (0);
@@ -199,6 +765,7 @@ bthid_modevent(module_t mod __unused, int what, void *arg __unused)
 	case MOD_LOAD:
 		mtx_init(&bthid_global_mtx, "bthid", NULL, MTX_DEF);
 		bthid_instances = 0;
+		bthid_ndevices = 0;
 		bthid_unloading = false;
 
 		make_dev_args_init(&mda);
@@ -241,5 +808,19 @@ bthid_modevent(module_t mod __unused, int what, void *arg __unused)
 	}
 }
 
-DEV_MODULE(bthid, bthid_modevent, NULL);
+/*
+ * A file's modules are unloaded in the reverse order of loading
+ * (module_register_init() in sys/kern/kern_module.c).  The character
+ * device is loaded last, so that it is unloaded first and can refuse
+ * while an instance is open, before the drivers are removed.
+ */
+extern driver_t hidbus_driver;
+
+DRIVER_MODULE_ORDERED(bthid, root, bthid_driver, NULL, NULL,
+    SI_ORDER_MIDDLE);
+DRIVER_MODULE_ORDERED(hidbus, bthid, hidbus_driver, NULL, NULL,
+    SI_ORDER_MIDDLE);
+DEV_MODULE_ORDERED(bthid, bthid_modevent, NULL, SI_ORDER_ANY);
 MODULE_VERSION(bthid, 1);
+MODULE_DEPEND(bthid, hid, 1, 1, 1);
+MODULE_DEPEND(bthid, hidbus, 1, 1, 1);

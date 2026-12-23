@@ -66,7 +66,7 @@ LOG=$OBJ/build.log
 LINKS="sys/netgraph/bluetooth sys/dev/hid/bthid.c sys/dev/hid/bthid.h"
 COPIES="sys/modules/netgraph/bluetooth sys/modules/hid/bthid"
 MODULES="sys/modules/netgraph/bluetooth sys/modules/hid/bthid"
-TESTS="tests/sys/hid/bthid_info.c"
+TESTS="tests/sys/hid/bthid_info.c tests/sys/hid/bthid_fake.c"
 
 die() {
 	echo "build-modules: $*" >&2
@@ -166,7 +166,7 @@ build_tests() {
 		out=$OBJ/tests/$(basename "$t" .c)
 		echo "cc $t" >> "$LOG"
 		cc -std=c11 -O2 -Wall -Wextra -Werror=implicit-function-declaration \
-		    -I"$TREE/sys" -o "$out" "$TREE/$t" >> "$LOG" 2>&1 ||
+		    -I"$TREE/sys" -o "$out" "$TREE/$t" -lnv >> "$LOG" 2>&1 ||
 		    die "cc $t failed: see $LOG"
 	done
 }
