@@ -1,7 +1,8 @@
 # The `/dev/bthid` interface
 
-**Status: experimental, version 0.** Nothing here has been built or run yet.
-It may change without notice until the version reaches 1.
+**Status: experimental, version 0.** Only `BTHID_GET_INFO` has been built so
+far (task A2, K67); nothing has been run yet. It may change without notice
+until the version reaches 1.
 
 This is this project's own interface, not a published standard. It says how
 `bluetoothd` (a program) and the `bthid` driver (in the kernel) talk to
@@ -88,6 +89,12 @@ The 4096, 8192, 64 and 32 are our own first guesses (D21).
 
 ## 4. Calls
 
+The ioctls are in group `'B'`: `BTHID_GET_INFO` 32, `BTHID_CREATE` 33,
+`BTHID_SET_LINK` 34 and `BTHID_ANSWER` 35 (D51). `bthid` also accepts
+`FIONBIO`, which non-blocking mode sends, and `FIOASYNC` turned off; turning
+it on gives `EINVAL`, as there is no SIGIO (D52). Any other ioctl gives
+`ENOTTY`.
+
 All integers are in host byte order. Structures have fixed-size fields, no
 hidden padding, and carry addresses as 64-bit integers, so a 32-bit program
 on a 64-bit kernel needs no translation. Reserved fields must be zero; the
@@ -104,7 +111,7 @@ Works in every state. `bluetoothd` calls it first.
 | 4 | `max_nvlist` | u32 | Largest nvlist accepted |
 | 8 | `max_descriptor` | u32 | Largest report descriptor |
 | 12 | `max_report` | u32 | Largest report |
-| 16 | `max_record` | u32 | Buffer size that always suffices for `read` |
+| 16 | `max_record` | u32 | Buffer size that always suffices for `read`: the 16-byte header and the largest report |
 | 20 | `queue_length` | u32 | Requests that can wait |
 | 24 | `timeout_ms` | u32 | Time to answer |
 | 28 | `reserved` | u32 | 0 |

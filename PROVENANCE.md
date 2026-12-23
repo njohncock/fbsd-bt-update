@@ -548,6 +548,50 @@ without root: `kern.bootfile`, a boot at 21:27, `ubt0hci` answering
 `nextboot` was not used and `/boot/nextboot.conf` does not exist, so whether
 the loader can mark that file as used on this laptop is not known (D50).
 
+#### K65. How ioctl numbers are made, and who uses group 'B' (2026-12-23, Read)
+S1 and S1a. An ioctl number holds a direction, a parameter length, an 8-bit
+command group and an 8-bit command (`sys/sys/ioccom.h`). That header, the
+manual pages of sections 2, 4 and 9, and `devfs` give no rule for choosing
+a group, and several drivers share one, such as `'U'` for USB and `hidraw`
+(`sys/dev/hid/hidraw.h:78-82`). An ioctl reaches only the driver behind the
+descriptor it is made on: `kern_ioctl()` looks the descriptor up with
+`fget()` (`sys/kern/sys_generic.c:842`; S1a `:774`). Group `'B'` is used by
+the packet filter, numbers 102 to 134 (`sys/net/bpf.h`), the ACPI battery,
+1, 3, 16 and 17 (`sys/dev/acpica/acpiio.h:193-199`), and `mpi3mr`, 1 and 2
+(`sys/dev/mpi3mr/mpi3mr_app.h`). FreeBSD's Bluetooth sockets use `'b'`, 28
+times in `sys/netgraph/bluetooth/include`. Found by searching headers for
+`_IO*('B'`, so a group given through a macro could have been missed.
+
+#### K66. What a device driver receives and how it unloads (2026-12-23, Read)
+S1, with the same code in S1a.
+- `FIONBIO` and `FIOASYNC` (group `'f'`, `sys/sys/filio.h:47-48`) are passed
+  on to the driver's `d_ioctl`: `devfs` answers only `FIODTYPE` and
+  `FIODGNAME` itself (`sys/fs/devfs/devfs_vnops.c:970-987`). `fcntl(F_SETFL)`
+  sends `FIONBIO` when `O_NONBLOCK` changes and `FIOASYNC` when `O_ASYNC`
+  changes, and fails if the driver refuses (`sys/kern/kern_descrip.c:665-676`).
+  `hidraw` and `evdev` return 0 for `FIONBIO` (`sys/dev/hid/hidraw.c:620`,
+  `sys/dev/evdev/cdev.c:437`).
+- `devfs_set_cdevpriv(9)`: the destructor runs on the last close of a
+  descriptor, and also if `d_open` fails after the data was set.
+- `destroy_dev()` waits until no thread is inside the driver, then runs the
+  destructors of descriptors still open (`sys/kern/kern_conf.c:1148-1167`).
+  It must not be called from a destructor (`make_dev(9)`), whose EXAMPLES
+  section also shows the `make_dev_args` idiom used in `bthid.c`.
+- `kldunload` sends `MOD_QUIESCE`, then `MOD_UNLOAD`. With `-f`, an error
+  from `MOD_QUIESCE` is ignored, but one from `MOD_UNLOAD` still stops the
+  unload (`sys/kern/kern_linker.c:759-786`; `sys/kern/kern_module.c:240-250`).
+- `sys/dev/evdev/uinput.c` (BSD-2-Clause, Klama and Kondratyev) was read as
+  an example of one instance per open. No code was taken from it.
+
+#### K67. The empty `bthid` builds on 15.1 (2026-12-23, Tested)
+`tools/build-modules.sh`, as changed with this entry, against S1a: `bthid.ko`
+and `bthid_info` built with no compiler warnings, beside the six Netgraph
+modules. The dependency list shows `bthid.c` and `bthid.h` read from
+`freebsd/`. Run without the module, `bthid_info` reports that `/dev/bthid`
+does not exist and exits 1. The changed check for writes into `freebsd/`
+reported a file touched after the start mark. Only compiled: nothing was
+loaded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -607,6 +651,8 @@ for, and are proposals until the owner or a test changes them.
 | D48 | Task 2: FreeBSD's Netgraph Bluetooth source is imported unchanged under `freebsd/`, with its module Makefiles and the manual pages `ng_hci.4` and `ng_btsocket.4`, so that every file we later change first appears as FreeBSD has it. Taken with `git archive` at S1 and checked file by file by git object ID: all 58 equal. `ng_ubt` comes along but is not changed (`docs/reuse.md`). The scope was decided by the owner | 4 | K59, D47 |
 | D49 | Modules are built by `tools/build-modules.sh` against a clean checkout of the commit the running kernel names, by default `../freebsd-src-15.1`, and not against `/usr/src`; the script stops if the commit differs or the checkout has changes. It adapts `fbsd-ble`'s link-tree method (S2, `tools/local-install.sh`) and keeps its notice (rule 10). It lives in `tools/`, outside `freebsd/`, since it is not part of FreeBSD. The base was chosen by the owner; the rest is a proposal | 3.7 | K60, K61, K62 |
 | D50 | Test kernels are chosen by hand in the boot menu for one boot, not set with `nextboot`. Nothing is written to `/boot`, so the next restart starts the normal kernel, and nothing depends on the loader's unchecked rewrite of `/boot/nextboot.conf`. The cost is that someone must be at the laptop for each test boot, which is always so: the owner does not work on it remotely. Decided by the owner | 3.7 | K52, K64 |
+| D51 | The `/dev/bthid` ioctls are in group `'B'`, for Bluetooth, numbered from 32: `BTHID_GET_INFO` 32, then `CREATE` 33, `SET_LINK` 34, `ANSWER` 35. No header uses `'B'` with those numbers, and no other driver's `'B'` ioctls can reach `bthid`. Fixed only from version 1 of the interface; until then it may change. The letter chosen by the owner, the numbers a proposal | 3.3 | K65 |
+| D52 | Task A2, the empty `bthid`: `/dev/bthid` `root:wheel 0600`, one instance per open, `BTHID_GET_INFO` only. `read` and `write` give `EINVAL` (state New), unknown ioctls `ENOTTY`. `FIONBIO` is accepted, as `bluetoothd` uses non-blocking mode; `FIOASYNC` is accepted off and refused on, since `bthid` sends no SIGIO. `max_record` is 16 + 1024, the header and the largest report. Unloading gives `EBUSY` while an instance is open, from both `MOD_QUIESCE` and `MOD_UNLOAD`. The test program is plain C in `freebsd/tests/sys/hid/` for now. `tools/build-modules.sh` now grafts single files and builds test programs, and its check for writes into `freebsd/` compares with a mark made at the start, so files not yet committed are allowed. Proposals | 3.3 | K66, K67; `docs/bthid.md` |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
