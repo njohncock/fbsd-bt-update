@@ -33,6 +33,7 @@ short:
 ```text
 bluetooth-device 0
 address c0:11:22:33:44:55 random-static
+transport le
 name MX%20Example
 kind mouse
 reconnect yes
@@ -48,7 +49,8 @@ and it needs no library. The parser is small and gets its own tests.*
 | Line | Meaning |
 | --- | --- |
 | `bluetooth-device 0` | First line: what this is, and the format version |
-| `address` | Identity address and its type: `public`, `random-static`, `classic` |
+| `address` | Identity address and its type: `public` or `random-static`. A Classic address is `public`: a device with both has one public address for them (K56) |
+| `transport` | `le`, `classic` or `both` |
 | `name`, `alias` | From the device; from the user. Everything except letters, digits and `-._` is written as `%xx`, so that a hostile name cannot add a line |
 | `kind` | What it claimed to be |
 | `reconnect` | `yes` or `no`. Starts as `yes` if the device turns out to have a HID service, otherwise `no`; after that only the user changes it ([settings.md](settings.md)) |

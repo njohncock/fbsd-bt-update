@@ -470,6 +470,21 @@ always refers to a file, even across a crash (`lib/libsys/rename.2`).
 capability mode (`sys/kern/syscalls.master`). `renameat` needs `CAP_UNLINKAT`
 on the target directory as well when it replaces a file (`rights(4)`).
 
+#### K56. Classic links: encryption and addresses (2026-12-23, Read)
+S1, `ng_btsocket_l2cap.c`: `SO_L2CAP_ENCRYPTED` holds a connection back only
+for ATT and SMP (`ng_btsocket_l2cap_process_l2ca_con_req_rsp()`). For a Classic
+PSM it has no such effect, and an accepted socket does not inherit it
+(`ng_btsocket_l2cap_process_l2ca_con_ind()`). Narrows K4. S3, Vol 4, Part E
+(Read BD_ADDR): on an adapter with both transports, the public address is the
+same as the Classic one. HCI requests for a link key or PIN name the device by
+address, not by link.
+
+#### K57. Encryption Change for an unknown link (2026-12-23, Read)
+S1, `ng_hci_evnt.c`, `encryption_change()`: if no link matches, `con` is NULL,
+yet the function goes on to read `con->encryption_mode`, which would crash the
+kernel. The same in `releng/15.1`, and in S2. Not tried, and it is not known
+whether an adapter ever sends this.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -519,6 +534,7 @@ for, and are proposals until the owner or a test changes them.
 | D38 | Saved devices as in `docs/store.md`: text, one file each, owned by `_bluetooth` and not root, the cache apart, and the HID descriptor checked again in the background. Asked for by the owner; the details are proposals | 3.2, 3.12 | K18, K34, K54, K55 |
 | D39 | When a device refuses its saved key, the key is kept and the device waits for the user; clients are told and can offer "Pair again". Confirmed by the owner | 3.2, 3.11 | D37 |
 | D40 | Only input devices reconnect by themselves at first; the user can change it for any device, and how is documented for users (`docs/settings.md`, later `btctl(1)`). Decided by the owner | 3.8 | K19 |
+| D41 | Classic was checked against the design at the owner's request. Corrected: `encrypted` in the Casper command, event routing, the Classic encryption rule, and how a device with both transports is saved | 3.2, 4 | K56, K57 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

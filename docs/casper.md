@@ -121,7 +121,7 @@ an error, so it is safe to repeat.
 | `peer` | address | Yes | The device |
 | `peer-type` | string | Yes | `classic`, `le-public` or `le-random` |
 | `channel` | string | Yes | From the table in section 4 |
-| `encrypted` | bool | Yes | Let no data pass until the link is encrypted |
+| `encrypted` | bool | Yes | `att` only: let no data pass until the link is encrypted |
 | `mtu` | number | No | Largest packet we accept; 48 to 65535. Refused for `smp` and `att` |
 
 It creates a non-blocking socket, sets the options, binds to `source`, starts
@@ -135,6 +135,10 @@ Rights: read, write, event, get socket options, get socket and peer name.
   forgetting it is an error and not an unprotected link. For `smp` it must be
   false, since pairing is what creates the key.
 - **`encrypted` only waits.** `bluetoothd` still has to start encryption (K4).
+- **It works for `att` and `smp` only.** On Classic channels, and on accepted
+  connections, the kernel ignores it (K56). There it must be false, so that
+  nobody relies on it, and the Classic engine checks encryption itself
+  ([engine.md](engine.md), rule 9).
 - **The result comes later.** `kqueue` reports the socket writable, and
   `SO_ERROR` says whether it worked.
 - **`EHOSTUNREACH`** means that the adapter is absent, or that its address has

@@ -385,7 +385,7 @@ While testing, the installed files go under the prefix of 3.7.
 
 ### Phase 1: Kernel Protocol & `bthid` Foundation
 1. Bring the `fbsd-ble` Netgraph changes onto the `CURRENT` (`main`) source, building and running on 15.1 (3.7): LE auto-connect and connection-parameter forwarding.
-2. Fix the LE event mask constants, let the kernel accept the remaining SSP events quietly (raw HCI sockets already receive them), and add LE flow control.
+2. Stop the kernel from using a link that no longer exists when an Encryption Change arrives (K57). Fix the LE event mask constants, let the kernel accept the remaining SSP events quietly (raw HCI sockets already receive them), and add LE flow control.
 3. Write `bthid`: cloning device, `BTHID_CREATE`, asynchronous attach, framed requests, bounded queue, link state, teardown on close.
 4. Test the bridge with a small userland program that plays a fake keyboard and mouse, so it can be proven without any Bluetooth hardware. Cover requests during attach, late answers, and closing the device mid-request: this path is new, since `freebsd-bthid` handled input only.
 5. As its own patch, require privilege to connect to ATT and SMP (O6), with tests for root, an ordinary user, and the `sysctl` turned off.
@@ -416,6 +416,8 @@ Something that can be used day to day for LE devices.
 4. Read a non-HID BLE device through `btctl`, using only the generic GATT interface, to prove that the engine does not depend on HID.
 
 ### Phase 3: Classic Engine, Audio & Hardening
+A quick check on 2026-12-23 found nothing in the design that blocks Classic. Known points for this phase: the engine must check encryption itself (K56); devices call us, so we listen before connecting; the HID descriptor comes from SDP, which needs the small `libsdp` addition; and it is open whether headphones that call us need a listener while `virtual_oss` still makes its own connections.
+
 1. Implement the Classic engine: Inquiry, Link Key authentication, SSP with the pairing agent, legacy PIN pairing, Classic HID framing. First check the pending FreeBSD work on SSP noted by `fbsd-ble`. Then dual-mode bonds and CTKD, which need both engines.
 2. Confirm that unmodified `virtual_oss` plays to headphones paired by `bluetoothd`. Then add minimal AVRCP Target (`PSM 0x0017`), Battery Service (`0x180F`), and last the `virtual_oss` FD handoff, including the `libsdp` addition.
 3. Add resume recovery and run multi-adapter / suspend-resume stress tests, on the test system and on `CURRENT`, including killing `bluetoothd` and `bluetoothd.casper` with devices connected.

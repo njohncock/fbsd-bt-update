@@ -75,6 +75,7 @@ scripts. If one of these creeps in, it is moved to Phase 2a or 2b.
 ## Phase 1b: the rest of the kernel work
 
 - [ ] The event constants match the specification.
+- [ ] An Encryption Change for a link that is gone is ignored.
 - [ ] LE data never exceeds the buffers that the adapter reports.
 - [ ] The remaining SSP events no longer cause errors in the kernel.
 - [ ] Root can open ATT and SMP, an ordinary user cannot, and turning the

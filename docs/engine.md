@@ -50,8 +50,14 @@ that is done over the air, and nothing about clients, files or permissions.
    store. They are never logged, and are wiped from memory after use.
 7. **All scan and connect commands for LE go through one place** in `le.c`,
    because adapters refuse a mix of old and new ones (K19).
-8. **Only `hci.c` reads the control socket.** It hands each event to the engine
-   that owns the link. *Why: both engines share one adapter.*
+8. **Only `hci.c` reads the control socket.** It hands each event to the right
+   engine. *Why: both engines share one adapter.* Events about an open link go
+   by its number. Classic also has events that come before there is a number,
+   such as a request for a key or PIN; they go by the kind of event.
+9. **No input or audio control passes on an unencrypted Classic link.** The
+   kernel does not check this (K56), so the engine starts encryption itself and
+   ignores what arrives before it is on. An old device that cannot encrypt is
+   for Phase 3 to decide.
 
 ## 3. What the daemon asks
 
