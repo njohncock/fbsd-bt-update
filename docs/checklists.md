@@ -102,6 +102,10 @@ This may be done before or after the mouse, but before Phase 2b ends.
 - [ ] Waking does not read the GATT layout again.
 - [ ] A device that changes its private address is still recognised.
 - [ ] A BLE device that is not HID can be read with `btctl`.
+- [ ] Input devices reconnect by themselves, others do not, and
+      `btctl set` changes this for one device and lasts across a restart.
+- [ ] `btctl(1)` explains it, and following [settings.md](settings.md) word for
+      word works.
 - [ ] Tests 8 and 10 in [client.md](client.md) pass, leaving out the
       questions that only Classic devices ask.
 

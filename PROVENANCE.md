@@ -518,6 +518,7 @@ for, and are proposals until the owner or a test changes them.
 | D37 | The daemon decides and an engine does, as in `docs/engine.md`; a refused key is never deleted by itself. Asked for by the owner; the details are proposals | 3.2 | K19, K53; the split itself is from S8 |
 | D38 | Saved devices as in `docs/store.md`: text, one file each, owned by `_bluetooth` and not root, the cache apart, and the HID descriptor checked again in the background. Asked for by the owner; the details are proposals | 3.2, 3.12 | K18, K34, K54, K55 |
 | D39 | When a device refuses its saved key, the key is kept and the device waits for the user; clients are told and can offer "Pair again". Confirmed by the owner | 3.2, 3.11 | D37 |
+| D40 | Only input devices reconnect by themselves at first; the user can change it for any device, and how is documented for users (`docs/settings.md`, later `btctl(1)`). Decided by the owner | 3.8 | K19 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

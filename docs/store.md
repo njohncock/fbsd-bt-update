@@ -51,7 +51,7 @@ and it needs no library. The parser is small and gets its own tests.*
 | `address` | Identity address and its type: `public`, `random-static`, `classic` |
 | `name`, `alias` | From the device; from the user. Everything except letters, digits and `-._` is written as `%xx`, so that a hostile name cannot add a line |
 | `kind` | What it claimed to be |
-| `reconnect` | `yes` or `no` |
+| `reconnect` | `yes` or `no`. Starts as `yes` if the device turns out to have a HID service, otherwise `no`; after that only the user changes it ([settings.md](settings.md)) |
 | `hid` | Vendor, product, version, if issued by USB (K34) |
 | `key ltk` | LE key, with `size`, `authenticated`, `sc`; for older devices also `ediv` and `rand` |
 | `key irk` | Recognises the device behind changing addresses |

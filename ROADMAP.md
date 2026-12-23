@@ -227,7 +227,7 @@ HID comes first, but nothing in the design may assume that a BLE device is a HID
 
 **Rules**
 1. The GATT interface for clients is generic. Services such as Battery are ordinary users of it, not special cases.
-2. Automatic reconnection is chosen per device. The controller's accept list and its number of connections are limited, so a sensor read once an hour need not hold a connection.
+2. Automatic reconnection is chosen per device: on for input devices, off for everything else, and changed with `btctl set` ([docs/settings.md](docs/settings.md)). The controller's accept list and its number of connections are limited, so a sensor read once an hour need not hold a connection.
 3. The client protocol is versioned and can gain message types without breaking existing clients.
 4. Access is checked in one place, so it can later be granted per device or per app.
 

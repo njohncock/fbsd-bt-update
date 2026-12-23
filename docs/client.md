@@ -144,7 +144,7 @@ lists, then apply events.
 | `scan` | Control | [`adapter`] | Sends `found` events until cancelled |
 | `connect` | Control | `device` | Replies when connected or failed |
 | `disconnect` | Control | `device` | Also stops reconnecting until asked, or until restart |
-| `device-set` | Control | `device`, [`alias`, `reconnect`] | Changes its settings |
+| `device-set` | Control | `device`, [`alias`, `reconnect`] | Changes its settings ([settings.md](settings.md)) |
 | `forget` | Control | `device` | Removes keys, record and input device |
 | `cancel` | Control | `request` | Ends one of this client's own requests, which replies `cancelled` |
 

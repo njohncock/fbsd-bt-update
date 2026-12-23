@@ -20,6 +20,7 @@ The first goal is one Bluetooth LE mouse working from pairing to pointer.
 - [docs/engine.md](docs/engine.md): how the daemon and its LE and Classic
   engines share the work.
 - [docs/store.md](docs/store.md): how paired and known devices are saved.
+- [docs/settings.md](docs/settings.md): how to change a device's settings.
 - [docs/reuse.md](docs/reuse.md): what is taken from `fbsd-ble`, and what is
   not.
 - [docs/checklists.md](docs/checklists.md): what must work before each phase
