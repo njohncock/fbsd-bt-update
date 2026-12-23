@@ -995,6 +995,13 @@ repository owned by the owner; the test ran at commit `1caba51`, and the
 module's checksum ties it to K88. The log stays in `/var/tmp`, outside the
 repository. The normal kernel started again afterwards.
 
+#### K91. The console script's commit line works as root (2026-12-24, Tested)
+Run with `doas`, with the owner's agreement, as user 0: `git -c
+safe.directory=<repository> -C <repository> rev-parse --short=12 HEAD`
+printed `5d109ed39c98`. The same without `-c` failed with "detected dubious
+ownership in repository", which is why K90's log had an empty line (D63).
+Only that command was run; no file was changed.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
