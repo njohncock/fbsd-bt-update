@@ -728,6 +728,20 @@ built with no compiler warnings, and every symbol `bthid.ko` leaves
 undefined, now including `hid_report_size_max`, is in the running kernel.
 Only compiled: nothing was loaded.
 
+#### K75. Input reports move a fake mouse and press a fake key on 15.1 (2026-12-23, Tested)
+On the laptop, with `doas`, the module built from `f8a10c9` (SHA-256
+`68ca43b4fa13b5db6f9783579625e9bbf355bda5fc7e785dccff6dd7d3b2bd3e`).
+`bthid_info` passed. `bthid_fake`, with its devices grabbed, passed all 45
+checks at the first run: a report of right 5 and up 3 came out of evdev as
+`REL_X 5` and `REL_Y -3`, and the move back as `-5` and `3`; the fake
+keyboard (`hkbd2`) gave `KEY_LEFTSHIFT` 1, then 0. Writes of 0 bytes, of
+one byte more than the report (4 for the mouse, 9 for the keyboard) and of
+1025 bytes were refused with `EINVAL` and `EMSGSIZE`. With `-v`, all 40
+steps were accepted, and the owner saw the pointer move round a square.
+Then 20 rounds of the grabbed test passed and left nothing behind. The
+module unloaded cleanly; the kernel logged only the expected attach and
+detach lines.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
