@@ -538,6 +538,16 @@ On the laptop, `dumpon -l` names `nda0p3`, a swap partition of 3.9 GB
 (`swapinfo`), and `dumpdev` is `AUTO`. No crash has been tried, so whether a
 dump is actually saved is not known.
 
+#### K64. Choosing a test kernel in the boot menu (2026-12-23, Tested)
+The owner copied `/boot/kernel` to `/boot/kernel.btupdate`, restarted, and
+chose `kernel.btupdate` in the boot menu. `sysctl kern.bootfile` named the
+copy, and Bluetooth worked as usual (owner). The next restart, choosing
+nothing, started `/boot/kernel/kernel`. The assistant checked that afterwards,
+without root: `kern.bootfile`, a boot at 21:27, `ubt0hci` answering
+`hccontrol read_bd_addr`, and the same 860 file names in both directories.
+`nextboot` was not used and `/boot/nextboot.conf` does not exist, so whether
+the loader can mark that file as used on this laptop is not known (D50).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -596,6 +606,7 @@ for, and are proposals until the owner or a test changes them.
 | D47 | Files of the FreeBSD source tree itself (S1, S1a) that carry no licence notice may be used: their origin is clear and FreeBSD's `COPYRIGHT` covers them, which is the "clear origin" of rule 3. This does not reach other repositories, even forks of FreeBSD: `freebsd-bthid` stays excluded (K9, X3). Decided by the owner | 3.7 | K59; S1, `COPYRIGHT` |
 | D48 | Task 2: FreeBSD's Netgraph Bluetooth source is imported unchanged under `freebsd/`, with its module Makefiles and the manual pages `ng_hci.4` and `ng_btsocket.4`, so that every file we later change first appears as FreeBSD has it. Taken with `git archive` at S1 and checked file by file by git object ID: all 58 equal. `ng_ubt` comes along but is not changed (`docs/reuse.md`). The scope was decided by the owner | 4 | K59, D47 |
 | D49 | Modules are built by `tools/build-modules.sh` against a clean checkout of the commit the running kernel names, by default `../freebsd-src-15.1`, and not against `/usr/src`; the script stops if the commit differs or the checkout has changes. It adapts `fbsd-ble`'s link-tree method (S2, `tools/local-install.sh`) and keeps its notice (rule 10). It lives in `tools/`, outside `freebsd/`, since it is not part of FreeBSD. The base was chosen by the owner; the rest is a proposal | 3.7 | K60, K61, K62 |
+| D50 | Test kernels are chosen by hand in the boot menu for one boot, not set with `nextboot`. Nothing is written to `/boot`, so the next restart starts the normal kernel, and nothing depends on the loader's unchecked rewrite of `/boot/nextboot.conf`. The cost is that someone must be at the laptop for each test boot, which is always so: the owner does not work on it remotely. Decided by the owner | 3.7 | K52, K64 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

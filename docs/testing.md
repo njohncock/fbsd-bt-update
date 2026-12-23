@@ -1,7 +1,7 @@
 # Testing on the laptop
 
-**Status: a plan.** None of this has been run for this project yet. Marks such
-as **K52** refer to [PROVENANCE.md](../PROVENANCE.md).
+**Status: a plan.** Only the rehearsal (section 5) has been run so far (K64).
+Marks such as **K52** refer to [PROVENANCE.md](../PROVENANCE.md).
 
 The test machine is a laptop in daily use: FreeBSD 15.1, UFS, an Intel AX201
 adapter. A kernel fault stops the whole machine, so each kind of test uses the
@@ -20,7 +20,7 @@ test is therefore to `fbsd-ble`,** which this project never changes.
 | --- | --- | --- |
 | 1. Programs | Unit tests: cryptography, parsing, a simulated device | A program stops |
 | 2. `bthid` with a fake mouse | The new module, loaded by hand. No Bluetooth. | The laptop may crash. Nothing loads the module at boot, so it restarts normally. |
-| 3. Changed Netgraph modules | A second kernel directory, booted once | Restart into the normal kernel (section 4) |
+| 3. Changed Netgraph modules | A second kernel directory, chosen once in the boot menu | Restart: the normal kernel starts by itself (section 4) |
 
 A change goes through every earlier stage that applies to it first.
 
@@ -40,19 +40,20 @@ A change goes through every earlier stage that applies to it first.
 4. **Rehearse** (section 5). This one is needed before booting any other kernel,
    not before loading `bthid` by hand.
 
-## 4. How the one-time boot works on UFS
+## 4. How a test kernel is booted once
 
-`nextboot -k` writes `/boot/nextboot.conf`. The loader reads it, marks it as
-used, and only then loads the test kernel, so a hang does not repeat (K52).
+The test kernel is chosen by hand in the boot menu, under the kernel option,
+which lists the kernel directories it finds in `/boot` (K52). Nothing is
+written to the disk, so the next restart starts `kernel`, the default, by
+itself. If the test kernel hangs or crashes, restarting is the way back.
 
-**The weak point:** the loader has to write that mark to the disk itself, and
-carries on without a warning if it cannot. The test kernel would then start
-again every time. The rehearsal shows whether the mark works on this laptop.
+This needs someone at the laptop for every test boot, which is always the
+case here: the owner does not work on it remotely (D50).
 
-**If the test kernel ever starts twice:**
-1. In the boot menu, choose `kernel` under the kernel option. The menu lists
-   the kernel directories it finds in `/boot`.
-2. Once running, remove the setting as root with `nextboot -D`.
+`nextboot` is not used. It writes `/boot/nextboot.conf`, and the loader has to
+mark that file as used before loading the test kernel, carrying on without a
+warning if it cannot (K52). The test kernel would then start every time. If
+`/boot/nextboot.conf` is ever found, remove it as root with `nextboot -D`.
 
 ## 5. The rehearsal
 
@@ -60,13 +61,15 @@ An unchanged copy of the kernel in use, so only the method is tested. As root:
 
 ```sh
 cp -Rp /boot/kernel /boot/kernel.btupdate
-nextboot -k kernel.btupdate
 shutdown -r now
 ```
 
-After it starts, `sysctl kern.bootfile` should name `/boot/kernel.btupdate`,
-and Bluetooth should work as usual. Restart again, changing nothing: it should
-now name `/boot/kernel`. Then practise choosing a kernel in the boot menu.
+Choose `kernel.btupdate` in the boot menu. After it starts,
+`sysctl kern.bootfile` should name `/boot/kernel.btupdate`, and Bluetooth
+should work as usual. Restart again, choosing nothing: it should now name
+`/boot/kernel`.
+
+Done on 2026-12-23, and it worked (K64).
 
 **No changed kernel module is booted until all of this has worked.**
 
@@ -80,7 +83,8 @@ now name `/boot/kernel`. Then practise choosing a kernel in the boot menu.
    reliably (D49).
 3. Refresh `/boot/kernel.btupdate` from `/boot/kernel`, and replace only the
    modules under test. `ng_ubt` comes along with the copy, AX201 fix included.
-4. Note the commit being tested, then boot once as above.
+4. Note the commit being tested, then restart and choose `kernel.btupdate` in
+   the boot menu (section 4).
 5. Stop `hcsecd` and `bthidd` by hand for this boot. They start again by
    themselves at the next normal one, since `rc.conf` is not touched.
 6. Test, save the logs, and restart.
@@ -94,7 +98,8 @@ The release kernel leaves out FreeBSD's checks for locking and memory
 mistakes. `GENERIC-DEBUG` turns them on (`WITNESS`, `INVARIANTS`; K52). It is
 slower, but finds faults that would otherwise show up later and at random.
 
-- It goes in its own directory, such as `/boot/kernel.btdebug`, booted once.
+- It goes in its own directory, such as `/boot/kernel.btdebug`, chosen in the
+  boot menu.
 - All its modules are built with it, so `ng_ubt` needs the AX201 fix in the
   source used.
 - Graphics drivers from packages may not work with it. Tests that need no
