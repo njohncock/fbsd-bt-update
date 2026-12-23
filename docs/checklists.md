@@ -31,7 +31,7 @@ A box that turns out to be wrong is changed openly, in its own commit.
 
 ## Before the first kernel test
 
-Loading `bthid` needs the backup and the dump device. Booting another kernel or
+Loading `bthid` needs the dump device. Booting another kernel or
 our Netgraph modules needs the rehearsal as well.
 
 - [x] The testing routine is written.

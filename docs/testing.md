@@ -26,9 +26,10 @@ A change goes through every earlier stage that applies to it first.
 
 ## 3. Before the first kernel test
 
-1. **Back up.** UFS has no boot environments, so there is no earlier system to
-   boot into if files are damaged. Copy personal files, `/etc`,
-   `/usr/local/etc` and `/var/db/fbsd-ble` to another disk.
+1. **No backup to another disk is required** (D53). UFS has no boot
+   environments, so there is no earlier system to boot into if files are
+   damaged; that risk is accepted by the owner. Commit and push before each
+   test, as CLAUDE.md asks, so the repository at least is safe.
 2. **Crash dumps are on** (`dumpdev` is `AUTO`, checked by the owner on
    2026-12-23). `AUTO` needs a swap partition to write to; `dumpon -l` names
    the device in use. After a crash, the next boot saves it to `/var/crash`,

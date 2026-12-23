@@ -86,7 +86,7 @@ can go on whenever the laptop must not be restarted.
 | A8 | Limits, damage, closing at every moment | All tests, also on the kernel with extra checks |
 | A9 | The `fbsd-ble` kernel changes, one commit each, in the order of [reuse.md](reuse.md), and the fix for a missing link (K57) | The mouse reconnects by itself, using `fbsd-ble`'s old programs |
 
-A2 to A8 do not touch Bluetooth at all. A2 needs the backup and the dump device
+A2 to A8 do not touch Bluetooth at all. A2 needs the dump device
 ([testing.md](testing.md), section 3). A1, A8 and A9 boot another kernel, so they
 need task 4 first. A1 and A9 can wait until they are
 finished, or go first.
@@ -108,7 +108,7 @@ join them into the first working mouse. That is planned at that point.
 
 ## 6. Suggested start
 
-Tasks 1 to 3 and the backup, then **A2 to A4**. They give something to see early, a fake
+Tasks 1 to 3, then **A2 to A4**. They give something to see early, a fake
 mouse moving the real pointer, with the smallest amount of code and no
 Bluetooth. Track B fills the days when the laptop is needed for other things.
 
