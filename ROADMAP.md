@@ -40,7 +40,7 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
 |                     USERLAND COORDINATOR DAEMON (bluetoothd)                |
 |                                                                             |
 |  +---------------------------+  +----------------------------------------+  |
-|  | Policy & State Layer      |  | Protocol Engines (bt_engine_ops)       |  |
+|  | Policy & State Layer      |  | Protocol Engines (engine_ops)          |  |
 |  | - Unified Device Store    |  | - Classic Engine (Inquiry, Link Keys,  |  |
 |  |   (Link Key, LTK, IRK)    |  |   SSP Numeric Comp / Passkey, AVRCP)   |  |
 |  | - Interactive Pair Agent  |  | - LE Engine (GAP, SMP, ATT Mux CID 4,  |  |
@@ -85,7 +85,7 @@ This document defines a unified, upstream-mergeable architecture to modernize Fr
 * **Fixed-Channel Access (O6, decided):** Today only *raw* Bluetooth sockets are privilege-checked, so any local user could connect to a device's SMP or ATT channel, bypassing the rules in 3.2 or taking the channel before `bluetoothd` does. `ng_btsocket_l2cap.c` will require `PRIV_NETBLUETOOTH_RAW` to connect to either channel, with a `sysctl` to turn the check off. Other channels stay open to everyone. It is a separate patch, and `bluetoothd` does not depend on it: `bluetoothd.casper` opens these channels as root either way.
 
 ### 3.2 Userland Coordinator Daemon (`bluetoothd`)
-* **Modular Engine Split (`bt_engine_ops`):** Separates daemon policy (device registry, auto-reconnect, IPC, persistence) from transport-specific protocol engines. Policy code never sees whether a device is Classic or LE: both engines share one typed address (address + public/random), one pairing-prompt shape and one bond record. The engines are modules in one process, because they share a controller, a raw HCI socket and a key store.
+* **Modular Engine Split (`engine_ops`):** Separates daemon policy (device registry, auto-reconnect, IPC, persistence) from transport-specific protocol engines. Policy code never sees whether a device is Classic or LE: both engines share one typed address (address + public/random), one pairing-prompt shape and one bond record. The engines are modules in one process, because they share a controller, a raw HCI socket and a key store.
   * **Classic Engine:** Manages Inquiry scans (`GIAC` + `Remote_Name_Request`), Link Key storage, interactive SSP (Numeric Comparison, Passkey Entry, Just Works), legacy PIN pairing for older devices, and a minimal AVRCP Target (`PSM 0x0017`) for headset Play/Pause/Volume buttons.
   * **LE Engine:** Manages GAP scanning/connections, SMP pairing/bonding, ATT transaction queuing (`CID 0x0004`), GATT service/characteristic caching, and GATT Battery Service (`0x180F`) polling/notifications. It uses the kernel's fixed-channel L2CAP sockets (CID 4 and 6), not raw ACL hooks, so Classic traffic is unaffected.
 * **ATT Transaction Queue & Event Routing:** Serializes ATT requests from all users of a connection. Notifications (`0x1B`) and indications (`0x1D`) skip the queue and go to whoever subscribed to that handle: the HID code is one subscriber, BLE apps are others. Indications are always confirmed. HID reports are held back until every Report characteristic has been matched to its report ID and type (Report Reference, `0x2908`), or restored from the cache; this affects HID handles only. A slow client loses its own events and never delays anyone else.
@@ -363,7 +363,12 @@ The likely files, from the top layer down, in the places FreeBSD uses for simila
    /var/db/bluetooth/               saved devices and keys
 ```
 
-While testing, the installed files go under the prefix of 3.7. Files are not named `smp`, which in FreeBSD means multiple processors.
+While testing, the installed files go under the prefix of 3.7. 
+**Naming,** following FreeBSD's own habits (PROVENANCE K51):
+* **Kernel files** always carry their driver's name: `ng_hci_*`, `bthid.c`.
+* **Daemon files** have no common prefix. One is used only to group related files, such as `le_` and `classic_`.
+* **Functions** start with the name of their file, such as `gatt_read()`, except those private to one file. None start with `bt_`, which `libbluetooth` uses.
+* **No file is named `smp`,** which in FreeBSD means multiple processors.
 
 ---
 

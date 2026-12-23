@@ -425,6 +425,13 @@ default (`sys/dev/evdev/evdev.c:101-103`), keyboards
 (`ng_btsocket_hci_raw_filter()`). `hidraw` adds itself to every `hidbus`
 (`hidraw_identify()`), so it should work above `bthid` too; not tested.
 
+#### K51. How FreeBSD names source files (2026-12-23, Read)
+Kernel Bluetooth files carry a prefix (`sys/netgraph/bluetooth/*/ng_*.c`).
+Programs mostly do not: `bthidd`, `sdpd`, `btpand`, `hccontrol`, `iscsid` and
+`dhclient` use plain names such as `client.c`. Some group related files, as
+`bhyve` does with `pci_*.c` and `syslogd` with `syslogd_cap*.c`.
+`libbluetooth` functions start with `bt_` (`lib/libbluetooth/hci.c`).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -464,6 +471,7 @@ for, and are proposals until the owner or a test changes them.
 | D28 | The HID Service is closed to GATT clients, root included; root uses `hidraw`. Confirmed by the owner | 3.2 | K50; its reports reveal what is typed |
 | D29 | The driver, its module and its device file are all named `bthid`, matching `usbhid`. Earlier entries say `bthidbus`; `docs/bthidbus.md` is now `docs/bthid.md`. Confirmed by the owner | 3.3 | `usbhid` and `iichid` are the parents of `hidbus` (`sys/dev/hid/hidbus.c:961-962`); neither name was in use in FreeBSD's kernel, manual pages or Bluetooth tools |
 | D30 | Names: `btctl`; user `_bluetooth`; startup script `bth` until the stack replaces base; "device store" for the bond store, since known devices need no bond; `bthid_open` for `hid_open`; no file named `smp`. Chosen by the owner | 3.6, 3.7, 3.13 | `libexec/rc/rc.d/bluetooth` exists in base; `sys/sys/smp.h` means multiprocessing; users such as `_dhcp` (`etc/master.passwd`) |
+| D31 | Naming rule for files and functions; `bt_engine_ops` becomes `engine_ops`. Confirmed by the owner | 3.13 | K51 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
