@@ -72,6 +72,8 @@ struct periph_cfg {
 	int		short_pdu;	/* send a truncated Pairing Response */
 	int		early_keys;	/* keys before the encryption event */
 	int		silent;		/* never answer */
+	int		hold;		/* the user does not agree yet */
+	int		agree_inline;	/* agree inside the callback */
 	uint8_t		enc_status;	/* controller result */
 };
 
@@ -96,6 +98,8 @@ static struct {
 	uint8_t		enc_key[16];
 	uint32_t	shown_passkey;
 	int		npasskey;
+	int		nagree, want_agree;
+	struct le_pairing_conn *conn;
 	int		paired, failed, how, nsecreq;
 	int		sent_failed;	/* Pairing Failed sent, + reason */
 	uint8_t		reason, secreq_auth;
@@ -180,6 +184,17 @@ cb_passkey(void *arg __unused, uint32_t passkey)
 }
 
 static void
+cb_needs_agreement(void *arg __unused)
+{
+
+	S.nagree++;
+	if (S.cfg.agree_inline)
+		ATF_CHECK(le_pairing_agree(S.conn) == 0);
+	else
+		S.want_agree = 1;
+}
+
+static void
 cb_security_request(void *arg __unused, uint8_t auth)
 {
 
@@ -208,6 +223,7 @@ static const struct le_pairing_ops ops = {
 	.send = cb_send,
 	.encrypt = cb_encrypt,
 	.passkey = cb_passkey,
+	.needs_agreement = cb_needs_agreement,
 	.security_request = cb_security_request,
 	.paired = cb_paired,
 	.failed = cb_failed,
@@ -474,6 +490,11 @@ run(struct le_pairing_conn *c)
 			le_pairing_input(c, p.b, p.len);
 			moved = 1;
 		}
+		if (S.want_agree && !S.cfg.hold) {
+			S.want_agree = 0;
+			ATF_CHECK(le_pairing_agree(c) == 0);
+			moved = 1;
+		}
 		if (S.encrypt_req) {
 			S.encrypt_req = 0;
 			moved = 1;
@@ -504,6 +525,7 @@ setup(uint8_t io, int sc)
 	S.cfg.rdist = LE_PAIRING_DIST_ENC_KEY | LE_PAIRING_DIST_ID_KEY;
 	ATF_REQUIRE((c = le_pairing_conn_new(&ops, NULL, IAT, IA, RAT, RA)) !=
 	    NULL);
+	S.conn = c;
 	return (c);
 }
 
@@ -898,6 +920,135 @@ ATF_TC_BODY(timeout, tc)
 	teardown(c);
 }
 
+/*
+ * Roadmap 3.11, rule 4: Just Works waits for the user.  Nothing more is
+ * sent until le_pairing_agree(), and then pairing finishes.
+ */
+ATF_TC_WITHOUT_HEAD(agreement_stop);
+ATF_TC_BODY(agreement_stop, tc)
+{
+	struct le_pairing_conn *c;
+	struct pdu p;
+	int sc;
+
+	for (sc = 0; sc <= 1; sc++) {
+		c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, sc);
+		S.cfg.hold = 1;
+		ATF_REQUIRE(le_pairing_start(c) == 0);
+		run(c);
+		ATF_CHECK_EQ(1, S.nagree);
+		ATF_CHECK(le_pairing_busy(c));
+		ATF_CHECK(le_pairing_deadline(c) != 0);
+		ATF_CHECK_EQ(0, S.paired);
+		ATF_CHECK_EQ(0, S.failed);
+		ATF_CHECK(!pop(&S.to_periph, &p));
+		ATF_CHECK(le_pairing_agree(c) == 0);
+		run(c);
+		check_paired(sc, 0);
+		ATF_CHECK_EQ(1, S.nagree);
+		/* Nothing is left to agree to. */
+		ATF_CHECK(le_pairing_agree(c) == -1);
+		teardown(c);
+	}
+}
+
+/* The daemon may agree from inside the callback. */
+ATF_TC_WITHOUT_HEAD(agreement_inline);
+ATF_TC_BODY(agreement_inline, tc)
+{
+	struct le_pairing_conn *c;
+	int sc;
+
+	for (sc = 0; sc <= 1; sc++) {
+		c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, sc);
+		S.cfg.agree_inline = 1;
+		ATF_REQUIRE(le_pairing_start(c) == 0);
+		run(c);
+		ATF_CHECK_EQ(1, S.nagree);
+		check_paired(sc, 0);
+		teardown(c);
+	}
+}
+
+/* Refusing sends Pairing Failed with the caller's reason. */
+ATF_TC_WITHOUT_HEAD(agreement_refused);
+ATF_TC_BODY(agreement_refused, tc)
+{
+	struct le_pairing_conn *c;
+
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
+	S.cfg.hold = 1;
+	ATF_REQUIRE(le_pairing_start(c) == 0);
+	run(c);
+	ATF_REQUIRE_EQ(1, S.nagree);
+	ATF_CHECK(le_pairing_reject(c, LE_PAIRING_ERR_AUTH_REQUIREMENTS) == 0);
+	check_failed(LE_PAIRING_FAIL_LOCAL, LE_PAIRING_ERR_AUTH_REQUIREMENTS);
+	ATF_CHECK(!le_pairing_busy(c));
+	ATF_CHECK_EQ(0, le_pairing_deadline(c));
+	ATF_CHECK(le_pairing_agree(c) == -1);
+	teardown(c);
+}
+
+/* Section 3.4: the timer keeps running while the engine waits. */
+ATF_TC_WITHOUT_HEAD(agreement_timeout);
+ATF_TC_BODY(agreement_timeout, tc)
+{
+	struct le_pairing_conn *c;
+	time_t t;
+
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
+	S.cfg.hold = 1;
+	ATF_REQUIRE(le_pairing_start(c) == 0);
+	t = le_pairing_deadline(c);
+	run(c);
+	ATF_REQUIRE_EQ(1, S.nagree);
+	ATF_CHECK_EQ(t, le_pairing_deadline(c));	/* not restarted */
+	le_pairing_timeout(c);
+	check_failed(LE_PAIRING_FAIL_TIMEOUT, 0);
+	ATF_CHECK(le_pairing_agree(c) == -1);
+	ATF_CHECK(le_pairing_reject(c, LE_PAIRING_ERR_AUTH_REQUIREMENTS) ==
+	    -1);
+	teardown(c);
+}
+
+/* A message from the device while we wait ends the pairing. */
+ATF_TC_WITHOUT_HEAD(agreement_unexpected_pdu);
+ATF_TC_BODY(agreement_unexpected_pdu, tc)
+{
+	struct le_pairing_conn *c;
+	uint8_t v[1 + 16];
+
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
+	S.cfg.hold = 1;
+	ATF_REQUIRE(le_pairing_start(c) == 0);
+	run(c);
+	ATF_REQUIRE_EQ(1, S.nagree);
+	memset(v, 0, sizeof(v));
+	v[0] = LE_PAIRING_PAIRING_CONFIRM;
+	le_pairing_input(c, v, sizeof(v));
+	check_failed(LE_PAIRING_FAIL_LOCAL, LE_PAIRING_ERR_UNSPECIFIED_REASON);
+	ATF_CHECK(le_pairing_agree(c) == -1);
+	teardown(c);
+}
+
+/* Passkey Entry needs no agreement: typing the code is the user's part. */
+ATF_TC_WITHOUT_HEAD(no_agreement_for_passkey);
+ATF_TC_BODY(no_agreement_for_passkey, tc)
+{
+	struct le_pairing_conn *c;
+	int sc;
+
+	for (sc = 0; sc <= 1; sc++) {
+		c = setup(LE_PAIRING_IO_KEYBOARD_ONLY, sc);
+		S.cfg.hold = 1;
+		ATF_REQUIRE(le_pairing_start(c) == 0);
+		run(c);
+		ATF_CHECK_EQ(0, S.nagree);
+		check_paired(sc, sc);
+		teardown(c);
+	}
+}
+
 /* Section 2.4.6: reported when idle, ignored while pairing. */
 ATF_TC_WITHOUT_HEAD(security_request);
 ATF_TC_BODY(security_request, tc)
@@ -960,6 +1111,12 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, encryption_failure);
 	ATF_TP_ADD_TC(tp, remote_failure);
 	ATF_TP_ADD_TC(tp, remote_failure_reserved);
+	ATF_TP_ADD_TC(tp, agreement_stop);
+	ATF_TP_ADD_TC(tp, agreement_inline);
+	ATF_TP_ADD_TC(tp, agreement_refused);
+	ATF_TP_ADD_TC(tp, agreement_timeout);
+	ATF_TP_ADD_TC(tp, agreement_unexpected_pdu);
+	ATF_TP_ADD_TC(tp, no_agreement_for_passkey);
 	ATF_TP_ADD_TC(tp, timeout);
 	ATF_TP_ADD_TC(tp, security_request);
 	ATF_TP_ADD_TC(tp, reserved_code_ignored);

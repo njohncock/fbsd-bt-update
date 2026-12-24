@@ -43,6 +43,7 @@
 enum le_pairing_state {
 	LE_PAIRING_IDLE,		/* no pairing yet */
 	LE_PAIRING_W4_RESPONSE,		/* sent Pairing Request */
+	LE_PAIRING_W4_AGREEMENT,	/* Just Works: waiting for a yes */
 	LE_PAIRING_LP_W4_CONFIRM,	/* legacy: sent our confirm */
 	LE_PAIRING_LP_W4_RANDOM,	/* legacy: sent our random */
 	LE_PAIRING_SC_W4_PUBLIC_KEY,	/* SC: sent our public key */
@@ -316,12 +317,20 @@ le_pairing_start(struct le_pairing_conn *c)
 	return (send_pdu(c, c->preq, sizeof(c->preq)));
 }
 
-/* Refuse pairing, e.g. answering a Security Request (Section 2.4.6). */
+/*
+ * Refuse pairing: while waiting for agreement, end it with this reason
+ * (reported as a local failure); when idle, answer a Security Request
+ * (Section 2.4.6).
+ */
 int
 le_pairing_reject(struct le_pairing_conn *c, uint8_t reason)
 {
 	uint8_t pdu[2] = { LE_PAIRING_PAIRING_FAILED, reason };
 
+	if (c->state == LE_PAIRING_W4_AGREEMENT) {
+		fail(c, reason);
+		return (0);
+	}
 	if (le_pairing_busy(c) || c->timed_out)
 		return (-1);
 
@@ -458,6 +467,28 @@ next_key(struct le_pairing_conn *c)
 	}
 }
 
+/* Secure Connections only if both support it (Section 3.5.1). */
+static void
+method_start(struct le_pairing_conn *c)
+{
+
+	if (c->sc)
+		sc_start(c);
+	else
+		legacy_start(c);
+}
+
+/* The user agreed to pairing without a code: go on. */
+int
+le_pairing_agree(struct le_pairing_conn *c)
+{
+
+	if (c->state != LE_PAIRING_W4_AGREEMENT)
+		return (-1);
+	method_start(c);
+	return (0);
+}
+
 /* Pairing Response (Section 3.5.2): check it and choose the method. */
 static void
 got_response(struct le_pairing_conn *c, const uint8_t *pdu)
@@ -513,14 +544,22 @@ got_response(struct le_pairing_conn *c, const uint8_t *pdu)
 		c->ops->passkey(c->arg, c->passkey);
 	}
 
-	/* Secure Connections only if both support it (Section 3.5.1). */
 	c->dist = rdist & (LE_PAIRING_DIST_ENC_KEY | LE_PAIRING_DIST_ID_KEY);
-	if (c->sc) {
-		/* ignored in SC (3.6.1) */
+	if (c->sc)			/* EncKey is ignored in SC (3.6.1) */
 		c->dist &= ~LE_PAIRING_DIST_ENC_KEY;
-		sc_start(c);
-	} else
-		legacy_start(c);
+
+	/*
+	 * Just Works protects against nothing that claims to be this
+	 * device, so it goes on only once the user has agreed (roadmap
+	 * 3.11, rule 4).  The state is set first, because the daemon may
+	 * answer from inside the callback.
+	 */
+	if (!c->passkey_entry) {
+		c->state = LE_PAIRING_W4_AGREEMENT;
+		c->ops->needs_agreement(c->arg);
+		return;
+	}
+	method_start(c);
 }
 
 /* The Peripheral's public key (Section 2.3.5.6.1). */
@@ -837,6 +876,8 @@ le_pairing_input(struct le_pairing_conn *c, const uint8_t *pdu, size_t len)
 			return;
 		}
 		break;
+	case LE_PAIRING_W4_AGREEMENT:
+		break;			/* the device must wait for us */
 	case LE_PAIRING_IDLE:
 	case LE_PAIRING_DONE:
 	case LE_PAIRING_FAILED:

@@ -141,6 +141,13 @@ struct le_pairing_ops {
 		    uint16_t ediv, const uint8_t rand[8]);
 	/* Show the user a passkey to type on the device. */
 	void	(*passkey)(void *arg, uint32_t passkey);
+	/*
+	 * The device cannot use a code, so pairing would be Just Works.
+	 * The engine waits for le_pairing_agree() or le_pairing_reject();
+	 * either may be called from inside this callback.  The 30 s timer
+	 * keeps running while it waits.
+	 */
+	void	(*needs_agreement)(void *arg);
 	/* The peer sent a Security Request while no pairing was running. */
 	void	(*security_request)(void *arg, uint8_t auth_req);
 	/* Pairing finished; the link is encrypted with keys->ltk or STK. */
@@ -157,6 +164,7 @@ struct le_pairing_conn	*le_pairing_conn_new(const struct le_pairing_ops *ops,
 			    uint8_t rat, const uint8_t ra[LE_CRYPTO_ADDR_SIZE]);
 void			 le_pairing_conn_free(struct le_pairing_conn *c);
 int			 le_pairing_start(struct le_pairing_conn *c);
+int			 le_pairing_agree(struct le_pairing_conn *c);
 int			 le_pairing_reject(struct le_pairing_conn *c,
 			    uint8_t reason);
 void			 le_pairing_input(struct le_pairing_conn *c,

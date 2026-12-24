@@ -1183,6 +1183,28 @@ columns of `struct le_pairing_conn` and the state list were realigned
 after the rename. Built with `WARNS=6` and `-Werror`: no warnings. `kyua
 test`: 37 of 37 passed.
 
+#### K103. `le_pairing` stops before Just Works (2026-12-24, Tested)
+Task B2, step 4, the stop of roadmap 3.11 rule 4 and engine.md section
+5 that `fbsd-ble` lacked (K53). When the Pairing Response leads to Just
+Works, the engine enters a new state, `LE_PAIRING_W4_AGREEMENT`, calls
+the new `needs_agreement` callback and sends nothing more.
+`le_pairing_agree()` goes on with the method; `le_pairing_reject()`,
+which before worked only when idle, now also ends a waiting pairing,
+sending Pairing Failed with the caller's reason and reporting a local
+failure. The state is set before the callback, so the daemon may answer
+from inside it. The 30 s timer is not restarted while waiting, because
+3.4 restarts it only when a command is queued; it ends the pairing as
+before. A command from the device while waiting ends the pairing with
+Unspecified Reason. Passkey Entry does not stop. Which reason to send on
+refusal is the daemon's choice, not the engine's. Six new tests:
+`agreement_stop` and `agreement_inline` (legacy and Secure Connections),
+`agreement_refused`, `agreement_timeout`, `agreement_unexpected_pdu` and
+`no_agreement_for_passkey`. The test harness agrees automatically unless
+a test holds the answer, so the old Just Works tests run through the
+stop. Against a copy with the stop disabled the five stop tests fail and
+`no_agreement_for_passkey` passes. Built with `WARNS=6` and `-Werror`: no
+warnings. `kyua test`: 43 of 43 passed.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
