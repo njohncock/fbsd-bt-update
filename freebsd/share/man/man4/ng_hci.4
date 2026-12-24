@@ -332,7 +332,10 @@ Returns content of the neighbor cache.
 .It Dv NGM_HCI_NODE_FLUSH_NEIGHBOR_CACHE
 Remove all neighbor cache entries.
 .It Dv NGM_HCI_NODE_GET_CON_LIST
-Returns list of active baseband connections (i.e., ACL and SCO links).
+Returns list of active connections: ACL, SCO and LE links.
+For an LE link the link type gives the remote device's address type,
+public or random, and the role says whether the local device is Central
+(master) or Peripheral (slave).
 .It Dv NGM_HCI_NODE_GET_STAT
 Returns various statistic counters.
 .It Dv NGM_HCI_NODE_RESET_STAT

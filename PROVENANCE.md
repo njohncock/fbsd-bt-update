@@ -1411,6 +1411,20 @@ short. The same in S1, in `releng/15.1` (`3eb35a5`) and in our import.
 Nothing reads these fields yet. To be fixed in its own commit in task
 A9, beside K57.
 
+#### K114. The role of an LE connection is recorded (2026-12-25, Read; only compiled)
+Task A9, commit 4. From S2 `c306d19`, applied unchanged with `git apply`
+(two lines in `le_connection_complete()`): the Role of the LE Connection
+Complete event is stored in the connection, which `NGM_HCI_NODE_GET_CON_LIST`
+reports. Before, it stayed 0, so every LE link was listed as master.
+Checked against Core, Vol 4 Part E, §7.7.65.1: Role is 1 octet, 0x00 for
+Central and 0x01 for Peripheral, the same values as `NG_HCI_ROLE_MASTER`
+and `NG_HCI_ROLE_SLAVE` in `ng_hci.h`; it comes before the field of K113,
+so it is read at the right place. Also the wording held back in K111, from
+S2 `43cc92c`: `ng_hci.4` and `ng_btsocket.4` now say the connection list
+includes LE links, and what link type and role mean for them.
+`tools/build-modules.sh`: all modules built, no warnings. `mandoc -Tlint`:
+no messages. Nothing loaded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
