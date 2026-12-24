@@ -43,6 +43,7 @@
 #include <bluetooth.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -51,8 +52,11 @@
 
 #include "hci.h"
 #include "le.h"
+#include "gatt.h"
 #include "le_pairing.h"
 #include "priv.h"
+#include "simdev.h"
+#include "simmouse.h"
 #include "smp_peer.h"
 
 #define	OP(g, c)	NG_HCI_OPCODE((g), (c))
@@ -369,6 +373,7 @@ start(void)
 	le_l2cap = fake_l2cap;
 	le_sockerror = fake_sockerror;
 	le_pairing_clock = fake_time;
+	att_clock = fake_time;
 	now_s = 1000;
 	nevs = ev_next = nchans = 0;
 	l2cap_error = sock_error = 0;
@@ -1483,6 +1488,333 @@ ATF_TC_BODY(pair_free, tc)
 	smp_peer_free();
 }
 
+/* --- HID over GATT (task C5) --- */
+
+static int att_peer = -1;		/* the far end of the ATT channel */
+static int nanswered;			/* requests simdev answered */
+
+/*
+ * The device's side of ATT: each PDU from le.c goes to simdev, and its
+ * answer back, until nothing moves or max requests were answered (-1:
+ * no limit).
+ */
+static void
+gatt_pump(struct le *l, int max)
+{
+	uint8_t q[600], r[PDU];
+	ssize_t n;
+	size_t len;
+	bool moved;
+
+	do {
+		moved = false;
+		run(l);
+		while ((max < 0 || nanswered < max) &&
+		    (n = recv(att_peer, q, sizeof(q), MSG_DONTWAIT)) > 0) {
+			len = simdev_answer(q, (size_t)n, r);
+			if (simdev_is_request(q[0]))
+				nanswered++;
+			if (len > 0)
+				ATF_REQUIRE_EQ(send(att_peer, r, len, 0),
+				    (ssize_t)len);
+			moved = true;
+		}
+	} while (moved);
+}
+
+/* A device with a key, reconnected and secured: up to SECURED, done. */
+static struct le *
+secured_mouse(void)
+{
+	struct le *l = start();
+	int i;
+
+	CALL(le_connect(l, 2, &mouse));
+	for (i = nchans - 1; i >= 0; i--)
+		if (chans[i].channel == PRIV_CHANNEL_ATT)
+			break;
+	ATF_REQUIRE(i >= 0);
+	att_peer = chans[i].other;
+	nanswered = 0;
+	le_conn(l, 0x40, 0, 1, mouse.addr, 0);
+	ev(ENGINE_CONNECTED);
+	cmd(OP_ENC, NULL);
+	status_ev(l, OP_ENC, 0);
+	enc_change(l, 0x40, 0, 1);
+	ev(ENGINE_SECURED);
+	ev_done(2, 0);
+	return (l);
+}
+
+static void
+notify_le(uint16_t handle, const uint8_t *v, size_t len)
+{
+	uint8_t p[64];
+
+	p[0] = 0x1b;		/* Handle Value Notification, Part F 3.4.7.1 */
+	le16enc(p + 1, handle);
+	memcpy(p + 3, v, len);
+	ATF_REQUIRE_EQ(send(att_peer, p, 3 + len, 0), (ssize_t)(3 + len));
+}
+
+/* The mouse: one service announced, then ready; reports both ways. */
+ATF_TC_WITHOUT_HEAD(hid_mouse);
+ATF_TC_BODY(hid_mouse, tc)
+{
+	static const uint8_t move[3] = { 1, 2, 3 }, led[2] = { 2, 1 };
+	const struct engine_event *e;
+	uint8_t q[64];
+	struct le *l;
+	int full;
+
+	simmouse();
+	l = secured_mouse();
+	no_more_events();
+	gatt_pump(l, -1);
+	full = nanswered;
+	ATF_CHECK(full > 10);
+	if ((e = ev(ENGINE_HID_SERVICE)) != NULL) {
+		ATF_CHECK_EQ(e->dev, 7);
+		ATF_CHECK_EQ(e->hid.index, 0);
+		ATF_CHECK_EQ(e->hid.map_len, sizeof(map));
+		ATF_CHECK(memcmp(e->hid.map, map, sizeof(map)) == 0);
+		/* The PnP ID as the mouse gives it: 02 3512 22aa 0001 */
+		ATF_CHECK(e->hid.has_pnp && e->hid.vendor_source == 2 &&
+		    e->hid.vendor == 0x1235 && e->hid.product == 0xaa22 &&
+		    e->hid.version == 0x0001);
+		/* HID Information 01 01 00 03 */
+		ATF_CHECK(e->hid.bcd_hid == 0x0101 && e->hid.country == 0 &&
+		    e->hid.flags == 3);
+		ATF_CHECK(e->hid.ninput == 4 && e->hid.noutput == 1);
+	}
+	if ((e = ev(ENGINE_HID_READY)) != NULL)
+		ATF_CHECK(e->dev == 7 && e->error == 0);
+	no_more_events();
+	/* An input report: Report ID 2, then the data. */
+	notify_le(h_report[0], move, sizeof(move));
+	run(l);
+	if ((e = ev(ENGINE_HID_REPORT)) != NULL) {
+		ATF_CHECK(e->dev == 7 && e->report.index == 0);
+		ATF_CHECK_EQ(e->report.len, 4);
+		ATF_CHECK(e->report.data[0] == 2 &&
+		    memcmp(e->report.data + 1, move, 3) == 0);
+	}
+	no_more_events();
+	/* An output report to Report ID 2, the mouse's only one. */
+	CALL(ATF_CHECK_EQ(le_hid_send(l, 5, 7, 0, led, sizeof(led)), 0));
+	gatt_pump(l, -1);
+	ev_done(5, 0);
+	ATF_CHECK_EQ(S.db[h_report[4] - 1].value[0], 1);
+	CALL(le_hid_send(l, 6, 99, 0, led, sizeof(led)));
+	run(l);
+	ev_done(6, ENOTCONN);
+	ATF_CHECK_EQ(le_hid_send(l, 7, 7, 0, led, 0), EINVAL);
+	ATF_CHECK_EQ(le_hid_send(l, 7, 7, -1, led, 2), EINVAL);
+	ATF_CHECK_EQ(le_hid_send(l, 7, 7, 0, NULL, 2), EINVAL);
+	no_more_events();
+	discon(l, 0x40, 0x13);
+	ev(ENGINE_DISCONNECTED);
+	no_more_events();
+	/* Nothing is sent on a link that has gone, not even CCC writes. */
+	ATF_CHECK(recv(att_peer, q, sizeof(q), MSG_DONTWAIT) <= 0);
+	le_free(l);
+}
+
+/* Paired, then HID, with no reconnect in between. */
+ATF_TC_WITHOUT_HEAD(hid_after_pairing);
+ATF_TC_BODY(hid_after_pairing, tc)
+{
+	struct engine_device d = nokey();
+	struct le *l;
+
+	simmouse();
+	l = pair_begin(&d, LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1, true);
+	att_peer = chans[1].other;
+	nanswered = 0;
+	pump(l);
+	ev(ENGINE_NEEDS_AGREEMENT);
+	CALL(le_answer(l, 2, true));
+	pump(l);
+	check_paired(2, 1, 0);
+	no_more_events();
+	gatt_pump(l, -1);
+	ev(ENGINE_HID_SERVICE);
+	ev(ENGINE_HID_READY);
+	no_more_events();
+	le_free(l);
+	smp_peer_free();
+}
+
+/* No HID before the link is secured, nor on a link with no key. */
+ATF_TC_WITHOUT_HEAD(hid_needs_security);
+ATF_TC_BODY(hid_needs_security, tc)
+{
+	struct engine_device d = nokey();
+	uint8_t q[8];
+	struct le *l;
+
+	simmouse();
+	l = start();
+	CALL(le_connect(l, 2, &d));
+	run(l);
+	le_conn(l, 0x40, 0, 1, d.addr, 0);
+	ev(ENGINE_CONNECTED);
+	ev_done(2, 0);
+	ATF_CHECK(recv(chans[1].other, q, sizeof(q), MSG_DONTWAIT) < 0);
+	no_more_events();
+	le_free(l);
+}
+
+/* Two HID Services: two indexes; none at all; a device that goes quiet. */
+ATF_TC_WITHOUT_HEAD(hid_services);
+ATF_TC_BODY(hid_services, tc)
+{
+	static const uint8_t led[2] = { 2, 1 };
+	const struct engine_event *e;
+	struct sattr *svc;
+	struct le *l;
+	uint16_t out0;
+	int i;
+
+	simdev_reset();
+	simmouse_hid_service(0);
+	out0 = h_report[4];
+	simmouse_hid_service(0);
+	l = secured_mouse();
+	gatt_pump(l, -1);
+	for (i = 0; i < 2; i++)
+		if ((e = ev(ENGINE_HID_SERVICE)) != NULL)
+			ATF_CHECK(e->hid.index == i && e->hid.ninput == 4);
+	if ((e = ev(ENGINE_HID_READY)) != NULL)
+		ATF_CHECK_EQ(e->error, 0);
+	no_more_events();
+	/* An output report goes to the service it names. */
+	CALL(le_hid_send(l, 5, 7, 1, led, sizeof(led)));
+	gatt_pump(l, -1);
+	ev_done(5, 0);
+	ATF_CHECK_EQ(S.db[h_report[4] - 1].value[0], 1);
+	ATF_CHECK_EQ(S.db[out0 - 1].value[0], 0);
+	no_more_events();
+	le_free(l);
+
+	/* The first service cannot be used: only index 1 is announced. */
+	simdev_reset();
+	simmouse_hid_service(0);
+	S.db[h_map - 1].read_error = 0x02;	/* Read Not Permitted */
+	simmouse_hid_service(0);
+	l = secured_mouse();
+	gatt_pump(l, -1);
+	if ((e = ev(ENGINE_HID_SERVICE)) != NULL)
+		ATF_CHECK_EQ(e->hid.index, 1);
+	if ((e = ev(ENGINE_HID_READY)) != NULL)
+		ATF_CHECK_EQ(e->error, 0);
+	no_more_events();
+	le_free(l);
+
+	simdev_reset();
+	svc = simdev_service("\x0f\x18", 2);
+	simdev_characteristic(GATT_PROP_READ, 0x2a19, NULL, "\x55", 1);
+	simdev_end_service(svc);
+	l = secured_mouse();
+	gatt_pump(l, -1);
+	if ((e = ev(ENGINE_HID_READY)) != NULL)
+		ATF_CHECK_EQ(e->error, ENOENT);
+	/* A setup that failed takes no output reports. */
+	CALL(le_hid_send(l, 5, 7, 0, led, sizeof(led)));
+	run(l);
+	ev_done(5, ENOTCONN);
+	no_more_events();
+	le_free(l);
+
+	/* After three answers, nothing: the ATT timer (Part F, 3.3.3). */
+	simmouse();
+	l = secured_mouse();
+	gatt_pump(l, 3);
+	no_more_events();
+	now_s += GATT_TIMEOUT - 1;
+	run(l);
+	no_more_events();
+	now_s += 1;
+	run(l);
+	if ((e = ev(ENGINE_HID_READY)) != NULL)
+		ATF_CHECK_EQ(e->error, ETIMEDOUT);
+	no_more_events();
+	le_free(l);
+}
+
+/* The link drops after each request of the setup: only DISCONNECTED. */
+ATF_TC_WITHOUT_HEAD(hid_drops);
+ATF_TC_BODY(hid_drops, tc)
+{
+	static const uint8_t move[3] = { 1, 2, 3 };
+	struct le *l;
+	int full, k;
+
+	simmouse();
+	l = secured_mouse();
+	gatt_pump(l, -1);
+	full = nanswered;
+	le_free(l);
+	for (k = 0; k < full; k++) {
+		simmouse();
+		l = secured_mouse();
+		gatt_pump(l, k);
+		/* A report before setup is over is not passed on. */
+		notify_le(h_report[0], move, sizeof(move));
+		run(l);
+		no_more_events();
+		discon(l, 0x40, 0x08);
+		ev(ENGINE_DISCONNECTED);
+		no_more_events();
+		ATF_CHECK(!chan_open(&chans[0]) && !chan_open(&chans[1]));
+		le_free(l);
+		no_more_events();
+	}
+}
+
+/* The name our GATT server gives (Vol 3 Part C, 12.1). */
+ATF_TC_WITHOUT_HEAD(gap_name);
+ATF_TC_BODY(gap_name, tc)
+{
+	static const uint8_t read_name[3] = { 0x0a, 3, 0 };	/* handle 3 */
+	char want[300], host[MAXHOSTNAMELEN], big[ENGINE_NAME_MAX + 2];
+	struct engine_device d = nokey();
+	uint8_t r[64];
+	struct le *l;
+	ssize_t n;
+	size_t wl;
+
+	ATF_REQUIRE(gethostname(host, sizeof(host)) == 0);
+	snprintf(want, sizeof(want), "%s (ubt0)", host);
+	l = start();
+	CALL(le_connect(l, 2, &d));
+	run(l);
+	le_conn(l, 0x40, 0, 1, d.addr, 0);
+	ATF_REQUIRE_EQ(send(chans[1].other, read_name, 3, 0), 3);
+	run(l);
+	n = recv(chans[1].other, r, sizeof(r), MSG_DONTWAIT);
+	/* Read Response, cut to ATT_MTU - 1 (Part F, 3.4.4.4). */
+	wl = MIN(strlen(want), GATT_DEFAULT_MTU - 1);
+	ATF_REQUIRE_EQ(n, (ssize_t)(1 + wl));
+	ATF_CHECK(r[0] == 0x0b && memcmp(r + 1, want, wl) == 0);
+	memset(big, 'x', sizeof(big));
+	big[sizeof(big) - 1] = '\0';
+	ATF_CHECK_EQ(le_set_name(l, big), EINVAL);
+	ATF_CHECK_EQ(le_set_name(l, NULL), EINVAL);
+	ATF_CHECK_EQ(le_set_name(l, "Test laptop"), 0);
+	/* For links from now on. */
+	discon(l, 0x40, 0x13);
+	CALL(le_connect(l, 3, &d));
+	run(l);
+	le_conn(l, 0x41, 0, 1, d.addr, 0);
+	ATF_REQUIRE_EQ(send(chans[3].other, read_name, 3, 0), 3);
+	run(l);
+	n = recv(chans[3].other, r, sizeof(r), MSG_DONTWAIT);
+	ATF_REQUIRE_EQ(n, 12);
+	ATF_CHECK(memcmp(r + 1, "Test laptop", 11) == 0);
+	le_free(l);
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, start_masks);
@@ -1505,5 +1837,11 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, pair_busy);
 	ATF_TP_ADD_TC(tp, security_request);
 	ATF_TP_ADD_TC(tp, pair_free);
+	ATF_TP_ADD_TC(tp, hid_mouse);
+	ATF_TP_ADD_TC(tp, hid_after_pairing);
+	ATF_TP_ADD_TC(tp, hid_needs_security);
+	ATF_TP_ADD_TC(tp, hid_services);
+	ATF_TP_ADD_TC(tp, hid_drops);
+	ATF_TP_ADD_TC(tp, gap_name);
 	return (atf_no_error());
 }

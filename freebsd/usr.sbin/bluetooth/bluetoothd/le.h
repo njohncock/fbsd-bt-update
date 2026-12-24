@@ -28,8 +28,8 @@
 
 /*
  * The LE engine (docs/engine.md): one adapter, its scan, connections to
- * devices, encryption with saved keys (task C3), and pairing through
- * le_pairing.c (C4).  HID (C5) builds on it.
+ * devices, encryption with saved keys (task C3), pairing through
+ * le_pairing.c (C4), and HID over GATT through hogp.c (C5).
  *
  * le.c keeps its own kqueue for its sockets and timers: the daemon
  * watches le_fd() for reading and calls le_run() when it is readable.
@@ -96,6 +96,28 @@ int		 le_pair(struct le *l, uint32_t req,
 		    const struct engine_device *d, bool can_show);
 /* The user's answer to the ENGINE_NEEDS_AGREEMENT of pairing req. */
 int		 le_answer(struct le *l, uint32_t req, bool yes);
+/*
+ * HID: once a link is secured, hogp.c sets the device up; then one
+ * ENGINE_HID_SERVICE for each usable HID Service, and ENGINE_HID_READY,
+ * whose error is 0, ENOENT (no usable HID Service), ETIMEDOUT (the device
+ * stopped answering, Vol 3 Part F, 3.3.3) or EIO.  A link that drops
+ * first brings only ENGINE_DISCONNECTED.  Then ENGINE_HID_REPORT for each
+ * input report; when too many events wait, reports are dropped.
+ *
+ * le_hid_send() sends an output report, [Report ID,] data, to service
+ * index; its done is 0, ENOTCONN (no device ready) or EIO.
+ */
+int		 le_hid_send(struct le *l, uint32_t req, uint32_t dev,
+		    int index, const uint8_t *report, size_t len);
+
+/*
+ * The name the GATT server gives devices (Vol 3 Part C, 12.1), for links
+ * made from now on.  At most ENGINE_NAME_MAX octets.  By default the host
+ * name and the adapter, such as "host (ubt0)", as /etc/rc.d/bluetooth
+ * names an adapter for Classic.
+ */
+int		 le_set_name(struct le *l, const char *name);
+
 /*
  * Ends a pair or connect request with ECANCELED.  ENOENT if req is not
  * one, or has ended already: its done event says how.

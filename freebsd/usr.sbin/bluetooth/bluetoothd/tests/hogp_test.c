@@ -28,7 +28,7 @@
 
 /*
  * Tests for hogp.c against the simulated device of simdev.c, with a
- * database laid out like a typical LE mouse's.
+ * database laid out like a typical LE mouse's (simmouse.c).
  */
 
 #include <sys/param.h>
@@ -40,6 +40,7 @@
 #include "gatt.h"
 #include "hogp.h"
 #include "simdev.h"
+#include "simmouse.h"
 
 static struct gatt_client	*gc;
 static struct hogp		*hp;
@@ -51,11 +52,6 @@ static struct {
 	int		npackets;
 	int		index;		/* the last report's service */
 } R;
-
-/* Handles in the mouse database */
-static uint16_t h_report[5], h_cccd[5], h_ref[5], h_boot, h_boot_cccd;
-static uint16_t h_map;
-static uint8_t map[189];
 
 static const struct gatt_ops gops = { simdev_send, NULL };
 
@@ -78,89 +74,6 @@ on_input(void *arg __unused, int index, const uint8_t *p, size_t len)
 }
 
 static const struct hogp_ops hops = { on_ready, on_input };
-
-/* A Report characteristic with a CCC (if input) and a Report Reference */
-static int
-report(int i, uint8_t props, uint8_t id, uint8_t type)
-{
-	uint8_t ref[2] = { id, type };
-
-	h_report[i] = simdev_characteristic(props, 0x2a4d, NULL,
-	    "\0\0\0\0\0\0\0", 7)->handle;
-	if (type == HOGP_REPORT_INPUT) {
-		struct sattr *a = simdev_add(GATT_UUID_CCC, "\0\0", 2);
-
-		a->writable = 1;
-		h_cccd[i] = a->handle;
-	}
-	h_ref[i] = simdev_add(0x2908, ref, 2)->handle;
-	return (h_report[i]);
-}
-
-static void
-hid_service(int with_boot)
-{
-	struct sattr *svc, *a;
-	size_t i;
-
-	svc = simdev_service("\x12\x18", 2);
-	a = simdev_characteristic(GATT_PROP_READ | GATT_PROP_WRITE_NO_RSP,
-	    0x2a4e, NULL, "\x01", 1);
-	a->writable = 1;
-	/* As on the mouse: IDs 2, 1, 3, 4 in, 2 out */
-	report(0, GATT_PROP_READ | GATT_PROP_NOTIFY, 2, HOGP_REPORT_INPUT);
-	report(1, GATT_PROP_READ | GATT_PROP_WRITE | GATT_PROP_NOTIFY, 1,
-	    HOGP_REPORT_INPUT);
-	report(2, GATT_PROP_READ | GATT_PROP_NOTIFY, 3, HOGP_REPORT_INPUT);
-	report(3, GATT_PROP_READ | GATT_PROP_NOTIFY, 4, HOGP_REPORT_INPUT);
-	report(4, GATT_PROP_READ | GATT_PROP_WRITE | GATT_PROP_WRITE_NO_RSP,
-	    2, HOGP_REPORT_OUTPUT);
-	S.db[h_report[4] - 1].writable = 1;
-	for (i = 0; i < sizeof(map); i++)
-		map[i] = (uint8_t)(i * 7);
-	h_map = simdev_characteristic(GATT_PROP_READ, 0x2a4b, NULL, map,
-	    sizeof(map))->handle;
-	if (with_boot) {
-		h_boot = simdev_characteristic(GATT_PROP_READ |
-		    GATT_PROP_WRITE | GATT_PROP_NOTIFY, 0x2a33, NULL,
-		    "\0\0\0\0\0\0\0\0", 8)->handle;
-		a = simdev_add(GATT_UUID_CCC, "\x01\x00", 2);
-		a->writable = 1;
-		h_boot_cccd = a->handle;
-	}
-	simdev_characteristic(GATT_PROP_READ, 0x2a4a, NULL, "\x01\x01\x00\x03",
-	    4);
-	simdev_end_service(svc);
-}
-
-static void
-mouse(void)
-{
-	struct sattr *svc;
-
-	simdev_reset();
-	svc = simdev_service("\x00\x18", 2);
-	simdev_characteristic(GATT_PROP_READ, 0x2a00, NULL, "LE Mouse", 8);
-	simdev_characteristic(GATT_PROP_READ, 0x2a01, NULL, "\xc2\x03", 2);
-	simdev_end_service(svc);
-	svc = simdev_service("\x01\x18", 2);
-	simdev_characteristic(GATT_PROP_INDICATE, 0x2a05, NULL, "\0\0\0\0", 4);
-	simdev_add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
-	simdev_end_service(svc);
-	svc = simdev_service("\x0a\x18", 2);
-	simdev_characteristic(GATT_PROP_READ, 0x2a29, NULL, "YiChip", 6);
-	simdev_characteristic(GATT_PROP_READ, 0x2a50, NULL,
-	    "\x02\x35\x12\x22\xaa\x01\x00", 7);
-	simdev_end_service(svc);
-	hid_service(1);
-	/* Battery, with the HID Control Point inside it, as on the mouse */
-	svc = simdev_service("\x0f\x18", 2);
-	simdev_characteristic(GATT_PROP_READ | GATT_PROP_NOTIFY, 0x2a19, NULL,
-	    "\x55", 1)->read_error = 0x0a;
-	simdev_add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
-	simdev_characteristic(GATT_PROP_WRITE_NO_RSP, 0x2a4c, NULL, "\0", 1);
-	simdev_end_service(svc);
-}
 
 static void
 setup(void)
@@ -200,7 +113,7 @@ ATF_TC_BODY(setup_mouse, tc)
 	const struct hogp_service *svc;
 	int i;
 
-	mouse();
+	simmouse();
 	setup();
 	ATF_REQUIRE_EQ(1, R.ready);
 	ATF_CHECK_EQ(0, R.error);
@@ -234,7 +147,7 @@ ATF_TC_WITHOUT_HEAD(input_packets);
 ATF_TC_BODY(input_packets, tc)
 {
 
-	mouse();
+	simmouse();
 	setup();
 	ATF_REQUIRE_EQ(0, R.error);
 
@@ -263,7 +176,7 @@ ATF_TC_WITHOUT_HEAD(output_report);
 ATF_TC_BODY(output_report, tc)
 {
 
-	mouse();
+	simmouse();
 	setup();
 	ATF_REQUIRE_EQ(0, R.error);
 	/* LEDs to Report ID 2: the ID is removed (HOGP 4.8.1) */
@@ -288,8 +201,10 @@ ATF_TC_BODY(no_report_ids, tc)
 
 	simdev_reset();
 	svc = simdev_service("\x12\x18", 2);
-	report(0, GATT_PROP_READ | GATT_PROP_NOTIFY, 0, HOGP_REPORT_INPUT);
-	report(1, GATT_PROP_READ | GATT_PROP_WRITE, 0, HOGP_REPORT_OUTPUT);
+	simmouse_report(0, GATT_PROP_READ | GATT_PROP_NOTIFY, 0,
+	    HOGP_REPORT_INPUT);
+	simmouse_report(1, GATT_PROP_READ | GATT_PROP_WRITE, 0,
+	    HOGP_REPORT_OUTPUT);
 	S.db[h_report[1] - 1].writable = 1;
 	simdev_characteristic(GATT_PROP_READ, 0x2a4b, NULL, "\x05\x01", 2);
 	simdev_characteristic(GATT_PROP_READ, 0x2a4a, NULL, "\x11\x01\x00\x00",
@@ -316,7 +231,7 @@ ATF_TC_BODY(read_report_map, tc)
 {
 	const struct hogp_service *svc;
 
-	mouse();
+	simmouse();
 	setup();
 	ATF_REQUIRE_EQ(0, R.error);
 	ATF_REQUIRE((svc = hogp_service(hp, 0)) != NULL);
@@ -346,7 +261,7 @@ ATF_TC_WITHOUT_HEAD(bad_report_reference);
 ATF_TC_BODY(bad_report_reference, tc)
 {
 
-	mouse();
+	simmouse();
 	S.db[h_ref[2] - 1].read_error = 0x02;	/* Read Not Permitted */
 	S.db[h_ref[3] - 1].value[1] = 0x00;	/* Report Type 0: prohibited */
 	setup();
@@ -363,7 +278,7 @@ ATF_TC_BODY(bad_report_reference, tc)
 	{
 		struct sattr *svc = simdev_service("\x12\x18", 2);
 
-		report(0, GATT_PROP_READ | GATT_PROP_NOTIFY, 1,
+		simmouse_report(0, GATT_PROP_READ | GATT_PROP_NOTIFY, 1,
 		    HOGP_REPORT_INPUT);
 		simdev_end_service(svc);
 	}
@@ -377,7 +292,7 @@ ATF_TC_WITHOUT_HEAD(cccd_write_refused);
 ATF_TC_BODY(cccd_write_refused, tc)
 {
 
-	mouse();
+	simmouse();
 	S.db[h_cccd[1] - 1].writable = 0;
 	setup();
 	ATF_CHECK_EQ(1, R.ready);
@@ -396,11 +311,11 @@ ATF_TC_BODY(two_hid_services, tc)
 	int i;
 
 	simdev_reset();
-	hid_service(0);
+	simmouse_hid_service(0);
 	in0 = h_report[1];
 	out0 = h_report[4];
 	cccd0 = h_cccd[1];
-	hid_service(0);
+	simmouse_hid_service(0);
 	setup();
 	ATF_REQUIRE_EQ(0, R.error);
 	ATF_CHECK_EQ(2, hogp_info(hp)->nservices);
@@ -444,9 +359,9 @@ ATF_TC_BODY(report_map_per_service, tc)
 	uint16_t map0;
 
 	simdev_reset();
-	hid_service(0);
+	simmouse_hid_service(0);
 	map0 = h_map;
-	hid_service(0);
+	simmouse_hid_service(0);
 	S.db[map0 - 1].len = 10;	/* shorter, and different */
 	S.db[map0 - 1].value[0] = 0xff;
 	setup();
@@ -473,11 +388,11 @@ ATF_TC_BODY(unusable_service_skipped, tc)
 
 	/* The first service's Report Map cannot be read */
 	simdev_reset();
-	hid_service(0);
+	simmouse_hid_service(0);
 	S.db[h_map - 1].read_error = 0x02;	/* Read Not Permitted */
 	in0 = h_report[1];
 	cccd0 = h_cccd[1];
-	hid_service(0);
+	simmouse_hid_service(0);
 	setup();
 	ATF_REQUIRE_EQ(0, R.error);
 	ATF_CHECK(!hogp_service(hp, 0)->usable);
@@ -495,10 +410,10 @@ ATF_TC_BODY(unusable_service_skipped, tc)
 
 	/* The first service has no usable Input Report */
 	simdev_reset();
-	hid_service(0);
+	simmouse_hid_service(0);
 	for (i = 0; i < 4; i++)
 		refs0[i] = h_ref[i];
-	hid_service(0);
+	simmouse_hid_service(0);
 	for (i = 0; i < 4; i++)
 		S.db[refs0[i] - 1].read_error = 0x02;
 	setup();
@@ -509,9 +424,9 @@ ATF_TC_BODY(unusable_service_skipped, tc)
 
 	/* Neither service can be used */
 	simdev_reset();
-	hid_service(0);
+	simmouse_hid_service(0);
 	S.db[h_map - 1].read_error = 0x02;
-	hid_service(0);
+	simmouse_hid_service(0);
 	S.db[h_map - 1].read_error = 0x02;
 	setup();
 	ATF_CHECK_EQ(1, R.ready);
@@ -525,7 +440,7 @@ ATF_TC_BODY(free_turns_off, tc)
 {
 	int i;
 
-	mouse();
+	simmouse();
 	setup();
 	ATF_REQUIRE_EQ(0, R.error);
 	hogp_free(hp);
@@ -540,7 +455,7 @@ ATF_TC_WITHOUT_HEAD(timeout_during_setup);
 ATF_TC_BODY(timeout_during_setup, tc)
 {
 
-	mouse();
+	simmouse();
 	S.silent = 1;
 	setup();
 	ATF_CHECK_EQ(0, R.ready);
@@ -554,7 +469,7 @@ ATF_TC_WITHOUT_HEAD(send_failure_at_start);
 ATF_TC_BODY(send_failure_at_start, tc)
 {
 
-	mouse();
+	simmouse();
 	S.send_fails = 1;
 	setup();
 	ATF_CHECK_EQ(1, R.ready);

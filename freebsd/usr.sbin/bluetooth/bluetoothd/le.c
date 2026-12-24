@@ -39,12 +39,15 @@
 #define	L2CAP_SOCKET_CHECKED
 #include <bluetooth.h>
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
 #include <unistd.h>
 
+#include "gatt.h"
 #include "hci.h"
+#include "hogp.h"
 #include "le.h"
 #include "le_pairing.h"
 #include "priv.h"
@@ -125,6 +128,11 @@ struct conn {
 	bool			refused;	/* the user said no */
 	uint8_t			abort_reason;	/* to abort after input */
 	int			abort_error;
+
+	/* GATT from the link on; HID over GATT once it is secured. */
+	struct gatt_client	*gc;
+	struct hogp		*hp;
+	bool			hid_ready;
 };
 
 /* What an hci_cmd() or hci_reconnect_set() callback needs to find. */
@@ -144,6 +152,7 @@ struct le {
 	struct hci		*hci;
 	int			 kq;
 	uint8_t			 addr[ENGINE_ADDR_SIZE];
+	char			 name[ENGINE_NAME_MAX + 1];	/* GAP */
 	bool			 freeing;
 	uint32_t		 next_id;
 
@@ -168,7 +177,7 @@ static void	on_encryption(void *, uint16_t, uint8_t, bool);
 static void	on_adv(void *, const uint8_t *, size_t);
 static void	pair_link(struct le *, struct conn *);
 static void	pair_encrypted(struct le *, struct conn *, uint8_t);
-static int	pair_timeout(struct le *);
+static int	conn_timeout(struct le *);
 
 static const struct hci_ops hci_ops = {
 	on_le_connected, on_disconnected, on_encryption, on_adv,
@@ -192,12 +201,15 @@ queue(struct le *l, const struct engine_event *e)
 	size_t cap;
 
 	if (l->nev == l->evcap) {
-		if (l->evcap >= LE_EVENTS_MAX && e->kind == ENGINE_FOUND)
-			return;		/* found again at the next report */
+		/* Found again at the next report; a report is lost. */
+		if (l->evcap >= LE_EVENTS_MAX && (e->kind == ENGINE_FOUND ||
+		    e->kind == ENGINE_HID_REPORT))
+			return;
 		cap = l->evcap == 0 ? 16 : l->evcap * 2;
 		/* Not realloc(): the old copy may hold keys (rule 6). */
 		if ((n = calloc(cap, sizeof(*n))) == NULL) {
-			if (e->kind == ENGINE_FOUND)
+			if (e->kind == ENGINE_FOUND ||
+			    e->kind == ENGINE_HID_REPORT)
 				return;
 			syslog(LOG_CRIT, "le: out of memory for an event");
 			abort();	/* a request would never end */
@@ -279,7 +291,7 @@ rearm(struct le *l)
 	if (l->hci == NULL)
 		return;
 	t = hci_timeout(l->hci);
-	p = pair_timeout(l);
+	p = conn_timeout(l);
 	if (p >= 0 && (t < 0 || p < t))
 		t = p;
 	if (t == 0)
@@ -368,14 +380,22 @@ conn_by_fd(struct le *l, int fd)
 	return (NULL);
 }
 
+/*
+ * The channels are closed first, so that hogp.c and gatt.c find the
+ * bearer dead and send nothing more; hogp.c is freed before gatt.c, as
+ * hogp.h asks.  Neither calls back while being freed.
+ */
 static void
 conn_free(struct conn *c)
 {
-	le_pairing_conn_free(c->pc);
 	if (c->smp >= 0)
 		close(c->smp);
 	if (c->att >= 0)
 		close(c->att);
+	c->smp = c->att = -1;
+	hogp_free(c->hp);
+	gatt_free(c->gc);
+	le_pairing_conn_free(c->pc);
 	explicit_bzero(c, sizeof(*c));
 	c->smp = c->att = -1;
 }
@@ -578,6 +598,19 @@ conn_new(struct le *l, const struct engine_device *d, uint32_t req)
 	return (&l->conns[i]);
 }
 
+static void	hid_start(struct le *, struct conn *);
+
+/* The link is encrypted: tell, then set HID up. */
+static void
+secured(struct le *l, struct conn *c)
+{
+	c->state = C_SECURED;
+	dev_event(l, ENGINE_SECURED, c, 0);
+	hid_start(l, c);
+}
+
+static void	gatt_link(struct le *, struct conn *);
+
 /* c has a link: tell, then pair it, or secure it if there is a key. */
 static void
 linked(struct le *l, struct conn *c, uint16_t handle, bool encrypted)
@@ -587,12 +620,12 @@ linked(struct le *l, struct conn *c, uint16_t handle, bool encrypted)
 	c->handle = handle;
 	c->state = C_LINKED;
 	dev_event(l, ENGINE_CONNECTED, c, 0);
+	gatt_link(l, c);
 	pair_link(l, c);
 	if (pairing)
 		return;		/* the old key is not used */
 	if (encrypted && c->d.key.present) {
-		c->state = C_SECURED;
-		dev_event(l, ENGINE_SECURED, c, 0);
+		secured(l, c);
 		conn_done(l, c, 0);
 	} else if (c->d.key.present)
 		encrypt(l, c);
@@ -673,8 +706,7 @@ on_encryption(void *arg, uint16_t handle, uint8_t status, bool on)
 	if (c == NULL || c->state != C_ENCRYPTING)
 		return;
 	if (status == 0 && on) {
-		c->state = C_SECURED;
-		dev_event(l, ENGINE_SECURED, c, 0);
+		secured(l, c);
 		conn_done(l, c, 0);
 		return;
 	}
@@ -716,10 +748,8 @@ channel_ready(struct le *l, int fd)
 	if ((c = conn_by_fd(l, fd)) == NULL)
 		return;
 	if ((error = SOCKERROR(fd)) == 0) {
-		if (fd == c->smp) {
-			EV_SET(&k, fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
-			(void)kevent(l->kq, &k, 1, NULL, 0, NULL);
-		}
+		EV_SET(&k, fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
+		(void)kevent(l->kq, &k, 1, NULL, 0, NULL);
 		return;
 	}
 	close(fd);
@@ -863,8 +893,7 @@ p_paired(void *arg, const struct le_pairing_keys *k)
 	c->d.key = e.keys.key;
 	queue(c->l, &e);
 	explicit_bzero(&e, sizeof(e));
-	c->state = C_SECURED;
-	dev_event(c->l, ENGINE_SECURED, c, 0);
+	secured(c->l, c);
 	pair_done(c->l, c, 0, 0, false);
 }
 
@@ -1017,35 +1046,215 @@ smp_input(struct le *l, struct conn *c)
 	explicit_bzero(b, sizeof(b));
 }
 
-/* Each pairing's 30 s timer (Vol 3 Part H, 3.4). */
+/*
+ * Each link's 30 s timers: pairing's (Vol 3 Part H, 3.4) and ATT's (Vol 3
+ * Part F, 3.3.3).  Both clocks are CLOCK_MONOTONIC in seconds.
+ */
 static void
-pair_timers(struct le *l)
+conn_timers(struct le *l)
 {
-	time_t now = le_pairing_now(), d;
+	time_t d;
 	size_t i;
 
-	for (i = 0; i < LE_CONNS_MAX; i++)
+	for (i = 0; i < LE_CONNS_MAX; i++) {
 		if (l->conns[i].used && l->conns[i].pc != NULL &&
 		    (d = le_pairing_deadline(l->conns[i].pc)) != 0 &&
-		    d <= now)
+		    d <= le_pairing_now())
 			le_pairing_timeout(l->conns[i].pc);
+		if (l->conns[i].used && l->conns[i].gc != NULL &&
+		    (d = gatt_deadline(l->conns[i].gc)) != 0 &&
+		    d <= att_now())
+			gatt_timeout(l->conns[i].gc);
+	}
 }
 
-/* Milliseconds to the next pairing deadline; -1 if none. */
+/* Milliseconds to the next deadline; -1 if none. */
 static int
-pair_timeout(struct le *l)
+conn_timeout(struct le *l)
 {
-	time_t now = le_pairing_now(), d, best = 0;
+	time_t d, left;
+	int best = -1;
 	size_t i;
 
-	for (i = 0; i < LE_CONNS_MAX; i++)
-		if (l->conns[i].used && l->conns[i].pc != NULL &&
-		    (d = le_pairing_deadline(l->conns[i].pc)) != 0 &&
-		    (best == 0 || d < best))
-			best = d;
-	if (best == 0)
+	for (i = 0; i < LE_CONNS_MAX; i++) {
+		if (!l->conns[i].used)
+			continue;
+		if (l->conns[i].pc != NULL &&
+		    (d = le_pairing_deadline(l->conns[i].pc)) != 0) {
+			left = d - le_pairing_now();
+			left = left < 0 ? 0 : left * 1000;
+			if (best < 0 || left < best)
+				best = (int)left;
+		}
+		if (l->conns[i].gc != NULL &&
+		    (d = gatt_deadline(l->conns[i].gc)) != 0) {
+			left = d - att_now();
+			left = left < 0 ? 0 : left * 1000;
+			if (best < 0 || left < best)
+				best = (int)left;
+		}
+	}
+	return (best);
+}
+
+/* --- HID over GATT (task C5), through gatt.c and hogp.c --- */
+
+static int
+g_send(void *arg, const uint8_t *pdu, size_t len)
+{
+	struct conn *c = arg;
+
+	if (c->att < 0 ||
+	    send(c->att, pdu, len, MSG_NOSIGNAL) != (ssize_t)len)
 		return (-1);
-	return (best <= now ? 0 : (int)(best - now) * 1000);
+	return (0);
+}
+
+static const struct gatt_ops gatt_ops = { g_send, NULL };
+
+/*
+ * The GATT client, with the GAP server every Central has, from the link
+ * on.  ATT_MTU 23, the LE default (Vol 3 Part G, 5.2.1), as fbsd-ble has
+ * it; Appearance 0x0000, Generic Unknown (Assigned Numbers).
+ */
+static void
+gatt_link(struct le *l, struct conn *c)
+{
+	if ((c->gc = gatt_new(&gatt_ops, c, GATT_DEFAULT_MTU, l->name,
+	    0x0000)) == NULL)
+		syslog(LOG_WARNING, "le: no GATT client for device %u",
+		    c->d.dev);
+}
+
+/* hogp.c's result as an errno, for ENGINE_HID_READY. */
+static int
+hid_error(int error, uint8_t *reason)
+{
+	*reason = 0;
+	switch (error) {
+	case 0:
+		return (0);
+	case HOGP_ERR_NO_HID_SERVICE:
+	case HOGP_ERR_NO_REPORTS:
+		return (ENOENT);
+	case GATT_ERR_TIMEOUT:
+		return (ETIMEDOUT);
+	default:
+		if (error > 0 && error <= 0xff)
+			*reason = (uint8_t)error;	/* the device's */
+		return (EIO);
+	}
+}
+
+/* Setup is over: each usable service, then ready. */
+static void
+h_ready(void *arg, int error)
+{
+	struct conn *c = arg;
+	const struct hogp_info *info;
+	const struct hogp_service *s;
+	struct engine_event e;
+	int i;
+
+	if (error == 0) {
+		info = hogp_info(c->hp);
+		for (i = 0; i < info->nservices; i++) {
+			if ((s = hogp_service(c->hp, i)) == NULL || !s->usable)
+				continue;
+			memset(&e, 0, sizeof(e));
+			e.kind = ENGINE_HID_SERVICE;
+			e.dev = c->d.dev;
+			e.hid.index = i;
+			e.hid.has_pnp = info->have_pnp != 0;
+			e.hid.vendor_source = info->vendor_id_source;
+			e.hid.vendor = info->vendor_id;
+			e.hid.product = info->product_id;
+			e.hid.version = info->version;
+			e.hid.bcd_hid = s->bcd_hid;
+			e.hid.country = s->country_code;
+			e.hid.flags = s->flags;
+			e.hid.ninput = s->ninput;
+			e.hid.noutput = s->noutput;
+			e.hid.map_len = (uint16_t)MIN(s->report_map_len,
+			    sizeof(e.hid.map));
+			memcpy(e.hid.map, s->report_map, e.hid.map_len);
+			queue(c->l, &e);
+		}
+	}
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_HID_READY;
+	e.dev = c->d.dev;
+	e.error = hid_error(error, &e.reason);
+	queue(c->l, &e);
+	c->hid_ready = error == 0;
+}
+
+static void
+h_input(void *arg, int index, const uint8_t *report, size_t len)
+{
+	struct conn *c = arg;
+	struct engine_event e;
+
+	if (!c->hid_ready || len > sizeof(e.report.data))
+		return;
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_HID_REPORT;
+	e.dev = c->d.dev;
+	e.report.index = index;
+	e.report.len = (uint16_t)len;
+	memcpy(e.report.data, report, len);
+	queue(c->l, &e);
+}
+
+static const struct hogp_ops hogp_ops = { h_ready, h_input };
+
+/* The link is secured: HID over GATT, once per link (engine.md, 5). */
+static void
+hid_start(struct le *l, struct conn *c)
+{
+	struct engine_event e;
+
+	if (c->hp != NULL)
+		return;
+	if (c->gc == NULL || (c->hp = hogp_new(c->gc, &hogp_ops, c)) == NULL) {
+		memset(&e, 0, sizeof(e));
+		e.kind = ENGINE_HID_READY;
+		e.dev = c->d.dev;
+		e.error = ENOMEM;
+		queue(l, &e);
+	} else if (hogp_start(c->hp) != 0)
+		h_ready(c, GATT_ERR_CLOSED);
+}
+
+/* The ATT channel is readable: each read is one PDU. */
+static void
+att_read(struct le *l, struct conn *c)
+{
+	uint8_t b[ATT_MAX_PDU + 1];
+	struct kevent k;
+	ssize_t r;
+
+	for (;;) {
+		r = recv(c->att, b, sizeof(b), MSG_DONTWAIT);
+		if (r < 0 && (errno == EAGAIN || errno == EINTR))
+			break;
+		if (r <= 0) {
+			EV_SET(&k, c->att, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+			(void)kevent(l->kq, &k, 1, NULL, 0, NULL);
+			break;
+		}
+		if (c->gc == NULL)
+			continue;	/* no link yet: not ours */
+		/* att.c checks each length too (rule 5). */
+		if ((size_t)r > ATT_MAX_PDU) {
+			syslog(LOG_NOTICE, "le: ATT PDU of %zd octets from " \
+			    "device %u dropped", r, c->d.dev);
+			continue;
+		}
+		gatt_input(c->gc, b, (size_t)r);
+		if (!c->used)
+			break;
+	}
 }
 
 /* --- Advertising reports (7.7.65.2) --- */
@@ -1141,6 +1350,7 @@ on_adv(void *arg, const uint8_t *p, size_t len)
 struct le *
 le_new(const char *adapter, uint32_t req, engine_event_fn *fn, void *arg)
 {
+	char host[MAXHOSTNAMELEN];
 	struct kevent k;
 	struct le *l;
 	bool created;
@@ -1155,6 +1365,11 @@ le_new(const char *adapter, uint32_t req, engine_event_fn *fn, void *arg)
 		return (NULL);
 	l->fn = fn;
 	l->arg = arg;
+	/* As /etc/rc.d/bluetooth names an adapter: "`uname -n` (ubt0)". */
+	if (gethostname(host, sizeof(host)) != 0)
+		host[0] = '\0';
+	host[sizeof(host) - 1] = '\0';
+	(void)snprintf(l->name, sizeof(l->name), "%s (%s)", host, adapter);
 	for (i = 0; i < LE_CONNS_MAX; i++)
 		l->conns[i].smp = l->conns[i].att = -1;
 	if ((l->kq = kqueue()) < 0)
@@ -1220,11 +1435,14 @@ le_run(struct le *l)
 			else if (evs[i].filter == EVFILT_READ &&
 			    (c = conn_by_fd(l, fd)) != NULL && fd == c->smp)
 				smp_input(l, c);
+			else if (evs[i].filter == EVFILT_READ &&
+			    (c = conn_by_fd(l, fd)) != NULL && fd == c->att)
+				att_read(l, c);
 			else if (evs[i].filter == EVFILT_WRITE)
 				channel_ready(l, fd);
 		}
 	hci_timer(l->hci);
-	pair_timers(l);
+	conn_timers(l);
 	deliver(l);
 	rearm(l);
 }
@@ -1430,6 +1648,32 @@ le_answer(struct le *l, uint32_t req, bool yes)
 		return (0);
 	}
 	return (ENOENT);
+}
+
+int
+le_hid_send(struct le *l, uint32_t req, uint32_t dev, int index,
+    const uint8_t *report, size_t len)
+{
+	struct conn *c;
+
+	if (report == NULL || len == 0 || len > ENGINE_HID_MAX || index < 0)
+		return (EINVAL);
+	if ((c = conn_by_dev(l, dev)) == NULL || !c->hid_ready)
+		done(l, req, ENOTCONN);
+	else
+		done(l, req, hogp_output(c->hp, index, report, len) == 0 ?
+		    0 : EIO);
+	rearm(l);
+	return (0);
+}
+
+int
+le_set_name(struct le *l, const char *name)
+{
+	if (name == NULL || strlen(name) > ENGINE_NAME_MAX)
+		return (EINVAL);
+	(void)strlcpy(l->name, name, sizeof(l->name));
+	return (0);
 }
 
 int

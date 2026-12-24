@@ -2181,6 +2181,69 @@ passed. `le_test` (20 cases) and `le_pairing_test` (29) clean under
 AddressSanitizer and UndefinedBehaviorSanitizer; leaks not checked.
 Nothing touched the adapter.
 
+#### K139. HID over GATT through the engine (2026-12-25, Tested; Read)
+Task C5, as agreed, in one piece. `le.c` gives each link a GATT client
+(B3's `gatt.c`, with its GAP server) from the link on, and starts B4's
+`hogp.c` once the link is secured: by a saved key, by pairing, or an
+adopted link already encrypted. At the end of setup it announces each
+usable HID Service (`ENGINE_HID_SERVICE`: the index as `hogp.h` counts it,
+the Report Map unchanged, the PnP ID as the device gave it, HID
+Information) and then `ENGINE_HID_READY`; then `ENGINE_HID_REPORT` for
+each input report. `le_hid_send()` sends an output report to one service.
+`le_set_name()` sets the name the GAP server gives (D84). B3's `att.c`
+gained `att_now()` and a clock hook for tests, as agreed. The simulated
+mouse moved from `hogp_test.c` to `tests/simmouse.c` and `simmouse.h`,
+its functions renamed `simmouse()`, `simmouse_hid_service()` and
+`simmouse_report()`; B4's 14 tests check what they did (113 checks).
+
+Read: Core v7.0, Vol 3 Part F, 3.2.9 (an attribute value is at most 512
+octets, so a Report Map or report fits `ENGINE_HID_MAX`), 3.3.3 (the
+30 s transaction timer), 3.4.7.1 (Handle Value Notification, 0x1B);
+Vol 3 Part C, 12.1 (Device Name, at most 248 octets); Assigned Numbers:
+Appearance 0x0000 is Generic Unknown. FreeBSD 15.1's
+`libexec/rc/rc.d/bluetooth`, line 271: an adapter's Classic name is
+`` `uname -n` (${dev})`` unless `local_name` is set in its configuration
+(`bluetooth.device.conf(5)`). The kernel gives the ATT channel an MTU of
+`NG_L2CAP_MTU_DEFAULT` (`ng_l2cap_misc.c`); fbsd-ble's `le_session.c`
+uses an ATT_MTU of 23, with the host name and Appearance 0x0000. `gatt.c`
+serves the Device Name with no security requirement; a device connected
+with a key, or being paired, can read it only once the link is encrypted,
+since the kernel holds the ATT channel until then (C3, C4).
+
+Judgement: ATT_MTU 23, as fbsd-ble has it, which works with the real
+mouse. Services are announced only when setup is over, so a link that
+drops first brings only `disconnected`. A setup that failed leaves the
+link up and takes no output reports (`ENOTCONN`). Input reports are
+dropped when 1024 events wait, as scan reports are. On a drop or at
+`le_free()` the channels are closed before `hogp.c` and `gatt.c` are
+freed, so nothing more is sent on a link that has gone; notifications are
+therefore not turned off at the device, which enables them again at the
+next connection anyway. `hid_ready`'s error: `ENOENT` for no usable HID
+Service, `ETIMEDOUT`, otherwise `EIO`, with `reason` the ATT error code
+when the device answered one.
+
+Tests, `le_test`, with B3's simulated device answering on the far end of
+the ATT channel and `simmouse.c`'s database: the mouse (the Report Map
+and PnP ID byte for byte, an input report with its Report ID, an output
+report reaching the right handle, nothing sent after the drop);
+pairing, then HID; no HID on a link with no key; two services, with an
+output report to the second; a service that cannot be used, not
+announced, the other keeping index 1; no HID Service (`ENOENT`, then no
+output); the ATT timer; the link dropping after each of the setup's
+requests, with a report before the end not passed on; the GAP name by
+default, as Classic names the adapter, and after `le_set_name()`; bad
+arguments. All passed at once. Of 19 deliberate breaks, 13 were caught
+at first. Four showed gaps (an unusable service announced, the channels
+closed last, output ignoring the index, the ready state kept after an
+error), which were filled; then they were caught. One was a flag that
+kept frees from sending events, which they cannot do (`hogp_free()`
+calls nothing back): removed. The engine's own ATT length check is not
+caught because `att.c` drops such a PDU too: kept. Built with `WARNS=6`:
+no warnings. `kyua test`: 149 of 149 passed. `le_test` (26 cases),
+`hogp_test` (14) and `gatt_test` (24) clean under AddressSanitizer and
+UndefinedBehaviorSanitizer; leaks not checked. Nothing touched the
+adapter.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -2273,6 +2336,7 @@ for, and are proposals until the owner or a test changes them.
 | D81 | Task C2 is done (K135): `hci.c` passes its tests with event bytes over a socket pair, damaged ones among them. Setting the event masks so that LE events arrive on a stock system (K135) belongs to C3's `start`. Decided by the owner | 3.2 | K135 |
 | D82 | Task C3 is done (K136, K137): the LE engine's connections pass their tests, with a link that drops at each step and a refused key. The tests use the real `hci.c` with the test playing the adapter, in place of a fake `hci.c`, as agreed. Decided by the owner | 3.2 | K136, K137 |
 | D83 | Task C4 is done (K138): pairing works through the engine with the test device, cancelled and dropped at each step. Pairing over a link already encrypted ends with `EALREADY` for now (K138) | 3.2 | K138 |
+| D84 | The name the LE GATT server gives devices is the one FreeBSD gives an adapter for Classic: the host name and the adapter, such as `host (ubt0)` (`/etc/rc.d/bluetooth`), and it can be configured: `le_set_name()` now, and the daemon reading `local_name` from the adapter's configuration as `rc.d/bluetooth` does, in C6. Decided by the owner | 3.2 | K139 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

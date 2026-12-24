@@ -55,12 +55,26 @@ struct att_bearer {
 static void	kick(struct att_bearer *b);
 
 static time_t
-mono_now(void)
+real_now(void)
 {
 	struct timespec ts;
 
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (ts.tv_sec);
+}
+
+#ifdef ATT_TESTING
+time_t	(*att_clock)(void) = real_now;
+#define	mono_now()	att_clock()
+#else
+#define	mono_now()	real_now()
+#endif
+
+time_t
+att_now(void)
+{
+
+	return (mono_now());
 }
 
 struct att_bearer *

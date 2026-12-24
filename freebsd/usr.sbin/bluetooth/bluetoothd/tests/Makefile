@@ -7,7 +7,7 @@ CFLAGS+=	-I${.CURDIR:H}
 ATF_TESTS_C=	gatt_test
 SRCS.gatt_test=	gatt_test.c simdev.c gatt.c att.c
 ATF_TESTS_C+=	hogp_test
-SRCS.hogp_test=	hogp_test.c simdev.c hogp.c gatt.c att.c
+SRCS.hogp_test=	hogp_test.c simdev.c simmouse.c hogp.c gatt.c att.c
 ATF_TESTS_C+=	device_store_test
 SRCS.device_store_test=	device_store_test.c device_store.c
 CFLAGS.device_store.c+=	-DDEVICE_STORE_TESTING
@@ -25,13 +25,14 @@ LIBADD.hci_test+=	bluetooth
 .if ${MK_OPENSSL} != "no"
 # The engine pairs through le_pairing.c, so it needs OpenSSL too.
 ATF_TESTS_C+=	le_test
-SRCS.le_test=	le_test.c smp_peer.c le.c hci.c priv.c le_pairing.c \
-		le_crypto.c
+SRCS.le_test=	le_test.c smp_peer.c simdev.c simmouse.c le.c hci.c priv.c \
+		le_pairing.c le_crypto.c hogp.c gatt.c att.c
 CFLAGS.le.c+=	-DLE_TESTING -DHCI_TESTING -DLE_PAIRING_TESTING \
-		-I${SRCTOP}/sys
+		-DATT_TESTING -I${SRCTOP}/sys
 CFLAGS.le_test.c+=	-DLE_TESTING -DHCI_TESTING -DLE_PAIRING_TESTING \
-		-I${SRCTOP}/sys -DOPENSSL_API_COMPAT=0x30000000L
+		-DATT_TESTING -I${SRCTOP}/sys -DOPENSSL_API_COMPAT=0x30000000L
 CFLAGS.le_pairing.c+=	-DLE_PAIRING_TESTING
+CFLAGS.att.c+=	-DATT_TESTING
 LIBADD.le_test+=	bluetooth nv crypto
 ATF_TESTS_C+=	le_crypto_test
 SRCS.le_crypto_test=	le_crypto_test.c le_crypto.c

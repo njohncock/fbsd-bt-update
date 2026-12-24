@@ -46,6 +46,8 @@
 #define	ENGINE_ADDR_SIZE	6
 #define	ENGINE_KEY_SIZE		16
 #define	ENGINE_NAME_MAX		248	/* Device Name, Vol 3 Part C, 12.1 */
+#define	ENGINE_HID_MAX		512	/* a Report Map or report: an ATT
+					   value (Vol 3 Part F, 3.2.9) */
 
 #define	ENGINE_ADDR_PUBLIC	0
 #define	ENGINE_ADDR_RANDOM	1
@@ -89,6 +91,9 @@ enum engine_event_kind {
 	ENGINE_NEEDS_AGREEMENT,	/* req, dev, seconds: answer yes or no */
 	ENGINE_QUESTION,	/* req, dev, question, code, seconds */
 	ENGINE_KEYS,		/* req, dev, keys: wiped after delivery */
+	ENGINE_HID_SERVICE,	/* dev, hid */
+	ENGINE_HID_REPORT,	/* dev, report */
+	ENGINE_HID_READY,	/* dev, error, reason: services announced */
 };
 
 /* docs/client.md, section 6; only show-code for now. */
@@ -107,6 +112,29 @@ struct engine_found {
 	char		name[ENGINE_NAME_MAX];
 };
 
+/* One usable HID Service of a device (docs/bthid.md, section 2). */
+struct engine_hid_service {
+	int		index;		/* stable: as hogp.h counts */
+	bool		has_pnp;	/* PnP ID, as the device gave it */
+	uint8_t		vendor_source;
+	uint16_t	vendor;
+	uint16_t	product;
+	uint16_t	version;
+	uint16_t	bcd_hid;	/* HID Information */
+	uint8_t		country;
+	uint8_t		flags;
+	int		ninput, noutput;
+	uint16_t	map_len;	/* the Report Map, unchanged */
+	uint8_t		map[ENGINE_HID_MAX];
+};
+
+/* One input report, as /dev/bthid takes it: [Report ID,] data. */
+struct engine_hid_report {
+	int		index;
+	uint16_t	len;
+	uint8_t		data[ENGINE_HID_MAX];
+};
+
 struct engine_event {
 	enum engine_event_kind	kind;
 	uint32_t		req;
@@ -116,6 +144,7 @@ struct engine_event {
 	 * disconnected: the HCI reason.  A pairing that failed: the Pairing
 	 * Failed reason (Vol 3 Part H, Table 3.7), and whether the device
 	 * sent it; for a failed encryption, the controller's status.
+	 * hid_ready: the ATT error the device answered with, if any.
 	 */
 	uint8_t			reason;
 	bool			remote;
@@ -127,6 +156,8 @@ struct engine_event {
 	int			seconds;	/* left to answer */
 	struct engine_found	found;
 	struct engine_keys	keys;
+	struct engine_hid_service hid;
+	struct engine_hid_report report;
 };
 
 typedef void	engine_event_fn(void *arg, const struct engine_event *ev);
