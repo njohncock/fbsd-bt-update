@@ -1457,6 +1457,18 @@ Peripheral's host that receives the request answers with
 L2CAP_COMMAND_REJECT_RSP, reason 0x0000. Not met in use: the host is
 Central for a mouse. Not fixed in A9.
 
+#### K117. New LE connections use D74's timing (2026-12-25, Read; only compiled)
+Task A9, commit 6. New code, not from S2 (D74 replaces S2's timing). In
+`ng_hci_le_send_create()`, used for both requested and background
+connections: Connection_Interval_Min 0x0018 (30 ms) and _Max 0x0028
+(50 ms), Max_Latency 0, Supervision_Timeout 0x0190 (4 s), in place of
+S1's 0x000f, 0x000f, 0 and 0x0c80. Within the ranges of Core, Vol 4
+Part E, §7.8.12 (0x0006 to 0x0C80 for the intervals, 0x000A to 0x0C80
+for the timeout), and 4000 ms is larger than (1 + 0) × 50 ms × 2 =
+100 ms. The interval is GAP's recommendation of K110. Scan values and
+CE lengths are unchanged. `tools/build-modules.sh`: all modules built,
+no warnings. Nothing loaded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

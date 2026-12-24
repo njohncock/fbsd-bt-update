@@ -1540,10 +1540,18 @@ ng_hci_le_send_create(ng_hci_unit_p unit, ng_hci_unit_con_p con)
 		req->cp.scan_window = htole16(0x0030);
 		req->cp.filter_policy = 1;
 	}
-	req->cp.conn_interval_min = htole16(0xf);
-	req->cp.conn_interval_max = htole16(0xf);
+	/*
+	 * 30 to 50 ms with no latency, the initial connection interval GAP
+	 * recommends for the LE 1M PHY (Vol 3 Part C, 9.3.12.2 and
+	 * Appendix A); a device asks for other timing with a Connection
+	 * Parameter Update Request. A lost link is noticed after 4 s rather
+	 * than the maximum, 32 s; this must exceed (1 + latency) x
+	 * interval max x 2, here 100 ms (Vol 4 Part E, 7.8.12).
+	 */
+	req->cp.conn_interval_min = htole16(0x0018);	/* x 1.25 ms */
+	req->cp.conn_interval_max = htole16(0x0028);
 	req->cp.conn_latency = htole16(0);
-	req->cp.supervision_timeout = htole16(0xc80);
+	req->cp.supervision_timeout = htole16(0x0190);	/* x 10 ms */
 	req->cp.min_ce_length = htole16(1);
 	req->cp.max_ce_length = htole16(1);
 
