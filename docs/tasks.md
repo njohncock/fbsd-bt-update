@@ -2,7 +2,8 @@
 
 **Status: track C in progress.** Done: tasks 1 to 4, A1 to A9 and B1 to B5
 (D78). They covered Phase 1a and the parts of the first working mouse that
-need no kernel. Track C, the rest of that mouse, is in section 5 (D79).
+need no kernel. Track C, the rest of that mouse, is in section 5 (D79); C1
+is done (D80).
 
 ## 1. Who does what
 
