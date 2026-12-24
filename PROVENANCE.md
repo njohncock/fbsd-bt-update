@@ -1571,6 +1571,20 @@ second paired LE device was asleep and did not connect. The speaker was
 not checked. Read with ordinary user commands and logs; nothing was
 changed.
 
+#### K123. The kernel comments no longer name `fbsd-ble`'s numbers (2026-12-25, Read; only compiled)
+Fixes K121's five comments (reuse.md, rule 3), the "still to fix" of D76.
+The kernel part of S2's `ca882fb` was applied unchanged with `git apply`:
+it changes only those comments, in `ng_hci_cmds.c`, `ng_hci_evnt.c`,
+`ng_hci_ulpi.c` (two) and `ng_l2cap_llpi.c`, with the same full notices as
+before. Its one new claim, that L2CAP needs the connection handle that
+LP_ConnectCfm carries to use the link, was checked in our
+`ng_l2cap_lp_con_cfm()`: it stores `con_handle` and only then delivers
+queued data. Afterwards no K or D number is left in
+`freebsd/sys/netgraph/bluetooth`. `93ec3a0`'s kernel part, two line
+wraps in code (`ng_hci_le_cancel()`, `ng_l2cap_process_cmd_urq()`), is
+still not applied. `tools/build-modules.sh`: all modules built, no
+warnings. Nothing loaded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
