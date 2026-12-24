@@ -30,16 +30,19 @@
  * HID over GATT, the Report Host's side, on gatt.c.
  *
  * hogp_start() runs what HOGP v1.2 Section 4 asks of a Report Host after
- * each connection: discover the HID, Device Information and Battery
- * services and their characteristics; the descriptors of every Report
- * and of the Report Map; read the Report References, HID Information and
- * PnP ID; and enable notifications on every Input Report.  Then each
- * notification of an Input Report becomes the DATA packet of classic HID
- * (0xa1, Report ID, report), so bthidd's hid_interrupt() handles LE and
- * classic devices alike (HOGP Section 4.8.1); hogp_output() does the
- * reverse for output reports (0xa2, Report ID, report).
+ * each connection: discover every HID Service, the Device Information
+ * and Battery services, and their characteristics; the descriptors of
+ * every Report and Report Map; read the Report References, Report Maps,
+ * HID Information and PnP ID; and enable notifications on every Input
+ * Report.
  *
- * Only the first HID Service of a device is used.
+ * A device may have several HID Services (HOGP Section 2.5), each with
+ * its own Report Map, whose Report IDs may repeat those of another, so
+ * each is used on its own, as one HID device.  A service is known by its
+ * index: its place among the device's HID Services in handle order,
+ * counting those that cannot be used.  Reports go both ways in the form
+ * a HID driver uses: the Report ID, if the service's reports have one,
+ * then the data (HOGP Section 4.8.1).
  */
 
 #ifndef _HOGP_H_
@@ -51,9 +54,10 @@
 #include "gatt.h"
 
 #define	HOGP_ERR_NO_HID_SERVICE	(-10)	/* the device has no HID Service */
-#define	HOGP_ERR_NO_REPORTS	(-11)	/* nor usable Input Reports */
+#define	HOGP_ERR_NO_REPORTS	(-11)	/* nor one that can be used */
 
-#define	HOGP_MAX_REPORTS	32
+#define	HOGP_MAX_SERVICES	8	/* HID, DIS and Battery together */
+#define	HOGP_MAX_REPORTS	32	/* Reports of all HID Services */
 
 /* Report Type, HIDS Table 2.7 */
 #define	HOGP_REPORT_INPUT	0x01
@@ -66,28 +70,41 @@
 
 struct hogp;
 
+/* The device */
 struct hogp_info {
 	int		have_pnp;	/* PnP ID, DIS (HOGP 4.16) */
 	uint8_t		vendor_id_source;
 	uint16_t	vendor_id;
 	uint16_t	product_id;
 	uint16_t	version;
-	uint16_t	bcd_hid;	/* HID Information */
-	uint8_t		country_code;
-	uint8_t		flags;
 	int		nservices;	/* HID Services found */
 	int		have_battery;	/* a Battery Service */
-	int		ninput;		/* Input Reports enabled */
-	int		noutput;
-	const uint8_t	*report_map;	/* if asked for, else NULL */
-	size_t		report_map_len;
+};
+
+/*
+ * One HID Service.  It is usable if its Report Map was read and it has
+ * an Input Report with notifications enabled.
+ */
+struct hogp_service {
+	int		 usable;
+	uint16_t	 bcd_hid;	/* HID Information */
+	uint8_t		 country_code;
+	uint8_t		 flags;
+	int		 ninput;	/* Input Reports enabled */
+	int		 noutput;
+	const uint8_t	*report_map;
+	size_t		 report_map_len;
 };
 
 struct hogp_ops {
-	/* Setup is over: 0, or an error (gatt.h, an ATT code, HOGP_ERR_*) */
+	/*
+	 * Setup is over: 0 if at least one service is usable, or an error
+	 * (gatt.h, an ATT code, HOGP_ERR_*).
+	 */
 	void	(*ready)(void *arg, int error);
-	/* An Input Report as a classic HID DATA packet */
-	void	(*input)(void *arg, const uint8_t *packet, size_t len);
+	/* An Input Report of service index: [Report ID,] data */
+	void	(*input)(void *arg, int index, const uint8_t *report,
+		    size_t len);
 };
 
 /*
@@ -97,12 +114,16 @@ struct hogp_ops {
  * client calls back into it for every procedure it started.
  */
 struct hogp	*hogp_new(struct gatt_client *gc, const struct hogp_ops *ops,
-		    void *arg, int read_report_map);
+		    void *arg);
 void		 hogp_free(struct hogp *h);
 int		 hogp_start(struct hogp *h);
 const struct hogp_info *hogp_info(const struct hogp *h);
 
-/* An output report as a classic DATA packet: 0xa2[, Report ID], data */
-int		 hogp_output(struct hogp *h, const uint8_t *packet, size_t len);
+/* Service index, or NULL if there is none with that index. */
+const struct hogp_service *hogp_service(const struct hogp *h, int index);
+
+/* An output report to service index: [Report ID,] data.  0 or -1. */
+int		 hogp_output(struct hogp *h, int index, const uint8_t *report,
+		    size_t len);
 
 #endif /* !_HOGP_H_ */

@@ -1659,6 +1659,54 @@ test`: 79 of 79 passed. The 12 HOGP tests also pass under
 AddressSanitizer and UndefinedBehaviorSanitizer with no reports; leaks
 were not checked.
 
+#### K128. `hogp.c` uses every HID Service, with plain reports (2026-12-25, Tested)
+Task B4, step 3, as agreed with the owner (K125, and the interface
+described before this step). Each HID Service has its own record: Report
+Map, HID Information, External Report References, and counts of Input
+and Output Reports; each Report belongs to its service. HOGP §4.5.1,
+§4.6.1, §4.7 and §4.8 are now followed for all of them, not the first
+only.
+- **Index:** a service's place among the device's HID Services in
+  handle order, counting unusable ones. Services arrive in handle order:
+  each request starts after the last service returned (Core, Vol 3 Part
+  G, §4.4.1), and each response lists them "ordered sequentially based
+  on the attribute handles" (Part F, §3.4.4.10). Once one
+  is left out for lack of room (8 services of all kinds), all later
+  HID Services are too, so no index is skipped (Judgement).
+- **Interface:** `hogp_info()` keeps what concerns the device (PnP ID,
+  Battery, HID Services found); `hogp_service(h, index)` gives one
+  service's, or NULL. `input` and `hogp_output()` carry the index, and
+  reports are plain: the Report ID if the service's reports have one,
+  then the data (HOGP §4.8.1; bthid.md, `write`). The Classic
+  `0xa1`/`0xa2` header is gone.
+- **The Report Map is always read;** `hogp_new()` lost its option.
+- **Unusable services:** a service is usable if its Report Map was read
+  and it has an Input Report with a CCC and a valid Report Reference.
+  Others get no notifications, and output to them is refused. Setup
+  fails with `HOGP_ERR_NO_REPORTS` only if no service is usable. A
+  Report Map read the device refuses (an ATT error, Core Vol 3 Part F
+  §3.4.1.1) makes only that service unusable; a dead bearer still ends
+  setup (Judgement, extending the owner's rule to a missing map). A
+  refused CCC write still fails the whole setup, as before.
+- **Limits** unchanged: 8 services, 64 characteristics, 32 Reports for
+  all HID Services together, 8 External Report References per service.
+
+Tests: the 12 old ones changed only for the interface (plain reports,
+the index, the map always read, the counts per service).
+`two_hid_services` now expects both services to work: two alike, so
+Report IDs repeat, and each report goes to and from its own service. Two
+new: `report_map_per_service`, and `unusable_service_skipped` (a refused
+map; no usable Input Report; neither service usable). The latter first
+found that output to an unusable service was still sent; fixed. Five
+deliberate breaks in scratch builds (only the first HID Service; one map
+for all; every report from service 0; output ignoring the service; a
+map refusal ending setup) each make the matching test fail. Error codes
+0x02 Read Not Permitted and 0x03 Write Not Permitted, used by the tests,
+checked in Core Vol 3 Part F, Table 3.4. Built with `WARNS=6`: no
+warnings. `kyua test`: 81 of 81 passed. The 14 HOGP tests pass under
+AddressSanitizer and UndefinedBehaviorSanitizer with no reports; leaks
+were not checked. Only the simulated device was used.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

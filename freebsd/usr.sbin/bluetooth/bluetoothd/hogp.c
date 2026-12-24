@@ -54,7 +54,6 @@
 #define	UUID_REPORT_REFERENCE		0x2908
 #define	UUID_EXTERNAL_REPORT_REFERENCE	0x2907
 
-#define	MAX_SERVICES	8
 #define	MAX_CHARS	64
 #define	MAX_EXT_REFS	8
 
@@ -70,11 +69,23 @@ enum phase {
 	PH_DONE,
 };
 
+/* One HID Service */
+struct hhid {
+	struct hogp		*h;
+	int			 index;
+	uint16_t		 map_vh, map_end, info_vh;
+	uint16_t		 ext_refs[MAX_EXT_REFS];
+	int			 next_refs;
+	uint8_t			*map;
+	struct hogp_service	 info;
+};
+
 struct hsvc {
 	struct hogp	*h;
 	enum svc_kind	 kind;
 	uint16_t	 start, end;
 	int		 first_char;	/* index of its first in chars[] */
+	struct hhid	*hid;		/* SVC_HID only */
 };
 
 struct hchar {
@@ -82,10 +93,11 @@ struct hchar {
 	uint8_t		 props;
 	uint16_t	 uuid;		/* 0 for 128-bit UUIDs */
 	enum svc_kind	 kind;
+	struct hhid	*hid;		/* SVC_HID only */
 };
 
 struct hreport {
-	struct hogp	*h;
+	struct hhid	*hid;
 	uint16_t	 vh, end;
 	uint16_t	 cccd, ref;
 	uint8_t		 props;
@@ -98,38 +110,39 @@ struct hogp {
 	struct gatt_client	*gc;
 	const struct hogp_ops	*ops;
 	void			*arg;
-	int			 read_map;
 	enum phase		 phase;
 	int			 pending;
 	int			 error;
 
-	struct hsvc		 svcs[MAX_SERVICES];
+	struct hsvc		 svcs[HOGP_MAX_SERVICES];
 	int			 nsvcs;
+	struct hhid		 hids[HOGP_MAX_SERVICES];
+	int			 nhids;		/* kept: indexes 0 to nhids-1 */
 	struct hchar		 chars[MAX_CHARS];
 	int			 nchars;
 	struct hreport		 reports[HOGP_MAX_REPORTS];
 	int			 nreports;
-	uint16_t		 map_vh, map_end, info_vh, pnp_vh;
-	uint16_t		 ext_refs[MAX_EXT_REFS];
-	int			 next_refs;
-	uint8_t			*map;
+	uint16_t		 pnp_vh;
 	struct hogp_info	 info;
 };
 
 static void	next_phase(struct hogp *h);
 
 struct hogp *
-hogp_new(struct gatt_client *gc, const struct hogp_ops *ops, void *arg,
-    int read_report_map)
+hogp_new(struct gatt_client *gc, const struct hogp_ops *ops, void *arg)
 {
 	struct hogp *h;
+	int i;
 
 	if ((h = calloc(1, sizeof(*h))) == NULL)
 		return (NULL);
 	h->gc = gc;
 	h->ops = ops;
 	h->arg = arg;
-	h->read_map = read_report_map;
+	for (i = 0; i < HOGP_MAX_SERVICES; i++) {
+		h->hids[i].h = h;
+		h->hids[i].index = i;
+	}
 	return (h);
 }
 
@@ -142,7 +155,8 @@ hogp_free(struct hogp *h)
 		return;
 	for (i = 0; i < h->nreports; i++)
 		gatt_unsubscribe(h->gc, h->reports[i].sub);
-	free(h->map);
+	for (i = 0; i < h->nhids; i++)
+		free(h->hids[i].map);
 	free(h);
 }
 
@@ -151,6 +165,15 @@ hogp_info(const struct hogp *h)
 {
 
 	return (&h->info);
+}
+
+const struct hogp_service *
+hogp_service(const struct hogp *h, int index)
+{
+
+	if (index < 0 || index >= h->nhids)
+		return (NULL);
+	return (&h->hids[index].info);
 }
 
 static void
@@ -210,9 +233,15 @@ on_service(void *arg, uint16_t start, uint16_t end,
 		h->info.nservices++;
 	if (u == UUID_BATTERY_SERVICE)
 		h->info.have_battery = 1;
-	if ((u == UUID_HID_SERVICE && h->info.nservices > 1) ||
-	    h->nsvcs == MAX_SERVICES)
-		return;			/* only the first HID Service */
+	if (h->nsvcs == HOGP_MAX_SERVICES)
+		return;
+	/*
+	 * Services arrive in handle order, so a HID Service's index is the
+	 * number found before it.  Once one is left out for lack of room,
+	 * those after it are too, so that no index is skipped.
+	 */
+	if (u == UUID_HID_SERVICE && h->nhids != h->info.nservices - 1)
+		return;
 	switch (u) {
 	case UUID_HID_SERVICE:
 	case UUID_DEVICE_INFORMATION:
@@ -223,6 +252,7 @@ on_service(void *arg, uint16_t start, uint16_t end,
 		    u == UUID_DEVICE_INFORMATION ? SVC_DIS : SVC_BATTERY;
 		s->start = start;
 		s->end = end;
+		s->hid = u == UUID_HID_SERVICE ? &h->hids[h->nhids++] : NULL;
 		break;
 	}
 }
@@ -269,6 +299,7 @@ on_char(void *arg, uint16_t decl, uint8_t props, uint16_t vh,
 	c->props = props;
 	c->uuid = gatt_uuid_get16(uuid, &u) ? u : 0;
 	c->kind = s->kind;
+	c->hid = s->hid;
 }
 
 static void
@@ -311,17 +342,25 @@ on_report_done(void *arg, int error)
 {
 	struct hreport *r = arg;
 
-	done(r->h, error);
+	done(r->hid->h, error);
 }
 
 static void
 on_map_desc(void *arg, uint16_t handle, const struct gatt_uuid *uuid)
 {
-	struct hogp *h = arg;
+	struct hhid *hid = arg;
 
 	if (gatt_uuid_is16(uuid, UUID_EXTERNAL_REPORT_REFERENCE) &&
-	    h->next_refs < MAX_EXT_REFS)
-		h->ext_refs[h->next_refs++] = handle;
+	    hid->next_refs < MAX_EXT_REFS)
+		hid->ext_refs[hid->next_refs++] = handle;
+}
+
+static void
+on_hid_done(void *arg, int error)
+{
+	struct hhid *hid = arg;
+
+	done(hid->h, error);
 }
 
 static void
@@ -329,26 +368,28 @@ start_descriptors(struct hogp *h)
 {
 	struct hchar *c;
 	struct hreport *r;
+	struct hhid *hid;
 	int i;
 
 	for (i = 0; i < h->nchars; i++) {
 		c = &h->chars[i];
-		if (c->kind == SVC_HID && c->uuid == UUID_REPORT &&
-		    h->nreports < HOGP_MAX_REPORTS) {
+		if (c->kind == SVC_DIS && c->uuid == UUID_PNP_ID) {
+			h->pnp_vh = c->vh;
+			continue;
+		}
+		if (c->kind != SVC_HID)
+			continue;
+		if (c->uuid == UUID_REPORT && h->nreports < HOGP_MAX_REPORTS) {
 			r = &h->reports[h->nreports++];
-			r->h = h;
+			r->hid = c->hid;
 			r->vh = c->vh;
 			r->end = c->end;
 			r->props = c->props;
-		} else if (c->kind == SVC_HID && c->uuid == UUID_REPORT_MAP) {
-			h->map_vh = c->vh;
-			h->map_end = c->end;
-		} else if (c->kind == SVC_HID &&
-		    c->uuid == UUID_HID_INFORMATION) {
-			h->info_vh = c->vh;
-		} else if (c->kind == SVC_DIS && c->uuid == UUID_PNP_ID) {
-			h->pnp_vh = c->vh;
-		}
+		} else if (c->uuid == UUID_REPORT_MAP) {
+			c->hid->map_vh = c->vh;
+			c->hid->map_end = c->end;
+		} else if (c->uuid == UUID_HID_INFORMATION)
+			c->hid->info_vh = c->vh;
 	}
 
 	/* HOGP 4.6.1.2: each Report's CCC and Report Reference */
@@ -357,10 +398,14 @@ start_descriptors(struct hogp *h)
 		START(h, gatt_discover_descriptors(h->gc, r->vh + 1, r->end,
 		    on_report_desc, on_report_done, r));
 	}
-	/* HOGP 4.6.1.1: the Report Map's External Report References */
-	if (h->map_vh != 0)
-		START(h, gatt_discover_descriptors(h->gc, h->map_vh + 1,
-		    h->map_end, on_map_desc, on_done, h));
+	/* HOGP 4.6.1.1: each Report Map's External Report References */
+	for (i = 0; i < h->nhids; i++) {
+		hid = &h->hids[i];
+		if (hid->map_vh != 0)
+			START(h, gatt_discover_descriptors(h->gc,
+			    hid->map_vh + 1, hid->map_end, on_map_desc,
+			    on_hid_done, hid));
+	}
 }
 
 /* --- Phase 4: reads --- */
@@ -377,21 +422,21 @@ on_ref(void *arg, int error, const uint8_t *v, size_t len)
 		r->type = v[1];
 		r->usable = 1;
 	}
-	done(r->h, 0);
+	done(r->hid->h, 0);
 }
 
 static void
 on_info(void *arg, int error, const uint8_t *v, size_t len)
 {
-	struct hogp *h = arg;
+	struct hhid *hid = arg;
 
 	/* HIDS Table 2.16 */
 	if (error == 0 && len >= 4) {
-		h->info.bcd_hid = le16dec(&v[0]);
-		h->info.country_code = v[2];
-		h->info.flags = v[3];
+		hid->info.bcd_hid = le16dec(&v[0]);
+		hid->info.country_code = v[2];
+		hid->info.flags = v[3];
 	}
-	done(h, 0);
+	done(hid->h, 0);
 }
 
 static void
@@ -417,43 +462,54 @@ static void
 on_ext_ref(void *arg, int error __unused, const uint8_t *v __unused,
     size_t len __unused)
 {
+	struct hhid *hid = arg;
 
 	/* Read as HOGP 4.7 asks; reports in other services are not used. */
-	done(arg, 0);
+	done(hid->h, 0);
 }
 
 static void
 on_map(void *arg, int error, const uint8_t *v, size_t len)
 {
-	struct hogp *h = arg;
+	struct hhid *hid = arg;
 
-	if (error == 0 && len > 0 && (h->map = malloc(len)) != NULL) {
-		memcpy(h->map, v, len);
-		h->info.report_map = h->map;
-		h->info.report_map_len = len;
+	/*
+	 * A device's refusal (an ATT error, above 0) leaves only this
+	 * service without a map, and so unusable; the end of the bearer
+	 * (below 0) ends setup.
+	 */
+	if (error == 0 && len > 0 && (hid->map = malloc(len)) != NULL) {
+		memcpy(hid->map, v, len);
+		hid->info.report_map = hid->map;
+		hid->info.report_map_len = len;
 	}
-	done(h, error);
+	done(hid->h, error < 0 ? error : 0);
 }
 
 static void
 start_reads(struct hogp *h)
 {
 	struct hreport *r;
-	int i;
+	struct hhid *hid;
+	int i, j;
 
 	for (i = 0; i < h->nreports; i++) {
 		r = &h->reports[i];
 		if (r->ref != 0)
 			START(h, gatt_read(h->gc, r->ref, on_ref, r));
 	}
-	if (h->info_vh != 0)
-		START(h, gatt_read(h->gc, h->info_vh, on_info, h));
 	if (h->pnp_vh != 0)
 		START(h, gatt_read(h->gc, h->pnp_vh, on_pnp, h));
-	for (i = 0; i < h->next_refs; i++)
-		START(h, gatt_read(h->gc, h->ext_refs[i], on_ext_ref, h));
-	if (h->read_map && h->map_vh != 0)
-		START(h, gatt_read(h->gc, h->map_vh, on_map, h));
+	for (i = 0; i < h->nhids; i++) {
+		hid = &h->hids[i];
+		if (hid->info_vh != 0)
+			START(h, gatt_read(h->gc, hid->info_vh, on_info, hid));
+		for (j = 0; j < hid->next_refs; j++)
+			START(h, gatt_read(h->gc, hid->ext_refs[j], on_ext_ref,
+			    hid));
+		if (hid->map_vh != 0)
+			START(h, gatt_read(h->gc, hid->map_vh, on_map, hid));
+	}
 }
 
 /* --- Phase 5: notifications (HOGP 4.8) --- */
@@ -461,21 +517,30 @@ start_reads(struct hogp *h)
 static void	on_report(void *arg, uint16_t handle, const uint8_t *value,
 		    size_t len, int indication);
 
+/*
+ * Enable the Input Reports of every service that has a Report Map.  A
+ * service without one, or without an Input Report, is left out, and the
+ * device is used if any service is left.
+ */
 static void
 start_notifications(struct hogp *h)
 {
 	struct hreport *r;
-	int i;
+	struct hhid *hid;
+	int i, usable = 0;
 
 	for (i = 0; i < h->nreports; i++) {
 		r = &h->reports[i];
-		if (!r->usable)
+		hid = r->hid;
+		if (!r->usable || hid->map == NULL)
 			continue;
 		if (r->type == HOGP_REPORT_OUTPUT)
-			h->info.noutput++;
+			hid->info.noutput++;
 		if (r->type != HOGP_REPORT_INPUT || r->cccd == 0)
 			continue;
-		h->info.ninput++;
+		hid->info.ninput++;
+		hid->info.usable = 1;
+		usable = 1;
 		/* Counted first, as in START: the CCC write may end at once. */
 		h->pending++;
 		r->sub = gatt_subscribe(h->gc, r->vh, r->cccd, GATT_CCC_NOTIFY,
@@ -486,6 +551,8 @@ start_notifications(struct hogp *h)
 				h->error = GATT_ERR_CLOSED;
 		}
 	}
+	if (!usable && h->error == 0)
+		h->error = HOGP_ERR_NO_REPORTS;
 }
 
 static void
@@ -518,10 +585,6 @@ next_phase(struct hogp *h)
 	case PH_READS:
 		h->phase = PH_NOTIFICATIONS;
 		start_notifications(h);
-		if (h->info.ninput == 0) {
-			finish(h, HOGP_ERR_NO_REPORTS);
-			return;
-		}
 		break;
 	case PH_NOTIFICATIONS:
 		finish(h, 0);
@@ -543,41 +606,47 @@ static void
 on_report(void *arg, uint16_t handle __unused, const uint8_t *value,
     size_t len, int indication __unused)
 {
-	uint8_t packet[2 + GATT_MAX_VALUE];
+	uint8_t report[1 + GATT_MAX_VALUE];
 	struct hreport *r = arg;
+	struct hogp *h = r->hid->h;
 	size_t n;
 
 	/* HOGP 4.8.1: the Report ID goes in front, if there is one */
 	n = 0;
-	packet[n++] = 0xa1;
 	if (r->id != 0)
-		packet[n++] = r->id;
+		report[n++] = r->id;
 	len = MIN(len, (size_t)GATT_MAX_VALUE);
-	memcpy(&packet[n], value, len);
-	r->h->ops->input(r->h->arg, packet, n + len);
+	memcpy(&report[n], value, len);
+	h->ops->input(h->arg, r->hid->index, report, n + len);
 }
 
 int
-hogp_output(struct hogp *h, const uint8_t *packet, size_t len)
+hogp_output(struct hogp *h, int index, const uint8_t *report, size_t len)
 {
 	struct hreport *r, *out = NULL;
+	struct hhid *hid;
 	const uint8_t *data;
 	int i, with_ids = 0;
 
-	if (len < 2 || packet[0] != 0xa2)
+	if (index < 0 || index >= h->nhids || len < 1)
+		return (-1);
+	hid = &h->hids[index];
+	if (!hid->info.usable)
 		return (-1);
 	for (i = 0; i < h->nreports; i++) {
 		r = &h->reports[i];
-		if (r->usable && r->type == HOGP_REPORT_OUTPUT && r->id != 0)
+		if (r->hid == hid && r->usable &&
+		    r->type == HOGP_REPORT_OUTPUT && r->id != 0)
 			with_ids = 1;
 	}
 	/* HOGP 4.8.1: the Report ID is removed before sending */
-	data = with_ids ? packet + 2 : packet + 1;
-	len -= with_ids ? 2 : 1;
+	data = with_ids ? report + 1 : report;
+	len -= with_ids ? 1 : 0;
 	for (i = 0; i < h->nreports && out == NULL; i++) {
 		r = &h->reports[i];
-		if (r->usable && r->type == HOGP_REPORT_OUTPUT &&
-		    (!with_ids || r->id == packet[1]))
+		if (r->hid == hid && r->usable &&
+		    r->type == HOGP_REPORT_OUTPUT &&
+		    (!with_ids || r->id == report[0]))
 			out = r;
 	}
 	if (out == NULL)

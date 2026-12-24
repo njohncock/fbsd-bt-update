@@ -49,6 +49,7 @@ static struct {
 	uint8_t		packet[600];
 	size_t		len;
 	int		npackets;
+	int		index;		/* the last report's service */
 } R;
 
 /* Handles in the mouse database */
@@ -67,10 +68,11 @@ on_ready(void *arg __unused, int error)
 }
 
 static void
-on_input(void *arg __unused, const uint8_t *p, size_t len)
+on_input(void *arg __unused, int index, const uint8_t *p, size_t len)
 {
 
 	R.npackets++;
+	R.index = index;
 	memcpy(R.packet, p, len);
 	R.len = len;
 }
@@ -161,12 +163,13 @@ mouse(void)
 }
 
 static void
-setup(int read_map)
+setup(void)
 {
 
 	memset(&R, 0, sizeof(R));
+	R.index = -1;
 	ATF_REQUIRE((gc = gatt_new(&gops, NULL, 23, "host", 0)) != NULL);
-	ATF_REQUIRE((hp = hogp_new(gc, &hops, NULL, read_map)) != NULL);
+	ATF_REQUIRE((hp = hogp_new(gc, &hops, NULL)) != NULL);
 	ATF_REQUIRE(hogp_start(hp) == 0);
 	simdev_run(gc);
 }
@@ -194,26 +197,31 @@ ATF_TC_WITHOUT_HEAD(setup_mouse);
 ATF_TC_BODY(setup_mouse, tc)
 {
 	const struct hogp_info *info;
+	const struct hogp_service *svc;
 	int i;
 
 	mouse();
-	setup(0);
+	setup();
 	ATF_REQUIRE_EQ(1, R.ready);
 	ATF_CHECK_EQ(0, R.error);
 	info = hogp_info(hp);
 	ATF_CHECK_EQ(1, info->nservices);
 	ATF_CHECK(info->have_battery);
-	ATF_CHECK_EQ(4, info->ninput);
-	ATF_CHECK_EQ(1, info->noutput);
+	ATF_REQUIRE((svc = hogp_service(hp, 0)) != NULL);
+	ATF_CHECK(hogp_service(hp, 1) == NULL);
+	ATF_CHECK(hogp_service(hp, -1) == NULL);
+	ATF_CHECK(svc->usable);
+	ATF_CHECK_EQ(4, svc->ninput);
+	ATF_CHECK_EQ(1, svc->noutput);
 	ATF_CHECK(info->have_pnp);
 	ATF_CHECK_EQ(0x02, info->vendor_id_source);
 	ATF_CHECK_EQ(0x1235, info->vendor_id);
 	ATF_CHECK_EQ(0xaa22, info->product_id);
 	ATF_CHECK_EQ(0x0001, info->version);
-	ATF_CHECK_EQ(0x0101, info->bcd_hid);
+	ATF_CHECK_EQ(0x0101, svc->bcd_hid);
 	ATF_CHECK_EQ(HOGP_FLAG_REMOTE_WAKE | HOGP_FLAG_NORMALLY_CONNECTABLE,
-	    info->flags);
-	ATF_CHECK(info->report_map == NULL);
+	    svc->flags);
+	ATF_CHECK(svc->report_map != NULL);
 	/* HOGP 4.8: notifications on every Input Report */
 	for (i = 0; i < 4; i++)
 		ATF_CHECK_EQ(GATT_CCC_NOTIFY,
@@ -227,20 +235,21 @@ ATF_TC_BODY(input_packets, tc)
 {
 
 	mouse();
-	setup(0);
+	setup();
 	ATF_REQUIRE_EQ(0, R.error);
 
-	/* The mouse report, ID 1: 0xa1, 1, report */
+	/* The mouse report, ID 1: 1, report, from service 0 */
 	notify(h_report[1], "\x01\x02\x00\x03\x00\x00\x00", 7);
 	ATF_REQUIRE_EQ(1, R.npackets);
-	ATF_REQUIRE_EQ(9, R.len);
-	ATF_CHECK(memcmp(R.packet, "\xa1\x01\x01\x02\x00\x03\x00\x00\x00",
-	    9) == 0);
+	ATF_CHECK_EQ(0, R.index);
+	ATF_REQUIRE_EQ(8, R.len);
+	ATF_CHECK(memcmp(R.packet, "\x01\x01\x02\x00\x03\x00\x00\x00",
+	    8) == 0);
 
 	/* The keyboard report, ID 2, at another handle */
 	notify(h_report[0], "\x00\x00\x04\x00", 4);
 	ATF_CHECK_EQ(2, R.npackets);
-	ATF_CHECK(R.len == 6 && R.packet[1] == 2);
+	ATF_CHECK(R.len == 5 && R.packet[0] == 2);
 
 	/* Boot reports and other handles are ignored (HOGP 4.14) */
 	notify(h_boot, "\x01\x02\x03", 3);
@@ -255,17 +264,19 @@ ATF_TC_BODY(output_report, tc)
 {
 
 	mouse();
-	setup(0);
+	setup();
 	ATF_REQUIRE_EQ(0, R.error);
 	/* LEDs to Report ID 2: the ID is removed (HOGP 4.8.1) */
-	ATF_CHECK(hogp_output(hp, (const uint8_t *)"\xa2\x02\x05", 3) == 0);
+	ATF_CHECK(hogp_output(hp, 0, (const uint8_t *)"\x02\x05", 2) == 0);
 	simdev_run(gc);
 	ATF_CHECK_EQ(1, S.db[h_report[4] - 1].len);
 	ATF_CHECK_EQ(0x05, S.db[h_report[4] - 1].value[0]);
 	ATF_CHECK_EQ(0x52, S.last[0]);		/* Write Without Response */
-	/* No output report with that ID, or not a DATA output packet */
-	ATF_CHECK(hogp_output(hp, (const uint8_t *)"\xa2\x07\x05", 3) == -1);
-	ATF_CHECK(hogp_output(hp, (const uint8_t *)"\xa1\x02\x05", 3) == -1);
+	/* No output report with that ID, no such service, nothing at all */
+	ATF_CHECK(hogp_output(hp, 0, (const uint8_t *)"\x07\x05", 2) == -1);
+	ATF_CHECK(hogp_output(hp, 1, (const uint8_t *)"\x02\x05", 2) == -1);
+	ATF_CHECK(hogp_output(hp, -1, (const uint8_t *)"\x02\x05", 2) == -1);
+	ATF_CHECK(hogp_output(hp, 0, (const uint8_t *)"", 0) == -1);
 	teardown();
 }
 
@@ -284,17 +295,17 @@ ATF_TC_BODY(no_report_ids, tc)
 	simdev_characteristic(GATT_PROP_READ, 0x2a4a, NULL, "\x11\x01\x00\x00",
 	    4);
 	simdev_end_service(svc);
-	setup(0);
+	setup();
 	ATF_REQUIRE_EQ(0, R.error);
 	ATF_CHECK(!hogp_info(hp)->have_pnp);
 	ATF_CHECK(!hogp_info(hp)->have_battery);
 
 	notify(h_report[0], "\x09\x08", 2);
-	ATF_REQUIRE_EQ(3, R.len);
-	ATF_CHECK(memcmp(R.packet, "\xa1\x09\x08", 3) == 0);
+	ATF_REQUIRE_EQ(2, R.len);
+	ATF_CHECK(memcmp(R.packet, "\x09\x08", 2) == 0);
 
 	/* Output without an ID, by Write Request (no write-no-rsp) */
-	ATF_CHECK(hogp_output(hp, (const uint8_t *)"\xa2\x03", 2) == 0);
+	ATF_CHECK(hogp_output(hp, 0, (const uint8_t *)"\x03", 1) == 0);
 	simdev_run(gc);
 	ATF_CHECK_EQ(0x03, S.db[h_report[1] - 1].value[0]);
 	teardown();
@@ -303,15 +314,15 @@ ATF_TC_BODY(no_report_ids, tc)
 ATF_TC_WITHOUT_HEAD(read_report_map);
 ATF_TC_BODY(read_report_map, tc)
 {
-	const struct hogp_info *info;
+	const struct hogp_service *svc;
 
 	mouse();
-	setup(1);
+	setup();
 	ATF_REQUIRE_EQ(0, R.error);
-	info = hogp_info(hp);
-	ATF_REQUIRE(info->report_map != NULL);
-	ATF_REQUIRE_EQ(sizeof(map), info->report_map_len);
-	ATF_CHECK(memcmp(info->report_map, map, sizeof(map)) == 0);
+	ATF_REQUIRE((svc = hogp_service(hp, 0)) != NULL);
+	ATF_REQUIRE(svc->report_map != NULL);
+	ATF_REQUIRE_EQ(sizeof(map), svc->report_map_len);
+	ATF_CHECK(memcmp(svc->report_map, map, sizeof(map)) == 0);
 	teardown();
 }
 
@@ -324,7 +335,7 @@ ATF_TC_BODY(no_hid_service, tc)
 	svc = simdev_service("\x0f\x18", 2);
 	simdev_characteristic(GATT_PROP_READ, 0x2a19, NULL, "\x55", 1);
 	simdev_end_service(svc);
-	setup(0);
+	setup();
 	ATF_CHECK_EQ(1, R.ready);
 	ATF_CHECK_EQ(HOGP_ERR_NO_HID_SERVICE, R.error);
 	teardown();
@@ -338,9 +349,9 @@ ATF_TC_BODY(bad_report_reference, tc)
 	mouse();
 	S.db[h_ref[2] - 1].read_error = 0x02;	/* Read Not Permitted */
 	S.db[h_ref[3] - 1].value[1] = 0x00;	/* Report Type 0: prohibited */
-	setup(0);
+	setup();
 	ATF_REQUIRE_EQ(0, R.error);
-	ATF_CHECK_EQ(2, hogp_info(hp)->ninput);
+	ATF_CHECK_EQ(2, hogp_service(hp, 0)->ninput);
 	ATF_CHECK_EQ(0, le16dec(S.db[h_cccd[2] - 1].value));
 	ATF_CHECK_EQ(0, le16dec(S.db[h_cccd[3] - 1].value));
 	notify(h_report[2], "\x01", 1);
@@ -357,7 +368,7 @@ ATF_TC_BODY(bad_report_reference, tc)
 		simdev_end_service(svc);
 	}
 	S.db[h_ref[0] - 1].read_error = 0x02;
-	setup(0);
+	setup();
 	ATF_CHECK_EQ(HOGP_ERR_NO_REPORTS, R.error);
 	teardown();
 }
@@ -368,30 +379,143 @@ ATF_TC_BODY(cccd_write_refused, tc)
 
 	mouse();
 	S.db[h_cccd[1] - 1].writable = 0;
-	setup(0);
+	setup();
 	ATF_CHECK_EQ(1, R.ready);
 	ATF_CHECK_EQ(0x03, R.error);		/* Write Not Permitted */
 	teardown();
 }
 
+/*
+ * Two HID Services laid out alike, so their Report IDs repeat: each is
+ * used, and each report goes to and from its own service.
+ */
 ATF_TC_WITHOUT_HEAD(two_hid_services);
 ATF_TC_BODY(two_hid_services, tc)
 {
-	uint16_t first;
+	uint16_t in0, out0, cccd0;
+	int i;
 
 	simdev_reset();
 	hid_service(0);
-	first = h_report[1];
+	in0 = h_report[1];
+	out0 = h_report[4];
+	cccd0 = h_cccd[1];
 	hid_service(0);
-	setup(0);
+	setup();
 	ATF_REQUIRE_EQ(0, R.error);
 	ATF_CHECK_EQ(2, hogp_info(hp)->nservices);
-	ATF_CHECK_EQ(4, hogp_info(hp)->ninput);
-	/* Only the first service's reports are used */
-	notify(h_report[1], "\x01", 1);
+	for (i = 0; i < 2; i++) {
+		ATF_REQUIRE(hogp_service(hp, i) != NULL);
+		ATF_CHECK(hogp_service(hp, i)->usable);
+		ATF_CHECK_EQ(4, hogp_service(hp, i)->ninput);
+		ATF_CHECK_EQ(1, hogp_service(hp, i)->noutput);
+	}
+	ATF_CHECK(hogp_service(hp, 2) == NULL);
+	ATF_CHECK_EQ(GATT_CCC_NOTIFY, le16dec(S.db[cccd0 - 1].value));
+	ATF_CHECK_EQ(GATT_CCC_NOTIFY, le16dec(S.db[h_cccd[1] - 1].value));
+
+	/* Report ID 1 from each service */
+	notify(h_report[1], "\x07", 1);
+	ATF_REQUIRE_EQ(1, R.npackets);
+	ATF_CHECK_EQ(1, R.index);
+	ATF_CHECK(R.len == 2 && R.packet[0] == 1 && R.packet[1] == 7);
+	notify(in0, "\x08", 1);
+	ATF_REQUIRE_EQ(2, R.npackets);
+	ATF_CHECK_EQ(0, R.index);
+	ATF_CHECK(R.len == 2 && R.packet[0] == 1 && R.packet[1] == 8);
+
+	/* Output Report ID 2 to each service */
+	ATF_CHECK(hogp_output(hp, 1, (const uint8_t *)"\x02\x05", 2) == 0);
+	simdev_run(gc);
+	ATF_CHECK_EQ(0x05, S.db[h_report[4] - 1].value[0]);
+	ATF_CHECK_EQ(0x00, S.db[out0 - 1].value[0]);
+	ATF_CHECK(hogp_output(hp, 0, (const uint8_t *)"\x02\x06", 2) == 0);
+	simdev_run(gc);
+	ATF_CHECK_EQ(0x06, S.db[out0 - 1].value[0]);
+	ATF_CHECK_EQ(0x05, S.db[h_report[4] - 1].value[0]);
+	teardown();
+}
+
+/* Each service's own Report Map */
+ATF_TC_WITHOUT_HEAD(report_map_per_service);
+ATF_TC_BODY(report_map_per_service, tc)
+{
+	const struct hogp_service *s0, *s1;
+	uint16_t map0;
+
+	simdev_reset();
+	hid_service(0);
+	map0 = h_map;
+	hid_service(0);
+	S.db[map0 - 1].len = 10;	/* shorter, and different */
+	S.db[map0 - 1].value[0] = 0xff;
+	setup();
+	ATF_REQUIRE_EQ(0, R.error);
+	ATF_REQUIRE((s0 = hogp_service(hp, 0)) != NULL);
+	ATF_REQUIRE((s1 = hogp_service(hp, 1)) != NULL);
+	ATF_REQUIRE_EQ(10, s0->report_map_len);
+	ATF_CHECK_EQ(0xff, s0->report_map[0]);
+	ATF_CHECK(memcmp(s0->report_map + 1, map + 1, 9) == 0);
+	ATF_REQUIRE_EQ(sizeof(map), s1->report_map_len);
+	ATF_CHECK(memcmp(s1->report_map, map, sizeof(map)) == 0);
+	teardown();
+}
+
+/*
+ * A service that cannot be used is left out and keeps its index; the
+ * others work.  Without a usable one, setup fails.
+ */
+ATF_TC_WITHOUT_HEAD(unusable_service_skipped);
+ATF_TC_BODY(unusable_service_skipped, tc)
+{
+	uint16_t in0, cccd0, refs0[4];
+	int i;
+
+	/* The first service's Report Map cannot be read */
+	simdev_reset();
+	hid_service(0);
+	S.db[h_map - 1].read_error = 0x02;	/* Read Not Permitted */
+	in0 = h_report[1];
+	cccd0 = h_cccd[1];
+	hid_service(0);
+	setup();
+	ATF_REQUIRE_EQ(0, R.error);
+	ATF_CHECK(!hogp_service(hp, 0)->usable);
+	ATF_CHECK_EQ(0, hogp_service(hp, 0)->ninput);
+	ATF_CHECK(hogp_service(hp, 0)->report_map == NULL);
+	ATF_CHECK(hogp_service(hp, 1)->usable);
+	ATF_CHECK_EQ(0, le16dec(S.db[cccd0 - 1].value));
+	notify(in0, "\x01", 1);
 	ATF_CHECK_EQ(0, R.npackets);
-	notify(first, "\x01", 1);
+	notify(h_report[1], "\x01", 1);
 	ATF_CHECK_EQ(1, R.npackets);
+	ATF_CHECK_EQ(1, R.index);
+	ATF_CHECK(hogp_output(hp, 0, (const uint8_t *)"\x02\x05", 2) == -1);
+	teardown();
+
+	/* The first service has no usable Input Report */
+	simdev_reset();
+	hid_service(0);
+	for (i = 0; i < 4; i++)
+		refs0[i] = h_ref[i];
+	hid_service(0);
+	for (i = 0; i < 4; i++)
+		S.db[refs0[i] - 1].read_error = 0x02;
+	setup();
+	ATF_REQUIRE_EQ(0, R.error);
+	ATF_CHECK(!hogp_service(hp, 0)->usable);
+	ATF_CHECK(hogp_service(hp, 1)->usable);
+	teardown();
+
+	/* Neither service can be used */
+	simdev_reset();
+	hid_service(0);
+	S.db[h_map - 1].read_error = 0x02;
+	hid_service(0);
+	S.db[h_map - 1].read_error = 0x02;
+	setup();
+	ATF_CHECK_EQ(1, R.ready);
+	ATF_CHECK_EQ(HOGP_ERR_NO_REPORTS, R.error);
 	teardown();
 }
 
@@ -402,7 +526,7 @@ ATF_TC_BODY(free_turns_off, tc)
 	int i;
 
 	mouse();
-	setup(0);
+	setup();
 	ATF_REQUIRE_EQ(0, R.error);
 	hogp_free(hp);
 	hp = NULL;
@@ -418,7 +542,7 @@ ATF_TC_BODY(timeout_during_setup, tc)
 
 	mouse();
 	S.silent = 1;
-	setup(0);
+	setup();
 	ATF_CHECK_EQ(0, R.ready);
 	gatt_timeout(gc);
 	ATF_CHECK_EQ(1, R.ready);
@@ -432,7 +556,7 @@ ATF_TC_BODY(send_failure_at_start, tc)
 
 	mouse();
 	S.send_fails = 1;
-	setup(0);
+	setup();
 	ATF_CHECK_EQ(1, R.ready);
 	ATF_CHECK_EQ(GATT_ERR_CLOSED, R.error);
 	teardown();
@@ -450,6 +574,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, bad_report_reference);
 	ATF_TP_ADD_TC(tp, cccd_write_refused);
 	ATF_TP_ADD_TC(tp, two_hid_services);
+	ATF_TP_ADD_TC(tp, report_map_per_service);
+	ATF_TP_ADD_TC(tp, unusable_service_skipped);
 	ATF_TP_ADD_TC(tp, free_turns_off);
 	ATF_TP_ADD_TC(tp, timeout_during_setup);
 	ATF_TP_ADD_TC(tp, send_failure_at_start);
