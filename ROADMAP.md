@@ -378,7 +378,7 @@ While testing, the installed files go under the prefix of 3.7.
 
 ## 4. Phased Implementation Roadmap
 
-**Status:** Phase 1. The design decisions are made; all three specifications are written, and `blued` is reviewed, so Phase 0 is complete. Phase 1 has begun: the `bthid` module (tasks A2 to A8) and the LE pairing cryptography (B1) are written and tested, and the `fbsd-ble` kernel changes (A9) are written and tested, with the mouse reconnecting by itself; [docs/tasks.md](docs/tasks.md) has the details. What must work before each phase counts as finished is in [docs/checklists.md](docs/checklists.md).
+**Status:** Phase 1. The design decisions are made; all three specifications are written, and `blued` is reviewed, so Phase 0 is complete. Phase 1 has begun: the `bthid` module (tasks A2 to A8), LE pairing (B1, B2), the GATT client (B3) and HID over GATT with several HID Services (B4) are written and tested, and the `fbsd-ble` kernel changes (A9) are written and tested, with the mouse reconnecting by itself; [docs/tasks.md](docs/tasks.md) has the details. What must work before each phase counts as finished is in [docs/checklists.md](docs/checklists.md).
 
 ### Phase 0: Design Decisions
 1. Done: O1 to O7 (section 5).

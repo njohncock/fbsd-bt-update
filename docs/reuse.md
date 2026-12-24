@@ -3,7 +3,8 @@
 **Status: a plan, partly carried out.** Copied so far: `btsm_crypto.c` and its
 tests, now `le_crypto` (task B1; PROVENANCE K95 to K98), with one change
 (D67), and the kernel changes (task A9; K109 to K122), with D74's timing
-in place of S2's. Source: `fbsd-ble` `main` at
+in place of S2's, and the GATT and HOGP files (tasks B3 and B4; K104 to
+K108, K125 to K128). Source: `fbsd-ble` `main` at
 `4919de3`, frozen on 22 December 2026, plus one unmerged branch named below.
 Its new files are BSD-2-Clause. Marks such as **K53** refer to
 [PROVENANCE.md](../PROVENANCE.md).
@@ -101,6 +102,9 @@ Check: Core Vol 3, Part F, 3.3 and 3.4, and Part G, 4.
   can also ask for a report, or set one and wait for the result.
 - **The vendor number** is passed on only if USB issued it (K34).
 - **Its fixed limits,** such as 64 characteristics, are looked at again.
+
+The first two were done in task B4 (K128); the other three are left for
+later tasks.
 
 Check: HOGP v1.2, 4; HIDS v1.1, 2; DIS v1.2, 3.
 
