@@ -1332,6 +1332,34 @@ and UndefinedBehaviorSanitizer with no reports; leaks were not checked.
 Built with `WARNS=6` and `-Werror`: no warnings. `kyua test`: 67 of 67
 passed.
 
+#### K109. The Encryption Key Refresh Complete event is defined (2026-12-25, Read; only compiled)
+Task A9, commit 1. From S2 `3a6983d`, its change to
+`sys/netgraph/bluetooth/include/ng_hci.h` only (the rest of that commit is
+`hcsecd`, not taken), applied unchanged with `git apply`: the event code
+`NG_HCI_EVENT_ENC_KEY_REFRESH_COMPL` 0x30 and a packed structure of a
+1-octet status and a 2-octet connection handle. S1 and our import already
+had the same base file (S2's import `6d3225b` equals ours, D48, file for
+file under `sys/netgraph/bluetooth` and the two manual pages). Checked
+against Core, Vol 4 Part E, §7.7.39: version 1 of the event is 0x30 with
+Status (1 octet) and Connection_Handle (2 octets, 12 bits meaningful).
+Version 2 (0x5B, with MIC_Length and two key schedule fields) is not
+defined; a controller sends it only if the host turns it on in the event
+mask. No code uses the definition yet. `tools/build-modules.sh`: all
+modules built, no warnings. Nothing loaded.
+
+#### K110. Initial LE connection timing in the specification (2026-12-25, Read)
+Core, Vol 3 Part C, §9.3.12.2: on connecting, a Central should use
+TGAP(initial_conn_interval) with Peripheral latency 0, until it has
+nothing more to do or the Peripheral asks for other timing; Appendix A
+recommends 30 ms to 50 ms for it on the LE 1M PHY (90 ms to 150 ms on
+the Coded PHY). The supervision timeout has no recommended value: Core,
+Vol 4 Part E, §7.8.12 allows 100 ms to 32 s and requires it to be longer
+than (1 + latency) × Connection_Interval_Max × 2. HOGP v1.2, Table 7.4
+(for its SCI feature) uses (1 + latency) × Subrate max × interval max × 2,
+with Subrate max 4. S1 opens LE connections at 18.75 ms (0x000f) with a
+32 s timeout (0x0c80); S2 changed that to 7.5 ms to 15 ms and 2 s, HOGP's
+Default mode (S2 `a3f0465`).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -1414,6 +1442,7 @@ for, and are proposals until the owner or a test changes them.
 | D71 | B3 keeps `fbsd-ble`'s `gatt.c` whole while renaming, then splits out `att.c` as its own step: the ATT layer there must work differently inside, not merely move, and the 18 old tests unchanged check it. Decided by the owner | 3.13 | K104, K105 |
 | D72 | `gatt.c` turns notifications and indications on and off at the device, sharing the CCC between subscribers, rather than leaving it to the daemon: one place, tested, used by both the HID code and GATT watchers (client.md section 5). Decided by the owner | 3.9, 3.13 | K108 |
 | D73 | Task B3 is done (K104 to K108): `att.c` split out of `gatt.c`, both checked against the specification, with several receivers, CCC sharing, a limit of 32 waiting procedures and a Service Changed watch. Tested only against the simulated device. Also a correction: D72's Roadmap column should read 3.2 and 3.8 (the ATT queue and event routing, and the generic GATT interface), not 3.9 and 3.13. Decided by the owner | 3.2, 3.8, 3.13 | K104, K105, K106, K107, K108 |
+| D74 | The kernel's default LE connection timing is 30 ms to 50 ms (0x0018 to 0x0028), latency 0, as GAP recommends (K110), with a 4 s supervision timeout (Judgement: a device switched off is noticed in 4 s, and 80 missed events at 50 ms ride out interference; it is more than the specification's lower bound and HOGP's). Replaces S2's mouse timing and S1's 32 s timeout. Devices that ask for other timing get it (K27); per-device timing comes later (engine.md section 6). Decided by the owner | 3.1 | K19, K27, K110 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
