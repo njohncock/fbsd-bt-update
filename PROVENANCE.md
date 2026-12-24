@@ -1385,6 +1385,32 @@ commit. One disagreement with §7.8.12, fixed in the next commit (K112).
 `tools/build-modules.sh`: all modules built, no warnings. Nothing
 loaded.
 
+#### K112. A Peripheral-role connection leaves the LE initiation pending (2026-12-25, Read; only compiled)
+Task A9, commit 3, changing K111. Core, Vol 4 Part E, §7.8.12: "If a
+connection is created with the local device in the Peripheral role while
+this command is pending, then this command remains pending." S2's
+`le_connection_complete()` ended the pending initiation on every LE
+Connection Complete event. Now an event with Status 0x00 and Role 0x01
+(§7.7.65.1: 0x00 Central, 0x01 Peripheral; `NG_HCI_ROLE_SLAVE` is 0x01)
+leaves it pending, is not matched to a waiting request, and is announced
+as a connection nobody requested. A failure is not checked for its role:
+§7.7.65.1 sends a failure only to the host that issued the command. An
+unreadable event still ends the initiation, as in S2. The Role field
+comes before the wrongly sized field of K113, so it is read correctly.
+Never seen in use: the host is Central for a mouse. Also, `ng_hci.4` no
+longer names `hcsecd(8)` as filling the Filter Accept List, since
+FreeBSD's own `hcsecd` does not. `tools/build-modules.sh`: all modules
+built, no warnings. Nothing loaded.
+
+#### K113. Peripheral_Latency has the wrong size in `ng_hci.h` (2026-12-25, Read)
+Core, Vol 4 Part E, §7.7.65.1: Peripheral_Latency in the LE Connection
+Complete event is 2 octets. In `ng_hci_le_connection_complete_ep` it is
+`u_int8_t latency`, so `supervision_timeout` and `master_clock_accuracy`
+after it are read one octet early, and the structure is one octet
+short. The same in S1, in `releng/15.1` (`3eb35a5`) and in our import.
+Nothing reads these fields yet. To be fixed in its own commit in task
+A9, beside K57.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -1468,6 +1494,7 @@ for, and are proposals until the owner or a test changes them.
 | D72 | `gatt.c` turns notifications and indications on and off at the device, sharing the CCC between subscribers, rather than leaving it to the daemon: one place, tested, used by both the HID code and GATT watchers (client.md section 5). Decided by the owner | 3.9, 3.13 | K108 |
 | D73 | Task B3 is done (K104 to K108): `att.c` split out of `gatt.c`, both checked against the specification, with several receivers, CCC sharing, a limit of 32 waiting procedures and a Service Changed watch. Tested only against the simulated device. Also a correction: D72's Roadmap column should read 3.2 and 3.8 (the ATT queue and event routing, and the generic GATT interface), not 3.9 and 3.13. Decided by the owner | 3.2, 3.8, 3.13 | K104, K105, K106, K107, K108 |
 | D74 | The kernel's default LE connection timing is 30 ms to 50 ms (0x0018 to 0x0028), latency 0, as GAP recommends (K110), with a 4 s supervision timeout (Judgement: a device switched off is noticed in 4 s, and 80 missed events at 50 ms ride out interference; it is more than the specification's lower bound and HOGP's). Replaces S2's mouse timing and S1's 32 s timeout. Devices that ask for other timing get it (K27); per-device timing comes later (engine.md section 6). Decided by the owner | 3.1 | K19, K27, K110 |
+| D75 | In task A9, S2's auto-connect commits go in as one unchanged commit with their manual pages, though over 300 lines, since splitting them would make a state that never existed and has known faults; the Peripheral-role fix (K112) follows as its own commit; K113 is fixed later in A9, beside K57. Decided by the owner | 3.1 | K111, K112, K113 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

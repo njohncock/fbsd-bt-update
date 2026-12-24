@@ -370,9 +370,8 @@ the controller's Filter Accept List, so the controller connects to any
 device on that list as soon as it advertises.
 The node cancels the pending connection while it makes a connection that
 an upper layer asked for, and starts it again afterwards.
-The Filter Accept List is filled by user space, for example by
-.Xr hcsecd 8 ,
-which must clear this value before it changes the list.
+The Filter Accept List is filled by user space, which must clear this
+value before it changes the list.
 It is off by default, and a controller reset clears it.
 .It Dv NGM_HCI_NODE_GET_LE_AUTOCONNECT
 Returns the value of LE auto-connect for the node.

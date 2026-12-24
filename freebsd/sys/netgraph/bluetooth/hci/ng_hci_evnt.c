@@ -474,20 +474,19 @@ static int le_connection_complete(ng_hci_unit_p unit, struct mbuf *event)
 
 	ng_hci_le_connection_complete_ep	*ep = NULL;
 	ng_hci_unit_con_p	 con = NULL;
-	int link_type, background;
+	int link_type, background, peripheral;
 	uint8_t uclass[3] = {0,0,0};//dummy uclass
 
-	/*
-	 * Whatever initiated it, the controller's pending LE Create
-	 * Connection has ended (Vol 4 Part E, 7.8.12, 7.8.13), even if this
-	 * event cannot be read.
-	 */
 	background = unit->le_initiating && unit->le_background;
-	unit->le_initiating = 0;
-	unit->le_background = 0;
 
 	NG_HCI_M_PULLUP(event, sizeof(*ep));
 	if (event == NULL) {
+		/*
+		 * Unreadable: take it as the end of the pending LE Create
+		 * Connection, rather than wait for an event already lost.
+		 */
+		unit->le_initiating = 0;
+		unit->le_background = 0;
 		ng_hci_le_initiate(unit, 0);
 		return (ENOBUFS);
 	}
@@ -495,6 +494,22 @@ static int le_connection_complete(ng_hci_unit_p unit, struct mbuf *event)
 	ep = mtod(event, ng_hci_le_connection_complete_ep *);
 	link_type = (ep->address_type)? NG_HCI_LINK_LE_RANDOM :
 	  NG_HCI_LINK_LE_PUBLIC;
+
+	/*
+	 * A connection made with the local device in the Peripheral role
+	 * leaves a pending LE Create Connection pending (Vol 4 Part E,
+	 * 7.8.12), and is no answer to a request: it is announced as one
+	 * nobody requested. Any other LE Connection Complete event ends the
+	 * pending one, whatever initiated it (7.8.12, 7.8.13); only its
+	 * initiator receives a failure (7.7.65.1).
+	 */
+	peripheral = (ep->status == 0 && ep->role == NG_HCI_ROLE_SLAVE);
+	if (peripheral)
+		background = 0;
+	else {
+		unit->le_initiating = 0;
+		unit->le_background = 0;
+	}
 
 	/*
 	 * The background connection failed (other than by our cancel):
@@ -523,7 +538,7 @@ static int le_connection_complete(ng_hci_unit_p unit, struct mbuf *event)
 	 * failure is not its own.
 	 */
 	LIST_FOREACH(con, &unit->con_list, next)
-		if (con->link_type == link_type &&
+		if (!peripheral && con->link_type == link_type &&
 		    con->state == NG_HCI_CON_W4_CONN_COMPLETE &&
 		    bcmp(&con->bdaddr, &ep->address, sizeof(bdaddr_t)) == 0)
 			break;
@@ -547,7 +562,8 @@ static int le_connection_complete(ng_hci_unit_p unit, struct mbuf *event)
 	 * 2) We do not have connection descriptor. Upper layers did not
 	 *    request this connection: the background initiation made it
 	 *    (LE auto-connect), an LE_Create_Connection command came from the
-	 *    RAW hook, or we gave up on a request just as it completed.
+	 *    RAW hook, a remote Central made it (Peripheral role), or we
+	 *    gave up on a request just as it completed.
 	 *    Announce it to the upper layer (LP_ConnectInd) and confirm it
 	 *    at once: an LE connection has no accept step. With
 	 *    NG_HCI_CON_NOTIFY_ACL set, LP_ConnectCfm carries the
