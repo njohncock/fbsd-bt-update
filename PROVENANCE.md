@@ -1116,6 +1116,7 @@ for, and are proposals until the owner or a test changes them.
 | D63 | Task A8b is done (K90). `/boot/kernel.btdebug` is kept for later tests on the kernel with extra checks. `tools/a8b-console.sh` now runs `git` with `-c safe.directory` for that one command, so its log names the commit when run as root, and shows git's error instead of an empty line if it still fails. Decided by the owner | 3.7 | K89, K90, D62 |
 | D64 | For A1 and A9, `hcsecd` and `bthidd` keep running on the test boot, unlike `docs/testing.md`, section 6, step 5: `hcsecd` answers the Classic speaker's key requests, and A9 is tested with `fbsd-ble`'s programs. Decided by the owner | 3.7 | K92 |
 | D65 | An entry added in error may be removed, not only corrected, with the owner's permission each time (rule 8). First used for two entries about the development laptop's sound setup, which is not part of the project (removed in `d5f842f`). Decided by the owner | — | — |
+| D66 | Task A1 is done (K93, K94): `ubt0` attached, the speaker played, and LE auto-connect was missing, as expected. Not expected, and kept in mind for A9: a cancelled LE connection stayed pending, and a scan failed meanwhile (K93). Decided by the owner | 3.7 | K93, K94 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
