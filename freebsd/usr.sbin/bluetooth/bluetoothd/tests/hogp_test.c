@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * Copyright (c) 2026 The fbsd-ble authors
+ * Copyright (c) 2026 fbsd-bt-update contributors
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -63,7 +64,7 @@ cb_value(void *arg __unused, uint16_t handle, const uint8_t *v, size_t len,
 	hogp_value(hp, handle, v, len);
 }
 
-static const struct gatt_ops gops = { sim_send, cb_value };
+static const struct gatt_ops gops = { simdev_send, cb_value };
 
 static void
 on_ready(void *arg __unused, int error)
@@ -90,15 +91,15 @@ report(int i, uint8_t props, uint8_t id, uint8_t type)
 {
 	uint8_t ref[2] = { id, type };
 
-	h_report[i] = characteristic(props, 0x2a4d, NULL, "\0\0\0\0\0\0\0",
-	    7)->handle;
+	h_report[i] = simdev_characteristic(props, 0x2a4d, NULL,
+	    "\0\0\0\0\0\0\0", 7)->handle;
 	if (type == HOGP_REPORT_INPUT) {
-		struct sattr *a = add(GATT_UUID_CCC, "\0\0", 2);
+		struct sattr *a = simdev_add(GATT_UUID_CCC, "\0\0", 2);
 
 		a->writable = 1;
 		h_cccd[i] = a->handle;
 	}
-	h_ref[i] = add(0x2908, ref, 2)->handle;
+	h_ref[i] = simdev_add(0x2908, ref, 2)->handle;
 	return (h_report[i]);
 }
 
@@ -108,9 +109,9 @@ hid_service(int with_boot)
 	struct sattr *svc, *a;
 	size_t i;
 
-	svc = service("\x12\x18", 2);
-	a = characteristic(GATT_PROP_READ | GATT_PROP_WRITE_NO_RSP, 0x2a4e,
-	    NULL, "\x01", 1);
+	svc = simdev_service("\x12\x18", 2);
+	a = simdev_characteristic(GATT_PROP_READ | GATT_PROP_WRITE_NO_RSP,
+	    0x2a4e, NULL, "\x01", 1);
 	a->writable = 1;
 	/* As on the mouse: IDs 2, 1, 3, 4 in, 2 out */
 	report(0, GATT_PROP_READ | GATT_PROP_NOTIFY, 2, HOGP_REPORT_INPUT);
@@ -123,18 +124,19 @@ hid_service(int with_boot)
 	S.db[h_report[4] - 1].writable = 1;
 	for (i = 0; i < sizeof(map); i++)
 		map[i] = (uint8_t)(i * 7);
-	h_map = characteristic(GATT_PROP_READ, 0x2a4b, NULL, map,
+	h_map = simdev_characteristic(GATT_PROP_READ, 0x2a4b, NULL, map,
 	    sizeof(map))->handle;
 	if (with_boot) {
-		h_boot = characteristic(GATT_PROP_READ | GATT_PROP_WRITE |
-		    GATT_PROP_NOTIFY, 0x2a33, NULL, "\0\0\0\0\0\0\0\0",
-		    8)->handle;
-		a = add(GATT_UUID_CCC, "\x01\x00", 2);
+		h_boot = simdev_characteristic(GATT_PROP_READ |
+		    GATT_PROP_WRITE | GATT_PROP_NOTIFY, 0x2a33, NULL,
+		    "\0\0\0\0\0\0\0\0", 8)->handle;
+		a = simdev_add(GATT_UUID_CCC, "\x01\x00", 2);
 		a->writable = 1;
 		h_boot_cccd = a->handle;
 	}
-	characteristic(GATT_PROP_READ, 0x2a4a, NULL, "\x01\x01\x00\x03", 4);
-	end_service(svc);
+	simdev_characteristic(GATT_PROP_READ, 0x2a4a, NULL, "\x01\x01\x00\x03",
+	    4);
+	simdev_end_service(svc);
 }
 
 static void
@@ -142,28 +144,28 @@ mouse(void)
 {
 	struct sattr *svc;
 
-	sim_reset();
-	svc = service("\x00\x18", 2);
-	characteristic(GATT_PROP_READ, 0x2a00, NULL, "LE Mouse", 8);
-	characteristic(GATT_PROP_READ, 0x2a01, NULL, "\xc2\x03", 2);
-	end_service(svc);
-	svc = service("\x01\x18", 2);
-	characteristic(GATT_PROP_INDICATE, 0x2a05, NULL, "\0\0\0\0", 4);
-	add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
-	end_service(svc);
-	svc = service("\x0a\x18", 2);
-	characteristic(GATT_PROP_READ, 0x2a29, NULL, "YiChip", 6);
-	characteristic(GATT_PROP_READ, 0x2a50, NULL,
+	simdev_reset();
+	svc = simdev_service("\x00\x18", 2);
+	simdev_characteristic(GATT_PROP_READ, 0x2a00, NULL, "LE Mouse", 8);
+	simdev_characteristic(GATT_PROP_READ, 0x2a01, NULL, "\xc2\x03", 2);
+	simdev_end_service(svc);
+	svc = simdev_service("\x01\x18", 2);
+	simdev_characteristic(GATT_PROP_INDICATE, 0x2a05, NULL, "\0\0\0\0", 4);
+	simdev_add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
+	simdev_end_service(svc);
+	svc = simdev_service("\x0a\x18", 2);
+	simdev_characteristic(GATT_PROP_READ, 0x2a29, NULL, "YiChip", 6);
+	simdev_characteristic(GATT_PROP_READ, 0x2a50, NULL,
 	    "\x02\x35\x12\x22\xaa\x01\x00", 7);
-	end_service(svc);
+	simdev_end_service(svc);
 	hid_service(1);
 	/* Battery, with the HID Control Point inside it, as on the mouse */
-	svc = service("\x0f\x18", 2);
-	characteristic(GATT_PROP_READ | GATT_PROP_NOTIFY, 0x2a19, NULL,
+	svc = simdev_service("\x0f\x18", 2);
+	simdev_characteristic(GATT_PROP_READ | GATT_PROP_NOTIFY, 0x2a19, NULL,
 	    "\x55", 1)->read_error = 0x0a;
-	add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
-	characteristic(GATT_PROP_WRITE_NO_RSP, 0x2a4c, NULL, "\0", 1);
-	end_service(svc);
+	simdev_add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
+	simdev_characteristic(GATT_PROP_WRITE_NO_RSP, 0x2a4c, NULL, "\0", 1);
+	simdev_end_service(svc);
 }
 
 static void
@@ -174,7 +176,7 @@ setup(int read_map)
 	ATF_REQUIRE((gc = gatt_new(&gops, NULL, 23, "host", 0)) != NULL);
 	ATF_REQUIRE((hp = hogp_new(gc, &hops, NULL, read_map)) != NULL);
 	ATF_REQUIRE(hogp_start(hp) == 0);
-	run(gc);
+	simdev_run(gc);
 }
 
 static void
@@ -265,7 +267,7 @@ ATF_TC_BODY(output_report, tc)
 	ATF_REQUIRE_EQ(0, R.error);
 	/* LEDs to Report ID 2: the ID is removed (HOGP 4.8.1) */
 	ATF_CHECK(hogp_output(hp, (const uint8_t *)"\xa2\x02\x05", 3) == 0);
-	run(gc);
+	simdev_run(gc);
 	ATF_CHECK_EQ(1, S.db[h_report[4] - 1].len);
 	ATF_CHECK_EQ(0x05, S.db[h_report[4] - 1].value[0]);
 	ATF_CHECK_EQ(0x52, S.last[0]);		/* Write Without Response */
@@ -281,14 +283,15 @@ ATF_TC_BODY(no_report_ids, tc)
 {
 	struct sattr *svc;
 
-	sim_reset();
-	svc = service("\x12\x18", 2);
+	simdev_reset();
+	svc = simdev_service("\x12\x18", 2);
 	report(0, GATT_PROP_READ | GATT_PROP_NOTIFY, 0, HOGP_REPORT_INPUT);
 	report(1, GATT_PROP_READ | GATT_PROP_WRITE, 0, HOGP_REPORT_OUTPUT);
 	S.db[h_report[1] - 1].writable = 1;
-	characteristic(GATT_PROP_READ, 0x2a4b, NULL, "\x05\x01", 2);
-	characteristic(GATT_PROP_READ, 0x2a4a, NULL, "\x11\x01\x00\x00", 4);
-	end_service(svc);
+	simdev_characteristic(GATT_PROP_READ, 0x2a4b, NULL, "\x05\x01", 2);
+	simdev_characteristic(GATT_PROP_READ, 0x2a4a, NULL, "\x11\x01\x00\x00",
+	    4);
+	simdev_end_service(svc);
 	setup(0);
 	ATF_REQUIRE_EQ(0, R.error);
 	ATF_CHECK(!hogp_info(hp)->have_pnp);
@@ -300,7 +303,7 @@ ATF_TC_BODY(no_report_ids, tc)
 
 	/* Output without an ID, by Write Request (no write-no-rsp) */
 	ATF_CHECK(hogp_output(hp, (const uint8_t *)"\xa2\x03", 2) == 0);
-	run(gc);
+	simdev_run(gc);
 	ATF_CHECK_EQ(0x03, S.db[h_report[1] - 1].value[0]);
 	teardown();
 }
@@ -325,10 +328,10 @@ ATF_TC_BODY(no_hid_service, tc)
 {
 	struct sattr *svc;
 
-	sim_reset();
-	svc = service("\x0f\x18", 2);
-	characteristic(GATT_PROP_READ, 0x2a19, NULL, "\x55", 1);
-	end_service(svc);
+	simdev_reset();
+	svc = simdev_service("\x0f\x18", 2);
+	simdev_characteristic(GATT_PROP_READ, 0x2a19, NULL, "\x55", 1);
+	simdev_end_service(svc);
 	setup(0);
 	ATF_CHECK_EQ(1, R.ready);
 	ATF_CHECK_EQ(HOGP_ERR_NO_HID_SERVICE, R.error);
@@ -353,13 +356,13 @@ ATF_TC_BODY(bad_report_reference, tc)
 	teardown();
 
 	/* With no Input Report left there is nothing to use */
-	sim_reset();
+	simdev_reset();
 	{
-		struct sattr *svc = service("\x12\x18", 2);
+		struct sattr *svc = simdev_service("\x12\x18", 2);
 
 		report(0, GATT_PROP_READ | GATT_PROP_NOTIFY, 1,
 		    HOGP_REPORT_INPUT);
-		end_service(svc);
+		simdev_end_service(svc);
 	}
 	S.db[h_ref[0] - 1].read_error = 0x02;
 	setup(0);
@@ -384,7 +387,7 @@ ATF_TC_BODY(two_hid_services, tc)
 {
 	uint16_t first;
 
-	sim_reset();
+	simdev_reset();
 	hid_service(0);
 	first = h_report[1];
 	hid_service(0);

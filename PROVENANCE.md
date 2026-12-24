@@ -1624,6 +1624,19 @@ Information characteristics hold the same values (HIDS §2.10). S14, DIS
 v1.2, is not in `refs/` at present; B4 keeps the PnP ID reading as it is
 and does not need it.
 
+#### K126. `hogp` builds and fbsd-ble's 11 tests pass unchanged in content (2026-12-25, Tested)
+Task B4, step 2a, names only. In `tests/hogp_test.c` the simulated
+device's helpers take their K105 names (`simdev_add`, `simdev_service`,
+`simdev_characteristic`, `simdev_end_service`, `simdev_reset`,
+`simdev_send`, `simdev_run`), replaced only where called, and five lines
+are rewrapped to stay within 80 columns. Contributor line added below
+each notice of the three K125 files. `hogp.c` and `hogp.h` are otherwise
+unchanged, and so is what every test checks. `tests/Makefile` builds
+`hogp_test` from `hogp_test.c`, `simdev.c`, `hogp.c`, `gatt.c` and
+`att.c`, without OpenSSL. Built with `WARNS=6`, which adds `-Wall`,
+`-Wshadow`, `-Wcast-qual` and `-Werror` among others: no warnings.
+`kyua test`: 78 of 78 passed, the 11 HOGP tests among them.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
