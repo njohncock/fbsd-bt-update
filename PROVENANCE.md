@@ -2337,6 +2337,7 @@ for, and are proposals until the owner or a test changes them.
 | D82 | Task C3 is done (K136, K137): the LE engine's connections pass their tests, with a link that drops at each step and a refused key. The tests use the real `hci.c` with the test playing the adapter, in place of a fake `hci.c`, as agreed. Decided by the owner | 3.2 | K136, K137 |
 | D83 | Task C4 is done (K138): pairing works through the engine with the test device, cancelled and dropped at each step. Pairing over a link already encrypted ends with `EALREADY` for now (K138) | 3.2 | K138 |
 | D84 | The name the LE GATT server gives devices is the one FreeBSD gives an adapter for Classic: the host name and the adapter, such as `host (ubt0)` (`/etc/rc.d/bluetooth`), and it can be configured: `le_set_name()` now, and the daemon reading `local_name` from the adapter's configuration as `rc.d/bluetooth` does, in C6. Decided by the owner | 3.2 | K139 |
+| D85 | Task C5 is done (K139): the simulated mouse's reports arrive as events, and a drop during setup ends cleanly. Decided by the owner | 3.2 | K139 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
