@@ -1042,6 +1042,19 @@ it (`module-oss`), and a 1.5 s 440 Hz tone at low volume was played to it
 with `paplay`, twice. The owner heard it the second time. The ACL link
 stayed open throughout.
 
+#### K95. `fbsd-ble`'s LE crypto files are copied unchanged (2026-12-24, Tested)
+Task B1, step 1. `btsm_crypto.c`, `btsm_crypto.h` and
+`tests/btsm_crypto_test.c` were taken with `git show` from S2 at `4919de3`
+(`freebsd/usr.sbin/bluetooth/hcsecd/`), where they last changed in
+`93ec3a0`, and put under `freebsd/usr.sbin/bluetooth/bluetoothd/` with
+their names kept. Their git object IDs equal the originals:
+`0fc466d1`, `ba7fd249` and `98da7692`. All three carry the same full
+BSD-2-Clause notice, "Copyright (c) 2026 The fbsd-ble authors" (rule 3,
+checked file by file). Their comments cite only the Core specification,
+with no `fbsd-ble` K or D numbers. The section numbers they cite are not
+checked yet (`docs/reuse.md`, rule 2). Not built: they have no Makefile
+yet, and nothing uses them.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
