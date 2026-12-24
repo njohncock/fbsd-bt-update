@@ -847,6 +847,34 @@ ATF_TC_BODY(remote_failure, tc)
 	teardown(c);
 }
 
+/* Table 3.7: reserved reasons are treated as Unspecified Reason. */
+ATF_TC_WITHOUT_HEAD(remote_failure_reserved);
+ATF_TC_BODY(remote_failure_reserved, tc)
+{
+	static const struct {
+		uint8_t	sent, seen;
+	} v[] = {
+		{ 0x00, LE_PAIRING_ERR_UNSPECIFIED_REASON },
+		{ 0x11, LE_PAIRING_ERR_UNSPECIFIED_REASON },
+		{ 0xff, LE_PAIRING_ERR_UNSPECIFIED_REASON },
+		{ LE_PAIRING_ERR_BUSY, LE_PAIRING_ERR_BUSY },
+	};
+	struct le_pairing_conn *c;
+	uint8_t f[2];
+	size_t i;
+
+	for (i = 0; i < nitems(v); i++) {
+		c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
+		S.cfg.silent = 1;
+		ATF_REQUIRE(le_pairing_start(c) == 0);
+		f[0] = LE_PAIRING_PAIRING_FAILED;
+		f[1] = v[i].sent;
+		le_pairing_input(c, f, sizeof(f));
+		check_failed(LE_PAIRING_FAIL_REMOTE, v[i].seen);
+		teardown(c);
+	}
+}
+
 /* Section 3.4: after a timeout, nothing more on this link. */
 ATF_TC_WITHOUT_HEAD(timeout);
 ATF_TC_BODY(timeout, tc)
@@ -931,6 +959,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, no_keys_distributed);
 	ATF_TP_ADD_TC(tp, encryption_failure);
 	ATF_TP_ADD_TC(tp, remote_failure);
+	ATF_TP_ADD_TC(tp, remote_failure_reserved);
 	ATF_TP_ADD_TC(tp, timeout);
 	ATF_TP_ADD_TC(tp, security_request);
 	ATF_TP_ADD_TC(tp, reserved_code_ignored);

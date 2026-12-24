@@ -42,7 +42,7 @@
 
 enum le_pairing_state {
 	LE_PAIRING_IDLE,		/* no pairing yet */
-	LE_PAIRING_W4_RESPONSE,	/* sent Pairing Request */
+	LE_PAIRING_W4_RESPONSE,		/* sent Pairing Request */
 	LE_PAIRING_LP_W4_CONFIRM,	/* legacy: sent our confirm */
 	LE_PAIRING_LP_W4_RANDOM,	/* legacy: sent our random */
 	LE_PAIRING_SC_W4_PUBLIC_KEY,	/* SC: sent our public key */
@@ -57,50 +57,54 @@ enum le_pairing_state {
 
 struct le_pairing_conn {
 	const struct le_pairing_ops	*ops;
-	void			*arg;
+	void				*arg;
 	enum le_pairing_state		 state;
-	int			 timed_out;
-	time_t			 deadline;	/* 0: timer stopped */
+	int				 timed_out;
+	time_t				 deadline;	/* 0: timer stopped */
 
-	uint8_t			 iat, rat;
-	uint8_t			 ia[LE_CRYPTO_ADDR_SIZE];
-	uint8_t			 ra[LE_CRYPTO_ADDR_SIZE];
-	uint8_t			 preq[LE_CRYPTO_PAIRING_CMD_SIZE];
-	uint8_t			 pres[LE_CRYPTO_PAIRING_CMD_SIZE];
+	uint8_t				 iat, rat;
+	uint8_t				 ia[LE_CRYPTO_ADDR_SIZE];
+	uint8_t				 ra[LE_CRYPTO_ADDR_SIZE];
+	uint8_t				 preq[LE_CRYPTO_PAIRING_CMD_SIZE];
+	uint8_t				 pres[LE_CRYPTO_PAIRING_CMD_SIZE];
 
-	int			 sc;		/* Secure Connections */
-	int			 passkey_entry;	/* else Just Works */
-	uint32_t		 passkey;
-	uint8_t			 key_size;
-	uint8_t			 r[LE_CRYPTO_KEY_SIZE];	/* passkey, or 0 */
+	int				 sc;		/* Secure Connections */
+	int				 passkey_entry;	/* else Just Works */
+	uint32_t			 passkey;
+	uint8_t				 key_size;
+	/* passkey, or 0 */
+	uint8_t				 r[LE_CRYPTO_KEY_SIZE];
 
 	/* LE legacy pairing (Section 2.3.5.5) */
-	uint8_t			 tk[LE_CRYPTO_KEY_SIZE];
-	uint8_t			 mrand[LE_CRYPTO_KEY_SIZE];
-	uint8_t			 mconfirm[LE_CRYPTO_KEY_SIZE];
+	uint8_t				 tk[LE_CRYPTO_KEY_SIZE];
+	uint8_t				 mrand[LE_CRYPTO_KEY_SIZE];
+	uint8_t				 mconfirm[LE_CRYPTO_KEY_SIZE];
 
 	/* LE Secure Connections (Section 2.3.5.6) */
 	struct le_crypto_p256		*p256;
-	uint8_t			 pkax[LE_CRYPTO_P256_SIZE];
-	uint8_t			 pkbx[LE_CRYPTO_P256_SIZE];
-	uint8_t			 dhkey[LE_CRYPTO_P256_SIZE];
-	uint8_t			 na[LE_CRYPTO_KEY_SIZE], nb[LE_CRYPTO_KEY_SIZE];
-	int			 round;		/* passkey round, 0 to 19 */
+	uint8_t				 pkax[LE_CRYPTO_P256_SIZE];
+	uint8_t				 pkbx[LE_CRYPTO_P256_SIZE];
+	uint8_t				 dhkey[LE_CRYPTO_P256_SIZE];
+	uint8_t				 na[LE_CRYPTO_KEY_SIZE];
+	uint8_t				 nb[LE_CRYPTO_KEY_SIZE];
+	/* passkey round, 0 to 19 */
+	int				 round;
 
-	uint8_t			 sconfirm[LE_CRYPTO_KEY_SIZE];	/* Cb, Cbi */
-	uint8_t			 mackey[LE_CRYPTO_KEY_SIZE];
+	/* Cb, Cbi */
+	uint8_t				 sconfirm[LE_CRYPTO_KEY_SIZE];
+	uint8_t				 mackey[LE_CRYPTO_KEY_SIZE];
 
-	uint8_t			 dist;		/* keys still to come */
-	uint8_t			 expect;	/* next key command */
+	uint8_t				 dist;		/* keys still to come */
+	uint8_t				 expect;	/* next key command */
 	struct le_pairing_keys		 keys;
 
 	/*
 	 * Keys that arrived before the encryption change was reported:
 	 * the SMP channel and the HCI events are read separately.
 	 */
-	int			 npending;
-	uint8_t			 pending[4][1 + LE_CRYPTO_KEY_SIZE];
-	size_t			 pendlen[4];
+	int				 npending;
+	uint8_t				 pending[4][1 + LE_CRYPTO_KEY_SIZE];
+	size_t				 pendlen[4];
 };
 
 /* The fields of our Pairing Request (Section 3.5.1) */
@@ -745,6 +749,7 @@ void
 le_pairing_input(struct le_pairing_conn *c, const uint8_t *pdu, size_t len)
 {
 	size_t want;
+	uint8_t reason;
 
 	if (len < 1 || c->timed_out)
 		return;
@@ -759,8 +764,12 @@ le_pairing_input(struct le_pairing_conn *c, const uint8_t *pdu, size_t len)
 	switch (pdu[0]) {
 	case LE_PAIRING_PAIRING_FAILED:
 		if (le_pairing_busy(c)) {
+			/* Reserved reasons count as Unspecified (Table 3.7). */
+			reason = pdu[1];
+			if (reason == 0 || reason > LE_PAIRING_ERR_BUSY)
+				reason = LE_PAIRING_ERR_UNSPECIFIED_REASON;
 			end(c, LE_PAIRING_FAILED);
-			c->ops->failed(c->arg, LE_PAIRING_FAIL_REMOTE, pdu[1]);
+			c->ops->failed(c->arg, LE_PAIRING_FAIL_REMOTE, reason);
 		}
 		return;
 	case LE_PAIRING_SECURITY_REQUEST:

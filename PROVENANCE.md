@@ -1137,6 +1137,52 @@ the 22 of `le_pairing_test` and the 14 of `le_crypto_test`. The
 constants and rules in the code are not yet checked against the
 specification (step 3).
 
+#### K101. `le_pairing` checked against the Core specification (2026-12-24, Read)
+Task B2, step 3, against S3, Vol 3, Part H. As written there: the command
+codes (Table 3.3), IO capabilities (Table 3.4), AuthReq bits (Figure 3.3,
+Table 3.6), Pairing Failed reasons 0x01 to 0x0B (Table 3.7), the 30 s
+timer and when it restarts and stops (3.4), the largest PDU, 65 octets
+(Table 3.2), and every command's length (3.5, 3.6). Our Pairing Request
+(3.5.1); the checks on the Pairing Response, including reserved values,
+key sizes 7 to 16 and no keys we did not ask for (3.5.2, 3.6.1); the key
+size rule and masking (2.3.4), with our minimum of 16. The method chosen
+for a DisplayOnly initiator that sets MITM (Tables 2.6, 2.7 and 2.8), and
+`authenticated` only for Secure Connections Passkey Entry: in v7.0, Table
+2.8 marks LE legacy Passkey Entry Unauthenticated. Legacy phase 2: TK
+from the passkey (2.3.5.3, its example 019655), the confirm exchange,
+refusing a confirm equal to our own, STK = s1(TK, LP_RAND_R, LP_RAND_I)
+(2.3.5.5). Secure Connections: a new key pair for each pairing (2.3.6);
+the debug key refused with Invalid Parameters and a same-X or invalid
+key with DHKey Check Failed (2.3.5.6.1, 3.5.5); the arguments of f4 in
+stage 1, Cai = f4(PKax, PKbx, Nai, rai) and Cbi = f4(PKbx, PKax, Nbi,
+rbi), 20 rounds (2.3.5.6.2, 2.3.5.6.3, Figure 2.4 read as an image); f5
+and f6 in stage 2 (Figure 2.6). Encryption with EDIV and Rand zero
+(2.4.4, 2.4.4.1); key distribution order and formats (3.6.1 to 3.6.5);
+Pairing Not Supported for a Pairing Request (2.3); a Security Request
+ignored while pairing (2.4.6); reserved codes ignored (3.3). Every
+section the comments cite says what they claim. Differences:
+`LE_PAIRING_DIST_LINK_KEY` was 0x04, where Figure 3.11 puts LinkKey at
+bit 3 (0x08) and bit 2 is "Previously used"; nothing used it. Received
+reserved reasons were passed on, where Table 3.7 says they should be
+treated as 0x08. Reasons 0x0C to 0x10 were not defined. Open: which
+passkey bit goes into which round. Figure 2.4 shows ra1 to ra20 without
+saying which end ra1 is, and the text does not say; the code takes the
+least significant bit first. A wrong order would make every Secure
+Connections Passkey Entry fail, not pair insecurely; to be confirmed the
+first time a real keyboard pairs. For the daemon (B5): the growing wait
+after failed pairings (2.3.6) is not in the engine.
+
+#### K102. `le_pairing`: LinkKey, reserved reasons, all reasons (2026-12-24, Tested)
+Task B2. `LE_PAIRING_DIST_LINK_KEY` is 0x08 (Figure 3.11). Reasons 0x0C
+to 0x10 are defined (Table 3.7). A Pairing Failed from the device with a
+reserved reason (0x00, or above 0x10) is reported as 0x08. New test
+`remote_failure_reserved`: 0x00, 0x11 and 0xff arrive as 0x08, and 0x10
+as 0x10. Against the previous `le_pairing.c` it fails three times (the
+three reserved values passed on), and with the change it passes. The
+columns of `struct le_pairing_conn` and the state list were realigned
+after the rename. Built with `WARNS=6` and `-Werror`: no warnings. `kyua
+test`: 37 of 37 passed.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -1214,6 +1260,7 @@ for, and are proposals until the owner or a test changes them.
 | D66 | Task A1 is done (K93, K94): `ubt0` attached, the speaker played, and LE auto-connect was missing, as expected. Not expected, and kept in mind for A9: a cancelled LE connection stayed pending, and a scan failed meanwhile (K93). Decided by the owner | 3.7 | K93, K94 |
 | D67 | `le_crypto` keeps private keys between 1 and r÷2 (Vol 2, Part H, Section 7.6), in `generate` and in `import`, although the section is in the BR/EDR part and LE's Section 2.3.5.6.1 refers to it for a, b and p: this meets the rule however it is read, at the cost of about two tries per key. A change to code `docs/reuse.md` marks Keep. Not chosen: leaving it, with the rule judged BR/EDR only. Decided by the owner | 3.11 | K97, K98 |
 | D68 | Task B1 is done (K95 to K98): `le_crypto.c`, `le_crypto.h` and their 14 tests are in `freebsd/usr.sbin/bluetooth/bluetoothd/`, every sample value is the Core specification's, and all tests pass on 15.1. Starting OpenSSL before a sandbox closes (`docs/reuse.md`) is left for the daemon. Decided by the owner | 3.11 | K95, K96, K97, K98 |
+| D69 | `le_pairing`: `LE_PAIRING_DIST_LINK_KEY` corrected to 0x08; received reserved Pairing Failed reasons reported as 0x08; reasons 0x0C to 0x10 defined. The passkey bit order is left as `fbsd-ble` has it, recorded as open until a real keyboard pairs. Decided by the owner | 3.11 | K101, K102 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
