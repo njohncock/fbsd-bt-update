@@ -57,8 +57,9 @@ OpenSSL from base, which may load things on first use, so it must be started
 up before the sandbox closes. *Not tested.* Check: Core Vol 3, Part H, 2.2.
 
 **`btsm.c`** knows nothing of sockets or files, so it moves easily. It needs:
-- **A stop before pairing without a code.** Today it goes straight on (K53).
-  Our rules need the user's agreement first ([client.md](client.md)).
+- **A stop before pairing without a code.** It went straight on (K53). Our
+  rules need the user's agreement first ([client.md](client.md)). Done in
+  task B2 (K103).
 - **Comparing numbers,** for phones and computers. It only shows a code or
   uses none. The calculation is already in `btsm_crypto.c`. Phase 2b.
 - **Later:** acting as the side that is connected to.
