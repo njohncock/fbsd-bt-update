@@ -5,8 +5,9 @@ for. This file holds the rules for every working session.
 
 ## Where things stand
 
-- **The design is finished; no code has been written.** Do not start coding
-  until the owner says so. The first tasks are in docs/tasks.md.
+- **The first tasks are done** (docs/tasks.md, D78). New tasks are planned in
+  docs/tasks.md and agreed with the owner before any code is written for
+  them.
 - Work on the `dev` branch and push there. No pull requests unless asked.
 - Development and testing are on **FreeBSD 15.1**, written against `CURRENT`.
   Stay on 15.1 until the owner says that the laptop has been upgraded.
