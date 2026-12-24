@@ -1184,6 +1184,7 @@ for, and are proposals until the owner or a test changes them.
 | D65 | An entry added in error may be removed, not only corrected, with the owner's permission each time (rule 8). First used for two entries about the development laptop's sound setup, which is not part of the project (removed in `d5f842f`). Decided by the owner | — | — |
 | D66 | Task A1 is done (K93, K94): `ubt0` attached, the speaker played, and LE auto-connect was missing, as expected. Not expected, and kept in mind for A9: a cancelled LE connection stayed pending, and a scan failed meanwhile (K93). Decided by the owner | 3.7 | K93, K94 |
 | D67 | `le_crypto` keeps private keys between 1 and r÷2 (Vol 2, Part H, Section 7.6), in `generate` and in `import`, although the section is in the BR/EDR part and LE's Section 2.3.5.6.1 refers to it for a, b and p: this meets the rule however it is read, at the cost of about two tries per key. A change to code `docs/reuse.md` marks Keep. Not chosen: leaving it, with the rule judged BR/EDR only. Decided by the owner | 3.11 | K97, K98 |
+| D68 | Task B1 is done (K95 to K98): `le_crypto.c`, `le_crypto.h` and their 14 tests are in `freebsd/usr.sbin/bluetooth/bluetoothd/`, every sample value is the Core specification's, and all tests pass on 15.1. Starting OpenSSL before a sandbox closes (`docs/reuse.md`) is left for the daemon. Decided by the owner | 3.11 | K95, K96, K97, K98 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
