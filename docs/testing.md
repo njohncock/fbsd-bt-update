@@ -3,8 +3,8 @@
 **Status: in use.** Run so far: the rehearsal (section 5, K64), stage 2 for
 `bthid` (tasks A2 to A8a), one stage 3 boot with the unchanged modules
 (section 6, task A1, K93), and the kernel with extra checks (section 7,
-task A8b, K90). Stage 1 runs for `le_crypto` and `le_pairing` (tasks B1
-and B2, K96, K103).
+task A8b, K90). Stage 1 runs for `le_crypto`, `le_pairing`, `att` and `gatt` (tasks
+B1 to B3, K96, K103, K108).
 Marks such as **K52** refer to [PROVENANCE.md](../PROVENANCE.md).
 
 The test machine is a laptop in daily use: FreeBSD 15.1, UFS, an Intel AX201

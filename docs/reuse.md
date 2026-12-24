@@ -82,9 +82,12 @@ open before the daemon started (K16), but it is built around `hcsecd`.
 
 **`gatt.c`** already sends one request at a time, confirms indications and
 answers the few questions a device may ask us. It needs:
-- **Values sent to whoever asked for them.** Today there is one receiver.
+- **Values sent to whoever asked for them.** It had one receiver.
 - **A limit on waiting requests** for each client.
 - **What the cache needs:** noticing that a device's layout has changed.
+
+All three were done in task B3 (K108), the limit as 32 for each device
+(engine.md, section 7).
 
 Check: Core Vol 3, Part F, 3.3 and 3.4, and Part G, 4.
 

@@ -1413,6 +1413,7 @@ for, and are proposals until the owner or a test changes them.
 | D70 | Task B2 is done (K99 to K103): `le_pairing` builds, matches the specification except for the passkey bit order, which stays open until a real keyboard pairs, and stops before Just Works until the user agrees. Tested only against the simulated device. Decided by the owner | 3.11 | K99, K100, K101, K102, K103 |
 | D71 | B3 keeps `fbsd-ble`'s `gatt.c` whole while renaming, then splits out `att.c` as its own step: the ATT layer there must work differently inside, not merely move, and the 18 old tests unchanged check it. Decided by the owner | 3.13 | K104, K105 |
 | D72 | `gatt.c` turns notifications and indications on and off at the device, sharing the CCC between subscribers, rather than leaving it to the daemon: one place, tested, used by both the HID code and GATT watchers (client.md section 5). Decided by the owner | 3.9, 3.13 | K108 |
+| D73 | Task B3 is done (K104 to K108): `att.c` split out of `gatt.c`, both checked against the specification, with several receivers, CCC sharing, a limit of 32 waiting procedures and a Service Changed watch. Tested only against the simulated device. Also a correction: D72's Roadmap column should read 3.2 and 3.8 (the ATT queue and event routing, and the generic GATT interface), not 3.9 and 3.13. Decided by the owner | 3.2, 3.8, 3.13 | K104, K105, K106, K107, K108 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
