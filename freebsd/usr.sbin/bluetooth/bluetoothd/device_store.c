@@ -31,6 +31,9 @@
  * others may come in any order, each at most once.
  */
 
+#include <sys/stat.h>
+
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -753,4 +756,214 @@ device_store_forget(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE])
 			return (-1);
 	}
 	return (fsync(dirfd));
+}
+
+/* --- Reading a directory --- */
+
+struct loaded {
+	char				name[DEVICE_STORE_NAME_SIZE];
+	struct timespec			mtime;
+	int				used;
+	struct device_store_device	d;
+};
+
+/* "<32 lower-case hex digits><suffix>", and the ID it names */
+static int
+our_name(const char *name, const char *suffix,
+    uint8_t id[DEVICE_STORE_ID_SIZE])
+{
+	struct word w = { name, 2 * DEVICE_STORE_ID_SIZE };
+
+	if (strlen(name) != w.len + strlen(suffix) ||
+	    strcmp(name + w.len, suffix) != 0)
+		return (0);
+	return (get_hex(&w, id, DEVICE_STORE_ID_SIZE) == 0);
+}
+
+static int
+by_name(const void *a, const void *b)
+{
+
+	return (strcmp(*(char *const *)a, *(char *const *)b));
+}
+
+static int
+newer(const struct loaded *a, const struct loaded *b)
+{
+
+	if (a->mtime.tv_sec != b->mtime.tv_sec)
+		return (a->mtime.tv_sec > b->mtime.tv_sec);
+	if (a->mtime.tv_nsec != b->mtime.tv_nsec)
+		return (a->mtime.tv_nsec > b->mtime.tv_nsec);
+	/* The same time: the first name, so the choice never varies */
+	return (strcmp(a->name, b->name) < 0);
+}
+
+#define	LOG(name, what) do {						\
+	if (log != NULL)						\
+		log(arg, (name), (what));				\
+} while (0)
+
+/*
+ * One "<id>.device" file into *l: 0 if usable, else -1 after dealing
+ * with it as store.md section 4 says.
+ */
+static int
+load_one(int dirfd, uid_t uid, const char *name, struct loaded *l,
+    device_store_log_cb *log, void *arg)
+{
+	char buf[DEVICE_STORE_FILE_MAX + 1];
+	char damaged[DEVICE_STORE_NAME_SIZE + 8];
+	struct stat st;
+	const char *why = NULL;
+	ssize_t n;
+	int fd, r;
+
+	memset(l, 0, sizeof(*l));
+	/* No links; no waiting on a FIFO left in the directory */
+	fd = openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK |
+	    O_CLOEXEC);
+	if (fd < 0) {
+		LOG(name, errno == ELOOP || errno == EMLINK ?
+		    "a link, not used" : "cannot be opened, not used");
+		return (-1);
+	}
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+		close(fd);
+		LOG(name, "not a regular file, not used");
+		return (-1);
+	}
+	if (st.st_uid != uid || (st.st_mode & 077) != 0) {
+		close(fd);
+		LOG(name, "wrong owner or open to others, not used");
+		return (-1);
+	}
+	n = read(fd, buf, sizeof(buf));
+	close(fd);
+	if (n < 0) {
+		LOG(name, "cannot be read, not used");
+		return (-1);
+	}
+	our_name(name, ".device", l->d.id);
+	r = device_store_parse(buf, n, &l->d, &why);
+	if (r == DEVICE_STORE_NEWER) {
+		/* Going back to an older bluetoothd must not lose it. */
+		LOG(name, "a newer format version, left alone");
+		return (-1);
+	}
+	if (r != 0) {
+		snprintf(damaged, sizeof(damaged), "%s.damaged", name);
+		if (renameat(dirfd, name, dirfd, damaged) == 0)
+			LOG(name, why != NULL ? why : "damaged");
+		else
+			LOG(name, "damaged, and could not be renamed");
+		return (-1);
+	}
+	strlcpy(l->name, name, sizeof(l->name));
+	l->mtime = st.st_mtim;
+	return (0);
+}
+
+int
+device_store_load(int dirfd, uid_t uid, device_store_found_cb *found,
+    device_store_log_cb *log, void *arg)
+{
+	uint8_t id[DEVICE_STORE_ID_SIZE];
+	struct loaded *l = NULL, *a, *b;
+	struct dirent *e;
+	char **names = NULL, **more;
+	size_t nnames = 0, cap = 0, i, j;
+	int fd, nl = 0, count = 0, saved;
+	DIR *dir;
+
+	if ((fd = dup(dirfd)) < 0)
+		return (-1);
+	if ((dir = fdopendir(fd)) == NULL) {
+		saved = errno;
+		close(fd);
+		errno = saved;
+		return (-1);
+	}
+	rewinddir(dir);
+	while ((e = readdir(dir)) != NULL) {
+		if (our_name(e->d_name, ".device.tmp", id)) {
+			/* Never finished (section 3), so never confirmed */
+			if (unlinkat(dirfd, e->d_name, 0) == 0)
+				LOG(e->d_name, "unfinished, deleted");
+			continue;
+		}
+		/* Other names, the cache and .damaged among them, stay. */
+		if (!our_name(e->d_name, ".device", id))
+			continue;
+		if (nnames == cap) {
+			cap = cap == 0 ? 16 : 2 * cap;
+			if ((more = reallocarray(names, cap,
+			    sizeof(*names))) == NULL)
+				goto fail;
+			names = more;
+		}
+		if ((names[nnames] = strdup(e->d_name)) == NULL)
+			goto fail;
+		nnames++;
+	}
+	closedir(dir);
+	dir = NULL;
+	if (nnames > 0)
+		qsort(names, nnames, sizeof(*names), by_name);
+	if ((l = calloc(DEVICE_STORE_DEVICES_MAX, sizeof(*l))) == NULL)
+		goto fail;
+
+	for (i = 0; i < nnames; i++) {
+		if (nl == DEVICE_STORE_DEVICES_MAX) {
+			LOG(names[i], "more devices than allowed, not used");
+			continue;
+		}
+		if (load_one(dirfd, uid, names[i], &l[nl], log, arg) == 0)
+			l[nl++].used = 1;
+	}
+
+	/* Two files with one address: both stay, the newer is used. */
+	for (i = 0; i < (size_t)nl; i++) {
+		for (j = i + 1; j < (size_t)nl; j++) {
+			a = &l[i];
+			b = &l[j];
+			if (!a->used || !b->used ||
+			    a->d.addr_type != b->d.addr_type ||
+			    memcmp(a->d.addr, b->d.addr,
+			    sizeof(a->d.addr)) != 0)
+				continue;
+			if (newer(a, b)) {
+				b->used = 0;
+				LOG(b->name, "same address as a newer file, "
+				    "not used");
+			} else {
+				a->used = 0;
+				LOG(a->name, "same address as a newer file, "
+				    "not used");
+			}
+		}
+	}
+
+	for (i = 0; i < (size_t)nl; i++) {
+		if (!l[i].used)
+			continue;
+		count++;
+		if (found != NULL)
+			found(arg, &l[i].d);
+	}
+	for (i = 0; i < nnames; i++)
+		free(names[i]);
+	free(names);
+	free(l);
+	return (count);
+fail:
+	saved = errno;
+	if (dir != NULL)
+		closedir(dir);
+	for (i = 0; i < nnames; i++)
+		free(names[i]);
+	free(names);
+	free(l);
+	errno = saved;
+	return (-1);
 }

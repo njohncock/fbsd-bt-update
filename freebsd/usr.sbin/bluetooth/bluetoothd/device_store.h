@@ -40,6 +40,8 @@
 #ifndef _DEVICE_STORE_H_
 #define _DEVICE_STORE_H_
 
+#include <sys/types.h>
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -49,6 +51,7 @@
 #define	DEVICE_STORE_ADDR_SIZE		6
 #define	DEVICE_STORE_KEY_SIZE		16	/* Part H 3.6.2, 3.6.4 */
 #define	DEVICE_STORE_NAME_MAX		248	/* Device Name, Part C 12.1 */
+#define	DEVICE_STORE_DEVICES_MAX	256	/* each adapter, store.md 4 */
 #define	DEVICE_STORE_KIND_MAX		32
 #define	DEVICE_STORE_ABILITIES_MAX	128
 
@@ -150,6 +153,21 @@ int	device_store_save(int dirfd, const struct device_store_device *d);
 
 /* Delete a device's files; 0 if none are left, or -1 with errno. */
 int	device_store_forget(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE]);
+
+/*
+ * Read an adapter's directory, as store.md section 4 says: found() is
+ * called for each usable device, in file name order, and log() for each
+ * file left out, deleted or renamed.  Only files owned by uid and closed
+ * to everyone else are read.  Returns the number of devices found, or -1
+ * with errno if the directory cannot be read.
+ */
+typedef void	device_store_found_cb(void *arg,
+		    const struct device_store_device *d);
+typedef void	device_store_log_cb(void *arg, const char *file,
+		    const char *what);
+
+int	device_store_load(int dirfd, uid_t uid, device_store_found_cb *found,
+	    device_store_log_cb *log, void *arg);
 
 #ifdef DEVICE_STORE_TESTING
 /* Called at each step of device_store_save(), for the tests only. */

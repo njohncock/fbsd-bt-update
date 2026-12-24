@@ -1801,6 +1801,43 @@ pass under AddressSanitizer and UndefinedBehaviorSanitizer with no
 reports; leaks were not checked. Only temporary directories in the test
 work directory were used.
 
+#### K131. An adapter's directory is read as store.md section 4 says (2026-12-25, Tested)
+Task B5, part B5c, as agreed. `device_store_load(dirfd, uid, found,
+log, arg)` reads the names in the directory, then the device files in
+name order, and calls `found` for each usable device and `log` for each
+file left out, deleted or renamed. The table of section 4, without the
+cache rows:
+- `<id>.device.tmp`: deleted.
+- Damaged, including longer than 4096 bytes: renamed to
+  `<id>.device.damaged`, replacing an older one, and the rest goes on.
+  `.damaged` files are left alone afterwards.
+- A newer format version: left alone, not used.
+- Not owned by `uid`, open to group or others, not a regular file, or a
+  link: not used, not renamed. Opened with `O_NOFOLLOW` and `O_NONBLOCK`,
+  so a FIFO left there cannot stop the daemon (Judgement).
+- Two files with the same address and address type: both stay, the
+  newer is used; newer means the later modification time, and on equal
+  times the first file name (agreed).
+- More than 256 device files: those after the 256th usable one, in name
+  order, are not used.
+- Other names, among them `adapter`, `.cache` files and IDs not in lower
+  case, are left alone and not logged.
+Test 5 of section 7: `load_good_and_empty`, `load_temporary`,
+`load_damaged`, `load_newer`, `load_owner_and_mode` (another uid stands
+for another owner, since changing owners needs root; modes 0640, 0604,
+0660 refused, 0700 taken; a link, a FIFO, a directory),
+`load_same_address`, `load_limit_and_others`. Ten deliberate breaks in
+scratch builds (temporary files kept; damaged not renamed; a newer
+version renamed as damaged; owner not checked; mode not checked; links
+followed; FIFO waited on; the older file used; address type ignored;
+no limit) each make a test fail. The link break was at first not
+caught, because the link led to a file of the same address and the
+duplicate rule hid it; the test now links to a file of another address,
+and fails as it should. Built with `WARNS=6`: no warnings. `kyua test`:
+102 of 102 passed. The 21 store tests pass under AddressSanitizer and
+UndefinedBehaviorSanitizer with no reports; leaks were not checked.
+Temporary directories only.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

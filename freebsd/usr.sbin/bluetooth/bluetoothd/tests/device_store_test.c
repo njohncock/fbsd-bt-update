@@ -28,7 +28,8 @@
 /*
  * Tests for device_store.c, docs/store.md section 7: the file format
  * (tests 1 and 2, and the strictness that test 2 relies on), and saving
- * and forgetting (tests 3 and 4).  Built with DEVICE_STORE_TESTING.
+ * and forgetting (tests 3 and 4), and reading a directory (test 5).
+ * Built with DEVICE_STORE_TESTING.
  */
 
 #include <sys/param.h>
@@ -790,6 +791,328 @@ ATF_TC_BODY(forget, tc)
 	close(dirfd);
 }
 
+/* --- Reading a directory (test 5) --- */
+
+static struct {
+	int		nfound;
+	uint8_t		found[DEVICE_STORE_DEVICES_MAX + 8]
+			    [DEVICE_STORE_ID_SIZE];
+	int		nlog;
+	char		log[64][DEVICE_STORE_NAME_SIZE + 8];
+	char		why[64][64];
+} L;
+
+static void
+on_found(void *arg __unused, const struct device_store_device *d)
+{
+
+	if (L.nfound < (int)nitems(L.found))
+		memcpy(L.found[L.nfound], d->id, DEVICE_STORE_ID_SIZE);
+	L.nfound++;
+}
+
+static void
+on_log(void *arg __unused, const char *file, const char *what)
+{
+
+	if (L.nlog < (int)nitems(L.log)) {
+		strlcpy(L.log[L.nlog], file, sizeof(L.log[0]));
+		strlcpy(L.why[L.nlog], what, sizeof(L.why[0]));
+	}
+	L.nlog++;
+}
+
+static int
+load(int dirfd, uid_t uid)
+{
+	int n;
+
+	memset(&L, 0, sizeof(L));
+	n = device_store_load(dirfd, uid, on_found, on_log, NULL);
+	ATF_REQUIRE_MSG(n >= 0, "load: %s", strerror(errno));
+	ATF_REQUIRE_EQ(n, L.nfound);
+	return (n);
+}
+
+static int
+found(const uint8_t id[DEVICE_STORE_ID_SIZE])
+{
+	int i;
+
+	for (i = 0; i < L.nfound && i < (int)nitems(L.found); i++)
+		if (memcmp(L.found[i], id, DEVICE_STORE_ID_SIZE) == 0)
+			return (1);
+	return (0);
+}
+
+static int
+logged(const char *file)
+{
+	int i;
+
+	for (i = 0; i < L.nlog && i < (int)nitems(L.log); i++)
+		if (strcmp(L.log[i], file) == 0)
+			return (1);
+	return (0);
+}
+
+/* A saved device with a fresh ID, and its file's name */
+static void
+saved(int dirfd, struct device_store_device *d, char *name)
+{
+
+	device_store_new_id(d->id);
+	ATF_REQUIRE_EQ(0, device_store_save(dirfd, d));
+	device_store_file(d->id, ".device", name);
+}
+
+static void
+put_file(int dirfd, const char *name, const char *data, size_t len,
+    mode_t mode)
+{
+	int fd;
+
+	ATF_REQUIRE((fd = openat(dirfd, name, O_WRONLY | O_CREAT | O_TRUNC,
+	    mode)) >= 0);
+	ATF_REQUIRE_EQ((ssize_t)len, write(fd, data, len));
+	ATF_REQUIRE_EQ(0, fchmod(fd, mode));
+	close(fd);
+}
+
+ATF_TC_WITHOUT_HEAD(load_good_and_empty);
+ATF_TC_BODY(load_good_and_empty, tc)
+{
+	struct device_store_device a, b;
+	char na[DEVICE_STORE_NAME_SIZE], nb[DEVICE_STORE_NAME_SIZE];
+	int dirfd;
+
+	dirfd = fresh_dir();
+	ATF_CHECK_EQ(0, load(dirfd, getuid()));
+	ATF_CHECK_EQ(0, L.nlog);
+	le_device(&a);
+	full_device(&b);
+	saved(dirfd, &a, na);
+	saved(dirfd, &b, nb);
+	ATF_CHECK_EQ(2, load(dirfd, getuid()));
+	ATF_CHECK(found(a.id) && found(b.id));
+	ATF_CHECK_EQ(0, L.nlog);
+	close(dirfd);
+}
+
+/* Row 1: a temporary file is deleted, it was never finished */
+ATF_TC_WITHOUT_HEAD(load_temporary);
+ATF_TC_BODY(load_temporary, tc)
+{
+	struct device_store_device a;
+	char na[DEVICE_STORE_NAME_SIZE], tmp[DEVICE_STORE_NAME_SIZE];
+	int dirfd;
+
+	dirfd = fresh_dir();
+	le_device(&a);
+	saved(dirfd, &a, na);
+	device_store_file(a.id, ".device.tmp", tmp);
+	put_file(dirfd, tmp, "bluetooth-dev", 13, 0600);
+	ATF_CHECK_EQ(1, load(dirfd, getuid()));
+	ATF_CHECK(!exists(dirfd, tmp));
+	ATF_CHECK(logged(tmp));
+	ATF_CHECK(same_text(dirfd, na, &a));
+	close(dirfd);
+}
+
+/* Row 2: a damaged file is renamed to .damaged, the rest goes on */
+ATF_TC_WITHOUT_HEAD(load_damaged);
+ATF_TC_BODY(load_damaged, tc)
+{
+	struct device_store_device a, b;
+	char na[DEVICE_STORE_NAME_SIZE], nb[DEVICE_STORE_NAME_SIZE];
+	char dmg[DEVICE_STORE_NAME_SIZE + 8], big[DEVICE_STORE_FILE_MAX + 1];
+	char buf[64];
+	int dirfd;
+
+	dirfd = fresh_dir();
+	le_device(&a);
+	full_device(&b);
+	saved(dirfd, &a, na);
+	saved(dirfd, &b, nb);
+	put_file(dirfd, nb, "bluetooth-device 0\naddress", 26, 0600);
+	ATF_CHECK_EQ(1, load(dirfd, getuid()));
+	ATF_CHECK(found(a.id) && !found(b.id));
+	ATF_CHECK(logged(nb));
+	snprintf(dmg, sizeof(dmg), "%s.damaged", nb);
+	ATF_CHECK(!exists(dirfd, nb));
+	ATF_CHECK_EQ(26, read_file(dirfd, dmg, buf, sizeof(buf)));
+
+	/* Again, over the older .damaged; and a file over the limit */
+	put_file(dirfd, nb, "x", 1, 0600);
+	memset(big, 'x', sizeof(big));
+	put_file(dirfd, na, big, sizeof(big), 0600);
+	ATF_CHECK_EQ(0, load(dirfd, getuid()));
+	ATF_CHECK_EQ(1, read_file(dirfd, dmg, buf, sizeof(buf)));
+	snprintf(dmg, sizeof(dmg), "%s.damaged", na);
+	ATF_CHECK(exists(dirfd, dmg));
+	ATF_CHECK(!exists(dirfd, na));
+	/* .damaged files are left alone afterwards */
+	ATF_CHECK_EQ(0, load(dirfd, getuid()));
+	ATF_CHECK_EQ(0, L.nlog);
+	close(dirfd);
+}
+
+/* Row 3: a newer format version is left alone and not used */
+ATF_TC_WITHOUT_HEAD(load_newer);
+ATF_TC_BODY(load_newer, tc)
+{
+	static const char f[] = "bluetooth-device 1\nanything\n";
+	struct device_store_device a;
+	char na[DEVICE_STORE_NAME_SIZE], buf[64];
+	int dirfd;
+
+	dirfd = fresh_dir();
+	le_device(&a);
+	saved(dirfd, &a, na);
+	put_file(dirfd, na, f, strlen(f), 0600);
+	ATF_CHECK_EQ(0, load(dirfd, getuid()));
+	ATF_CHECK(logged(na));
+	ATF_CHECK_EQ((int)strlen(f), read_file(dirfd, na, buf, sizeof(buf)));
+	ATF_CHECK(memcmp(buf, f, strlen(f)) == 0);
+	close(dirfd);
+}
+
+/*
+ * Row 5: the wrong owner, or open to others, is not used; nor is
+ * anything that is not a regular file.  The owner is checked against the
+ * uid given, so another uid stands for a file of another owner.
+ */
+ATF_TC_WITHOUT_HEAD(load_owner_and_mode);
+ATF_TC_BODY(load_owner_and_mode, tc)
+{
+	struct device_store_device a, b;
+	char na[DEVICE_STORE_NAME_SIZE], nb[DEVICE_STORE_NAME_SIZE];
+	char other[DEVICE_STORE_NAME_SIZE];
+	uint8_t id[DEVICE_STORE_ID_SIZE];
+	mode_t modes[] = { 0640, 0604, 0660, 0700 };
+	size_t i;
+	int dirfd;
+
+	dirfd = fresh_dir();
+	le_device(&a);
+	saved(dirfd, &a, na);
+	ATF_CHECK_EQ(0, load(dirfd, getuid() + 1));
+	ATF_CHECK(logged(na));
+	ATF_CHECK(same_text(dirfd, na, &a));		/* not renamed */
+
+	for (i = 0; i < nitems(modes); i++) {
+		ATF_REQUIRE_EQ(0, fchmodat(dirfd, na, modes[i], 0));
+		ATF_CHECK_EQ_MSG(modes[i] == 0700 ? 1 : 0,
+		    load(dirfd, getuid()), "mode %o", modes[i]);
+	}
+	ATF_REQUIRE_EQ(0, fchmodat(dirfd, na, 0600, 0));
+
+	/*
+	 * A link, a FIFO and a directory under device names.  The link
+	 * leads to a good file of another address, so that following it
+	 * would add a device.
+	 */
+	full_device(&b);
+	saved(dirfd, &b, nb);
+	ATF_REQUIRE_EQ(0, renameat(dirfd, nb, dirfd, "target"));
+	ATF_REQUIRE_EQ(0, symlinkat("target", dirfd, nb));
+	device_store_new_id(id);
+	device_store_file(id, ".device", other);
+	ATF_REQUIRE_EQ(0, mkfifoat(dirfd, other, 0600));
+	ATF_CHECK_EQ(1, load(dirfd, getuid()));	/* only a */
+	ATF_CHECK(logged(nb) && logged(other));
+	ATF_REQUIRE_EQ(0, unlinkat(dirfd, other, 0));
+	ATF_REQUIRE_EQ(0, mkdirat(dirfd, other, 0700));
+	ATF_CHECK_EQ(1, load(dirfd, getuid()));
+	ATF_CHECK(logged(other));
+	ATF_CHECK(exists(dirfd, nb) && exists(dirfd, other));
+	close(dirfd);
+}
+
+/* Row 6: two files with one address: both stay, the newer is used */
+ATF_TC_WITHOUT_HEAD(load_same_address);
+ATF_TC_BODY(load_same_address, tc)
+{
+	struct device_store_device a, b, c;
+	char na[DEVICE_STORE_NAME_SIZE], nb[DEVICE_STORE_NAME_SIZE];
+	char nc[DEVICE_STORE_NAME_SIZE];
+	struct timespec t[2];
+	const uint8_t *first;
+	int dirfd;
+
+	dirfd = fresh_dir();
+	le_device(&a);
+	b = a;
+	memcpy(b.alias, "Other", 5);
+	b.alias_len = 5;
+	saved(dirfd, &a, na);
+	saved(dirfd, &b, nb);
+	bare_device(&c);				/* another address */
+	saved(dirfd, &c, nc);
+
+	t[0].tv_sec = t[1].tv_sec = 1000000;
+	t[0].tv_nsec = t[1].tv_nsec = 0;
+	ATF_REQUIRE_EQ(0, utimensat(dirfd, na, t, 0));
+	t[1].tv_nsec = 1;
+	ATF_REQUIRE_EQ(0, utimensat(dirfd, nb, t, 0));
+	ATF_CHECK_EQ(2, load(dirfd, getuid()));
+	ATF_CHECK(found(b.id) && !found(a.id) && found(c.id));
+	ATF_CHECK(logged(na) && !logged(nb));
+
+	t[1].tv_sec = 2000000;
+	ATF_REQUIRE_EQ(0, utimensat(dirfd, na, t, 0));
+	ATF_CHECK_EQ(2, load(dirfd, getuid()));
+	ATF_CHECK(found(a.id) && !found(b.id));
+
+	/* The same time: the first name */
+	ATF_REQUIRE_EQ(0, utimensat(dirfd, nb, t, 0));
+	first = strcmp(na, nb) < 0 ? a.id : b.id;
+	ATF_CHECK_EQ(2, load(dirfd, getuid()));
+	ATF_CHECK(found(first));
+	ATF_CHECK(exists(dirfd, na) && exists(dirfd, nb));
+
+	/* A public address equal to a static one's octets is another */
+	c = a;
+	c.addr_type = DEVICE_STORE_ADDR_PUBLIC;
+	saved(dirfd, &c, nc);
+	ATF_CHECK_EQ(3, load(dirfd, getuid()));
+	close(dirfd);
+}
+
+/* The limit of 256 devices; other names left alone */
+ATF_TC_WITHOUT_HEAD(load_limit_and_others);
+ATF_TC_BODY(load_limit_and_others, tc)
+{
+	struct device_store_device d;
+	char name[DEVICE_STORE_NAME_SIZE];
+	static const char *const others[] = {
+		"adapter", "notes.txt",
+		"000F1E2D3C4B5A69788796A5B4C3D2E1.device",	/* upper case */
+		"000f1e2d3c4b5a69788796a5b4c3d2e.device",	/* 31 digits */
+		"000f1e2d3c4b5a69788796a5b4c3d2e1.devices",
+		"000f1e2d3c4b5a69788796a5b4c3d2e1.cache",
+	};
+	size_t i;
+	int dirfd;
+
+	dirfd = fresh_dir();
+	for (i = 0; i < nitems(others); i++)
+		put_file(dirfd, others[i], "x", 1, 0600);
+	for (i = 0; i < DEVICE_STORE_DEVICES_MAX + 1; i++) {
+		bare_device(&d);
+		d.addr[0] = (uint8_t)i;
+		d.addr[1] = (uint8_t)(i >> 8);
+		saved(dirfd, &d, name);
+	}
+	ATF_CHECK_EQ(DEVICE_STORE_DEVICES_MAX, load(dirfd, getuid()));
+	ATF_CHECK_EQ(1, L.nlog);
+	for (i = 0; i < nitems(others); i++) {
+		ATF_CHECK(exists(dirfd, others[i]));
+		ATF_CHECK(!logged(others[i]));
+	}
+	close(dirfd);
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 
@@ -807,6 +1130,13 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, disk_full);
 	ATF_TP_ADD_TC(tp, save_fails_cleanly);
 	ATF_TP_ADD_TC(tp, forget);
+	ATF_TP_ADD_TC(tp, load_good_and_empty);
+	ATF_TP_ADD_TC(tp, load_temporary);
+	ATF_TP_ADD_TC(tp, load_damaged);
+	ATF_TP_ADD_TC(tp, load_newer);
+	ATF_TP_ADD_TC(tp, load_owner_and_mode);
+	ATF_TP_ADD_TC(tp, load_same_address);
+	ATF_TP_ADD_TC(tp, load_limit_and_others);
 
 	return (atf_no_error());
 }
