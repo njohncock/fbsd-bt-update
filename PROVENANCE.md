@@ -1495,6 +1495,20 @@ two adapters reaching one device would be refused (Judgement: harmless
 with one adapter). `tools/build-modules.sh`: all modules built, no
 warnings. `mandoc -Tlint`: no messages. Nothing loaded.
 
+#### K119. Encryption Change for an unknown link no longer crashes (2026-12-25, Read; only compiled)
+Task A9, commit 8, fixing K57. New code. In `encryption_change()`
+(`ng_hci_evnt.c`), the change is passed up with `ng_hci_lp_enc_change()`
+only when a connection matches the handle; that function reads
+`con->unit` at once, so a NULL `con` would crash the kernel. Both cases
+did: a success for an unknown handle (warned, then went on) and a
+failure for one (not warned). A failure for an unknown handle is now
+warned about too. Core, Vol 4 Part E, §7.7.8: version 1 of the event is
+0x08 with Status (1 octet; 0x01 to 0xFF means the attempt failed),
+Connection_Handle (2 octets) and Encryption_Enabled, matching
+`ng_hci_encryption_change_ep`. Still not known whether an adapter ever
+sends such an event. `tools/build-modules.sh`: all modules built, no
+warnings. Nothing loaded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

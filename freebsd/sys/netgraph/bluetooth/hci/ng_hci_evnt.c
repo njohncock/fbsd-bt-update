@@ -1026,8 +1026,17 @@ encryption_change(ng_hci_unit_p unit, struct mbuf *event)
 "%s: %s - failed to change encryption mode, status=%d\n",
 			__func__, NG_NODE_NAME(unit->node), ep->status);
 
-	/*Anyway, propagete encryption status to upper layer*/
-	ng_hci_lp_enc_change(con, con->encryption_mode);
+	/*
+	 * Anyway, propagate encryption status to upper layer, if the link
+	 * is known: an event for an unknown handle, whatever its status,
+	 * has no connection to tell about.
+	 */
+	if (con != NULL)
+		ng_hci_lp_enc_change(con, con->encryption_mode);
+	else if (ep->status != 0)
+		NG_HCI_ALERT(
+"%s: %s - invalid connection handle=%d\n",
+			__func__, NG_NODE_NAME(unit->node), h);
 
 	NG_FREE_M(event);
 
