@@ -53,6 +53,7 @@
 #define	ATT_MAX_VALUE		512	/* Part F 3.2.9 */
 #define	ATT_MAX_PDU		517	/* 512-octet value + header */
 #define	ATT_TIMEOUT		30	/* seconds, Part F 3.3.3 */
+#define	ATT_MAX_QUEUED		32	/* transactions waiting, engine.md 7 */
 
 /* ATT opcodes (Part F 3.4.8) */
 #define	ATT_ERROR_RSP			0x01
@@ -156,7 +157,11 @@ uint16_t	 att_rx_mtu(const struct att_bearer *b);
 void		 att_mtu_offered(struct att_bearer *b, uint16_t mtu);
 int		 att_dead(const struct att_bearer *b);
 
-/* Queue a transaction; 0, or -1 with errno EPIPE if the bearer is dead. */
+/*
+ * Queue a transaction: 0, or -1 with errno EPIPE if the bearer is dead or
+ * EBUSY if ATT_MAX_QUEUED transactions are already queued.  A
+ * transaction counts once, however many requests it sends.
+ */
 int		 att_queue(struct att_bearer *b, struct att_trans *t);
 void		 att_request(struct att_bearer *b, const uint8_t *pdu,
 		    size_t len);

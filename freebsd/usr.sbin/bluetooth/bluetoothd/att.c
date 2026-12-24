@@ -47,6 +47,7 @@ struct att_bearer {
 	uint16_t		 mtu;		/* ATT_MTU */
 	int			 dead;
 	uint8_t			 pending;	/* request opcode, or 0 */
+	int			 nqueued;
 	time_t			 deadline;
 	STAILQ_HEAD(, att_trans) queue;
 };
@@ -86,6 +87,7 @@ att_free(struct att_bearer *b, void (*release)(struct att_trans *t))
 		return;
 	while ((t = STAILQ_FIRST(&b->queue)) != NULL) {
 		STAILQ_REMOVE_HEAD(&b->queue, next);
+		b->nqueued--;
 		release(t);
 	}
 	free(b);
@@ -137,6 +139,7 @@ finish(struct att_bearer *b, int error)
 	if ((t = STAILQ_FIRST(&b->queue)) == NULL)
 		return;
 	STAILQ_REMOVE_HEAD(&b->queue, next);
+	b->nqueued--;
 	t->done(b, t, error);
 }
 
@@ -209,7 +212,12 @@ att_queue(struct att_bearer *b, struct att_trans *t)
 		errno = EPIPE;
 		return (-1);
 	}
+	if (b->nqueued >= ATT_MAX_QUEUED) {
+		errno = EBUSY;
+		return (-1);
+	}
 	STAILQ_INSERT_TAIL(&b->queue, t, next);
+	b->nqueued++;
 	kick(b);
 	return (0);
 }

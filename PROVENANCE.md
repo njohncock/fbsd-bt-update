@@ -1296,6 +1296,42 @@ after its last two edits the files are `att.c` 336 lines, `att.h` 174
 and `gatt.c` 863, not 335, 167 and 862. Rebuilt: no warnings; `kyua
 test`: 61 of 61 passed.
 
+#### K108. Several receivers, the request limit and Service Changed (2026-12-25, Tested)
+Task B3, step 4, the three items of reuse.md section 3 (D72).
+`gatt_subscribe()` adds a receiver for one handle's notifications and
+indications, and `gatt_unsubscribe()` removes it; every value goes to
+each subscriber to its handle, after the general `value` callback, which
+may now be NULL. Indications are confirmed once, after all of them.
+Subscribers may subscribe and unsubscribe during a delivery: those
+removed are skipped and freed after it, those added get the next value.
+Given a CCC handle, the client writes the Client Characteristic
+Configuration (Part G 3.3.3.3) only when the bits all subscribers want
+change: on for the first, off after the last. A refused write is
+remembered, so the next change writes again. A subscriber whose bits
+are already requested is told "done" at once, even if the first
+subscriber's write is still on its way (Judgement: acceptable, since the
+values follow when it lands, and a failure makes the next subscription
+write again). `att.c` refuses a 33rd waiting transaction with EBUSY
+(engine.md section 7); a procedure counts once however many requests it
+sends. `gatt_watch_changed()` subscribes to the Service Changed value
+with indications on and reports each range; an indication shorter or
+longer than 4 octets, with start 0 or start after end, or a
+notification, is not reported (Judgement: Part G 7.1 defines the value
+as two handles, start and end, and handle 0 is invalid), and
+indications are confirmed either way. Finding the Service Changed handle
+is left to discovery (B4 and the daemon). Reading the code back found a
+use after free on a path where the bearer dies inside the CCC write;
+fixed by looking the CCC record up again. Six new tests:
+`subscribe_two`, `subscribe_during_delivery`, `subscribe_indication`,
+`subscribe_errors`, `queue_limit`, `service_changed`. Six deliberate
+breaks in a scratch copy (no limit, first subscriber only, writing the
+CCC every time, values to subscribers added during a delivery, no check
+of the Service Changed range, no retry after a refused write) each make
+the matching test fail. All 24 GATT tests pass under AddressSanitizer
+and UndefinedBehaviorSanitizer with no reports; leaks were not checked.
+Built with `WARNS=6` and `-Werror`: no warnings. `kyua test`: 67 of 67
+passed.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -1376,6 +1412,7 @@ for, and are proposals until the owner or a test changes them.
 | D69 | `le_pairing`: `LE_PAIRING_DIST_LINK_KEY` corrected to 0x08; received reserved Pairing Failed reasons reported as 0x08; reasons 0x0C to 0x10 defined. The passkey bit order is left as `fbsd-ble` has it, recorded as open until a real keyboard pairs. Decided by the owner | 3.11 | K101, K102 |
 | D70 | Task B2 is done (K99 to K103): `le_pairing` builds, matches the specification except for the passkey bit order, which stays open until a real keyboard pairs, and stops before Just Works until the user agrees. Tested only against the simulated device. Decided by the owner | 3.11 | K99, K100, K101, K102, K103 |
 | D71 | B3 keeps `fbsd-ble`'s `gatt.c` whole while renaming, then splits out `att.c` as its own step: the ATT layer there must work differently inside, not merely move, and the 18 old tests unchanged check it. Decided by the owner | 3.13 | K104, K105 |
+| D72 | `gatt.c` turns notifications and indications on and off at the device, sharing the CCC between subscribers, rather than leaving it to the daemon: one place, tested, used by both the HID code and GATT watchers (client.md section 5). Decided by the owner | 3.9, 3.13 | K108 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

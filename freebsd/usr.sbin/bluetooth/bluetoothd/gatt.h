@@ -57,6 +57,7 @@
 #define	GATT_DEFAULT_MTU	ATT_DEFAULT_MTU
 #define	GATT_MAX_VALUE		ATT_MAX_VALUE
 #define	GATT_TIMEOUT		ATT_TIMEOUT
+#define	GATT_MAX_QUEUED		ATT_MAX_QUEUED
 
 /* Attribute types (Assigned Numbers) used here */
 #define	GATT_UUID_PRIMARY_SERVICE	0x2800
@@ -97,8 +98,9 @@ struct gatt_ops {
 	/* Send one ATT PDU.  Return 0, or -1 if the bearer is unusable. */
 	int	(*send)(void *arg, const uint8_t *pdu, size_t len);
 	/*
-	 * A notification or indication (Part F 3.4.7.1-2).  Indications
-	 * are confirmed by the client after this returns.
+	 * Every notification or indication (Part F 3.4.7.1-2), before the
+	 * subscribers to its handle get it; may be NULL.  Indications are
+	 * confirmed after all of them return.
 	 */
 	void	(*value)(void *arg, uint16_t handle, const uint8_t *value,
 		    size_t len, int indication);
@@ -146,6 +148,33 @@ int		 gatt_write(struct gatt_client *c, uint16_t handle,
 		    void *cbarg);
 int		 gatt_write_cmd(struct gatt_client *c, uint16_t handle,
 		    const uint8_t *value, size_t len);
+
+/*
+ * Subscriptions: each notification or indication goes to every
+ * subscriber to its handle.  With a CCC handle, the client turns the
+ * value on at the device for the first subscriber and off after the
+ * last, writing the Client Characteristic Configuration (Part G 3.3.3.3)
+ * only when the bits all subscribers want change; ccc_bits is
+ * GATT_CCC_NOTIFY or GATT_CCC_INDICATE, or both.  done reports that
+ * write, or 0 at once when nothing needed writing; it may be NULL.  A
+ * subscriber may subscribe and unsubscribe from inside its callback.
+ * gatt_watch_changed() subscribes to the Service Changed value (Part G
+ * 7.1), turns on its indications, and reports each valid range.
+ * Both return NULL with errno EINVAL, EPIPE, EBUSY or ENOMEM.
+ */
+typedef void	gatt_value_cb(void *arg, uint16_t handle, const uint8_t *value,
+		    size_t len, int indication);
+typedef void	gatt_changed_cb(void *arg, uint16_t start, uint16_t end);
+
+struct gatt_sub;
+
+struct gatt_sub	*gatt_subscribe(struct gatt_client *c, uint16_t handle,
+		    uint16_t ccc_handle, uint16_t ccc_bits, gatt_value_cb *cb,
+		    void *arg, gatt_done_cb *done, void *cbarg);
+struct gatt_sub	*gatt_watch_changed(struct gatt_client *c, uint16_t handle,
+		    uint16_t ccc_handle, gatt_changed_cb *changed, void *arg,
+		    gatt_done_cb *done, void *cbarg);
+void		 gatt_unsubscribe(struct gatt_client *c, struct gatt_sub *s);
 
 /* Input, and the transaction timer (monotonic seconds, 0 = stopped) */
 void		 gatt_input(struct gatt_client *c, const uint8_t *pdu,

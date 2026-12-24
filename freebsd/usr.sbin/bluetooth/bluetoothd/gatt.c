@@ -34,6 +34,7 @@
 
 #include <sys/param.h>
 #include <sys/endian.h>
+#include <sys/queue.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -87,11 +88,46 @@ struct attr {
 
 #define	NATTRS	5
 
+/* A receiver of one handle's values */
+struct gatt_sub {
+	TAILQ_ENTRY(gatt_sub)	 next;
+	uint16_t		 handle;
+	uint16_t		 ccc_handle;	/* 0: not managed here */
+	uint16_t		 ccc_bits;
+	gatt_value_cb		*value;
+	gatt_changed_cb		*changed;	/* or a Service Changed watch */
+	void			*arg;
+	int			 removed;	/* left during a delivery */
+	int			 fresh;		/* came during a delivery */
+};
+
+/* What we last asked a value's CCC to be */
+struct gatt_ccc {
+	TAILQ_ENTRY(gatt_ccc)	 next;
+	uint16_t		 handle;	/* value handle */
+	uint16_t		 ccc_handle;
+	uint16_t		 requested;	/* or CCC_UNKNOWN */
+};
+
+#define	CCC_UNKNOWN		0xffff	/* a write failed: write again */
+
+/* A CCC write in flight */
+struct ccc_write {
+	struct gatt_client	*c;
+	uint16_t		 handle;
+	uint16_t		 bits;
+	gatt_done_cb		*done;
+	void			*cbarg;
+};
+
 struct gatt_client {
 	const struct gatt_ops	*ops;
 	void			*arg;
 	struct att_bearer	*att;
 	int			 mtu_requested;
+	TAILQ_HEAD(, gatt_sub)	 subs;
+	TAILQ_HEAD(, gatt_ccc)	 cccs;
+	int			 delivering;
 
 	/* The GAP Service (Part C 12): handles 1-5 */
 	struct attr		 attrs[NATTRS];
@@ -159,13 +195,42 @@ att_send_cb(void *arg, const uint8_t *pdu, size_t len)
 	return (c->ops->send(c->arg, pdu, len));
 }
 
+/* Deliver a value to the general receiver, then to each subscriber. */
 static void
 att_value_cb(void *arg, uint16_t handle, const uint8_t *value, size_t len,
     int indication)
 {
 	struct gatt_client *c = arg;
+	struct gatt_sub *s, *t;
+	uint16_t start, end;
 
-	c->ops->value(c->arg, handle, value, len, indication);
+	if (c->ops->value != NULL)
+		c->ops->value(c->arg, handle, value, len, indication);
+	c->delivering++;
+	TAILQ_FOREACH(s, &c->subs, next) {
+		if (s->removed || s->fresh || s->handle != handle)
+			continue;
+		if (s->value != NULL) {
+			s->value(s->arg, handle, value, len, indication);
+			continue;
+		}
+		/* Service Changed: two handles, indicated (Part G 7.1) */
+		if (!indication || len != 4)
+			continue;
+		start = le16dec(&value[0]);
+		end = le16dec(&value[2]);
+		if (start != 0 && start <= end)
+			s->changed(s->arg, start, end);
+	}
+	if (--c->delivering > 0)
+		return;
+	TAILQ_FOREACH_SAFE(s, &c->subs, next, t) {
+		s->fresh = 0;
+		if (s->removed) {
+			TAILQ_REMOVE(&c->subs, s, next);
+			free(s);
+		}
+	}
 }
 
 static const struct att_ops att_ops = {
@@ -189,6 +254,8 @@ gatt_new(const struct gatt_ops *ops, void *arg, uint16_t rx_mtu,
 		free(c);
 		return (NULL);
 	}
+	TAILQ_INIT(&c->subs);
+	TAILQ_INIT(&c->cccs);
 
 	le16enc(c->gap_uuid, GATT_UUID_GAP_SERVICE);
 	c->name_decl[0] = GATT_PROP_READ;
@@ -242,9 +309,20 @@ void
 gatt_free(struct gatt_client *c)
 {
 
+	struct gatt_sub *s;
+	struct gatt_ccc *e;
+
 	if (c == NULL)
 		return;
 	att_free(c->att, op_release);
+	while ((s = TAILQ_FIRST(&c->subs)) != NULL) {
+		TAILQ_REMOVE(&c->subs, s, next);
+		free(s);
+	}
+	while ((e = TAILQ_FIRST(&c->cccs)) != NULL) {
+		TAILQ_REMOVE(&c->cccs, e, next);
+		free(e);
+	}
 	free(c);
 }
 
@@ -851,6 +929,225 @@ invalid_handle:
 	return;
 not_found:
 	att_send_error(c->att, p[0], start, ATT_ERR_ATTRIBUTE_NOT_FOUND);
+}
+
+/* --- Subscriptions --- */
+
+static struct gatt_ccc *
+ccc_find(struct gatt_client *c, uint16_t handle)
+{
+	struct gatt_ccc *e;
+
+	TAILQ_FOREACH(e, &c->cccs, next)
+		if (e->handle == handle)
+			return (e);
+	return (NULL);
+}
+
+/* The CCC bits all present subscribers to a handle want */
+static uint16_t
+ccc_wanted(struct gatt_client *c, uint16_t handle)
+{
+	struct gatt_sub *s;
+	uint16_t bits = 0;
+
+	TAILQ_FOREACH(s, &c->subs, next)
+		if (!s->removed && s->handle == handle && s->ccc_handle != 0)
+			bits |= s->ccc_bits;
+	return (bits);
+}
+
+/* Forget a CCC that is off and wanted by nobody. */
+static void
+ccc_tidy(struct gatt_client *c, struct gatt_ccc *e)
+{
+
+	if (e->requested == 0 && ccc_wanted(c, e->handle) == 0) {
+		TAILQ_REMOVE(&c->cccs, e, next);
+		free(e);
+	}
+}
+
+static void
+ccc_written(void *arg, int error)
+{
+	struct ccc_write *w = arg;
+	struct gatt_ccc *e;
+
+	if (error != 0 && (e = ccc_find(w->c, w->handle)) != NULL &&
+	    e->requested == w->bits)
+		e->requested = CCC_UNKNOWN;
+	if (w->done != NULL)
+		w->done(w->cbarg, error);
+	free(w);
+}
+
+/*
+ * Bring a handle's CCC to what its subscribers want, writing it only if
+ * that differs from what we last asked for.  Returns 0, or -1 if the
+ * write could not be queued.
+ */
+static int
+ccc_update(struct gatt_client *c, uint16_t handle, uint16_t ccc_handle,
+    gatt_done_cb *done, void *cbarg)
+{
+	struct gatt_ccc *e;
+	struct ccc_write *w;
+	uint16_t want, old;
+	uint8_t v[2];
+
+	want = ccc_wanted(c, handle);
+	if ((e = ccc_find(c, handle)) == NULL) {
+		if (want == 0) {
+			if (done != NULL)
+				done(cbarg, 0);
+			return (0);
+		}
+		if ((e = calloc(1, sizeof(*e))) == NULL)
+			return (-1);
+		e->handle = handle;
+		e->ccc_handle = ccc_handle;
+		TAILQ_INSERT_TAIL(&c->cccs, e, next);
+	}
+	if (want == e->requested) {
+		ccc_tidy(c, e);
+		if (done != NULL)
+			done(cbarg, 0);
+		return (0);
+	}
+	if ((w = calloc(1, sizeof(*w))) == NULL) {
+		ccc_tidy(c, e);
+		return (-1);
+	}
+	w->c = c;
+	w->handle = handle;
+	w->bits = want;
+	w->done = done;
+	w->cbarg = cbarg;
+	old = e->requested;
+	e->requested = want;
+	le16enc(v, want);
+	if (gatt_write(c, e->ccc_handle, v, sizeof(v), ccc_written, w) != 0) {
+		e->requested = old;
+		ccc_tidy(c, e);
+		free(w);
+		return (-1);
+	}
+	/*
+	 * The write may already have failed and been reported, and the
+	 * report may have changed the subscriptions: look the CCC up again.
+	 */
+	if ((e = ccc_find(c, handle)) != NULL)
+		ccc_tidy(c, e);
+	return (0);
+}
+
+static struct gatt_sub *
+subscribe(struct gatt_client *c, uint16_t handle, uint16_t ccc_handle,
+    uint16_t ccc_bits, gatt_value_cb *cb, gatt_changed_cb *changed,
+    void *arg, gatt_done_cb *done, void *cbarg)
+{
+	struct gatt_sub *s;
+	struct gatt_ccc *e;
+	int saved;
+
+	if (handle == 0 || (ccc_handle != 0 && (ccc_bits == 0 ||
+	    (ccc_bits & ~(GATT_CCC_NOTIFY | GATT_CCC_INDICATE)) != 0)) ||
+	    (ccc_handle != 0 && (e = ccc_find(c, handle)) != NULL &&
+	    e->ccc_handle != ccc_handle)) {
+		errno = EINVAL;
+		return (NULL);
+	}
+	if (att_dead(c->att)) {
+		errno = EPIPE;
+		return (NULL);
+	}
+	if ((s = calloc(1, sizeof(*s))) == NULL)
+		return (NULL);
+	s->handle = handle;
+	s->ccc_handle = ccc_handle;
+	s->ccc_bits = ccc_handle != 0 ? ccc_bits : 0;
+	s->value = cb;
+	s->changed = changed;
+	s->arg = arg;
+	s->fresh = c->delivering > 0;
+	TAILQ_INSERT_TAIL(&c->subs, s, next);
+	if (ccc_handle == 0) {
+		if (done != NULL)
+			done(cbarg, 0);
+		return (s);
+	}
+	if (ccc_update(c, handle, ccc_handle, done, cbarg) != 0) {
+		saved = errno;
+		TAILQ_REMOVE(&c->subs, s, next);
+		free(s);
+		errno = saved;
+		return (NULL);
+	}
+	return (s);
+}
+
+struct gatt_sub *
+gatt_subscribe(struct gatt_client *c, uint16_t handle, uint16_t ccc_handle,
+    uint16_t ccc_bits, gatt_value_cb *cb, void *arg, gatt_done_cb *done,
+    void *cbarg)
+{
+
+	if (cb == NULL) {
+		errno = EINVAL;
+		return (NULL);
+	}
+	return (subscribe(c, handle, ccc_handle, ccc_bits, cb, NULL, arg,
+	    done, cbarg));
+}
+
+struct gatt_sub *
+gatt_watch_changed(struct gatt_client *c, uint16_t handle,
+    uint16_t ccc_handle, gatt_changed_cb *changed, void *arg,
+    gatt_done_cb *done, void *cbarg)
+{
+
+	if (changed == NULL) {
+		errno = EINVAL;
+		return (NULL);
+	}
+	return (subscribe(c, handle, ccc_handle, GATT_CCC_INDICATE, NULL,
+	    changed, arg, done, cbarg));
+}
+
+/*
+ * Stop a subscription.  The last one leaving a CCC turns it off at the
+ * device, if the bearer still works; that write's result is not
+ * reported.
+ */
+void
+gatt_unsubscribe(struct gatt_client *c, struct gatt_sub *s)
+{
+	struct gatt_ccc *e;
+	uint16_t handle, ccc_handle;
+
+	if (s == NULL || s->removed)
+		return;
+	handle = s->handle;
+	ccc_handle = s->ccc_handle;
+	if (c->delivering > 0)
+		s->removed = 1;
+	else {
+		TAILQ_REMOVE(&c->subs, s, next);
+		free(s);
+	}
+	if (ccc_handle == 0)
+		return;
+	if (!att_dead(c->att) &&
+	    ccc_update(c, handle, ccc_handle, NULL, NULL) == 0)
+		return;
+	if ((e = ccc_find(c, handle)) != NULL) {
+		e->requested = CCC_UNKNOWN;
+		if (ccc_wanted(c, handle) == 0) {
+			TAILQ_REMOVE(&c->cccs, e, next);
+			free(e);
+		}
+	}
 }
 
 /* --- Input --- */

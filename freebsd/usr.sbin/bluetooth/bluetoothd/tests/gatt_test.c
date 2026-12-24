@@ -38,6 +38,7 @@
 
 #include <sys/param.h>
 #include <sys/endian.h>
+#include <errno.h>
 #include <string.h>
 
 #include <atf-c.h>
@@ -55,7 +56,7 @@ static const uint8_t vendor_char[16] = {
 };
 static uint8_t report_map[100];
 static uint16_t h_hid, h_hid_end, h_report_map, h_report, h_cccd, h_ref;
-static uint16_t h_secret, h_battery, h_vendor;
+static uint16_t h_secret, h_battery, h_vendor, h_sc, h_sc_ccc;
 
 static void
 mouse_db(void)
@@ -71,8 +72,11 @@ mouse_db(void)
 	simdev_end_service(svc);
 
 	svc = simdev_service("\x01\x18", 2);
-	simdev_characteristic(GATT_PROP_INDICATE, 0x2a05, NULL, "\0\0\0\0", 4);
-	simdev_add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
+	h_sc = simdev_characteristic(GATT_PROP_INDICATE, 0x2a05, NULL,
+	    "\0\0\0\0", 4)->handle;
+	a = simdev_add(GATT_UUID_CCC, "\0\0", 2);
+	a->writable = 1;
+	h_sc_ccc = a->handle;
 	simdev_end_service(svc);
 
 	svc = simdev_service(vendor_service, 16);
@@ -719,6 +723,311 @@ ATF_TC_BODY(unexpected_response, tc)
 	gatt_free(c);
 }
 
+
+/* --- Subscriptions --- */
+
+struct rcv {
+	int		n, nind;
+	uint16_t	handle;
+	size_t		len;
+};
+
+static void
+on_value(void *arg, uint16_t handle, const uint8_t *v __unused, size_t len,
+    int indication)
+{
+	struct rcv *r = arg;
+
+	r->n++;
+	r->nind += indication;
+	r->handle = handle;
+	r->len = len;
+}
+
+static void
+notify(struct gatt_client *c, uint8_t op, uint16_t handle, const void *v,
+    size_t len)
+{
+	uint8_t p[32];
+
+	p[0] = op;
+	le16enc(&p[1], handle);
+	memcpy(&p[3], v, len);
+	gatt_input(c, p, 3 + len);
+}
+
+static uint16_t
+ccc_value(uint16_t h)
+{
+
+	return (le16dec(S.db[h - 1].value));
+}
+
+/*
+ * Two receivers of one handle each get its values; the CCC is turned on
+ * for the first and off after the last, and written only then.
+ */
+ATF_TC_WITHOUT_HEAD(subscribe_two);
+ATF_TC_BODY(subscribe_two, tc)
+{
+	struct gatt_client *c;
+	struct gatt_sub *a, *b;
+	struct rcv ra, rb;
+
+	mouse_db();
+	reset_results();
+	memset(&ra, 0, sizeof(ra));
+	memset(&rb, 0, sizeof(rb));
+	c = client(23);
+	a = gatt_subscribe(c, h_report, h_cccd, GATT_CCC_NOTIFY, on_value,
+	    &ra, on_done, NULL);
+	ATF_REQUIRE(a != NULL);
+	simdev_run(c);
+	ATF_CHECK_EQ(1, R.done);
+	ATF_CHECK_EQ(0, R.error);
+	ATF_CHECK_EQ(GATT_CCC_NOTIFY, ccc_value(h_cccd));
+	ATF_CHECK_EQ(1, S.requests);
+
+	b = gatt_subscribe(c, h_report, h_cccd, GATT_CCC_NOTIFY, on_value,
+	    &rb, on_done, NULL);
+	ATF_REQUIRE(b != NULL);
+	ATF_CHECK_EQ(2, R.done);		/* nothing to write */
+	ATF_CHECK_EQ(1, S.requests);
+
+	notify(c, 0x1b, h_report, "\x01\x02\x03", 3);
+	ATF_CHECK_EQ(1, ra.n);
+	ATF_CHECK_EQ(1, rb.n);
+	ATF_CHECK_EQ(h_report, rb.handle);
+	ATF_CHECK_EQ(3, rb.len);
+	ATF_CHECK_EQ(1, S.nntf);		/* the general receiver too */
+	notify(c, 0x1b, h_battery, "\x50", 1);	/* not theirs */
+	ATF_CHECK_EQ(1, ra.n);
+	ATF_CHECK_EQ(1, rb.n);
+
+	gatt_unsubscribe(c, a);
+	simdev_run(c);
+	ATF_CHECK_EQ(1, S.requests);		/* b still wants it */
+	notify(c, 0x1b, h_report, "\x01", 1);
+	ATF_CHECK_EQ(1, ra.n);
+	ATF_CHECK_EQ(2, rb.n);
+
+	gatt_unsubscribe(c, b);
+	simdev_run(c);
+	ATF_CHECK_EQ(2, S.requests);		/* the last one: off */
+	ATF_CHECK_EQ(0, ccc_value(h_cccd));
+	notify(c, 0x1b, h_report, "\x01", 1);
+	ATF_CHECK_EQ(2, rb.n);
+	gatt_free(c);
+}
+
+/* Subscribing and unsubscribing from inside a delivery. */
+static struct gatt_client *dc;
+static struct gatt_sub *ds[4];
+static struct rcv dr[4];
+
+static void
+on_value_meddle(void *arg __unused, uint16_t handle, const uint8_t *v,
+    size_t len, int indication)
+{
+
+	on_value(&dr[0], handle, v, len, indication);
+	if (dr[0].n > 1)
+		return;
+	gatt_unsubscribe(dc, ds[1]);
+	gatt_unsubscribe(dc, ds[0]);
+	ds[3] = gatt_subscribe(dc, h_report, 0, 0, on_value, &dr[3], NULL,
+	    NULL);
+	ATF_CHECK(ds[3] != NULL);
+}
+
+ATF_TC_WITHOUT_HEAD(subscribe_during_delivery);
+ATF_TC_BODY(subscribe_during_delivery, tc)
+{
+
+	mouse_db();
+	memset(dr, 0, sizeof(dr));
+	dc = client(23);
+	ds[0] = gatt_subscribe(dc, h_report, 0, 0, on_value_meddle, NULL,
+	    NULL, NULL);
+	ds[1] = gatt_subscribe(dc, h_report, 0, 0, on_value, &dr[1], NULL,
+	    NULL);
+	ds[2] = gatt_subscribe(dc, h_report, 0, 0, on_value, &dr[2], NULL,
+	    NULL);
+	ATF_REQUIRE(ds[0] != NULL && ds[1] != NULL && ds[2] != NULL);
+	ATF_CHECK_EQ(0, S.requests);		/* no CCC: nothing written */
+
+	notify(dc, 0x1b, h_report, "\x01", 1);
+	ATF_CHECK_EQ(1, dr[0].n);
+	ATF_CHECK_EQ(0, dr[1].n);		/* removed before its turn */
+	ATF_CHECK_EQ(1, dr[2].n);
+	ATF_CHECK_EQ(0, dr[3].n);		/* added during it */
+
+	notify(dc, 0x1b, h_report, "\x01", 1);
+	ATF_CHECK_EQ(1, dr[0].n);
+	ATF_CHECK_EQ(0, dr[1].n);
+	ATF_CHECK_EQ(2, dr[2].n);
+	ATF_CHECK_EQ(1, dr[3].n);
+	gatt_unsubscribe(dc, ds[2]);
+	gatt_unsubscribe(dc, ds[3]);
+	gatt_free(dc);
+}
+
+/* An indication reaches every receiver and is confirmed once. */
+ATF_TC_WITHOUT_HEAD(subscribe_indication);
+ATF_TC_BODY(subscribe_indication, tc)
+{
+	struct gatt_client *c;
+	struct rcv ra, rb;
+
+	mouse_db();
+	memset(&ra, 0, sizeof(ra));
+	memset(&rb, 0, sizeof(rb));
+	c = client(23);
+	ATF_REQUIRE(gatt_subscribe(c, h_report, 0, 0, on_value, &ra, NULL,
+	    NULL) != NULL);
+	ATF_REQUIRE(gatt_subscribe(c, h_report, 0, 0, on_value, &rb, NULL,
+	    NULL) != NULL);
+	notify(c, 0x1d, h_report, "\x07", 1);
+	ATF_CHECK_EQ(1, ra.nind);
+	ATF_CHECK_EQ(1, rb.nind);
+	ATF_CHECK_EQ(1, S.nsent);
+	ATF_CHECK_EQ(0x1e, S.last[0]);
+	gatt_free(c);
+}
+
+/* Errors, and a refused CCC write that is tried again next time. */
+ATF_TC_WITHOUT_HEAD(subscribe_errors);
+ATF_TC_BODY(subscribe_errors, tc)
+{
+	struct gatt_client *c;
+	struct rcv r;
+
+	mouse_db();
+	reset_results();
+	c = client(23);
+	errno = 0;
+	ATF_CHECK(gatt_subscribe(c, 0, 0, 0, on_value, &r, NULL, NULL) ==
+	    NULL);
+	ATF_CHECK_EQ(EINVAL, errno);
+	ATF_CHECK(gatt_subscribe(c, h_report, 0, 0, NULL, &r, NULL, NULL) ==
+	    NULL);
+	ATF_CHECK(gatt_subscribe(c, h_report, h_cccd, 0, on_value, &r, NULL,
+	    NULL) == NULL);
+	ATF_CHECK(gatt_subscribe(c, h_report, h_cccd, 0x0004, on_value, &r,
+	    NULL, NULL) == NULL);
+	ATF_REQUIRE(gatt_subscribe(c, h_report, h_cccd, GATT_CCC_NOTIFY,
+	    on_value, &r, NULL, NULL) != NULL);
+	errno = 0;
+	ATF_CHECK(gatt_subscribe(c, h_report, h_ref, GATT_CCC_NOTIFY,
+	    on_value, &r, NULL, NULL) == NULL);	/* another CCC handle */
+	ATF_CHECK_EQ(EINVAL, errno);
+	simdev_run(c);
+
+	/* The battery level is read-only: the device refuses the write. */
+	reset_results();
+	ATF_REQUIRE(gatt_subscribe(c, h_battery, h_battery, GATT_CCC_NOTIFY,
+	    on_value, &r, on_done, NULL) != NULL);
+	simdev_run(c);
+	ATF_CHECK_EQ(1, R.done);
+	ATF_CHECK_EQ(0x03, R.error);		/* Write Not Permitted */
+	S.requests = 0;
+	ATF_REQUIRE(gatt_subscribe(c, h_battery, h_battery, GATT_CCC_NOTIFY,
+	    on_value, &r, on_done, NULL) != NULL);
+	simdev_run(c);
+	ATF_CHECK_EQ(1, S.requests);		/* tried again */
+	ATF_CHECK_EQ(2, R.done);
+
+	/* A dead bearer takes no subscriptions. */
+	S.silent = 1;
+	ATF_REQUIRE(gatt_read(c, h_battery, on_read, NULL) == 0);
+	gatt_timeout(c);
+	errno = 0;
+	ATF_CHECK(gatt_subscribe(c, h_report, 0, 0, on_value, &r, NULL,
+	    NULL) == NULL);
+	ATF_CHECK_EQ(EPIPE, errno);
+	gatt_free(c);
+}
+
+/* At most GATT_MAX_QUEUED procedures wait; each counts once. */
+ATF_TC_WITHOUT_HEAD(queue_limit);
+ATF_TC_BODY(queue_limit, tc)
+{
+	struct gatt_client *c;
+	int i;
+
+	mouse_db();
+	reset_results();
+	c = client(23);
+	ATF_REQUIRE(gatt_discover_services(c, on_service, on_done, NULL) ==
+	    0);
+	for (i = 1; i < GATT_MAX_QUEUED; i++)
+		ATF_REQUIRE(gatt_read(c, h_battery, on_read, NULL) == 0);
+	errno = 0;
+	ATF_CHECK(gatt_read(c, h_battery, on_read, NULL) == -1);
+	ATF_CHECK_EQ(EBUSY, errno);
+	ATF_CHECK(gatt_write(c, h_cccd, (const uint8_t *)"\0\0", 2, on_done,
+	    NULL) == -1);
+	ATF_CHECK_EQ(1, S.nsent);		/* nothing more was sent */
+	simdev_run(c);
+	ATF_CHECK_EQ(GATT_MAX_QUEUED, R.done);
+	ATF_CHECK_EQ(0, R.error);
+	ATF_CHECK_EQ(5, R.nsvc);		/* the discovery went on */
+	ATF_CHECK(gatt_read(c, h_battery, on_read, NULL) == 0);
+	gatt_free(c);
+}
+
+/* Service Changed (Part G 7.1): indications on, valid ranges reported. */
+static int nchanged;
+static uint16_t changed_start, changed_end;
+
+static void
+on_changed(void *arg __unused, uint16_t start, uint16_t end)
+{
+
+	nchanged++;
+	changed_start = start;
+	changed_end = end;
+}
+
+ATF_TC_WITHOUT_HEAD(service_changed);
+ATF_TC_BODY(service_changed, tc)
+{
+	struct gatt_client *c;
+	struct gatt_sub *w;
+	int sent;
+
+	mouse_db();
+	reset_results();
+	nchanged = 0;
+	c = client(23);
+	w = gatt_watch_changed(c, h_sc, h_sc_ccc, on_changed, NULL, on_done,
+	    NULL);
+	ATF_REQUIRE(w != NULL);
+	simdev_run(c);
+	ATF_CHECK_EQ(1, R.done);
+	ATF_CHECK_EQ(GATT_CCC_INDICATE, ccc_value(h_sc_ccc));
+
+	sent = S.nsent;
+	notify(c, 0x1d, h_sc, "\x10\x00\x20\x00", 4);
+	ATF_CHECK_EQ(1, nchanged);
+	ATF_CHECK_EQ(0x0010, changed_start);
+	ATF_CHECK_EQ(0x0020, changed_end);
+	ATF_CHECK_EQ(sent + 1, S.nsent);	/* confirmed */
+
+	/* Broken values are confirmed but not reported. */
+	notify(c, 0x1d, h_sc, "\x10\x00\x20", 3);	/* too short */
+	notify(c, 0x1d, h_sc, "\x00\x00\x20\x00", 4);	/* start 0 */
+	notify(c, 0x1d, h_sc, "\x20\x00\x10\x00", 4);	/* start > end */
+	notify(c, 0x1b, h_sc, "\x10\x00\x20\x00", 4);	/* not indicated */
+	ATF_CHECK_EQ(1, nchanged);
+	ATF_CHECK_EQ(sent + 4, S.nsent);
+
+	gatt_unsubscribe(c, w);
+	simdev_run(c);
+	ATF_CHECK_EQ(0, ccc_value(h_sc_ccc));
+	gatt_free(c);
+}
+
 /* --- Our GAP Service (Vol 3, Part C, Section 12) --- */
 
 static struct gatt_client *
@@ -872,6 +1181,12 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, gap_server);
 	ATF_TP_ADD_TC(tp, gap_server_long_name);
 	ATF_TP_ADD_TC(tp, gap_server_mtu);
+	ATF_TP_ADD_TC(tp, subscribe_two);
+	ATF_TP_ADD_TC(tp, subscribe_during_delivery);
+	ATF_TP_ADD_TC(tp, subscribe_indication);
+	ATF_TP_ADD_TC(tp, subscribe_errors);
+	ATF_TP_ADD_TC(tp, queue_limit);
+	ATF_TP_ADD_TC(tp, service_changed);
 
 	return (atf_no_error());
 }
