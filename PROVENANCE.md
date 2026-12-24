@@ -39,6 +39,8 @@ Original code and changes in this repository are BSD-2-Clause
    the same commit as the work it supports.
 8. **Entries are not rewritten.** If one turns out wrong, a new entry
    corrects it, and the old one is marked with the number of the new one.
+   An entry that was added in error, about something outside the
+   project, may be removed instead, with the owner's permission each time.
 9. **Say how it is known.** Each fact carries one of the labels in
    section 5, so that what was only read is never mistaken for what was
    tested.
@@ -1106,6 +1108,7 @@ for, and are proposals until the owner or a test changes them.
 | D62 | Task A8 is split: A8a on the normal kernel, A8b on `GENERIC-DEBUG` (docs/tasks.md). `hidraw.ko` is loaded during A8a, for questions from another program and the over-long report while `hidraw` reads. A8b: `GENERIC-DEBUG` built as an ordinary user from the clean `releng/15.1` clone (S1a, the running kernel's commit), with `bthid.ko` built against it; installed in `/boot/kernel.btdebug`; booted single-user from the boot menu, since `i915kms` from packages may not work with it; the owner runs one script at the console, which saves its log to `/var/tmp`. Deliberately broken descriptors are left out of A8 (bthid.md, open question 5). Decided by the owner | 3.3 | K33, K52, K85 |
 | D63 | Task A8b is done (K90). `/boot/kernel.btdebug` is kept for later tests on the kernel with extra checks. `tools/a8b-console.sh` now runs `git` with `-c safe.directory` for that one command, so its log names the commit when run as root, and shows git's error instead of an empty line if it still fails. Decided by the owner | 3.7 | K89, K90, D62 |
 | D64 | For A1 and A9, `hcsecd` and `bthidd` keep running on the test boot, unlike `docs/testing.md`, section 6, step 5: `hcsecd` answers the Classic speaker's key requests, and A9 is tested with `fbsd-ble`'s programs. Decided by the owner | 3.7 | K92 |
+| D65 | An entry added in error may be removed, not only corrected, with the owner's permission each time (rule 8). First used for two entries about the development laptop's sound setup, which is not part of the project (removed in `d5f842f`). Decided by the owner | — | — |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

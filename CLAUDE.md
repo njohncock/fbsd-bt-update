@@ -26,7 +26,8 @@ the document for the task at hand.
 - What came through `fbsd-ble` is confirmed at the original source, and that
   source is recorded.
 - Every new source, fact and decision goes into PROVENANCE.md in the same
-  commit as the work. Entries are corrected by new ones, not rewritten.
+  commit as the work. Entries are corrected by new ones, not rewritten;
+  one added in error may be removed, with the owner's permission.
 
 ## Working with the owner
 
