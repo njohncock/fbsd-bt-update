@@ -132,12 +132,26 @@ static const uint8_t le_pairing_debug_pkx[LE_CRYPTO_P256_SIZE] = {
 };
 
 static time_t
-now(void)
+real_now(void)
 {
 	struct timespec ts;
 
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (ts.tv_sec);
+}
+
+#ifdef LE_PAIRING_TESTING
+time_t	(*le_pairing_clock)(void) = real_now;
+#define	now()	le_pairing_clock()
+#else
+#define	now()	real_now()
+#endif
+
+time_t
+le_pairing_now(void)
+{
+
+	return (now());
 }
 
 /* Start or restart the Security Manager Timer (Section 3.4). */

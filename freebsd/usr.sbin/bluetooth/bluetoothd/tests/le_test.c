@@ -31,7 +31,8 @@
  * kernel over a socket pair, priv.h's calls are stubs that hand out socket
  * pairs for the SMP and ATT channels, and the kernel's ioctls are stubs.
  * Packets are laid out as Bluetooth Core v7.0, Vol 4, Part E, sections
- * 5.4, 7.7 and 7.8 say.
+ * 5.4, 7.7 and 7.8 say.  For pairing, smp_peer.c answers on the far end
+ * of the SMP channel, and the test plays the user.
  */
 
 #include <sys/param.h>
@@ -50,7 +51,9 @@
 
 #include "hci.h"
 #include "le.h"
+#include "le_pairing.h"
 #include "priv.h"
+#include "smp_peer.h"
 
 #define	OP(g, c)	NG_HCI_OPCODE((g), (c))
 #define	LEOP(c)		OP(NG_HCI_OGF_LE, (c))
@@ -68,6 +71,8 @@ static const uint8_t local[6] = { 0x10, 0x20, 0x30, 0x40, 0x50, 0x60 };
 
 static uint64_t now_ms = 5000;
 static uint64_t fake_clock(void) { return (now_ms); }
+static time_t now_s = 1000;		/* le_pairing.c's clock */
+static time_t fake_time(void) { return (now_s); }
 
 static int
 fake_setsockopt(int fd __unused, int level __unused, int name __unused,
@@ -125,7 +130,8 @@ fake_attach(const char *name, int *hci, bool *created)
 	ATF_CHECK_STREQ(name, "ubt0");
 	if (attach_error != 0)
 		return (attach_error);
-	ATF_REQUIRE(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) == 0);
+	/* Datagrams: one send, one packet (see fake_l2cap()). */
+	ATF_REQUIRE(socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) == 0);
 	ATF_REQUIRE(fcntl(sv[1], F_SETFL, O_NONBLOCK) == 0);
 	adapter = sv[1];
 	*hci = sv[0];
@@ -154,7 +160,12 @@ fake_l2cap(const uint8_t source[6], const uint8_t peer[6], int peer_type,
 	if (l2cap_error != 0)
 		return (l2cap_error);
 	ATF_REQUIRE(nchans < (int)nitems(chans));
-	ATF_REQUIRE(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) == 0);
+	/*
+	 * Datagrams, so that each send is read as one PDU, as on an L2CAP
+	 * channel: a Unix-domain SOCK_SEQPACKET record ends only at MSG_EOR
+	 * (sys/kern/uipc_usrreq.c), so two sends may be read as one.
+	 */
+	ATF_REQUIRE(socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) == 0);
 	c = &chans[nchans++];
 	memcpy(c->peer, peer, 6);
 	c->peer_type = peer_type;
@@ -190,6 +201,9 @@ on_event(void *arg __unused, const struct engine_event *e)
 	ATF_CHECK_MSG(in_call == 0, "event %d inside a call", e->kind);
 	ATF_REQUIRE(nevs < (int)nitems(evs));
 	evs[nevs++] = *e;
+	/* The user types the code that is shown. */
+	if (e->kind == ENGINE_QUESTION)
+		smp_peer.shown_passkey = e->code;
 }
 
 /* The next event, which must be of kind; NULL if there is none. */
@@ -354,6 +368,8 @@ start(void)
 	le_attach = fake_attach;
 	le_l2cap = fake_l2cap;
 	le_sockerror = fake_sockerror;
+	le_pairing_clock = fake_time;
+	now_s = 1000;
 	nevs = ev_next = nchans = 0;
 	l2cap_error = sock_error = 0;
 	sock_error_fd = -1;
@@ -906,6 +922,567 @@ ATF_TC_BODY(arguments_and_limits, tc)
 	ATF_CHECK_EQ(nevs - ev_next, LE_CONNS_MAX);	/* each cancelled */
 }
 
+/* --- Pairing (task C4) --- */
+
+static struct smp_peer_cfg pcfg;
+static int peer = -1;			/* the far end of the SMP channel */
+static bool hold_enc, hold_dist;	/* stop before answering these */
+static uint8_t enc_cmd_status, enc_status;
+static uint8_t last_pdu[80];		/* the last PDU le.c sent */
+static int nenc;
+
+/* The device's PDUs; once le.c has closed the channel, they are lost. */
+static void
+to_le(const uint8_t *b, size_t len)
+{
+	ssize_t r = send(peer, b, len, 0);
+
+	ATF_REQUIRE_MSG(r == (ssize_t)len || errno == ECONNREFUSED ||
+	    errno == ENOTCONN || errno == ECONNRESET || errno == EPIPE ||
+	    errno == EDESTADDRREQ,
+	    "send to le.c: %s", strerror(errno));
+}
+
+/* After le_pair() opened the channels: the device's side. */
+static void
+peer_on(uint8_t io, int sc)
+{
+	int i;
+
+	memset(&pcfg, 0, sizeof(pcfg));
+	pcfg.io = io;
+	pcfg.sc = sc;
+	pcfg.max_key = 16;
+	pcfg.rdist = LE_PAIRING_DIST_ENC_KEY | LE_PAIRING_DIST_ID_KEY;
+	for (i = nchans - 1; i >= 0; i--)
+		if (chans[i].channel == PRIV_CHANNEL_SMP)
+			break;
+	ATF_REQUIRE(i >= 0);
+	peer = chans[i].other;
+	smp_peer_reset(&pcfg, 0, local, ENGINE_ADDR_RANDOM, mouse.addr, to_le);
+	hold_enc = hold_dist = false;
+	enc_cmd_status = enc_status = 0;
+	nenc = 0;
+	memset(last_pdu, 0, sizeof(last_pdu));
+}
+
+/* The device's PDUs and the adapter's encryption, until nothing moves. */
+static void
+pump(struct le *l)
+{
+	uint8_t b[300];
+	ssize_t r;
+	bool moved;
+
+	do {
+		moved = false;
+		run(l);
+		while ((r = recv(peer, b, sizeof(b), MSG_DONTWAIT)) > 0) {
+			memcpy(last_pdu, b, MIN((size_t)r, sizeof(last_pdu)));
+			smp_peer_input(b, (size_t)r);
+			moved = true;
+		}
+		if (hold_enc ||
+		    (r = recv(adapter, b, sizeof(b), MSG_DONTWAIT)) <= 0)
+			continue;
+		moved = true;
+		ATF_REQUIRE_EQ(r, 4 + 28);
+		ATF_REQUIRE_EQ(le16dec(b + 1), OP_ENC);
+		ATF_CHECK_EQ(le16dec(b + 4), 0x40);
+		nenc++;
+		status_ev(l, OP_ENC, enc_cmd_status);
+		if (enc_cmd_status != 0)
+			continue;
+		if (enc_status == 0)
+			ATF_CHECK_MSG(memcmp(b + 16, smp_peer.expect_key, 16) ==
+			    0, "both sides must use one key");
+		if (pcfg.early_keys)
+			smp_peer_distribute();
+		enc_change(l, 0x40, enc_status, enc_status == 0);
+		if (enc_status == 0 && !pcfg.early_keys && !hold_dist)
+			smp_peer_distribute();
+	} while (moved);
+}
+
+/* Starts pairing with d, which has no link, up to CONNECTED. */
+static struct le *
+pair_begin(const struct engine_device *d, uint8_t io, int sc, bool show)
+{
+	struct le *l = start();
+
+	CALL(ATF_REQUIRE_EQ(le_pair(l, 2, d, show), 0));
+	ATF_REQUIRE_EQ(nchans, 2);
+	ATF_CHECK(chans[0].channel == PRIV_CHANNEL_SMP && !chans[0].encrypted);
+	/* ATT waits for the encryption that pairing brings. */
+	ATF_CHECK(chans[1].channel == PRIV_CHANNEL_ATT && chans[1].encrypted);
+	peer_on(io, sc);
+	run(l);
+	no_more_events();
+	le_conn(l, 0x40, 0, 1, d->addr, 0);
+	ev(ENGINE_CONNECTED);
+	return (l);
+}
+
+/* keys, secured and done, as smp_peer distributed them. */
+static void
+check_paired(uint32_t req, int sc, int auth)
+{
+	const struct engine_event *e;
+
+	if ((e = ev(ENGINE_KEYS)) != NULL) {
+		ATF_CHECK_EQ(e->req, req);
+		ATF_CHECK_EQ(e->dev, 7);
+		ATF_CHECK(e->keys.key.present);
+		ATF_CHECK_EQ(e->keys.key.size, 16);
+		ATF_CHECK_EQ(e->keys.key.sc, sc);
+		ATF_CHECK_EQ(e->keys.key.authenticated, auth);
+		if (sc) {
+			ATF_CHECK(memcmp(e->keys.key.ltk, smp_peer.expect_key,
+			    16) == 0);
+			ATF_CHECK_EQ(e->keys.key.ediv, 0);
+		} else {
+			ATF_CHECK(memcmp(e->keys.key.ltk, smp_peer.ltk, 16) ==
+			    0);
+			ATF_CHECK_EQ(e->keys.key.ediv, smp_peer.ediv);
+			ATF_CHECK(memcmp(e->keys.key.rand, smp_peer.rand, 8) ==
+			    0);
+		}
+		ATF_CHECK(e->keys.has_irk &&
+		    memcmp(e->keys.irk, smp_peer.irk, 16) == 0);
+		ATF_CHECK(e->keys.has_id && e->keys.id_type == 1 &&
+		    memcmp(e->keys.id_addr, smp_peer.id, 6) == 0);
+	}
+	if ((e = ev(ENGINE_SECURED)) != NULL)
+		ATF_CHECK(e->dev == 7 && e->key_size == 16 && e->sc == sc &&
+		    e->authenticated == auth);
+	ev_done(req, 0);
+}
+
+static void
+check_failed(uint32_t req, int error, uint8_t reason, bool remote)
+{
+	const struct engine_event *e = ev(ENGINE_DONE);
+
+	if (e == NULL)
+		return;
+	ATF_CHECK_EQ(e->req, req);
+	ATF_CHECK_EQ_MSG(e->error, error, "error %d, want %d", e->error,
+	    error);
+	ATF_CHECK_EQ_MSG(e->reason, reason, "reason %#x, want %#x",
+	    e->reason, reason);
+	ATF_CHECK_EQ(e->remote, remote);
+}
+
+/* Just Works waits for the user (K53), then pairs. */
+ATF_TC_WITHOUT_HEAD(pair_just_works);
+ATF_TC_BODY(pair_just_works, tc)
+{
+	struct engine_device d = nokey();
+	const struct engine_event *e;
+	struct le *l;
+
+	l = pair_begin(&d, LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1, true);
+	pump(l);
+	if ((e = ev(ENGINE_NEEDS_AGREEMENT)) != NULL)
+		ATF_CHECK(e->req == 2 && e->dev == 7 && e->seconds > 0 &&
+		    e->seconds <= LE_PAIRING_TIMEOUT);
+	no_more_events();
+	/* Nothing moves until the answer. */
+	pump(l);
+	no_more_events();
+	ATF_CHECK_EQ(nenc, 0);
+	ATF_CHECK_EQ(le_answer(l, 3, true), ENOENT);
+	CALL(ATF_CHECK_EQ(le_answer(l, 2, true), 0));
+	ATF_CHECK_EQ(le_answer(l, 2, true), ENOENT);	/* answered */
+	pump(l);
+	ATF_CHECK_EQ(nenc, 1);
+	check_paired(2, 1, 0);
+	no_more_events();
+	/* Paired and encrypted: again is EALREADY. */
+	CALL(le_pair(l, 3, &d, true));
+	run(l);
+	ev_done(3, EALREADY);
+	le_free(l);
+	smp_peer_free();
+}
+
+/* Passkey Entry, legacy and Secure Connections; a saved key is not used. */
+ATF_TC_WITHOUT_HEAD(pair_passkey);
+ATF_TC_BODY(pair_passkey, tc)
+{
+	const struct engine_event *e;
+	struct le *l;
+	int sc;
+
+	for (sc = 0; sc <= 1; sc++) {
+		l = pair_begin(&mouse, LE_PAIRING_IO_KEYBOARD_ONLY, sc, true);
+		pump(l);
+		if ((e = ev(ENGINE_QUESTION)) != NULL)
+			ATF_CHECK(e->req == 2 && e->dev == 7 &&
+			    e->question == ENGINE_Q_SHOW_CODE &&
+			    e->code <= 999999 && e->seconds > 0);
+		ATF_CHECK_EQ(nenc, 1);		/* the pairing's key only */
+		/* Table 2.8: legacy Passkey Entry is unauthenticated. */
+		check_paired(2, sc, sc);
+		no_more_events();
+		le_free(l);
+		smp_peer_free();
+	}
+}
+
+/* The user says no; a code that cannot be shown. */
+ATF_TC_WITHOUT_HEAD(pair_refused);
+ATF_TC_BODY(pair_refused, tc)
+{
+	struct engine_device d = nokey();
+	struct le *l;
+
+	l = pair_begin(&d, LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1, true);
+	pump(l);
+	ev(ENGINE_NEEDS_AGREEMENT);
+	CALL(ATF_CHECK_EQ(le_answer(l, 2, false), 0));
+	pump(l);
+	ATF_CHECK(last_pdu[0] == LE_PAIRING_PAIRING_FAILED &&
+	    last_pdu[1] == LE_PAIRING_ERR_AUTH_REQUIREMENTS);
+	check_failed(2, EPERM, LE_PAIRING_ERR_AUTH_REQUIREMENTS, false);
+	no_more_events();
+	ATF_CHECK_EQ(nenc, 0);
+	le_free(l);
+	smp_peer_free();
+
+	l = pair_begin(&d, LE_PAIRING_IO_KEYBOARD_ONLY, 1, false);
+	pump(l);
+	ATF_CHECK(last_pdu[0] == LE_PAIRING_PAIRING_FAILED &&
+	    last_pdu[1] == LE_PAIRING_ERR_PASSKEY_ENTRY_FAILED);
+	check_failed(2, ENOTSUP, LE_PAIRING_ERR_PASSKEY_ENTRY_FAILED, false);
+	no_more_events();
+	le_free(l);
+	smp_peer_free();
+}
+
+/* Pairing Failed both ways, encryption failing, and the 30 s timer. */
+ATF_TC_WITHOUT_HEAD(pair_fails);
+ATF_TC_BODY(pair_fails, tc)
+{
+	struct engine_device d = nokey();
+	struct le *l;
+
+	/* The device's confirm value is wrong: we fail it. */
+	l = pair_begin(&d, LE_PAIRING_IO_KEYBOARD_ONLY, 0, true);
+	pcfg.bad_confirm = 1;
+	pump(l);
+	ev(ENGINE_QUESTION);
+	check_failed(2, EAUTH, LE_PAIRING_ERR_CONFIRM_VALUE_FAILED, false);
+	no_more_events();
+	le_free(l);
+	smp_peer_free();
+
+	/* The user types another number: the device fails it. */
+	l = pair_begin(&d, LE_PAIRING_IO_KEYBOARD_ONLY, 1, true);
+	pcfg.wrong_passkey = 1;
+	pump(l);
+	ev(ENGINE_QUESTION);
+	check_failed(2, EAUTH, LE_PAIRING_ERR_CONFIRM_VALUE_FAILED, true);
+	no_more_events();
+	le_free(l);
+	smp_peer_free();
+
+	/* The controller refuses the command, then fails encryption. */
+	l = pair_begin(&d, LE_PAIRING_IO_KEYBOARD_ONLY, 1, true);
+	enc_cmd_status = 0x0c;
+	pump(l);
+	ev(ENGINE_QUESTION);
+	check_failed(2, EIO, 0x0c, false);	/* the controller's status */
+	no_more_events();
+	le_free(l);
+	smp_peer_free();
+	l = pair_begin(&d, LE_PAIRING_IO_KEYBOARD_ONLY, 1, true);
+	enc_status = 0x3d;
+	pump(l);
+	ev(ENGINE_QUESTION);
+	check_failed(2, EIO, 0x3d, false);
+	no_more_events();
+	le_free(l);
+	smp_peer_free();
+
+	/* A device that never answers, and a user who never does. */
+	l = pair_begin(&d, LE_PAIRING_IO_KEYBOARD_ONLY, 1, true);
+	pcfg.silent = 1;
+	pump(l);
+	no_more_events();
+	now_s += LE_PAIRING_TIMEOUT - 1;
+	pump(l);
+	no_more_events();
+	now_s += 1;
+	pump(l);
+	check_failed(2, ETIMEDOUT, 0, false);
+	no_more_events();
+	/* No SMP may follow on this link (3.4): a new pairing fails. */
+	CALL(le_pair(l, 3, &d, true));
+	run(l);
+	ev_done(3, EIO);
+	le_free(l);
+	smp_peer_free();
+	l = pair_begin(&d, LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1, true);
+	pump(l);
+	ev(ENGINE_NEEDS_AGREEMENT);
+	now_s += LE_PAIRING_TIMEOUT;
+	pump(l);
+	check_failed(2, ETIMEDOUT, 0, false);
+	ATF_CHECK_EQ(le_answer(l, 2, true), ENOENT);
+	no_more_events();
+	le_free(l);
+	smp_peer_free();
+}
+
+/*
+ * The steps of a Just Works pairing, at which a test drops the link or
+ * cancels: before the link, before the device answers, waiting for the
+ * user, while encrypting, and before the keys come.
+ */
+enum step { S_NO_LINK, S_LINKED, S_AGREE, S_ENCRYPTING, S_KEYS, S_END };
+
+static struct le *
+pair_to(struct engine_device *d, enum step s)
+{
+	struct le *l = start();
+
+	CALL(le_pair(l, 2, d, true));
+	peer_on(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
+	run(l);
+	if (s == S_NO_LINK)
+		return (l);
+	le_conn(l, 0x40, 0, 1, d->addr, 0);
+	ev(ENGINE_CONNECTED);
+	if (s == S_LINKED)
+		return (l);
+	pump(l);
+	ev(ENGINE_NEEDS_AGREEMENT);
+	if (s == S_AGREE)
+		return (l);
+	hold_enc = s == S_ENCRYPTING;
+	hold_dist = s == S_KEYS;
+	CALL(le_answer(l, 2, true));
+	pump(l);
+	return (l);
+}
+
+ATF_TC_WITHOUT_HEAD(pair_drops);
+ATF_TC_BODY(pair_drops, tc)
+{
+	struct engine_device d = nokey();
+	const struct engine_event *e;
+	struct le *l;
+	enum step s;
+
+	for (s = S_NO_LINK; s < S_END; s++) {
+		if (s == S_NO_LINK) {
+			/* The channel's connect fails: no link came. */
+			l = start();
+			CALL(le_pair(l, 2, &d, true));
+			peer_on(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
+			sock_error_fd = chans[0].fd;
+			sock_error = EHOSTDOWN;
+			run(l);
+			check_failed(2, EHOSTDOWN, 0, false);
+		} else {
+			l = pair_to(&d, s);
+			no_more_events();
+			discon(l, 0x40, 0x08);
+			if ((e = ev(ENGINE_DISCONNECTED)) != NULL)
+				ATF_CHECK_EQ(e->reason, 0x08);
+			check_failed(2, ENOTCONN, 0, false);
+		}
+		no_more_events();
+		ATF_CHECK(!chan_open(&chans[0]) && !chan_open(&chans[1]));
+		/* What was held arrives late, and is ignored. */
+		hold_enc = hold_dist = false;
+		if (s >= S_ENCRYPTING) {
+			pump(l);
+			smp_peer_distribute();
+			pump(l);
+		}
+		no_more_events();
+		le_free(l);
+		no_more_events();
+		smp_peer_free();
+	}
+}
+
+ATF_TC_WITHOUT_HEAD(pair_cancel);
+ATF_TC_BODY(pair_cancel, tc)
+{
+	struct engine_device d = nokey();
+	struct le *l;
+	enum step s;
+
+	for (s = S_NO_LINK; s < S_END; s++) {
+		l = pair_to(&d, s);
+		no_more_events();
+		CALL(ATF_CHECK_EQ(le_cancel(l, 2), 0));
+		ATF_CHECK_EQ(le_cancel(l, 2), ENOENT);
+		run(l);
+		check_failed(2, ECANCELED, 0, false);
+		no_more_events();
+		if (s == S_NO_LINK) {
+			ATF_CHECK(!chan_open(&chans[0]) &&
+			    !chan_open(&chans[1]));
+			le_free(l);
+			no_more_events();
+			smp_peer_free();
+			continue;
+		}
+		pump(l);
+		/* The device is told, once pairing had begun (3.5.5). */
+		if (s >= S_AGREE)
+			ATF_CHECK(last_pdu[0] == LE_PAIRING_PAIRING_FAILED &&
+			    last_pdu[1] == LE_PAIRING_ERR_UNSPECIFIED_REASON);
+		/* What was held arrives late, and is ignored. */
+		hold_enc = hold_dist = false;
+		pump(l);
+		if (s == S_KEYS) {
+			smp_peer_distribute();
+			pump(l);
+		}
+		no_more_events();
+		/* The link stays, and pairs again from the start. */
+		if (s != S_KEYS && s != S_ENCRYPTING) {
+			smp_peer_reset(&pcfg, 0, local, ENGINE_ADDR_RANDOM,
+			    mouse.addr, to_le);
+			nenc = 0;
+			CALL(le_pair(l, 3, &d, true));
+			pump(l);
+			ev(ENGINE_NEEDS_AGREEMENT);
+			CALL(le_answer(l, 3, true));
+			pump(l);
+			ATF_CHECK_EQ(nenc, 1);
+			check_paired(3, 1, 0);
+		}
+		no_more_events();
+		le_free(l);
+		smp_peer_free();
+	}
+	/* Nothing to cancel. */
+	l = start();
+	ATF_CHECK_EQ(le_cancel(l, 0), ENOENT);
+	ATF_CHECK_EQ(le_cancel(l, 9), ENOENT);
+	le_free(l);
+}
+
+/* One at a time; a link that is busy; a link that is there already. */
+ATF_TC_WITHOUT_HEAD(pair_busy);
+ATF_TC_BODY(pair_busy, tc)
+{
+	struct engine_device d = nokey(), other = nokey();
+	struct le *l;
+
+	other.dev = 8;
+	other.addr[0] = 9;
+	l = pair_begin(&d, LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1, true);
+	CALL(le_pair(l, 3, &other, true));
+	run(l);
+	ev_done(3, EBUSY);
+	ATF_CHECK_EQ(nchans, 2);		/* nothing opened for it */
+	d.dev = 0;
+	ATF_CHECK_EQ(le_pair(l, 4, &d, true), EINVAL);
+	ATF_CHECK_EQ(le_pair(l, 4, NULL, true), EINVAL);
+	no_more_events();
+	le_free(l);
+	smp_peer_free();
+
+	/* Connecting, or encrypting with its key: busy. */
+	l = start();
+	CALL(le_connect(l, 2, &mouse));
+	CALL(le_pair(l, 3, &mouse, true));
+	run(l);
+	ev_done(3, EBUSY);
+	le_conn(l, 0x40, 0, 1, mouse.addr, 0);
+	ev(ENGINE_CONNECTED);
+	CALL(le_pair(l, 4, &mouse, true));
+	run(l);
+	ev_done(4, EBUSY);
+	no_more_events();
+	le_free(l);
+
+	/* A link with no key: paired on it, with no new channels. */
+	d = nokey();
+	l = start();
+	CALL(le_connect(l, 2, &d));
+	run(l);
+	le_conn(l, 0x40, 0, 1, d.addr, 0);
+	ev(ENGINE_CONNECTED);
+	ev_done(2, 0);
+	CALL(le_pair(l, 3, &d, true));
+	ATF_CHECK_EQ(nchans, 2);
+	peer_on(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
+	pump(l);
+	ev(ENGINE_NEEDS_AGREEMENT);
+	CALL(le_answer(l, 3, true));
+	pump(l);
+	check_paired(3, 1, 0);
+	no_more_events();
+	le_free(l);
+	smp_peer_free();
+}
+
+/* A Security Request that nobody asked for (Vol 3 Part H, 2.4.6). */
+ATF_TC_WITHOUT_HEAD(security_request);
+ATF_TC_BODY(security_request, tc)
+{
+	static const uint8_t sr[2] = { LE_PAIRING_SECURITY_REQUEST, 0x05 };
+	static uint8_t big[LE_PAIRING_MAX_PDU + 1];
+	struct engine_device d = nokey();
+	uint8_t b[8];
+	struct le *l;
+
+	/* No key: Pairing Not Supported, and no event. */
+	l = start();
+	CALL(le_connect(l, 2, &d));
+	run(l);
+	le_conn(l, 0x40, 0, 1, d.addr, 0);
+	ev(ENGINE_CONNECTED);
+	ev_done(2, 0);
+	ATF_REQUIRE_EQ(send(chans[0].other, sr, 2, 0), 2);
+	run(l);
+	ATF_REQUIRE_EQ(recv(chans[0].other, b, sizeof(b), MSG_DONTWAIT), 2);
+	ATF_CHECK(b[0] == LE_PAIRING_PAIRING_FAILED &&
+	    b[1] == LE_PAIRING_ERR_PAIRING_NOT_SUPPORTED);
+	/* A PDU too long is dropped. */
+	big[0] = LE_PAIRING_SECURITY_REQUEST;
+	big[1] = 0x05;
+	ATF_REQUIRE(send(chans[0].other, big, sizeof(big), 0) > 0);
+	run(l);
+	ATF_CHECK(recv(chans[0].other, b, sizeof(b), MSG_DONTWAIT) < 0);
+	no_more_events();
+	le_free(l);
+
+	/* Being secured with its key: answered by that, not by SMP. */
+	l = start();
+	CALL(le_connect(l, 2, &mouse));
+	le_conn(l, 0x40, 0, 1, mouse.addr, 0);
+	ev(ENGINE_CONNECTED);
+	ATF_REQUIRE_EQ(send(chans[0].other, sr, 2, 0), 2);
+	run(l);
+	ATF_CHECK(recv(chans[0].other, b, sizeof(b), MSG_DONTWAIT) < 0);
+	no_more_events();
+	le_free(l);
+}
+
+/* le_free() during pairing ends it once. */
+ATF_TC_WITHOUT_HEAD(pair_free);
+ATF_TC_BODY(pair_free, tc)
+{
+	struct engine_device d = nokey();
+	struct le *l;
+
+	l = pair_to(&d, S_AGREE);
+	no_more_events();
+	le_free(l);
+	check_failed(2, ECANCELED, 0, false);
+	no_more_events();
+	smp_peer_free();
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, start_masks);
@@ -919,5 +1496,14 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, scan);
 	ATF_TP_ADD_TC(tp, free_cancels);
 	ATF_TP_ADD_TC(tp, arguments_and_limits);
+	ATF_TP_ADD_TC(tp, pair_just_works);
+	ATF_TP_ADD_TC(tp, pair_passkey);
+	ATF_TP_ADD_TC(tp, pair_refused);
+	ATF_TP_ADD_TC(tp, pair_fails);
+	ATF_TP_ADD_TC(tp, pair_drops);
+	ATF_TP_ADD_TC(tp, pair_cancel);
+	ATF_TP_ADD_TC(tp, pair_busy);
+	ATF_TP_ADD_TC(tp, security_request);
+	ATF_TP_ADD_TC(tp, pair_free);
 	return (atf_no_error());
 }

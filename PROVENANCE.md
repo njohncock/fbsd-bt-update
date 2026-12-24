@@ -2106,6 +2106,81 @@ little-endian; a name as its bytes, a complete one kept over a shortened
 one. Whether the bytes are valid UTF-8 is checked by the daemon before a
 client sees them (docs/client.md, section 4). No code changed.
 
+#### K138. Pairing through the engine (2026-12-25, Tested; Read)
+Task C4, as agreed, in one piece. `le.c` pairs through B2's
+`le_pairing.c` over the SMP channel C3 opens: `le_pair()`, `le_answer()`
+and `le_cancel()`, and the events `needs_agreement`, `question`
+(`show-code` only) and `keys` in `engine.h`. Every link gets a pairing
+state, so that the SMP channel is always read. B2 changed only as agreed:
+`le_pairing_now()` makes its clock public, with a hook for tests, so the
+engine's timer and the test's clock are those of `le_pairing.c`. B2's
+simulated Peripheral moved from `le_pairing_test.c` to `tests/smp_peer.c`
+and `smp_peer.h`, keeping that file's notice; B2's 29 tests check what they
+did (130 checks; one length check added in the peer).
+
+Checked against Core v7.0, Vol 3 Part H: 2.4.6 (a Central may encrypt,
+pair or reject a Security Request; one that cannot pair then answers
+Pairing Failed with Pairing Not Supported; it ignores one while a Pairing
+Request is unanswered or encryption is being set up); 3.6.7 (Security
+Request: code 0x0B, AuthReq); 3.5.5 (Pairing Failed); 3.4 (the 30 s
+timer); Table 3.7: 0x01 Passkey Entry Failed (the user input failed, for
+example cancelled), 0x03 Authentication Requirements (cannot be met due to
+IO capabilities), 0x05 Pairing Not Supported, 0x08 Unspecified Reason.
+Vol 1 Part F: 0x1F Unspecified Error. Read in B2's code: Table 2.8 as in
+K101, legacy Passkey Entry is unauthenticated; `le_pairing_reject()` stops
+a pairing only while it waits for agreement, and with none running only
+sends Pairing Failed.
+
+Judgement:
+- An unrequested Security Request is answered Pairing Not Supported when
+  the device is not being secured with its key (agreed), and logged.
+- The user's no is Pairing Failed 0x03 and `EPERM`; a passkey with no way
+  to show it is 0x01 and `ENOTSUP`; a cancel is 0x08. Since B2 cannot
+  stop a running pairing, the engine sends Pairing Failed itself and
+  starts a fresh pairing state on the link.
+- Pairing over a link already encrypted ends with `EALREADY`: encrypting
+  again would end with an Encryption Key Refresh Complete event, which
+  the event mask leaves out (K136). The link has to drop first. Pairing
+  on a link still connecting or encrypting with its key is `EBUSY`.
+- A failed pairing leaves the link up. A pairing that gave no LTK still
+  sends `keys`, with `present` false; the daemon decides (C6). A key the
+  device had is not used while pairing, and the ATT channel is opened
+  waiting for encryption.
+- For a failed encryption, `reason` is the controller's status.
+- Events holding keys leave no copy behind: the queue wipes each slot it
+  empties, and grows by copying and wiping, not by `realloc()`.
+
+FreeBSD 15.1 source, `sys/kern/uipc_usrreq.c`, line 1126: a Unix-domain
+`SOCK_SEQPACKET` record ends only where the sender passes `MSG_EOR`, so
+two sends can be read as one; seen in a small program (65 and 2 octets
+read as 67). The test stubs used such pairs for the channels and the
+adapter. All now use `SOCK_DGRAM`, one send per message as on an L2CAP
+channel. C2's and C3's tests pass unchanged with them.
+
+Tests, `le_test`, the device played by `smp_peer.c` on the far end of the
+SMP channel, the adapter and the user by the test: Just Works waiting for
+the answer and then pairing; Passkey Entry, legacy and Secure Connections,
+the code shown, a saved key not used; the keys event against what the
+peer distributed; the user's no; a code that cannot be shown; Pairing
+Failed from either side; the controller refusing encryption, and failing
+it; the 30 s timer, with no SMP after it (3.4), also while waiting for
+the user; the link dropping, and a cancel, at each of five steps (no
+link, linked, waiting for the user, encrypting, waiting for keys), late
+answers ignored, and the link pairing again after a cancel; one pairing at
+a time, `EBUSY`, `EALREADY`, a link already there paired with no new
+channels; Security Requests with and without a key; a PDU too long;
+`le_free()` during pairing; no event inside a call. Mistakes on the way,
+all in the tests: the merged PDUs above; legacy Passkey Entry expected to
+be authenticated; a failed encryption expected with reason 0; sends after
+the channel closed treated as errors. Of 20 deliberate breaks, 18 were
+caught. One was an extra check before the link that could never matter,
+since no pairing state exists before it: removed. The other, the engine's
+own PDU length check, is not caught because `le_pairing.c` drops such a
+PDU too: kept. Built with `WARNS=6`: no warnings. `kyua test`: 143 of 143
+passed. `le_test` (20 cases) and `le_pairing_test` (29) clean under
+AddressSanitizer and UndefinedBehaviorSanitizer; leaks not checked.
+Nothing touched the adapter.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

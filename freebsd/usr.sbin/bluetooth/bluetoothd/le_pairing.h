@@ -172,7 +172,16 @@ void			 le_pairing_input(struct le_pairing_conn *c,
 void			 le_pairing_encrypted(struct le_pairing_conn *c,
 			    uint8_t status);
 int			 le_pairing_busy(const struct le_pairing_conn *c);
+/*
+ * le_pairing_deadline() is a time of le_pairing_now(): CLOCK_MONOTONIC, in
+ * seconds.  0 means no timer is running.
+ */
 time_t			 le_pairing_deadline(const struct le_pairing_conn *c);
+time_t			 le_pairing_now(void);
 void			 le_pairing_timeout(struct le_pairing_conn *c);
+
+#ifdef LE_PAIRING_TESTING
+extern time_t	(*le_pairing_clock)(void);
+#endif
 
 #endif /* !_LE_PAIRING_H_ */

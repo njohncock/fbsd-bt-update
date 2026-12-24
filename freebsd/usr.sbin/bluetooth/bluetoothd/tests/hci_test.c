@@ -232,7 +232,8 @@ setup(void)
 	k_ncons = 0;
 	k_con_error = 0;
 	n_conn = n_disc = n_enc = n_adv = 0;
-	ATF_REQUIRE(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) == 0);
+	/* Datagrams: one send, one packet; SOCK_SEQPACKET needs MSG_EOR. */
+	ATF_REQUIRE(socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) == 0);
 	ATF_REQUIRE(fcntl(sv[1], F_SETFL, O_NONBLOCK) == 0);
 	peer = sv[1];
 	h = hci_new(sv[0], &ops, NULL);

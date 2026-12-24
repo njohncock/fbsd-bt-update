@@ -27,9 +27,9 @@
 
 
 /*
- * The LE engine, the part that connects (docs/engine.md; task C3): one
- * adapter, its scan, connections to devices, and encryption with saved
- * keys.  Pairing (C4) and HID (C5) build on it.
+ * The LE engine (docs/engine.md): one adapter, its scan, connections to
+ * devices, encryption with saved keys (task C3), and pairing through
+ * le_pairing.c (C4).  HID (C5) builds on it.
  *
  * le.c keeps its own kqueue for its sockets and timers: the daemon
  * watches le_fd() for reading and calls le_run() when it is readable.
@@ -76,6 +76,31 @@ int		 le_connect(struct le *l, uint32_t req,
 /* The devices to reconnect by themselves: the whole list. */
 int		 le_reconnect_set(struct le *l, uint32_t req,
 		    const struct engine_device *devs, size_t n);
+
+/*
+ * Pairs with d, connecting first if needed; a key d has is not used, and
+ * is replaced only by the keys event of a pairing that worked.  One
+ * pairing at a time: another ends with EBUSY.  can_show: the user can be
+ * shown a code to type on the device; without it such a device fails.
+ *
+ * On the way: ENGINE_NEEDS_AGREEMENT, which waits for le_answer(), or
+ * ENGINE_QUESTION; then ENGINE_KEYS, ENGINE_SECURED and the done.  A
+ * failure ends it with EAUTH (a Pairing Failed, either way: reason and
+ * remote say which), EPERM (the user said no), ENOTSUP (a code could not
+ * be shown), ETIMEDOUT (Vol 3 Part H, 3.4), EIO (encryption failed; reason
+ * is the controller's status, or 0x1F, Unspecified Error, if it had none),
+ * ENOTCONN (the link dropped), EALREADY (the link is encrypted already)
+ * or EBUSY.
+ */
+int		 le_pair(struct le *l, uint32_t req,
+		    const struct engine_device *d, bool can_show);
+/* The user's answer to the ENGINE_NEEDS_AGREEMENT of pairing req. */
+int		 le_answer(struct le *l, uint32_t req, bool yes);
+/*
+ * Ends a pair or connect request with ECANCELED.  ENOENT if req is not
+ * one, or has ended already: its done event says how.
+ */
+int		 le_cancel(struct le *l, uint32_t req);
 
 #ifdef LE_TESTING
 extern int	(*le_attach)(const char *adapter, int *hci, bool *created);

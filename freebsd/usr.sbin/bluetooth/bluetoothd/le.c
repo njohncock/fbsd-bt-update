@@ -27,9 +27,8 @@
 
 
 /*
- * The LE engine's connections, as le.h describes.  Section numbers are
- * those of Bluetooth Core v7.0, Vol 4, Part E, unless another part is
- * named.
+ * The LE engine, as le.h describes.  Section numbers are those of
+ * Bluetooth Core v7.0, Vol 4, Part E, unless another part is named.
  */
 
 #include <sys/param.h>
@@ -47,6 +46,7 @@
 
 #include "hci.h"
 #include "le.h"
+#include "le_pairing.h"
 #include "priv.h"
 
 static int
@@ -91,6 +91,7 @@ int (*le_sockerror)(int) = sys_sockerror;
 /* Controller error codes (Vol 1, Part F) */
 #define	ERR_KEY_MISSING		0x06	/* PIN or Key Missing */
 #define	ERR_MIC_FAILURE		0x3d	/* Connection Terminated: MIC */
+#define	ERR_UNSPECIFIED		0x1f	/* Unspecified Error */
 
 #define	KQ_WAKE			1	/* EVFILT_USER */
 #define	KQ_TIMER		2	/* EVFILT_TIMER */
@@ -98,18 +99,32 @@ int (*le_sockerror)(int) = sys_sockerror;
 enum conn_state {
 	C_CONNECTING,		/* channels opened, no link yet */
 	C_LINKED,
-	C_ENCRYPTING,
+	C_ENCRYPTING,		/* with the saved key */
+	C_PAIRING,
 	C_SECURED,
 };
+
+struct le;
 
 struct conn {
 	bool			used;
 	uint32_t		id;	/* for callbacks that outlive it */
+	struct le		*l;
 	struct engine_device	d;
 	enum conn_state		state;
 	uint16_t		handle;
 	int			smp, att;
 	uint32_t		req;	/* a connect waiting, or 0 */
+
+	/* Pairing: pc exists from the link on, for Security Requests. */
+	struct le_pairing_conn	*pc;
+	uint32_t		pair_req;	/* a pairing waiting, or 0 */
+	bool			can_show;
+	bool			pair_enc;	/* its encryption runs */
+	bool			waiting;	/* for le_answer() */
+	bool			refused;	/* the user said no */
+	uint8_t			abort_reason;	/* to abort after input */
+	int			abort_error;
 };
 
 /* What an hci_cmd() or hci_reconnect_set() callback needs to find. */
@@ -151,6 +166,9 @@ static void	on_le_connected(void *, const struct hci_le_conn *);
 static void	on_disconnected(void *, uint16_t, uint8_t, uint8_t);
 static void	on_encryption(void *, uint16_t, uint8_t, bool);
 static void	on_adv(void *, const uint8_t *, size_t);
+static void	pair_link(struct le *, struct conn *);
+static void	pair_encrypted(struct le *, struct conn *, uint8_t);
+static int	pair_timeout(struct le *);
 
 static const struct hci_ops hci_ops = {
 	on_le_connected, on_disconnected, on_encryption, on_adv,
@@ -177,12 +195,18 @@ queue(struct le *l, const struct engine_event *e)
 		if (l->evcap >= LE_EVENTS_MAX && e->kind == ENGINE_FOUND)
 			return;		/* found again at the next report */
 		cap = l->evcap == 0 ? 16 : l->evcap * 2;
-		if ((n = realloc(l->ev, cap * sizeof(*n))) == NULL) {
+		/* Not realloc(): the old copy may hold keys (rule 6). */
+		if ((n = calloc(cap, sizeof(*n))) == NULL) {
 			if (e->kind == ENGINE_FOUND)
 				return;
 			syslog(LOG_CRIT, "le: out of memory for an event");
 			abort();	/* a request would never end */
 		}
+		if (l->nev > 0) {
+			memcpy(n, l->ev, l->nev * sizeof(*n));
+			explicit_bzero(l->ev, l->nev * sizeof(*n));
+		}
+		free(l->ev);
 		l->ev = n;
 		l->evcap = cap;
 	}
@@ -220,6 +244,15 @@ dev_event(struct le *l, enum engine_event_kind kind, const struct conn *c,
 	queue(l, &e);
 }
 
+/* Takes the first waiting event out, leaving no copy behind. */
+static void
+take(struct le *l, struct engine_event *e)
+{
+	*e = l->ev[0];
+	memmove(l->ev, l->ev + 1, --l->nev * sizeof(*e));
+	explicit_bzero(&l->ev[l->nev], sizeof(*e));
+}
+
 /* Delivers the events waiting when it began; later ones wake again. */
 static void
 deliver(struct le *l)
@@ -228,9 +261,9 @@ deliver(struct le *l)
 	size_t n;
 
 	for (n = l->nev; n > 0 && l->nev > 0; n--) {
-		e = l->ev[0];
-		memmove(l->ev, l->ev + 1, --l->nev * sizeof(e));
+		take(l, &e);
 		l->fn(l->arg, &e);
+		explicit_bzero(&e, sizeof(e));
 	}
 	if (l->nev > 0)
 		wake(l);
@@ -241,11 +274,14 @@ static void
 rearm(struct le *l)
 {
 	struct kevent k;
-	int t;
+	int t, p;
 
 	if (l->hci == NULL)
 		return;
 	t = hci_timeout(l->hci);
+	p = pair_timeout(l);
+	if (p >= 0 && (t < 0 || p < t))
+		t = p;
 	if (t == 0)
 		wake(l);
 	else if (t > 0) {
@@ -335,6 +371,7 @@ conn_by_fd(struct le *l, int fd)
 static void
 conn_free(struct conn *c)
 {
+	le_pairing_conn_free(c->pc);
 	if (c->smp >= 0)
 		close(c->smp);
 	if (c->att >= 0)
@@ -351,6 +388,35 @@ conn_done(struct le *l, struct conn *c, int error)
 		done(l, c->req, error);
 		c->req = 0;
 	}
+}
+
+/* The pairing request ends; reason and remote for a Pairing Failed. */
+static void
+pair_done(struct le *l, struct conn *c, int error, uint8_t reason,
+    bool remote)
+{
+	struct engine_event e;
+
+	if (c->pair_req == 0)
+		return;
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_DONE;
+	e.req = c->pair_req;
+	e.error = error;
+	e.dev = c->d.dev;
+	e.reason = reason;
+	e.remote = remote;
+	queue(l, &e);
+	c->pair_req = 0;
+	c->waiting = c->refused = false;
+}
+
+/* Everything waiting on c ends with error. */
+static void
+conn_fail(struct le *l, struct conn *c, int error)
+{
+	conn_done(l, c, error);
+	pair_done(l, c, error, 0, false);
 }
 
 /* LE Enable Encryption [v1] with the saved key (7.8.24). */
@@ -435,7 +501,12 @@ cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret __unused,
 		break;
 	case X_ENC:
 		/* Command Status: a failure here is at once (7.7.15). */
-		if (error != 0 && (c = conn_by_id(l, x->conn)) != NULL &&
+		if ((c = conn_by_id(l, x->conn)) != NULL &&
+		    c->state == C_PAIRING && c->pair_enc) {
+			if (error != 0)
+				pair_encrypted(l, c, status != 0 ? status :
+				    ERR_UNSPECIFIED);
+		} else if (error != 0 && c != NULL &&
 		    c->state == C_ENCRYPTING) {
 			c->state = C_LINKED;
 			conn_done(l, c, error);
@@ -472,7 +543,7 @@ watch_write(struct le *l, int fd)
  * passes no data until the link is encrypted, if there is a key.
  */
 static int
-open_channels(struct le *l, struct conn *c)
+open_channels(struct le *l, struct conn *c, bool encrypted)
 {
 	int error;
 
@@ -481,7 +552,7 @@ open_channels(struct le *l, struct conn *c)
 		return (error);
 	watch_write(l, c->smp);
 	if ((error = L2CAP(l->addr, c->d.addr, peer_type(c->d.addr_type),
-	    PRIV_CHANNEL_ATT, c->d.key.present, &c->att)) != 0)
+	    PRIV_CHANNEL_ATT, encrypted, &c->att)) != 0)
 		return (error);
 	watch_write(l, c->att);
 	return (0);
@@ -500,19 +571,25 @@ conn_new(struct le *l, const struct engine_device *d, uint32_t req)
 	memset(&l->conns[i], 0, sizeof(l->conns[i]));
 	l->conns[i].used = true;
 	l->conns[i].id = ++l->next_id;
+	l->conns[i].l = l;
 	l->conns[i].d = *d;
 	l->conns[i].smp = l->conns[i].att = -1;
 	l->conns[i].req = req;
 	return (&l->conns[i]);
 }
 
-/* c has a link: tell, then secure it if there is a key. */
+/* c has a link: tell, then pair it, or secure it if there is a key. */
 static void
 linked(struct le *l, struct conn *c, uint16_t handle, bool encrypted)
 {
+	bool pairing = c->pair_req != 0;
+
 	c->handle = handle;
 	c->state = C_LINKED;
 	dev_event(l, ENGINE_CONNECTED, c, 0);
+	pair_link(l, c);
+	if (pairing)
+		return;		/* the old key is not used */
 	if (encrypted && c->d.key.present) {
 		c->state = C_SECURED;
 		dev_event(l, ENGINE_SECURED, c, 0);
@@ -547,7 +624,7 @@ adopt(struct le *l, const struct engine_device *d, uint16_t handle,
 		syslog(LOG_WARNING, "le: too many connections");
 		return;
 	}
-	if ((error = open_channels(l, c)) != 0) {
+	if ((error = open_channels(l, c, d->key.present)) != 0) {
 		syslog(LOG_WARNING, "le: no channels on a reconnected link: " \
 		    "%s", strerror(error));
 		conn_free(c);
@@ -587,8 +664,13 @@ on_encryption(void *arg, uint16_t handle, uint8_t status, bool on)
 	struct le *l = arg;
 	struct conn *c;
 
-	if ((c = conn_by_handle(l, handle)) == NULL ||
-	    c->state != C_ENCRYPTING)
+	if ((c = conn_by_handle(l, handle)) != NULL &&
+	    c->state == C_PAIRING && c->pair_enc) {
+		pair_encrypted(l, c, status != 0 ? status :
+		    on ? 0 : ERR_UNSPECIFIED);
+		return;
+	}
+	if (c == NULL || c->state != C_ENCRYPTING)
 		return;
 	if (status == 0 && on) {
 		c->state = C_SECURED;
@@ -619,7 +701,7 @@ on_disconnected(void *arg, uint16_t handle, uint8_t status, uint8_t reason)
 		conn_done(l, c, EAUTH);
 	}
 	dev_event(l, ENGINE_DISCONNECTED, c, reason);
-	conn_done(l, c, ENOTCONN);
+	conn_fail(l, c, ENOTCONN);
 	conn_free(c);
 }
 
@@ -627,24 +709,343 @@ on_disconnected(void *arg, uint16_t handle, uint8_t status, uint8_t reason)
 static void
 channel_ready(struct le *l, int fd)
 {
+	struct kevent k;
 	struct conn *c;
 	int error;
 
 	if ((c = conn_by_fd(l, fd)) == NULL)
 		return;
-	if ((error = SOCKERROR(fd)) == 0)
+	if ((error = SOCKERROR(fd)) == 0) {
+		if (fd == c->smp) {
+			EV_SET(&k, fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
+			(void)kevent(l->kq, &k, 1, NULL, 0, NULL);
+		}
 		return;
+	}
 	close(fd);
 	if (c->smp == fd)
 		c->smp = -1;
 	else
 		c->att = -1;
 	if (c->state == C_CONNECTING) {		/* no link came */
-		conn_done(l, c, error);
+		conn_fail(l, c, error);
 		conn_free(c);
 	} else
 		syslog(LOG_WARNING, "le: a channel to device %u failed: %s",
 		    c->d.dev, strerror(error));
+}
+
+/* --- Pairing (task C4), through le_pairing.c --- */
+
+static int
+p_send(void *arg, const uint8_t *pdu, size_t len)
+{
+	struct conn *c = arg;
+
+	if (c->smp < 0 ||
+	    send(c->smp, pdu, len, MSG_NOSIGNAL) != (ssize_t)len)
+		return (-1);
+	return (0);
+}
+
+/* LE Enable Encryption [v1] with the STK or LTK of pairing (7.8.24). */
+static int
+p_encrypt(void *arg, const uint8_t ltk[LE_CRYPTO_KEY_SIZE], uint16_t ediv,
+    const uint8_t rand[8])
+{
+	struct conn *c = arg;
+	ng_hci_le_start_encryption_cp cp;
+	int error;
+
+	memset(&cp, 0, sizeof(cp));
+	cp.connection_handle = htole16(c->handle);
+	memcpy(&cp.random_number, rand, sizeof(cp.random_number));
+	cp.encrypted_diversifier = htole16(ediv);
+	memcpy(cp.long_term_key, ltk, sizeof(cp.long_term_key));
+	error = command(c->l, X_ENC, 0, c->id, NG_HCI_OPCODE(NG_HCI_OGF_LE,
+	    NG_HCI_OCF_LE_START_ENCRYPTION), &cp, sizeof(cp));
+	explicit_bzero(&cp, sizeof(cp));
+	if (error != 0)
+		return (-1);
+	c->pair_enc = true;
+	return (0);
+}
+
+static int
+seconds_left(const struct conn *c)
+{
+	time_t d = le_pairing_deadline(c->pc), now = le_pairing_now();
+
+	return (d == 0 || d <= now ? 0 : (int)(d - now));
+}
+
+static void
+p_passkey(void *arg, uint32_t passkey)
+{
+	struct conn *c = arg;
+	struct engine_event e;
+
+	if (c->pair_req == 0)
+		return;
+	if (!c->can_show) {
+		/* After le_pairing.c has returned: see pair_after(). */
+		c->abort_reason = LE_PAIRING_ERR_PASSKEY_ENTRY_FAILED;
+		c->abort_error = ENOTSUP;
+		return;
+	}
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_QUESTION;
+	e.req = c->pair_req;
+	e.dev = c->d.dev;
+	e.question = ENGINE_Q_SHOW_CODE;
+	e.code = passkey;
+	e.seconds = seconds_left(c);
+	queue(c->l, &e);
+}
+
+/* Just Works: stop until le_answer() (docs/engine.md; K53). */
+static void
+p_needs_agreement(void *arg)
+{
+	struct conn *c = arg;
+	struct engine_event e;
+
+	c->waiting = true;
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_NEEDS_AGREEMENT;
+	e.req = c->pair_req;
+	e.dev = c->d.dev;
+	e.seconds = seconds_left(c);
+	queue(c->l, &e);
+}
+
+/*
+ * Pairing starts only when a user asks (docs/engine.md, section 5).  A
+ * device being secured with its key is answered by that; any other is
+ * told Pairing Not Supported (Vol 3 Part H, 2.4.6).
+ */
+static void
+p_security_request(void *arg, uint8_t auth_req)
+{
+	struct conn *c = arg;
+
+	if (c->state == C_ENCRYPTING || c->state == C_SECURED ||
+	    c->pair_req != 0)
+		return;
+	syslog(LOG_INFO, "le: device %u asked to pair (AuthReq %#x); " \
+	    "refused, nobody asked for it", c->d.dev, auth_req);
+	(void)le_pairing_reject(c->pc, LE_PAIRING_ERR_PAIRING_NOT_SUPPORTED);
+}
+
+static void
+p_paired(void *arg, const struct le_pairing_keys *k)
+{
+	struct conn *c = arg;
+	struct engine_event e;
+
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_KEYS;
+	e.req = c->pair_req;
+	e.dev = c->d.dev;
+	e.keys.key.present = k->have_ltk != 0;
+	memcpy(e.keys.key.ltk, k->ltk, ENGINE_KEY_SIZE);
+	e.keys.key.ediv = k->ediv;
+	memcpy(e.keys.key.rand, k->rand, sizeof(e.keys.key.rand));
+	e.keys.key.size = k->key_size;
+	e.keys.key.authenticated = k->authenticated != 0;
+	e.keys.key.sc = k->sc != 0;
+	e.keys.has_irk = k->have_irk != 0;
+	memcpy(e.keys.irk, k->irk, ENGINE_KEY_SIZE);
+	e.keys.has_id = k->have_id_addr != 0;
+	e.keys.id_type = k->id_addr_type;
+	memcpy(e.keys.id_addr, k->id_addr, ENGINE_ADDR_SIZE);
+	explicit_bzero(&c->d.key, sizeof(c->d.key));
+	c->d.key = e.keys.key;
+	queue(c->l, &e);
+	explicit_bzero(&e, sizeof(e));
+	c->state = C_SECURED;
+	dev_event(c->l, ENGINE_SECURED, c, 0);
+	pair_done(c->l, c, 0, 0, false);
+}
+
+static void
+p_failed(void *arg, int how, uint8_t reason)
+{
+	struct conn *c = arg;
+	int error;
+
+	c->pair_enc = false;
+	if (c->state == C_PAIRING)
+		c->state = C_LINKED;
+	switch (how) {
+	case LE_PAIRING_FAIL_LOCAL:
+		error = c->refused ? EPERM : EAUTH;
+		break;
+	case LE_PAIRING_FAIL_REMOTE:
+		error = EAUTH;
+		break;
+	case LE_PAIRING_FAIL_TIMEOUT:
+		error = ETIMEDOUT;
+		break;
+	default:
+		error = EIO;
+		break;
+	}
+	syslog(LOG_INFO, "le: pairing with device %u failed: %s, reason %#x",
+	    c->d.dev, strerror(error), reason);
+	pair_done(c->l, c, error, reason, how == LE_PAIRING_FAIL_REMOTE);
+}
+
+static const struct le_pairing_ops pairing_ops = {
+	.send = p_send,
+	.encrypt = p_encrypt,
+	.passkey = p_passkey,
+	.needs_agreement = p_needs_agreement,
+	.security_request = p_security_request,
+	.paired = p_paired,
+	.failed = p_failed,
+};
+
+/* Our address is the adapter's public one, as scanning says (7.8.10). */
+static struct le_pairing_conn *
+pc_new(struct le *l, struct conn *c)
+{
+	return (le_pairing_conn_new(&pairing_ops, c, 0, l->addr,
+	    c->d.addr_type, c->d.addr));
+}
+
+/*
+ * Ends a running pairing at once: Pairing Failed (Vol 3 Part H, 3.5.5),
+ * then a fresh pairing state, since le_pairing_reject() can stop one only
+ * while it waits for agreement.  The request has ended already.
+ */
+static void
+pair_abort(struct le *l, struct conn *c, uint8_t reason)
+{
+	uint8_t pdu[2] = { LE_PAIRING_PAIRING_FAILED, reason };
+
+	if (c->pc == NULL)
+		return;
+	if (le_pairing_reject(c->pc, reason) != 0 &&
+	    le_pairing_busy(c->pc)) {
+		(void)p_send(c, pdu, sizeof(pdu));
+		le_pairing_conn_free(c->pc);
+		c->pc = pc_new(l, c);
+	}
+	c->pair_enc = c->waiting = false;
+	if (c->state == C_PAIRING)
+		c->state = C_LINKED;
+}
+
+/* What a callback left to do once le_pairing.c had returned. */
+static void
+pair_after(struct le *l, struct conn *c)
+{
+	int error = c->abort_error;
+	uint8_t reason = c->abort_reason;
+
+	if (error == 0)
+		return;
+	c->abort_error = 0;
+	c->abort_reason = 0;
+	pair_done(l, c, error, reason, false);
+	pair_abort(l, c, reason);
+}
+
+static void
+pair_start(struct le *l, struct conn *c)
+{
+	if (c->pc == NULL || le_pairing_start(c->pc) != 0) {
+		pair_done(l, c, c->pc == NULL ? ENOMEM : EIO, 0, false);
+		return;
+	}
+	c->state = C_PAIRING;
+	pair_after(l, c);
+}
+
+/* c has just been linked: it can be paired, or asked to pair. */
+static void
+pair_link(struct le *l, struct conn *c)
+{
+	if ((c->pc = pc_new(l, c)) == NULL)
+		syslog(LOG_WARNING, "le: no pairing state for device %u",
+		    c->d.dev);
+	if (c->pair_req != 0)
+		pair_start(l, c);
+}
+
+/* The result of pairing's encryption; status as the event's (7.7.8). */
+static void
+pair_encrypted(struct le *l, struct conn *c, uint8_t status)
+{
+	c->pair_enc = false;
+	le_pairing_encrypted(c->pc, status);
+	pair_after(l, c);
+}
+
+/* The SMP channel is readable: each read is one PDU. */
+static void
+smp_input(struct le *l, struct conn *c)
+{
+	uint8_t b[LE_PAIRING_MAX_PDU + 1];
+	struct kevent k;
+	ssize_t r;
+
+	for (;;) {
+		r = recv(c->smp, b, sizeof(b), MSG_DONTWAIT);
+		if (r < 0 && (errno == EAGAIN || errno == EINTR))
+			break;
+		if (r <= 0) {
+			/* The link's end comes from hci.c. */
+			EV_SET(&k, c->smp, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+			(void)kevent(l->kq, &k, 1, NULL, 0, NULL);
+			break;
+		}
+		if (c->pc == NULL)
+			continue;	/* no link yet: not ours */
+		/* le_pairing.c checks each length too (rule 5). */
+		if ((size_t)r > LE_PAIRING_MAX_PDU) {
+			syslog(LOG_NOTICE, "le: SMP PDU of %zd octets from " \
+			    "device %u dropped", r, c->d.dev);
+			continue;
+		}
+		le_pairing_input(c->pc, b, (size_t)r);
+		pair_after(l, c);
+		if (!c->used)
+			break;
+	}
+	explicit_bzero(b, sizeof(b));
+}
+
+/* Each pairing's 30 s timer (Vol 3 Part H, 3.4). */
+static void
+pair_timers(struct le *l)
+{
+	time_t now = le_pairing_now(), d;
+	size_t i;
+
+	for (i = 0; i < LE_CONNS_MAX; i++)
+		if (l->conns[i].used && l->conns[i].pc != NULL &&
+		    (d = le_pairing_deadline(l->conns[i].pc)) != 0 &&
+		    d <= now)
+			le_pairing_timeout(l->conns[i].pc);
+}
+
+/* Milliseconds to the next pairing deadline; -1 if none. */
+static int
+pair_timeout(struct le *l)
+{
+	time_t now = le_pairing_now(), d, best = 0;
+	size_t i;
+
+	for (i = 0; i < LE_CONNS_MAX; i++)
+		if (l->conns[i].used && l->conns[i].pc != NULL &&
+		    (d = le_pairing_deadline(l->conns[i].pc)) != 0 &&
+		    (best == 0 || d < best))
+			best = d;
+	if (best == 0)
+		return (-1);
+	return (best <= now ? 0 : (int)(best - now) * 1000);
 }
 
 /* --- Advertising reports (7.7.65.2) --- */
@@ -807,16 +1208,23 @@ le_run(struct le *l)
 {
 	struct kevent evs[16];
 	struct timespec zero = { 0, 0 };
-	int n, i;
+	struct conn *c;
+	int n, i, fd;
 
 	while ((n = kevent(l->kq, NULL, 0, evs, nitems(evs), &zero)) > 0)
-		for (i = 0; i < n; i++)
+		for (i = 0; i < n; i++) {
+			fd = (int)evs[i].ident;
 			if (evs[i].filter == EVFILT_READ &&
-			    (int)evs[i].ident == hci_fd(l->hci))
+			    fd == hci_fd(l->hci))
 				hci_input(l->hci);
+			else if (evs[i].filter == EVFILT_READ &&
+			    (c = conn_by_fd(l, fd)) != NULL && fd == c->smp)
+				smp_input(l, c);
 			else if (evs[i].filter == EVFILT_WRITE)
-				channel_ready(l, (int)evs[i].ident);
+				channel_ready(l, fd);
+		}
 	hci_timer(l->hci);
+	pair_timers(l);
 	deliver(l);
 	rearm(l);
 }
@@ -878,7 +1286,7 @@ le_connect(struct le *l, uint32_t req, const struct engine_device *d)
 		done(l, req, EALREADY);
 	else if ((c = conn_new(l, d, req)) == NULL)
 		done(l, req, ENOBUFS);
-	else if ((error = open_channels(l, c)) != 0) {
+	else if ((error = open_channels(l, c, c->d.key.present)) != 0) {
 		conn_done(l, c, error);
 		conn_free(c);
 	} else
@@ -957,9 +1365,103 @@ le_reconnect_set(struct le *l, uint32_t req, const struct engine_device *devs,
 	return (0);
 }
 
+int
+le_pair(struct le *l, uint32_t req, const struct engine_device *d,
+    bool can_show)
+{
+	struct conn *c;
+	size_t i;
+	int error;
+
+	if (d == NULL || !device_ok(d))
+		return (EINVAL);
+	for (i = 0; i < LE_CONNS_MAX; i++)
+		if (l->conns[i].used && l->conns[i].pair_req != 0) {
+			done(l, req, EBUSY);	/* one at a time */
+			return (0);
+		}
+	if ((c = conn_by_dev(l, d->dev)) != NULL) {
+		if (c->state == C_SECURED)
+			done(l, req, EALREADY);
+		else if (c->state != C_LINKED || c->pc == NULL)
+			done(l, req, EBUSY);
+		else {
+			c->pair_req = req;
+			c->can_show = can_show;
+			pair_start(l, c);
+		}
+	} else if ((c = conn_new(l, d, 0)) == NULL)
+		done(l, req, ENOBUFS);
+	else {
+		c->pair_req = req;
+		c->can_show = can_show;
+		/* ATT waits for the encryption that pairing brings. */
+		if ((error = open_channels(l, c, true)) != 0) {
+			pair_done(l, c, error, 0, false);
+			conn_free(c);
+		} else
+			c->state = C_CONNECTING;
+	}
+	rearm(l);
+	return (0);
+}
+
+int
+le_answer(struct le *l, uint32_t req, bool yes)
+{
+	struct conn *c;
+	size_t i;
+
+	for (i = 0; i < LE_CONNS_MAX; i++) {
+		c = &l->conns[i];
+		if (!c->used || req == 0 || c->pair_req != req || !c->waiting)
+			continue;
+		c->waiting = false;
+		if (yes)
+			(void)le_pairing_agree(c->pc);
+		else {
+			/* MITM cannot be had: Table 3.7, 0x03. */
+			c->refused = true;
+			(void)le_pairing_reject(c->pc,
+			    LE_PAIRING_ERR_AUTH_REQUIREMENTS);
+		}
+		pair_after(l, c);
+		rearm(l);
+		return (0);
+	}
+	return (ENOENT);
+}
+
+int
+le_cancel(struct le *l, uint32_t req)
+{
+	struct conn *c;
+	size_t i;
+
+	if (req == 0)
+		return (ENOENT);
+	for (i = 0; i < LE_CONNS_MAX; i++) {
+		c = &l->conns[i];
+		if (!c->used || (c->req != req && c->pair_req != req))
+			continue;
+		if (c->req == req)
+			conn_done(l, c, ECANCELED);
+		else {
+			pair_done(l, c, ECANCELED, 0, false);
+			pair_abort(l, c, LE_PAIRING_ERR_UNSPECIFIED_REASON);
+		}
+		if (c->state == C_CONNECTING)
+			conn_free(c);	/* closing the channels ends it */
+		rearm(l);
+		return (0);
+	}
+	return (ENOENT);
+}
+
 void
 le_free(struct le *l)
 {
+	struct engine_event e;
 	size_t i;
 
 	if (l == NULL)
@@ -973,16 +1475,19 @@ le_free(struct le *l)
 		done(l, l->scan_req, ECANCELED);
 	for (i = 0; i < LE_CONNS_MAX; i++)
 		if (l->conns[i].used) {
-			conn_done(l, &l->conns[i], ECANCELED);
+			conn_fail(l, &l->conns[i], ECANCELED);
 			conn_free(&l->conns[i]);
 		}
 	while (l->nev > 0) {
-		l->fn(l->arg, &l->ev[0]);
-		memmove(l->ev, l->ev + 1, --l->nev * sizeof(l->ev[0]));
+		take(l, &e);
+		l->fn(l->arg, &e);
+		explicit_bzero(&e, sizeof(e));
 	}
 	hci_free(l->hci);
 	explicit_bzero(l->list, sizeof(l->list));
 	close(l->kq);
+	if (l->ev != NULL)
+		explicit_bzero(l->ev, l->evcap * sizeof(l->ev[0]));
 	free(l->ev);
 	free(l);
 }

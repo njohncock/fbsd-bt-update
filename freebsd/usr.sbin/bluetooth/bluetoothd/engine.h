@@ -69,13 +69,31 @@ struct engine_device {
 	struct engine_key	key;
 };
 
+/* What pairing produced, for the store only (rule 6). */
+struct engine_keys {
+	struct engine_key	key;	/* present: the device gave an LTK */
+	bool			has_irk;
+	uint8_t			irk[ENGINE_KEY_SIZE];
+	bool			has_id;	/* identity address */
+	uint8_t			id_type;	/* 0 public, 1 static random */
+	uint8_t			id_addr[ENGINE_ADDR_SIZE];
+};
+
 enum engine_event_kind {
-	ENGINE_DONE,		/* req, error */
+	ENGINE_DONE,		/* req, error; a pairing: reason, remote */
 	ENGINE_FOUND,		/* found */
 	ENGINE_CONNECTED,	/* dev */
 	ENGINE_SECURED,		/* dev, key_size, authenticated, sc */
 	ENGINE_KEY_REFUSED,	/* dev */
 	ENGINE_DISCONNECTED,	/* dev, reason */
+	ENGINE_NEEDS_AGREEMENT,	/* req, dev, seconds: answer yes or no */
+	ENGINE_QUESTION,	/* req, dev, question, code, seconds */
+	ENGINE_KEYS,		/* req, dev, keys: wiped after delivery */
+};
+
+/* docs/client.md, section 6; only show-code for now. */
+enum engine_question {
+	ENGINE_Q_SHOW_CODE,	/* the user types code on the device */
 };
 
 struct engine_found {
@@ -94,11 +112,21 @@ struct engine_event {
 	uint32_t		req;
 	int			error;
 	uint32_t		dev;
-	uint8_t			reason;		/* disconnected */
+	/*
+	 * disconnected: the HCI reason.  A pairing that failed: the Pairing
+	 * Failed reason (Vol 3 Part H, Table 3.7), and whether the device
+	 * sent it; for a failed encryption, the controller's status.
+	 */
+	uint8_t			reason;
+	bool			remote;
 	uint8_t			key_size;	/* secured */
 	bool			authenticated;
 	bool			sc;
+	enum engine_question	question;
+	uint32_t		code;		/* 0 to 999999 */
+	int			seconds;	/* left to answer */
 	struct engine_found	found;
+	struct engine_keys	keys;
 };
 
 typedef void	engine_event_fn(void *arg, const struct engine_event *ev);

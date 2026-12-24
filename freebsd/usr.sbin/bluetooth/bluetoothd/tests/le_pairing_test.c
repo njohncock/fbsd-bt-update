@@ -28,10 +28,11 @@
 
 /*
  * Tests for le_pairing.c, the Central side of the Security Manager Protocol.
- * A simulated Peripheral runs the responder side of each method from the
- * specification (Bluetooth Core v7.0, Vol 3, Part H, Sections 2.3.5 and
- * 3.6) on le_crypto.c, and a simulated controller checks that both
- * sides arrive at the same key before reporting the link encrypted.
+ * A simulated Peripheral (smp_peer.c) runs the responder side of each
+ * method from the specification (Bluetooth Core v7.0, Vol 3, Part H,
+ * Sections 2.3.5 and 3.6) on le_crypto.c, and a simulated controller
+ * checks that both sides arrive at the same key before reporting the link
+ * encrypted.
  */
 
 #include <sys/param.h>
@@ -44,6 +45,7 @@
 #include <atf-c.h>
 
 #include "le_pairing.h"
+#include "smp_peer.h"
 
 #define	QLEN	64
 
@@ -57,41 +59,10 @@ struct queue {
 	int		head, tail;
 };
 
-/* What the Peripheral is and how it misbehaves. */
-struct periph_cfg {
-	uint8_t		io;
-	int		sc;
-	uint8_t		max_key;
-	uint8_t		rdist;		/* keys it distributes */
-	uint8_t		idist;
-	int		wrong_passkey;	/* "user" types another number */
-	int		bad_confirm;	/* send a wrong Cb / Sconfirm */
-	int		bad_check;	/* send a wrong Eb */
-	int		invalid_pk;	/* public key not on the curve */
-	int		debug_pk;	/* use the debug key pair */
-	int		short_pdu;	/* send a truncated Pairing Response */
-	int		early_keys;	/* keys before the encryption event */
-	int		silent;		/* never answer */
-	int		hold;		/* the user does not agree yet */
-	int		agree_inline;	/* agree inside the callback */
-	uint8_t		enc_status;	/* controller result */
-};
 
 static struct {
-	struct periph_cfg	cfg;
+	struct smp_peer_cfg	cfg;
 	struct queue		to_periph, to_central;
-
-	/* Peripheral state */
-	uint8_t		preq[7], pres[7];
-	uint8_t		tk[16], srand[16], mconfirm[16];
-	struct le_crypto_p256 *key;
-	uint8_t		pkax[32], pkay[32], pkbx[32], pkby[32], dhkey[32];
-	uint8_t		na[16], nb[16], cai[16];
-	int		round;
-	uint8_t		r[16];
-	uint8_t		expect_key[16];	/* what the link should use */
-	uint8_t		ltk[16], rand[8], irk[16], id[6];
-	uint16_t	ediv;
 
 	/* Central's side as seen by the test */
 	int		encrypt_req;
@@ -132,21 +103,12 @@ pop(struct queue *q, struct pdu *p)
 	return (1);
 }
 
+/* The Peripheral's PDUs, for the Central. */
 static void
-psend(uint8_t code, const uint8_t *v, size_t len)
-{
-	uint8_t b[LE_PAIRING_MAX_PDU];
-
-	b[0] = code;
-	memcpy(&b[1], v, len);
-	push(&S.to_central, b, len + 1);
-}
-
-static void
-pfail(uint8_t reason)
+to_central(const uint8_t *b, size_t len)
 {
 
-	psend(LE_PAIRING_PAIRING_FAILED, &reason, 1);
+	push(&S.to_central, b, len);
 }
 
 /* --- The Central's callbacks --- */
@@ -180,6 +142,7 @@ cb_passkey(void *arg __unused, uint32_t passkey)
 
 	ATF_CHECK(passkey <= 999999);
 	S.shown_passkey = passkey;
+	smp_peer.shown_passkey = passkey;
 	S.npasskey++;
 }
 
@@ -229,250 +192,6 @@ static const struct le_pairing_ops ops = {
 	.failed = cb_failed,
 };
 
-/* --- The Peripheral --- */
-
-static uint32_t
-typed_passkey(void)
-{
-
-	return (S.cfg.wrong_passkey ? (S.shown_passkey + 1) % 1000000 :
-	    S.shown_passkey);
-}
-
-static void
-passkey_r(uint8_t r[16], uint32_t passkey)
-{
-
-	memset(r, 0, 16);
-	le32enc(r, passkey);
-}
-
-static void
-p_request(const struct pdu *p)
-{
-	uint8_t auth;
-
-	memcpy(S.preq, p->b, 7);
-	auth = LE_PAIRING_AUTH_BONDING | (S.cfg.sc ? LE_PAIRING_AUTH_SC : 0);
-	S.pres[0] = LE_PAIRING_PAIRING_RESPONSE;
-	S.pres[1] = S.cfg.io;
-	S.pres[2] = 0;
-	S.pres[3] = auth;
-	S.pres[4] = S.cfg.max_key;
-	S.pres[5] = S.cfg.idist;
-	S.pres[6] = S.cfg.rdist;
-	push(&S.to_central, S.pres, S.cfg.short_pdu ? 6 : 7);
-}
-
-/* Legacy (Section 2.3.5.5), responder side. */
-static void
-p_legacy_confirm(const struct pdu *p)
-{
-	uint8_t sconfirm[16];
-
-	memcpy(S.mconfirm, &p->b[1], 16);
-	memset(S.tk, 0, 16);
-	if (S.cfg.io == LE_PAIRING_IO_KEYBOARD_ONLY ||
-	    S.cfg.io == LE_PAIRING_IO_KEYBOARD_DISPLAY)
-		passkey_r(S.tk, typed_passkey());
-	arc4random_buf(S.srand, 16);
-	ATF_REQUIRE(le_crypto_c1(S.tk, S.srand, S.preq, S.pres, IAT, IA, RAT,
-	    RA, sconfirm) == 0);
-	if (S.cfg.bad_confirm)
-		sconfirm[0] ^= 1;
-	psend(LE_PAIRING_PAIRING_CONFIRM, sconfirm, 16);
-}
-
-static void
-p_legacy_random(const struct pdu *p)
-{
-	uint8_t c[16];
-
-	ATF_REQUIRE(le_crypto_c1(S.tk, &p->b[1], S.preq, S.pres, IAT, IA, RAT,
-	    RA, c) == 0);
-	if (memcmp(c, S.mconfirm, 16) != 0) {
-		pfail(LE_PAIRING_ERR_CONFIRM_VALUE_FAILED);
-		return;
-	}
-	psend(LE_PAIRING_PAIRING_RANDOM, S.srand, 16);
-	ATF_REQUIRE(le_crypto_s1(S.tk, S.srand, &p->b[1], S.expect_key) == 0);
-}
-
-/* Secure Connections (Section 2.3.5.6), responder side. */
-static int
-p_passkey_method(void)
-{
-
-	return (S.cfg.io == LE_PAIRING_IO_KEYBOARD_ONLY ||
-	    S.cfg.io == LE_PAIRING_IO_KEYBOARD_DISPLAY);
-}
-
-static void
-p_sc_round(void)
-{
-	uint8_t cb[16], z;
-
-	arc4random_buf(S.nb, 16);
-	z = p_passkey_method() ? 0x80 | ((typed_passkey() >> S.round) & 1) : 0;
-	ATF_REQUIRE(le_crypto_f4(S.pkbx, S.pkax, S.nb, z, cb) == 0);
-	if (S.cfg.bad_confirm)
-		cb[0] ^= 1;
-	psend(LE_PAIRING_PAIRING_CONFIRM, cb, 16);
-}
-
-static void
-p_public_key(const struct pdu *p)
-{
-	/* Vol 2, Part G, 7.1.2, data set 1: A is the debug key pair. */
-	static const uint8_t dpriv[32] = {
-		0xbd, 0x1a, 0x3c, 0xcd, 0xa6, 0xb8, 0x99, 0x58,
-		0x99, 0xb7, 0x40, 0xeb, 0x7b, 0x60, 0xff, 0x4a,
-		0x50, 0x3f, 0x10, 0xd2, 0xe3, 0xb3, 0xc9, 0x74,
-		0x38, 0x5f, 0xc5, 0xa3, 0xd4, 0xf6, 0x49, 0x3f };
-	static const uint8_t dx[32] = {
-		0xe6, 0x9d, 0x35, 0x0e, 0x48, 0x01, 0x03, 0xcc,
-		0xdb, 0xfd, 0xf4, 0xac, 0x11, 0x91, 0xf4, 0xef,
-		0xb9, 0xa5, 0xf9, 0xe9, 0xa7, 0x83, 0x2c, 0x5e,
-		0x2c, 0xbe, 0x97, 0xf2, 0xd2, 0x03, 0xb0, 0x20 };
-	static const uint8_t dy[32] = {
-		0x8b, 0xd2, 0x89, 0x15, 0xd0, 0x8e, 0x1c, 0x74,
-		0x24, 0x30, 0xed, 0x8f, 0xc2, 0x45, 0x63, 0x76,
-		0x5c, 0x15, 0x52, 0x5a, 0xbf, 0x9a, 0x32, 0x63,
-		0x6d, 0xeb, 0x2a, 0x65, 0x49, 0x9c, 0x80, 0xdc };
-	uint8_t b[64];
-
-	memcpy(S.pkax, &p->b[1], 32);
-	memcpy(S.pkay, &p->b[33], 32);
-	if (S.cfg.debug_pk)
-		S.key = le_crypto_p256_import(dpriv, dx, dy);
-	else
-		S.key = le_crypto_p256_generate();
-	ATF_REQUIRE(S.key != NULL);
-	ATF_REQUIRE(le_crypto_p256_public(S.key, S.pkbx, S.pkby) == 0);
-	ATF_REQUIRE(le_crypto_p256_dhkey(S.key, S.pkax, S.pkay, S.dhkey) == 0);
-	memcpy(b, S.pkbx, 32);
-	memcpy(&b[32], S.pkby, 32);
-	if (S.cfg.invalid_pk)
-		b[32] ^= 1;
-	psend(LE_PAIRING_PAIRING_PUBLIC_KEY, b, 64);
-
-	S.round = 0;
-	if (!p_passkey_method())
-		p_sc_round();		/* Just Works: Cb first (Figure 2.3) */
-}
-
-static void
-p_sc_confirm(const struct pdu *p)
-{
-
-	/* Passkey Entry: Cai arrives, we answer with Cbi (Figure 2.4). */
-	memcpy(S.cai, &p->b[1], 16);
-	p_sc_round();
-}
-
-static void
-p_sc_random(const struct pdu *p)
-{
-	uint8_t c[16], z;
-
-	memcpy(S.na, &p->b[1], 16);
-	if (p_passkey_method()) {
-		z = 0x80 | ((typed_passkey() >> S.round) & 1);
-		ATF_REQUIRE(le_crypto_f4(S.pkax, S.pkbx, S.na, z, c) == 0);
-		if (memcmp(c, S.cai, 16) != 0) {
-			pfail(LE_PAIRING_ERR_CONFIRM_VALUE_FAILED);
-			return;
-		}
-		S.round++;
-	}
-	psend(LE_PAIRING_PAIRING_RANDOM, S.nb, 16);
-}
-
-static void
-p_dhkey_check(const struct pdu *p)
-{
-	uint8_t mackey[16], ltk[16], ea[16], eb[16];
-
-	memset(S.r, 0, 16);
-	if (p_passkey_method())
-		passkey_r(S.r, typed_passkey());
-	ATF_REQUIRE(le_crypto_f5(S.dhkey, S.na, S.nb, IAT, IA, RAT, RA, mackey,
-	    ltk) == 0);
-	ATF_REQUIRE(le_crypto_f6(mackey, S.na, S.nb, S.r, &S.preq[1], IAT, IA,
-	    RAT, RA, ea) == 0);
-	if (memcmp(ea, &p->b[1], 16) != 0) {
-		pfail(LE_PAIRING_ERR_DHKEY_CHECK_FAILED);
-		return;
-	}
-	ATF_REQUIRE(le_crypto_f6(mackey, S.nb, S.na, S.r, &S.pres[1], RAT, RA,
-	    IAT, IA, eb) == 0);
-	if (S.cfg.bad_check)
-		eb[0] ^= 1;
-	psend(LE_PAIRING_PAIRING_DHKEY_CHECK, eb, 16);
-	memcpy(S.expect_key, ltk, 16);
-}
-
-/* Key distribution (Section 3.6.1), after encryption. */
-static void
-p_distribute(void)
-{
-	uint8_t b[10], a[7];
-
-	if (!S.cfg.sc && (S.cfg.rdist & LE_PAIRING_DIST_ENC_KEY)) {
-		arc4random_buf(S.ltk, 16);
-		arc4random_buf(S.rand, 8);
-		S.ediv = 0xbeef;
-		psend(LE_PAIRING_ENCRYPTION_INFORMATION, S.ltk, 16);
-		le16enc(b, S.ediv);
-		memcpy(&b[2], S.rand, 8);
-		psend(LE_PAIRING_CENTRAL_IDENTIFICATION, b, 10);
-	}
-	if (S.cfg.rdist & LE_PAIRING_DIST_ID_KEY) {
-		arc4random_buf(S.irk, 16);
-		memcpy(S.id, RA, 6);
-		S.id[5] |= 0xc0;		/* static random */
-		psend(LE_PAIRING_IDENTITY_INFORMATION, S.irk, 16);
-		a[0] = 1;
-		memcpy(&a[1], S.id, 6);
-		psend(LE_PAIRING_IDENTITY_ADDRESS_INFORMATION, a, 7);
-	}
-}
-
-static void
-periph_input(const struct pdu *p)
-{
-
-	if (S.cfg.silent)
-		return;
-	switch (p->b[0]) {
-	case LE_PAIRING_PAIRING_REQUEST:
-		p_request(p);
-		break;
-	case LE_PAIRING_PAIRING_CONFIRM:
-		if (S.cfg.sc)
-			p_sc_confirm(p);
-		else
-			p_legacy_confirm(p);
-		break;
-	case LE_PAIRING_PAIRING_RANDOM:
-		if (S.cfg.sc)
-			p_sc_random(p);
-		else
-			p_legacy_random(p);
-		break;
-	case LE_PAIRING_PAIRING_PUBLIC_KEY:
-		p_public_key(p);
-		break;
-	case LE_PAIRING_PAIRING_DHKEY_CHECK:
-		p_dhkey_check(p);
-		break;
-	case LE_PAIRING_PAIRING_FAILED:
-		break;
-	default:
-		atf_tc_fail("peripheral got unexpected code %#x", p->b[0]);
-	}
-}
-
 /* Pass PDUs both ways, and play the controller, until nothing moves. */
 static void
 run(struct le_pairing_conn *c)
@@ -483,7 +202,7 @@ run(struct le_pairing_conn *c)
 	do {
 		moved = 0;
 		while (pop(&S.to_periph, &p)) {
-			periph_input(&p);
+			smp_peer_input(p.b, p.len);
 			moved = 1;
 		}
 		while (pop(&S.to_central, &p)) {
@@ -499,16 +218,17 @@ run(struct le_pairing_conn *c)
 			S.encrypt_req = 0;
 			moved = 1;
 			if (S.cfg.enc_status == 0)
-				ATF_CHECK_MSG(memcmp(S.enc_key, S.expect_key,
-				    16) == 0, "both sides must use one key");
+				ATF_CHECK_MSG(memcmp(S.enc_key,
+				    smp_peer.expect_key, 16) == 0,
+				    "both sides must use one key");
 			if (S.cfg.early_keys) {
-				p_distribute();
+				smp_peer_distribute();
 				while (pop(&S.to_central, &p))
 					le_pairing_input(c, p.b, p.len);
 			}
 			le_pairing_encrypted(c, S.cfg.enc_status);
 			if (!S.cfg.early_keys && S.cfg.enc_status == 0)
-				p_distribute();
+				smp_peer_distribute();
 		}
 	} while (moved);
 }
@@ -523,6 +243,7 @@ setup(uint8_t io, int sc)
 	S.cfg.sc = sc;
 	S.cfg.max_key = 16;
 	S.cfg.rdist = LE_PAIRING_DIST_ENC_KEY | LE_PAIRING_DIST_ID_KEY;
+	smp_peer_reset(&S.cfg, IAT, IA, RAT, RA, to_central);
 	ATF_REQUIRE((c = le_pairing_conn_new(&ops, NULL, IAT, IA, RAT, RA)) !=
 	    NULL);
 	S.conn = c;
@@ -534,7 +255,7 @@ teardown(struct le_pairing_conn *c)
 {
 
 	le_pairing_conn_free(c);
-	le_crypto_p256_free(S.key);
+	smp_peer_free();
 }
 
 static void
@@ -549,17 +270,17 @@ check_paired(int sc, int auth)
 	ATF_CHECK_EQ(16, S.keys.key_size);
 	ATF_CHECK_EQ(1, S.keys.have_ltk);
 	if (sc)
-		ATF_CHECK(memcmp(S.keys.ltk, S.expect_key, 16) == 0);
+		ATF_CHECK(memcmp(S.keys.ltk, smp_peer.expect_key, 16) == 0);
 	else {
-		ATF_CHECK(memcmp(S.keys.ltk, S.ltk, 16) == 0);
-		ATF_CHECK_EQ(S.ediv, S.keys.ediv);
-		ATF_CHECK(memcmp(S.keys.rand, S.rand, 8) == 0);
+		ATF_CHECK(memcmp(S.keys.ltk, smp_peer.ltk, 16) == 0);
+		ATF_CHECK_EQ(smp_peer.ediv, S.keys.ediv);
+		ATF_CHECK(memcmp(S.keys.rand, smp_peer.rand, 8) == 0);
 	}
 	ATF_CHECK_EQ(1, S.keys.have_irk);
-	ATF_CHECK(memcmp(S.keys.irk, S.irk, 16) == 0);
+	ATF_CHECK(memcmp(S.keys.irk, smp_peer.irk, 16) == 0);
 	ATF_CHECK_EQ(1, S.keys.have_id_addr);
 	ATF_CHECK_EQ(1, S.keys.id_addr_type);
-	ATF_CHECK(memcmp(S.keys.id_addr, S.id, 6) == 0);
+	ATF_CHECK(memcmp(S.keys.id_addr, smp_peer.id, 6) == 0);
 }
 
 static void
@@ -689,7 +410,7 @@ ATF_TC_BODY(sc_passkey, tc)
 	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
 	ATF_CHECK_EQ(1, S.npasskey);
-	ATF_CHECK_EQ(20, S.round);
+	ATF_CHECK_EQ(20, smp_peer.round);
 	check_paired(1, 1);
 	teardown(c);
 }

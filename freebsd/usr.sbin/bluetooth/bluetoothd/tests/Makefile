@@ -22,17 +22,21 @@ SRCS.hci_test=	hci_test.c hci.c
 CFLAGS.hci.c+=	-DHCI_TESTING -I${SRCTOP}/sys
 CFLAGS.hci_test.c+=	-DHCI_TESTING -I${SRCTOP}/sys
 LIBADD.hci_test+=	bluetooth
-ATF_TESTS_C+=	le_test
-SRCS.le_test=	le_test.c le.c hci.c priv.c
-CFLAGS.le.c+=	-DLE_TESTING -DHCI_TESTING -I${SRCTOP}/sys
-CFLAGS.le_test.c+=	-DLE_TESTING -DHCI_TESTING -I${SRCTOP}/sys
-LIBADD.le_test+=	bluetooth nv
-
 .if ${MK_OPENSSL} != "no"
+# The engine pairs through le_pairing.c, so it needs OpenSSL too.
+ATF_TESTS_C+=	le_test
+SRCS.le_test=	le_test.c smp_peer.c le.c hci.c priv.c le_pairing.c \
+		le_crypto.c
+CFLAGS.le.c+=	-DLE_TESTING -DHCI_TESTING -DLE_PAIRING_TESTING \
+		-I${SRCTOP}/sys
+CFLAGS.le_test.c+=	-DLE_TESTING -DHCI_TESTING -DLE_PAIRING_TESTING \
+		-I${SRCTOP}/sys -DOPENSSL_API_COMPAT=0x30000000L
+CFLAGS.le_pairing.c+=	-DLE_PAIRING_TESTING
+LIBADD.le_test+=	bluetooth nv crypto
 ATF_TESTS_C+=	le_crypto_test
 SRCS.le_crypto_test=	le_crypto_test.c le_crypto.c
 ATF_TESTS_C+=	le_pairing_test
-SRCS.le_pairing_test=	le_pairing_test.c le_pairing.c le_crypto.c
+SRCS.le_pairing_test=	le_pairing_test.c smp_peer.c le_pairing.c le_crypto.c
 CFLAGS.le_crypto.c+=	-DOPENSSL_API_COMPAT=0x30000000L
 CFLAGS.le_crypto_test.c+=	-DOPENSSL_API_COMPAT=0x30000000L
 CFLAGS.le_pairing_test.c+=	-DOPENSSL_API_COMPAT=0x30000000L
