@@ -1866,6 +1866,57 @@ store tests pass under AddressSanitizer and UndefinedBehaviorSanitizer
 with no reports, the sandbox tests among them; leaks were not checked.
 Temporary directories only.
 
+#### K133. The privileged interface, in process (2026-12-25, Tested; Read)
+Task C1, as agreed. `priv.c` and `priv.h` in `bluetoothd`: the service,
+`priv_command()`, has libcasper's `service_command_func_t` signature
+(`lib/libcasper/libcasper/libcasper_service.h` in S1a), and libcasper's
+`service_message()` gets `cmd` from the request without taking it out,
+so the service accepts that one key (`service.c`). The calls the rest of
+`bluetoothd` will use build the request and call the service in the same
+process (docs/casper.md, section 7). Commands: `adapter_list`,
+`adapter_attach`, `l2cap_connect` (`att`, `smp`), `bthid_open`, and
+`l2cap_listen`, which always refuses; `adapter_detach` left out (D79).
+
+Read in S1a and our tree:
+- `SIOC_HCI_RAW_NODE_LIST_NAMES` returns only nodes of type `hci`
+  (`ng_btsocket_hci_raw.c`); with K40's names they are `ubtNhci`, so
+  `adapter_list` keeps names of that form and drops the `hci`.
+- Binding or connecting a raw HCI socket does not look for the node
+  (`ng_btsocket_hci_raw_bind()`, `_connect()`); `adapter_attach` asks
+  `SIOC_HCI_RAW_NODE_GET_STATE`, and turns `ENOENT` into `ENXIO`
+  (Judgement: the error a missing node gives was not read). Whether the
+  L2CAP node is there too is not checked; a missing one shows later as
+  `EHOSTUNREACH` (K43).
+- **casper.md's 1 second for `adapter_list` cannot be kept:** the kernel
+  waits up to `ng_btsocket_hci_raw_ioctl_timeout`, 5 seconds by default
+  (`ng_btsocket_hci_raw.c`), and the service cannot shorten it.
+- `SO_L2CAP_ENCRYPTED` is set from a 16-bit value (`encryption` in
+  `ng_l2cap_cfg_opt_val_t`, `ng_l2cap.h`). Binding ignores the address
+  type; `fbsd-ble`'s `hcsecd` sets it to `BDADDR_LE_PUBLIC` (S2,
+  `hcsecd/le.c`), and so does `priv.c`. `/dev/bthid` is root's, mode
+  0600 (`bthid.c`).
+
+Judgement: every channel name not switched on, known or not, gives
+`ENOTCAPABLE`, since casper.md says such a row is refused like an
+unknown name; so do `att` or `smp` with a Classic peer, an `mtu` for
+them, and `smp` waiting for encryption. A malformed `mtu` gives
+`EINVAL`. Descriptors are non-blocking and close-on-exec.
+
+Tests, `priv_test`: casper.md section 9, tests 1 to 3 (every key
+missing, a number, a list; addresses of 5, 7 and all-zero bytes; bad
+`peer-type` and `mtu`; unknown commands and keys; nine channel names not
+switched on; 13 bad adapter names), each refused, with nothing returned
+and the refusal logged; the calling side's own refusals; and test 4 for
+`bthid_open` only, with a file in place of `/dev/bthid`: exactly read,
+write, event and the four `bthid` ioctls. Twelve deliberate breaks each
+caught. Three of them let a request reach `socket()` and `connect()` on
+the loaded modules with source `01:02:03:04:05:06`, not the adapter's;
+by K39 and K43 the kernel has no route for it and nothing is sent (Read,
+not watched). Built with `WARNS=6`: no warnings. `kyua test`: 109 of 109
+passed. Clean under AddressSanitizer and UndefinedBehaviorSanitizer;
+leaks not checked. Tests 4 to 11 for the other commands need the
+modules, `bthid` or the mouse, and wait for C8.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

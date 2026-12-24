@@ -1,0 +1,556 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+
+/*
+ * The privileged actions of priv.h: the service, priv_command(), and the
+ * calls that the rest of bluetoothd makes.  Commands, arguments, rights
+ * and errors are those of docs/casper.md, sections 3, 4 and 6.
+ */
+
+#include <sys/types.h>
+#include <sys/capsicum.h>
+#include <sys/ioctl.h>
+#include <sys/nv.h>
+#include <sys/socket.h>
+
+#define	L2CAP_SOCKET_CHECKED
+#include <bluetooth.h>
+#include <dev/hid/bthid.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include <syslog.h>
+#include <unistd.h>
+
+#include "priv.h"
+
+#ifdef PRIV_TESTING
+const char *priv_bthid_path = "/dev/bthid";
+#define	BTHID_PATH	priv_bthid_path
+#else
+#define	BTHID_PATH	"/dev/bthid"
+#endif
+
+static void (*priv_log)(int, const char *);
+
+void
+priv_set_log(void (*log)(int, const char *))
+{
+	priv_log = log;
+}
+
+/* Logs a refusal that means a bug or an attack, and returns error. */
+static int
+refuse(int error, const char *cmd, const char *fmt, ...)
+{
+	char msg[160], why[120];
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(why, sizeof(why), fmt, ap);
+	va_end(ap);
+	snprintf(msg, sizeof(msg), "privileged command %s refused: %s",
+	    cmd, why);
+	if (priv_log != NULL)
+		priv_log(LOG_WARNING, msg);
+	else
+		syslog(LOG_WARNING, "%s", msg);
+	return (error);
+}
+
+struct key {
+	const char	*name;
+	int		 type;		/* NV_TYPE_* */
+	bool		 required;
+};
+
+/*
+ * Every key of the request must be one of keys, with its type, and every
+ * required one must be there; "cmd" is the one libcasper leaves in.
+ * Checked before anything is read (K36).
+ */
+static int
+check_keys(const char *cmd, const nvlist_t *in, const struct key *keys,
+    size_t n)
+{
+	const char *name;
+	void *cookie;
+	size_t i;
+	int type;
+
+	cookie = NULL;
+	while ((name = nvlist_next(in, &type, &cookie)) != NULL) {
+		if (strcmp(name, "cmd") == 0 && type == NV_TYPE_STRING)
+			continue;
+		for (i = 0; i < n; i++)
+			if (strcmp(name, keys[i].name) == 0)
+				break;
+		if (i == n)
+			return (refuse(EINVAL, cmd, "unknown key"));
+		if (type != keys[i].type)
+			return (refuse(EINVAL, cmd, "key %s: wrong type",
+			    keys[i].name));
+	}
+	for (i = 0; i < n; i++)
+		if (keys[i].required &&
+		    !nvlist_exists_type(in, keys[i].name, keys[i].type))
+			return (refuse(EINVAL, cmd, "key %s missing",
+			    keys[i].name));
+	return (0);
+}
+
+/* "ubt" and a unit number of 1 to 5 digits, nothing else. */
+static bool
+adapter_name_ok(const char *s, size_t len)
+{
+	size_t i;
+
+	if (len < 4 || len > 8 || strncmp(s, "ubt", 3) != 0)
+		return (false);
+	for (i = 3; i < len; i++)
+		if (s[i] < '0' || s[i] > '9')
+			return (false);
+	return (true);
+}
+
+/* Exactly PRIV_ADDR_SIZE bytes, not all zero. */
+static int
+get_addr(const char *cmd, const nvlist_t *in, const char *key,
+    bdaddr_t *addr)
+{
+	const uint8_t *p;
+	size_t len, i;
+
+	p = nvlist_get_binary(in, key, &len);
+	if (len != PRIV_ADDR_SIZE)
+		return (refuse(EINVAL, cmd, "key %s: wrong length", key));
+	for (i = 0; i < len && p[i] == 0; i++)
+		;
+	if (i == len)
+		return (refuse(EINVAL, cmd, "key %s: all zero", key));
+	memcpy(addr, p, sizeof(*addr));
+	return (0);
+}
+
+/*
+ * Limits fd to rights, and to ioctls if n is not 0, then moves it into out
+ * as key.  On an error fd is closed and the first error returned.
+ */
+static int
+give(int fd, const cap_rights_t *rights, const cap_ioctl_t *ioctls,
+    size_t n, nvlist_t *out, const char *key)
+{
+	int error;
+
+	if (cap_rights_limit(fd, rights) != 0 ||
+	    (n > 0 && cap_ioctls_limit(fd, ioctls, n) != 0)) {
+		error = errno;
+		close(fd);
+		return (error);
+	}
+	nvlist_move_descriptor(out, key, fd);
+	return (0);
+}
+
+static int
+cmd_adapter_list(const char *cmd, const nvlist_t *in, nvlist_t *out)
+{
+	struct ng_btsocket_hci_raw_node_list_names rp;
+	struct nodeinfo ni[PRIV_ADAPTERS_MAX];
+	const char *names[PRIV_ADAPTERS_MAX];
+	size_t i, n, len;
+	int s, error;
+
+	if ((error = check_keys(cmd, in, NULL, 0)) != 0)
+		return (error);
+	s = socket(PF_BLUETOOTH, SOCK_RAW | SOCK_CLOEXEC, BLUETOOTH_PROTO_HCI);
+	if (s < 0)
+		return (errno);
+	memset(ni, 0, sizeof(ni));
+	rp.num_names = PRIV_ADAPTERS_MAX;
+	rp.names = ni;
+	if (ioctl(s, SIOC_HCI_RAW_NODE_LIST_NAMES, &rp, sizeof(rp)) != 0) {
+		error = errno;
+		close(s);
+		return (error);
+	}
+	close(s);
+	/* HCI nodes are named "ubtNhci" by /etc/rc.d/bluetooth (K40). */
+	for (i = n = 0; i < rp.num_names && i < PRIV_ADAPTERS_MAX; i++) {
+		ni[i].name[sizeof(ni[i].name) - 1] = '\0';
+		len = strlen(ni[i].name);
+		if (len < 3 || strcmp(ni[i].name + len - 3, "hci") != 0 ||
+		    !adapter_name_ok(ni[i].name, len - 3))
+			continue;
+		ni[i].name[len - 3] = '\0';
+		names[n++] = ni[i].name;
+	}
+	if (n > 0)
+		nvlist_add_string_array(out, "adapters", names, n);
+	return (0);
+}
+
+static const struct key attach_keys[] = {
+	{ "adapter", NV_TYPE_STRING, true },
+};
+
+static const cap_ioctl_t hci_ioctls[] = {
+	SIOC_HCI_RAW_NODE_INIT, SIOC_HCI_RAW_NODE_GET_STATE,
+	SIOC_HCI_RAW_NODE_GET_BDADDR, SIOC_HCI_RAW_NODE_GET_FEATURES,
+	SIOC_HCI_RAW_NODE_GET_BUFFER, SIOC_HCI_RAW_NODE_GET_CON_LIST,
+	SIOC_HCI_RAW_NODE_GET_ROLE_SWITCH, SIOC_HCI_RAW_NODE_SET_ROLE_SWITCH,
+	SIOC_HCI_RAW_NODE_GET_LE_AUTOCONNECT,
+	SIOC_HCI_RAW_NODE_SET_LE_AUTOCONNECT,
+};
+
+static int
+cmd_adapter_attach(const char *cmd, const nvlist_t *in, nvlist_t *out)
+{
+	struct ng_btsocket_hci_raw_node_state st;
+	struct sockaddr_hci sa;
+	cap_rights_t rights;
+	const char *adapter;
+	int s, error;
+
+	if ((error = check_keys(cmd, in, attach_keys, nitems(attach_keys))))
+		return (error);
+	adapter = nvlist_get_string(in, "adapter");
+	if (!adapter_name_ok(adapter, strlen(adapter)))
+		return (refuse(EINVAL, cmd, "bad adapter name"));
+
+	memset(&sa, 0, sizeof(sa));
+	sa.hci_len = sizeof(sa);
+	sa.hci_family = AF_BLUETOOTH;
+	snprintf(sa.hci_node, sizeof(sa.hci_node), "%shci", adapter);
+	s = socket(PF_BLUETOOTH, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK,
+	    BLUETOOTH_PROTO_HCI);
+	if (s < 0)
+		return (errno);
+	/* Always bound: unbound, it hears every adapter (K41). */
+	if (bind(s, (struct sockaddr *)&sa, sizeof(sa)) != 0 ||
+	    connect(s, (struct sockaddr *)&sa, sizeof(sa)) != 0)
+		goto fail;
+	/*
+	 * Binding does not look for the node; asking its state does.  The
+	 * graph is the one /etc/rc.d/bluetooth built (D79): if it is not
+	 * there, there is no such adapter.
+	 */
+	memset(&st, 0, sizeof(st));
+	if (ioctl(s, SIOC_HCI_RAW_NODE_GET_STATE, &st, sizeof(st)) != 0) {
+		if (errno == ENOENT)
+			errno = ENXIO;
+		goto fail;
+	}
+	cap_rights_init(&rights, CAP_READ, CAP_WRITE, CAP_EVENT,
+	    CAP_GETSOCKOPT, CAP_SETSOCKOPT, CAP_IOCTL);
+	if ((error = give(s, &rights, hci_ioctls, nitems(hci_ioctls), out,
+	    "hci")) != 0)
+		return (error);
+	nvlist_add_bool(out, "created", false);
+	return (0);
+fail:
+	error = errno;
+	close(s);
+	return (error);
+}
+
+static const struct key connect_keys[] = {
+	{ "source",	NV_TYPE_BINARY, true },
+	{ "peer",	NV_TYPE_BINARY, true },
+	{ "peer-type",	NV_TYPE_STRING, true },
+	{ "channel",	NV_TYPE_STRING, true },
+	{ "encrypted",	NV_TYPE_BOOL,	true },
+	{ "mtu",	NV_TYPE_NUMBER, false },
+};
+
+/* The channels switched on (docs/casper.md, section 4). */
+static const struct {
+	const char	*name;
+	uint16_t	 cid;
+} channels[] = {
+	{ "att", NG_L2CAP_ATT_CID },
+	{ "smp", NG_L2CAP_SMP_CID },
+};
+
+static int
+cmd_l2cap_connect(const char *cmd, const nvlist_t *in, nvlist_t *out)
+{
+	struct sockaddr_l2cap sa;
+	bdaddr_t source, peer;
+	cap_rights_t rights;
+	const char *type, *channel;
+	uint64_t mtu;
+	uint16_t enc;
+	uint8_t peer_type;
+	size_t c;
+	int s, error;
+
+	if ((error = check_keys(cmd, in, connect_keys,
+	    nitems(connect_keys))) != 0 ||
+	    (error = get_addr(cmd, in, "source", &source)) != 0 ||
+	    (error = get_addr(cmd, in, "peer", &peer)) != 0)
+		return (error);
+	type = nvlist_get_string(in, "peer-type");
+	if (strcmp(type, "classic") == 0)
+		peer_type = BDADDR_BREDR;
+	else if (strcmp(type, "le-public") == 0)
+		peer_type = BDADDR_LE_PUBLIC;
+	else if (strcmp(type, "le-random") == 0)
+		peer_type = BDADDR_LE_RANDOM;
+	else
+		return (refuse(EINVAL, cmd, "bad peer-type"));
+	if (nvlist_exists_number(in, "mtu")) {
+		mtu = nvlist_get_number(in, "mtu");
+		if (mtu < 48 || mtu > 65535)
+			return (refuse(EINVAL, cmd, "mtu out of range"));
+	}
+
+	/* Well formed from here on; what follows is what is allowed. */
+	channel = nvlist_get_string(in, "channel");
+	for (c = 0; c < nitems(channels); c++)
+		if (strcmp(channel, channels[c].name) == 0)
+			break;
+	if (c == nitems(channels))
+		return (refuse(ENOTCAPABLE, cmd, "channel not switched on"));
+	/* att and smp are LE fixed channels: no Classic, no MTU. */
+	if (peer_type == BDADDR_BREDR)
+		return (refuse(ENOTCAPABLE, cmd, "%s is LE only", channel));
+	if (nvlist_exists_number(in, "mtu"))
+		return (refuse(ENOTCAPABLE, cmd, "no mtu for %s", channel));
+	/* Pairing makes the key, so smp cannot wait for encryption. */
+	enc = nvlist_get_bool(in, "encrypted") ? 1 : 0;
+	if (enc && channels[c].cid == NG_L2CAP_SMP_CID)
+		return (refuse(ENOTCAPABLE, cmd, "smp cannot be encrypted"));
+
+	s = socket(PF_BLUETOOTH, SOCK_SEQPACKET | SOCK_CLOEXEC |
+	    SOCK_NONBLOCK, BLUETOOTH_PROTO_L2CAP);
+	if (s < 0)
+		return (errno);
+	/* Options only before the connect starts (K42). */
+	if (setsockopt(s, SOL_L2CAP, SO_L2CAP_ENCRYPTED, &enc,
+	    sizeof(enc)) != 0)
+		goto fail;
+	/* Bound to source: unbound, the kernel picks an adapter (K39). */
+	memset(&sa, 0, sizeof(sa));
+	sa.l2cap_len = sizeof(sa);
+	sa.l2cap_family = AF_BLUETOOTH;
+	bdaddr_copy(&sa.l2cap_bdaddr, &source);
+	sa.l2cap_bdaddr_type = BDADDR_LE_PUBLIC;
+	if (bind(s, (struct sockaddr *)&sa, sizeof(sa)) != 0)
+		goto fail;
+	memset(&sa, 0, sizeof(sa));
+	sa.l2cap_len = sizeof(sa);
+	sa.l2cap_family = AF_BLUETOOTH;
+	bdaddr_copy(&sa.l2cap_bdaddr, &peer);
+	sa.l2cap_cid = channels[c].cid;
+	sa.l2cap_bdaddr_type = peer_type;
+	/* Handed over unfinished: the service never waits for a radio. */
+	if (connect(s, (struct sockaddr *)&sa, sizeof(sa)) != 0 &&
+	    errno != EINPROGRESS)
+		goto fail;
+	cap_rights_init(&rights, CAP_READ, CAP_WRITE, CAP_EVENT,
+	    CAP_GETSOCKOPT, CAP_GETSOCKNAME, CAP_GETPEERNAME);
+	return (give(s, &rights, NULL, 0, out, "socket"));
+fail:
+	error = errno;
+	close(s);
+	return (error);
+}
+
+static const struct key listen_keys[] = {
+	{ "source",	NV_TYPE_BINARY, true },
+	{ "channel",	NV_TYPE_STRING, true },
+};
+
+/* No channel listens in version 0 (docs/casper.md, section 4). */
+static int
+cmd_l2cap_listen(const char *cmd, const nvlist_t *in)
+{
+	bdaddr_t source;
+	int error;
+
+	if ((error = check_keys(cmd, in, listen_keys,
+	    nitems(listen_keys))) != 0 ||
+	    (error = get_addr(cmd, in, "source", &source)) != 0)
+		return (error);
+	return (refuse(ENOTCAPABLE, cmd, "channel not switched on"));
+}
+
+static const cap_ioctl_t bthid_ioctls[] = {
+	BTHID_GET_INFO, BTHID_CREATE, BTHID_SET_LINK, BTHID_ANSWER,
+};
+
+static int
+cmd_bthid_open(const char *cmd, const nvlist_t *in, nvlist_t *out)
+{
+	cap_rights_t rights;
+	int fd, error;
+
+	if ((error = check_keys(cmd, in, NULL, 0)) != 0)
+		return (error);
+	fd = open(BTHID_PATH, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0)
+		return (errno);
+	cap_rights_init(&rights, CAP_READ, CAP_WRITE, CAP_EVENT, CAP_IOCTL);
+	return (give(fd, &rights, bthid_ioctls, nitems(bthid_ioctls), out,
+	    "hid"));
+}
+
+int
+priv_command(const char *cmd, const nvlist_t *limits __unused, nvlist_t *in,
+    nvlist_t *out)
+{
+	if (strcmp(cmd, "adapter_list") == 0)
+		return (cmd_adapter_list(cmd, in, out));
+	if (strcmp(cmd, "adapter_attach") == 0)
+		return (cmd_adapter_attach(cmd, in, out));
+	if (strcmp(cmd, "l2cap_connect") == 0)
+		return (cmd_l2cap_connect(cmd, in, out));
+	if (strcmp(cmd, "l2cap_listen") == 0)
+		return (cmd_l2cap_listen(cmd, in));
+	if (strcmp(cmd, "bthid_open") == 0)
+		return (cmd_bthid_open(cmd, in, out));
+	return (refuse(EINVAL, "?", "unknown command"));
+}
+
+/*
+ * The calling side.  call() runs one command as libcasper would: "cmd" in
+ * the request, the service's error as the result.
+ */
+static int
+call(const char *cmd, nvlist_t *in, nvlist_t **outp)
+{
+	nvlist_t *out;
+	int error;
+
+	*outp = NULL;
+	if (in == NULL)
+		return (ENOMEM);
+	nvlist_add_string(in, "cmd", cmd);
+	if ((error = nvlist_error(in)) != 0) {
+		nvlist_destroy(in);
+		return (error);
+	}
+	if ((out = nvlist_create(0)) == NULL) {
+		nvlist_destroy(in);
+		return (ENOMEM);
+	}
+	error = priv_command(cmd, NULL, in, out);
+	nvlist_destroy(in);
+	if (error == 0)
+		error = nvlist_error(out);
+	if (error != 0) {
+		nvlist_destroy(out);
+		return (error);
+	}
+	*outp = out;
+	return (0);
+}
+
+int
+priv_adapter_list(char names[][PRIV_ADAPTER_NAME_SIZE], size_t max,
+    size_t *count)
+{
+	const char * const *a;
+	nvlist_t *out;
+	size_t i, n;
+	int error;
+
+	*count = 0;
+	if ((error = call("adapter_list", nvlist_create(0), &out)) != 0)
+		return (error);
+	if (nvlist_exists_string_array(out, "adapters")) {
+		a = nvlist_get_string_array(out, "adapters", &n);
+		for (i = 0; i < n && i < max; i++)
+			strlcpy(names[i], a[i], PRIV_ADAPTER_NAME_SIZE);
+		*count = i;
+	}
+	nvlist_destroy(out);
+	return (0);
+}
+
+int
+priv_adapter_attach(const char *adapter, int *hci, bool *created)
+{
+	nvlist_t *in, *out;
+	int error;
+
+	*hci = -1;
+	if ((in = nvlist_create(0)) != NULL)
+		nvlist_add_string(in, "adapter", adapter);
+	if ((error = call("adapter_attach", in, &out)) != 0)
+		return (error);
+	*created = nvlist_get_bool(out, "created");
+	*hci = nvlist_take_descriptor(out, "hci");
+	nvlist_destroy(out);
+	return (0);
+}
+
+int
+priv_l2cap_connect(const uint8_t source[PRIV_ADDR_SIZE],
+    const uint8_t peer[PRIV_ADDR_SIZE], int peer_type, int channel,
+    bool encrypted, int *sock)
+{
+	static const char *types[] = { "classic", "le-public", "le-random" };
+	static const char *names[] = { "att", "smp" };
+	nvlist_t *in, *out;
+	int error;
+
+	*sock = -1;
+	if (peer_type < 0 || peer_type >= (int)nitems(types) ||
+	    channel < 0 || channel >= (int)nitems(names))
+		return (EINVAL);
+	if ((in = nvlist_create(0)) != NULL) {
+		nvlist_add_binary(in, "source", source, PRIV_ADDR_SIZE);
+		nvlist_add_binary(in, "peer", peer, PRIV_ADDR_SIZE);
+		nvlist_add_string(in, "peer-type", types[peer_type]);
+		nvlist_add_string(in, "channel", names[channel]);
+		nvlist_add_bool(in, "encrypted", encrypted);
+	}
+	if ((error = call("l2cap_connect", in, &out)) != 0)
+		return (error);
+	*sock = nvlist_take_descriptor(out, "socket");
+	nvlist_destroy(out);
+	return (0);
+}
+
+int
+priv_bthid_open(int *fd)
+{
+	nvlist_t *out;
+	int error;
+
+	*fd = -1;
+	if ((error = call("bthid_open", nvlist_create(0), &out)) != 0)
+		return (error);
+	*fd = nvlist_take_descriptor(out, "hid");
+	nvlist_destroy(out);
+	return (0);
+}

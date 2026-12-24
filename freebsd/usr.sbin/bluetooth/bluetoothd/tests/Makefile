@@ -12,6 +12,11 @@ ATF_TESTS_C+=	device_store_test
 SRCS.device_store_test=	device_store_test.c device_store.c
 CFLAGS.device_store.c+=	-DDEVICE_STORE_TESTING
 CFLAGS.device_store_test.c+=	-DDEVICE_STORE_TESTING
+ATF_TESTS_C+=	priv_test
+SRCS.priv_test=	priv_test.c priv.c
+CFLAGS.priv.c+=	-DPRIV_TESTING -I${SRCTOP}/sys
+CFLAGS.priv_test.c+=	-DPRIV_TESTING -I${SRCTOP}/sys
+LIBADD.priv_test+=	bluetooth nv
 
 .if ${MK_OPENSSL} != "no"
 ATF_TESTS_C+=	le_crypto_test

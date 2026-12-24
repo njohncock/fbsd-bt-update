@@ -1,0 +1,100 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+
+/*
+ * The privileged actions of bluetoothd, behind the one internal interface
+ * of the roadmap (3.6) and docs/casper.md.  Everything that needs root
+ * goes through here: listing and attaching adapters, opening an L2CAP
+ * channel to a device, opening /dev/bthid.
+ *
+ * Two sides.  priv_command() is the service: it takes a request nvlist
+ * and fills a reply, with the signature of libcasper's
+ * service_command_func_t, so that the same function can later be
+ * registered in bluetoothd.casper.  The priv_*() calls below are what the
+ * rest of bluetoothd uses; for now they call priv_command() in the same
+ * process (docs/casper.md, section 7, "Without Casper support").
+ *
+ * The service trusts nothing in a request (docs/casper.md, section 2): it
+ * checks every key's presence and type before reading it, refuses unknown
+ * keys, and limits every descriptor before giving it back.
+ *
+ * For the first working mouse (D79), adapter_attach uses only the graph
+ * that /etc/rc.d/bluetooth built, and adapter_detach is left out.
+ */
+
+#ifndef _PRIV_H_
+#define	_PRIV_H_
+
+#include <sys/types.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+struct nvlist;
+
+#define	PRIV_ADAPTER_NAME_SIZE	9	/* "ubt" and 5 digits, and NUL */
+#define	PRIV_ADAPTERS_MAX	16
+#define	PRIV_ADDR_SIZE		6
+
+/* l2cap_connect's peer-type */
+#define	PRIV_PEER_CLASSIC	0
+#define	PRIV_PEER_LE_PUBLIC	1
+#define	PRIV_PEER_LE_RANDOM	2
+
+/* l2cap_connect's channel */
+#define	PRIV_CHANNEL_ATT	0
+#define	PRIV_CHANNEL_SMP	1
+
+/*
+ * The service.  Returns 0 or an errno, which libcasper would put in the
+ * reply's "error".  A refusal for EINVAL or ENOTCAPABLE is logged: it
+ * means a bug or an attack.
+ */
+int	priv_command(const char *cmd, const struct nvlist *limits,
+	    struct nvlist *in, struct nvlist *out);
+
+/* Where the service logs; syslog(3) if never set. */
+void	priv_set_log(void (*log)(int prio, const char *msg));
+
+/*
+ * The calls.  Each returns 0, with its results filled in, or an errno.
+ * Addresses are in socket order (bdaddr_t), PRIV_ADDR_SIZE bytes.
+ */
+int	priv_adapter_list(char names[][PRIV_ADAPTER_NAME_SIZE], size_t max,
+	    size_t *count);
+int	priv_adapter_attach(const char *adapter, int *hci, bool *created);
+int	priv_l2cap_connect(const uint8_t source[PRIV_ADDR_SIZE],
+	    const uint8_t peer[PRIV_ADDR_SIZE], int peer_type, int channel,
+	    bool encrypted, int *sock);
+int	priv_bthid_open(int *fd);
+
+#ifdef PRIV_TESTING
+/* Tests open this instead of /dev/bthid. */
+extern const char *priv_bthid_path;
+#endif
+
+#endif /* !_PRIV_H_ */
