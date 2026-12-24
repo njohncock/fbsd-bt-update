@@ -1021,30 +1021,17 @@ says. `/boot/kernel` and `loader.conf` were not changed.
 Task A1, booted from `/boot/kernel.btupdate` (`kern.bootfile`), the K92
 modules loaded. `ubt0` attached. The Classic speaker connected: its ACL
 link was open and encrypted, the two A2DP L2CAP channels (PSM 25) were
-open, and `virtual_oss` made `/dev/dsp.<alias>`. Playback was not heard
-yet, because PulseAudio had hung (K94). As expected, neither LE device
-reconnected: `fbsd-ble`'s `bthidd` tried each in turn, each try timed out
-after 60 s and was cancelled. Not expected: afterwards `hccontrol
-read_connection_list` still showed an LE connection in `W4_CONN_COMPLETE`,
-and the kernel logged `ng_l2cap_lp_con_cfm: ubt0l2cap - unexpected
-LP_ConnectCfm event. Connection does not exist`, and a scan from
-`fbsd-btgui` failed. Probably the controller refuses to scan while an LE
-connection is pending. This was read from the connection list and logs,
-not checked by sending a scan command. All of this was read with ordinary
-user commands (`hccontrol`, `btsockstat`, logs); nothing was changed.
-
-#### K94. The NVIDIA HDMI audio stops answering (2026-12-24, Tested)
-Not a Bluetooth fault, but it stops sound reaching the speaker. `hdac1`
-(`NVIDIA (0x22be) HDA Controller`, PCI bus 3; `pcm0` and `pcm1`, HDMI)
-logs `hdac1: Command ... timeout on address 0` on every boot since
-2026-12-23 21:10, on several kernels, and on none in the older logs.
-PulseAudio's `module-detect` opened `/dev/dsp0` at login, and its OSS
-thread stayed in `hdac_send_command` (`procstat -kk`), so PulseAudio never
-opened its socket, and `fbsd-btgui` could not add the speaker. Killed, it
-took about 100 s to exit. It may also be why shutdowns are not clean: the
-logs reach `syslogd` stopping each time, and say nothing after that, so
-this is not confirmed. Started again with a personal config that opens
-only the Realtek card (`/dev/dsp2`, `/dev/dsp3`), PulseAudio ran normally.
+open, and `virtual_oss` made `/dev/dsp.<alias>`. Playback has not been
+checked yet. As expected, neither LE device reconnected: `fbsd-ble`'s
+`bthidd` tried each in turn, each try timed out after 60 s and was
+cancelled. Not expected: afterwards `hccontrol read_connection_list`
+still showed an LE connection in `W4_CONN_COMPLETE`, the kernel logged
+`ng_l2cap_lp_con_cfm: ubt0l2cap - unexpected LP_ConnectCfm event.
+Connection does not exist`, and a scan from `fbsd-btgui` failed. Probably
+the controller refuses to scan while an LE connection is pending. This
+was read from the connection list and logs, not checked by sending a scan
+command. All of this was read with ordinary user commands (`hccontrol`,
+`btsockstat`, logs); nothing was changed.
 
 ### Decisions
 
@@ -1119,7 +1106,6 @@ for, and are proposals until the owner or a test changes them.
 | D62 | Task A8 is split: A8a on the normal kernel, A8b on `GENERIC-DEBUG` (docs/tasks.md). `hidraw.ko` is loaded during A8a, for questions from another program and the over-long report while `hidraw` reads. A8b: `GENERIC-DEBUG` built as an ordinary user from the clean `releng/15.1` clone (S1a, the running kernel's commit), with `bthid.ko` built against it; installed in `/boot/kernel.btdebug`; booted single-user from the boot menu, since `i915kms` from packages may not work with it; the owner runs one script at the console, which saves its log to `/var/tmp`. Deliberately broken descriptors are left out of A8 (bthid.md, open question 5). Decided by the owner | 3.3 | K33, K52, K85 |
 | D63 | Task A8b is done (K90). `/boot/kernel.btdebug` is kept for later tests on the kernel with extra checks. `tools/a8b-console.sh` now runs `git` with `-c safe.directory` for that one command, so its log names the commit when run as root, and shows git's error instead of an empty line if it still fails. Decided by the owner | 3.7 | K89, K90, D62 |
 | D64 | For A1 and A9, `hcsecd` and `bthidd` keep running on the test boot, unlike `docs/testing.md`, section 6, step 5: `hcsecd` answers the Classic speaker's key requests, and A9 is tested with `fbsd-ble`'s programs. Decided by the owner | 3.7 | K92 |
-| D65 | The NVIDIA HDMI audio is turned off: `hint.hdac.1.disabled="1"` is added to `/boot/loader.conf` (backup `/boot/loader.conf.bak-20261224`), from the next boot. Then the normal PulseAudio config can run again, and a USB headset works when plugged in. The personal `~/.config/pulse/default.pa` of K94 stays until that boot, then is deleted, since the Realtek card will probably be renamed from `pcm2` to `pcm0`. Not chosen: keeping HDMI and only watching for new devices in PulseAudio, which might open HDMI and hang again. Decided by the owner | 3.7 | K93, K94 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
