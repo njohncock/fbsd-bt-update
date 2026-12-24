@@ -72,6 +72,7 @@ Original code and changes in this repository are BSD-2-Clause
 | S12 | FreeBSD `CONTRIBUTING.md` | in S1 | BSD-2-Clause | Rules for contributions, including AI-generated changes |
 | S13 | Project planning documents | an earlier roadmap, a list of architecture risks and an earlier provenance policy, by the project owner, 2026-12 | This project's own | Starting point of the design. Merged into ROADMAP.md and this file. |
 | S14 | Device Information Service | v1.2, version date 2023-06-21, 16 pages, SHA-256 `b0addf04379b9e986fd506d905b5785bd7fd0a81006a8d047c30bd950f126e4c` | © Bluetooth SIG | PnP ID. Cited as "DIS". |
+| S15 | Device Identification Specification | V12r00, adopted 2006-04-27, 20 pages, file `DI_SPEC_V12r00.pdf`, SHA-256 `a4b1f2461b2d0b7829f3b79300c261e5df0d5765b73b7262f99eadd26526f3ca`. Not the same as S14, the Device Information Service. Cited as "DI". | © Bluetooth SIG | The PnP Information SDP record of Classic devices, later |
 
 ### 3.1 Hardware tests
 
