@@ -1,6 +1,8 @@
 # What is reused from `fbsd-ble`
 
-**Status: a plan.** Nothing has been copied yet. Source: `fbsd-ble` `main` at
+**Status: a plan, partly carried out.** Copied so far: `btsm_crypto.c` and its
+tests, now `le_crypto` (task B1; PROVENANCE K95 to K98), with one change
+(D67). Source: `fbsd-ble` `main` at
 `4919de3`, frozen on 22 December 2026, plus one unmerged branch named below.
 Its new files are BSD-2-Clause. Marks such as **K53** refer to
 [PROVENANCE.md](../PROVENANCE.md).

@@ -1,6 +1,9 @@
 # Testing on the laptop
 
-**Status: a plan.** Only the rehearsal (section 5) has been run so far (K64).
+**Status: in use.** Run so far: the rehearsal (section 5, K64), stage 2 for
+`bthid` (tasks A2 to A8a), one stage 3 boot with the unchanged modules
+(section 6, task A1, K93), and the kernel with extra checks (section 7,
+task A8b, K90). Stage 1 runs for `le_crypto` (task B1, K96).
 Marks such as **K52** refer to [PROVENANCE.md](../PROVENANCE.md).
 
 The test machine is a laptop in daily use: FreeBSD 15.1, UFS, an Intel AX201

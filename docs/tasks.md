@@ -1,7 +1,7 @@
 # First tasks, and how we work
 
-**Status: a plan.** No task has been started. Coding begins when the owner says
-so. Covers Phase 1a and the parts of the first working mouse that need no
+**Status: in progress.** Done: tasks 1 to 4, A1 to A8 and B1. Left: A9 and B2
+to B5. Covers Phase 1a and the parts of the first working mouse that need no
 kernel; later tasks are planned when these have taught us something.
 
 ## 1. Who does what
