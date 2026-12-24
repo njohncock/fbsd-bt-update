@@ -1597,6 +1597,33 @@ stay within 80 columns. Formatting only. Afterwards our
 FreeBSD's own and stays. `tools/build-modules.sh`: all modules built, no
 warnings. Nothing loaded.
 
+#### K125. `fbsd-ble`'s HOGP files are copied unchanged (2026-12-25, Read)
+Task B4, step 1, with the plan the owner agreed: several HID Services,
+plain reports, and a service without a usable Input Report skipped
+unless none has one. From `fbsd-ble` at `4919de3`,
+`freebsd/usr.sbin/bluetooth/bthidd/`, where they last changed in
+`ca882fb`: `hogp.c` (580 lines), `hogp.h` (105) and `tests/hogp_test.c`
+(445, 11 tests). Copied with `git show` under their original names into
+`freebsd/usr.sbin/bluetooth/bluetoothd/`. Each file's git object ID
+equals the original's (`2c808b81`, `ad966ad3`, `9f58e08d`). All three
+carry the full BSD-2-Clause notice, "Copyright (c) 2026 The fbsd-ble
+authors", word for word the same as `gatt.c`'s at `4919de3` (K104).
+None mentions GPL code, and none names `fbsd-ble`'s K or D numbers.
+`hogp.h` names `bthidd`'s `hid_interrupt()` in its opening comment, to
+be reworded when plain reports replace the Classic header. Not built: no
+Makefile names them yet.
+
+Read for the plan, in S4 and S5 (checksums matched): a HID Device may
+have several HID Services, for descriptors over 512 octets (HOGP §2.5;
+HIDS §2.6.1), and the Report Host discovers all of them, their Report
+Maps and Report characteristics, and enables notifications on every
+Input Report (HOGP §4.5.1, §4.6.1, §4.8). Each HID Service has one Report
+Map (HIDS §2.6). Report IDs must be unique across HID Services only for
+HID ISO (HOGP §3.1.6), so in general they may repeat. All HID
+Information characteristics hold the same values (HIDS §2.10). S14, DIS
+v1.2, is not in `refs/` at present; B4 keeps the PnP ID reading as it is
+and does not need it.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
