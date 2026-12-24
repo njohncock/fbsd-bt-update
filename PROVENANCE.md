@@ -1585,6 +1585,18 @@ wraps in code (`ng_hci_le_cancel()`, `ng_l2cap_process_cmd_urq()`), is
 still not applied. `tools/build-modules.sh`: all modules built, no
 warnings. Nothing loaded.
 
+#### K124. `93ec3a0`'s two line wraps are applied (2026-12-25, Read; only compiled)
+Completes K123, with the owner's agreement. The kernel part of S2's
+`93ec3a0` was applied unchanged with `git apply`: in `ng_hci_le_cancel()`
+one continuation line is indented one tab less, and in
+`ng_l2cap_process_cmd_urq()` a `printf` argument is re-wrapped, both to
+stay within 80 columns. Formatting only. Afterwards our
+`sys/netgraph/bluetooth/l2cap` is identical to S2 at `4919de3`
+(`git diff --no-index`). The one line over 80 columns left in
+`ng_hci_ulpi.c`, the declaration of `ng_hci_lp_le_con_req()`, is
+FreeBSD's own and stays. `tools/build-modules.sh`: all modules built, no
+warnings. Nothing loaded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
