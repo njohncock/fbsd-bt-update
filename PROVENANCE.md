@@ -1708,6 +1708,62 @@ warnings. `kyua test`: 81 of 81 passed. The 14 HOGP tests pass under
 AddressSanitizer and UndefinedBehaviorSanitizer with no reports; leaks
 were not checked. Only the simulated device was used.
 
+#### K129. The device file format is written and read strictly (2026-12-25, Tested)
+Task B5, part B5a, with the plan the owner agreed: B5 does all six tests
+of store.md section 7 except the cache rows and the `adapter` file, in
+four parts (B5a format, B5b safe writing and `forget`, B5c reading a
+directory, B5d the sandbox), with the details below marked "agreed". New
+files `device_store.c`, `device_store.h` and `tests/device_store_test.c`,
+BSD-2-Clause, "fbsd-bt-update contributors".
+
+Facts, looked up: LTK and IRK 16 octets, EDIV 2, Rand 8 (Core Vol 3 Part
+H §3.6.2 to §3.6.4); key size 7 to 16 octets (Part H §2.3.4); identity
+address type 0 public, 1 static random (Part H §3.6.5); a static random
+address has `0b11` in bits 47:46 (Vol 6 Part B §1.3.2, Table 1.2) and
+its other 46 bits are neither all 0 nor all 1 (§1.3.2.1); the Device
+Name is 0 to 248 octets (Vol 3 Part C §12.1), which bounds `name` and
+`alias`.
+
+The format, store.md section 2, as written:
+- First line `bluetooth-device 0`, last `end`; `address`, `transport`
+  and `reconnect` required; other lines at most once, any order on
+  reading, one fixed order on writing (agreed).
+- Address written most significant octet first, kept least significant
+  first as in `le_crypto.h`. Keys and Rand in SMP's octet order; EDIV
+  and `hid` numbers as 4 hex digits. Hex is lower case only.
+- `ediv` and `rand` appear exactly when the key was not made with SC
+  (agreed); with SC they must be zero. Every strength word is required.
+- `kind` and `abilities`: words of `a-z`, `0-9` and `-`, any word
+  (agreed), at most 32 and 128 characters (Judgement: first guesses, like
+  store.md's limits).
+- Names: only the canonical `%xx` form reads back (`%41` for `A` is
+  refused), so a file reads back exactly as written. An empty name is no
+  line.
+- `key csrk` is refused (agreed). A number other than 0 in the first
+  line is a newer version, told apart from damage; `00` is damage.
+- Also refused (Judgement): a random address with Classic, since a
+  Classic address is public (K56); an LTK or IRK without LE; a link key
+  without Classic; `last` unless the transport is `both`.
+- `device_store_format()` refuses (EINVAL) any device that
+  `device_store_parse()` would refuse, and ENOSPC if it does not fit.
+  Parsing fills a copy and changes the result only on success.
+
+Tests, store.md section 7, tests 1 and 2: `round_trip_all_lines` (every
+line, every octet value in names, three devices, written, read, written
+again byte for byte), `exact_text` (the text itself),
+`cut_off_everywhere` (every length of a full file), `random_and_changed`
+(20000 random inputs, and every octet of a full file changed eight ways:
+each is a valid device or damage with nothing changed),
+`refused_files` (56 files this version would not write),
+`newer_version`, `format_refuses`. Eight deliberate breaks in scratch
+builds (non-canonical escape accepted; space written plain; upper-case
+hex accepted; data after `end` accepted; parsing straight into the
+result; EDIV with SC; any random address as static; required lines not
+required) each make at least one test fail. Built with `WARNS=6`: no
+warnings. `kyua test`: 88 of 88 passed. The 7 tests pass under
+AddressSanitizer and UndefinedBehaviorSanitizer with no reports; leaks
+were not checked. Nothing writes files yet.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

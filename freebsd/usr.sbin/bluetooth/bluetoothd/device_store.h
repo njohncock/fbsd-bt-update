@@ -1,0 +1,132 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+/*
+ * Saved devices: one text file for each known device, as docs/store.md
+ * describes.  This part turns a device into the text of its file and
+ * back.  Reading is strict: a file that this version would not have
+ * written is damaged, so that a fault never yields half a device.
+ *
+ * Byte order.  Addresses are kept least significant octet first, as in
+ * le_crypto.h, and written most significant first, as people write them.
+ * Keys and Rand are kept and written in the order of their SMP commands
+ * (Core, Vol 3 Part H, Sections 3.6.2 to 3.6.4).
+ */
+
+#ifndef _DEVICE_STORE_H_
+#define _DEVICE_STORE_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define	DEVICE_STORE_VERSION		0
+#define	DEVICE_STORE_FILE_MAX		4096	/* store.md, section 4 */
+#define	DEVICE_STORE_ID_SIZE		16	/* 128 random bits */
+#define	DEVICE_STORE_ADDR_SIZE		6
+#define	DEVICE_STORE_KEY_SIZE		16	/* Part H 3.6.2, 3.6.4 */
+#define	DEVICE_STORE_NAME_MAX		248	/* Device Name, Part C 12.1 */
+#define	DEVICE_STORE_KIND_MAX		32
+#define	DEVICE_STORE_ABILITIES_MAX	128
+
+/* Address types, the values of SMP's AddrType (Part H 3.6.5) */
+#define	DEVICE_STORE_ADDR_PUBLIC	0
+#define	DEVICE_STORE_ADDR_RANDOM_STATIC	1
+
+/* Transports, and the one last used */
+#define	DEVICE_STORE_LE			1
+#define	DEVICE_STORE_CLASSIC		2
+#define	DEVICE_STORE_BOTH		3
+
+/* device_store_parse() results */
+#define	DEVICE_STORE_DAMAGED		(-1)
+#define	DEVICE_STORE_NEWER		(-2)	/* a newer format version */
+
+struct device_store_ltk {
+	uint8_t		have;
+	uint8_t		key[DEVICE_STORE_KEY_SIZE];
+	uint8_t		size;		/* 7 to 16 octets, Part H 2.3.4 */
+	uint8_t		authenticated;	/* MITM protection */
+	uint8_t		sc;		/* Secure Connections */
+	uint16_t	ediv;		/* without SC only, else 0 */
+	uint8_t		rand[8];	/* without SC only, else 0 */
+};
+
+struct device_store_irk {
+	uint8_t		have;
+	uint8_t		key[DEVICE_STORE_KEY_SIZE];
+};
+
+struct device_store_link {
+	uint8_t		have;
+	uint8_t		key[DEVICE_STORE_KEY_SIZE];
+	uint8_t		authenticated;
+	uint8_t		sc;
+};
+
+struct device_store_device {
+	uint8_t		id[DEVICE_STORE_ID_SIZE];	/* the file's name */
+	uint8_t		addr[DEVICE_STORE_ADDR_SIZE];	/* identity address */
+	uint8_t		addr_type;
+	uint8_t		transport;
+	uint8_t		last;		/* for DEVICE_STORE_BOTH, or 0 */
+	uint8_t		reconnect;
+	uint8_t		name[DEVICE_STORE_NAME_MAX];	/* any octets */
+	size_t		name_len;			/* 0: none */
+	uint8_t		alias[DEVICE_STORE_NAME_MAX];
+	size_t		alias_len;
+	char		kind[DEVICE_STORE_KIND_MAX + 1];	/* "": none */
+	char		abilities[DEVICE_STORE_ABILITIES_MAX + 1];
+	uint8_t		have_hid;	/* vendor numbers issued by USB */
+	uint16_t	hid_vendor;
+	uint16_t	hid_product;
+	uint16_t	hid_version;
+	struct device_store_ltk		ltk;
+	struct device_store_irk		irk;
+	struct device_store_link	link;
+};
+
+/*
+ * The text of a device's file, into buf: its length, or -1 with errno
+ * EINVAL for a device that could not be read back, ENOSPC if it does not
+ * fit.  The ID is not written: it is the file's name.
+ */
+int	device_store_format(const struct device_store_device *d, char *buf,
+	    size_t size);
+
+/*
+ * A file's text, into *d, all but the ID: 0, DEVICE_STORE_DAMAGED or
+ * DEVICE_STORE_NEWER.  *d is changed only on success.  If why is not
+ * NULL it is set to a short reason for the log.
+ */
+int	device_store_parse(const char *buf, size_t len,
+	    struct device_store_device *d, const char **why);
+
+/* What device_store_format() checks; 0 or -1. */
+int	device_store_valid(const struct device_store_device *d,
+	    const char **why);
+
+#endif /* !_DEVICE_STORE_H_ */
