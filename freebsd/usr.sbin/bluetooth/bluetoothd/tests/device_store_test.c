@@ -28,11 +28,12 @@
 /*
  * Tests for device_store.c, docs/store.md section 7: the file format
  * (tests 1 and 2, and the strictness that test 2 relies on), and saving
- * and forgetting (tests 3 and 4), and reading a directory (test 5).
- * Built with DEVICE_STORE_TESTING.
+ * and forgetting (tests 3 and 4), reading a directory (test 5), and all
+ * of it in capability mode (test 6).  Built with DEVICE_STORE_TESTING.
  */
 
 #include <sys/param.h>
+#include <sys/capsicum.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -1113,6 +1114,172 @@ ATF_TC_BODY(load_limit_and_others, tc)
 	close(dirfd);
 }
 
+/* --- In capability mode (test 6) --- */
+
+/*
+ * The rights an adapter's directory descriptor needs, from rights(4) in
+ * S1a: CAP_LOOKUP for openat and unlinkat; CAP_CREATE, CAP_WRITE and
+ * CAP_FTRUNCATE for the temporary file; CAP_READ for reading files and
+ * getdirentries; CAP_FSTAT; CAP_SEEK for rewinddir; CAP_FSYNC;
+ * CAP_RENAMEAT_SOURCE and _TARGET; CAP_UNLINKAT for unlinkat and for a
+ * rename that replaces a file (K55).  Files opened through the
+ * descriptor get its rights.
+ */
+#define	NRIGHTS	11
+static const uint64_t store_rights[NRIGHTS] = {
+	CAP_LOOKUP, CAP_CREATE, CAP_WRITE, CAP_FTRUNCATE, CAP_READ,
+	CAP_FSTAT, CAP_SEEK, CAP_FSYNC, CAP_RENAMEAT_SOURCE,
+	CAP_RENAMEAT_TARGET, CAP_UNLINKAT,
+};
+
+/*
+ * A directory with a device, an unfinished file, a damaged file and two
+ * files of one address.  Returns the IDs of the device and of the newer
+ * of the two.
+ */
+static int
+sandbox_dir(uint8_t a_id[DEVICE_STORE_ID_SIZE],
+    uint8_t b_id[DEVICE_STORE_ID_SIZE], char *tmp, char *dmg)
+{
+	struct device_store_device a, b, c, x;
+	char name[DEVICE_STORE_NAME_SIZE];
+	struct timespec t[2] = { { 1000000, 0 }, { 1000000, 0 } };
+	int dirfd;
+
+	dirfd = fresh_dir();
+	le_device(&a);
+	saved(dirfd, &a, name);
+	memcpy(a_id, a.id, DEVICE_STORE_ID_SIZE);
+	device_store_file(a.id, ".device.tmp", tmp);
+	put_file(dirfd, tmp, "x", 1, 0600);
+	bare_device(&x);
+	saved(dirfd, &x, name);
+	put_file(dirfd, name, "damaged\n", 8, 0600);
+	snprintf(dmg, DEVICE_STORE_NAME_SIZE + 8, "%s.damaged", name);
+	full_device(&b);
+	c = b;
+	saved(dirfd, &c, name);
+	ATF_REQUIRE_EQ(0, utimensat(dirfd, name, t, 0));
+	saved(dirfd, &b, name);
+	memcpy(b_id, b.id, DEVICE_STORE_ID_SIZE);
+	return (dirfd);
+}
+
+/*
+ * In a child limited to the given rights and in capability mode: read
+ * the directory twice, save a new device and replace one, forget one.
+ * The exit status is the first step that failed, or 0.
+ */
+static int
+sandboxed(int dirfd, const uint64_t *rights, int nrights,
+    const uint8_t a_id[DEVICE_STORE_ID_SIZE],
+    const uint8_t b_id[DEVICE_STORE_ID_SIZE])
+{
+	struct device_store_device n, a;
+	cap_rights_t r;
+	pid_t pid;
+	u_int mode;
+	int i, status;
+
+	ATF_REQUIRE((pid = fork()) >= 0);
+	if (pid == 0) {
+		cap_rights_init(&r);
+		for (i = 0; i < nrights; i++)
+			cap_rights_set(&r, rights[i]);
+		if (cap_rights_limit(dirfd, &r) != 0)
+			_exit(100);
+		if (cap_enter() != 0 || cap_getmode(&mode) != 0 || mode != 1)
+			_exit(101);
+		/* The sandbox is real: no path outside the descriptor */
+		if (open("/etc/passwd", O_RDONLY) >= 0 || errno != ECAPMODE)
+			_exit(102);
+		if (load(dirfd, getuid()) != 2 || !found(a_id) ||
+		    !found(b_id))
+			_exit(1);
+		if (load(dirfd, getuid()) != 2)
+			_exit(2);
+		bare_device(&n);
+		n.addr[0] = 0x77;
+		device_store_new_id(n.id);
+		if (device_store_save(dirfd, &n) != 0)
+			_exit(3);
+		le_device(&a);
+		memcpy(a.id, a_id, DEVICE_STORE_ID_SIZE);
+		a.reconnect = 0;
+		if (device_store_save(dirfd, &a) != 0)
+			_exit(4);
+		if (device_store_forget(dirfd, b_id) != 0)
+			_exit(5);
+		if (load(dirfd, getuid()) != 3)
+			_exit(6);
+		_exit(0);
+	}
+	ATF_REQUIRE_EQ(pid, waitpid(pid, &status, 0));
+	ATF_REQUIRE(WIFEXITED(status));
+	return (WEXITSTATUS(status));
+}
+
+/* Test 6: all of it inside the sandbox */
+ATF_TC_WITHOUT_HEAD(sandbox);
+ATF_TC_BODY(sandbox, tc)
+{
+	uint8_t a_id[DEVICE_STORE_ID_SIZE], b_id[DEVICE_STORE_ID_SIZE];
+	char tmp[DEVICE_STORE_NAME_SIZE], dmg[DEVICE_STORE_NAME_SIZE + 8];
+	char name[DEVICE_STORE_NAME_SIZE];
+	struct device_store_device a;
+	int dirfd;
+
+	dirfd = sandbox_dir(a_id, b_id, tmp, dmg);
+	ATF_REQUIRE_EQ(0, sandboxed(dirfd, store_rights, NRIGHTS, a_id,
+	    b_id));
+	/* What the sandboxed child did, seen from outside */
+	ATF_CHECK(!exists(dirfd, tmp));
+	ATF_CHECK(exists(dirfd, dmg));
+	device_store_file(b_id, ".device", name);
+	ATF_CHECK(!exists(dirfd, name));
+	le_device(&a);
+	memcpy(a.id, a_id, DEVICE_STORE_ID_SIZE);
+	a.reconnect = 0;
+	device_store_file(a_id, ".device", name);
+	ATF_CHECK(same_text(dirfd, name, &a));
+	close(dirfd);
+}
+
+/*
+ * Each of the rights is needed: without any one, a step fails.  A right
+ * that the others include cannot be left out on its own: CAP_LOOKUP,
+ * which CAP_RENAMEAT_SOURCE, CAP_RENAMEAT_TARGET and CAP_UNLINKAT
+ * contain (sys/sys/capsicum.h in S1a).
+ */
+ATF_TC_WITHOUT_HEAD(sandbox_rights_needed);
+ATF_TC_BODY(sandbox_rights_needed, tc)
+{
+	uint8_t a_id[DEVICE_STORE_ID_SIZE], b_id[DEVICE_STORE_ID_SIZE];
+	char tmp[DEVICE_STORE_NAME_SIZE], dmg[DEVICE_STORE_NAME_SIZE + 8];
+	uint64_t fewer[NRIGHTS];
+	cap_rights_t r;
+	int dirfd, i, j, n, step;
+
+	for (i = 0; i < NRIGHTS; i++) {
+		cap_rights_init(&r);
+		for (j = n = 0; j < NRIGHTS; j++)
+			if (j != i) {
+				fewer[n++] = store_rights[j];
+				cap_rights_set(&r, store_rights[j]);
+			}
+		if (cap_rights_is_set(&r, store_rights[i])) {
+			ATF_CHECK_MSG(store_rights[i] == CAP_LOOKUP,
+			    "right %d is included in the others", i);
+			continue;
+		}
+		dirfd = sandbox_dir(a_id, b_id, tmp, dmg);
+		step = sandboxed(dirfd, fewer, n, a_id, b_id);
+		ATF_CHECK_MSG(step != 0 && step < 100,
+		    "without right %d: step %d", i, step);
+		close(dirfd);
+	}
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 
@@ -1137,6 +1304,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, load_owner_and_mode);
 	ATF_TP_ADD_TC(tp, load_same_address);
 	ATF_TP_ADD_TC(tp, load_limit_and_others);
+	ATF_TP_ADD_TC(tp, sandbox);
+	ATF_TP_ADD_TC(tp, sandbox_rights_needed);
 
 	return (atf_no_error());
 }

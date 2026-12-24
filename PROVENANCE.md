@@ -1838,6 +1838,34 @@ and fails as it should. Built with `WARNS=6`: no warnings. `kyua test`:
 UndefinedBehaviorSanitizer with no reports; leaks were not checked.
 Temporary directories only.
 
+#### K132. The device store works in capability mode (2026-12-25, Tested)
+Task B5, part B5d, as agreed. No change to `device_store.c` was needed.
+Read in S1a: an adapter's directory descriptor needs `CAP_LOOKUP`,
+`CAP_CREATE`, `CAP_WRITE`, `CAP_FTRUNCATE`, `CAP_READ` (which covers
+`getdirentries`), `CAP_FSTAT`, `CAP_SEEK` (`rewinddir` calls `lseek`),
+`CAP_FSYNC`, `CAP_RENAMEAT_SOURCE`, `CAP_RENAMEAT_TARGET` and
+`CAP_UNLINKAT` (`share/man/man4/rights.4`); `fdopendir` calls `fcntl`
+with `F_GETFD`, `F_SETFD` and `F_ISUNIONSTACK`, which need no rights
+(`lib/libc/gen/fdopendir.c`, `opendir2.c`; `kern_fcntl()` in
+`sys/kern/kern_descrip.c`). `CAP_RENAMEAT_SOURCE`, `CAP_RENAMEAT_TARGET`
+and `CAP_UNLINKAT` each contain `CAP_LOOKUP` (`sys/sys/capsicum.h`).
+
+Test 6 of store.md section 7: `sandbox` limits the descriptor to those
+11 rights in a child, enters capability mode (`cap_getmode` says so, and
+`open("/etc/passwd")` fails with ECAPMODE), then reads a directory with
+a device, an unfinished file, a damaged file and two files of one
+address, twice; saves a new device; replaces one; forgets one; and reads
+again. Seen from outside afterwards, each change is there.
+`sandbox_rights_needed` runs the same with each right left out in turn:
+each of the 10 that can be left out on its own makes a step fail.
+`CAP_LOOKUP` cannot, since the three rights above contain it; the test
+checks that it is the only such right. Its first version left it out
+and found that nothing failed, which is how this was noticed. Built
+with `WARNS=6`: no warnings. `kyua test`: 104 of 104 passed. The 23
+store tests pass under AddressSanitizer and UndefinedBehaviorSanitizer
+with no reports, the sandbox tests among them; leaks were not checked.
+Temporary directories only.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
