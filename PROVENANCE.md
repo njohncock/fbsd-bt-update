@@ -1055,6 +1055,24 @@ with no `fbsd-ble` K or D numbers. The section numbers they cite are not
 checked yet (`docs/reuse.md`, rule 2). Not built: they have no Makefile
 yet, and nothing uses them.
 
+#### K96. `le_crypto` builds and its 13 tests pass on 15.1 (2026-12-24, Tested)
+Task B1, step 2. The K95 files were renamed `le_crypto.c`, `le_crypto.h`
+and `tests/le_crypto_test.c`, with `btsm_*` becoming `le_crypto_*` and
+`BTSM_*` becoming `LE_CRYPTO_*` (roadmap 3.13: functions start with the
+name of their file). Lines the longer names pushed past 80 columns were
+rewrapped, and "Copyright (c) 2026 fbsd-bt-update contributors" was added
+below the original notice (rule 10). Compared token by token with K95
+after the same renaming, nothing else differs. The function names `e`,
+`ah`, `c1`, `s1`, `f4` to `f6`, `g2`, `h6` and `h7` are kept, from the
+specification's own names; that is checked in step 3. `tests/Makefile`
+is `fbsd-ble`'s, with the other tests taken out. Built as an ordinary
+user with `bsd.test.mk` from the clean S1a clone (`-m`), `SRCTOP` the
+`freebsd/` tree and `MAKEOBJDIRPREFIX` under `obj/`, `WARNS=6` with
+`-Werror`: no warnings. `kyua test`: 13 of 13 passed. That the sample
+values in the tests are the specification's is not yet checked (step 3).
+OpenSSL is not yet started before a sandbox (`docs/reuse.md`): B1 has
+none.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
