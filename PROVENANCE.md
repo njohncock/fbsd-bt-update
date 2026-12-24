@@ -1219,6 +1219,24 @@ None mentions GPL code. No `fbsd-ble` K or D numbers; `gatt.h` names
 `bthidd` and `hcsecd`'s `btsm.c` in its opening comment, to be reworded
 when the file is renamed. Not built: no Makefile names them yet.
 
+#### K105. `gatt` builds unchanged in content; the simulated device is renamed (2026-12-25, Tested)
+Task B3, step 2, a rename only; splitting out `att.c` is step 2b (D71).
+`gatt.c` keeps its name and functions, which already follow roadmap
+3.13. The simulated device's shared helpers take its file's name, as
+3.13 asks: `add`, `service`, `characteristic`, `end_service`, `sfind`,
+`answer`, `is_request`, `sim_reset`, `sim_send` and `run` became
+`simdev_add` and so on, with `sfind` becoming `simdev_find`. They were
+replaced only where called or declared, since several are common words
+in comments. `gatt.h`'s opening comment names `bluetoothd` and
+`le_pairing.c` in place of `bthidd` and `hcsecd`'s `btsm.c`. Contributor
+line added below each notice; four test lines rewrapped. In
+`tests/Makefile` the GATT test builds without OpenSSL, and the OpenSSL
+flag and library now go only to the two programs that use them; `ldd`
+shows `gatt_test` without `libcrypto`. A token comparison with the step
+1 copy, after the same renames, finds only the reworded comment. Built
+with `WARNS=6` and `-Werror`: no warnings. `kyua test`: 61 of 61
+passed, the 18 GATT tests among them.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -1298,6 +1316,7 @@ for, and are proposals until the owner or a test changes them.
 | D68 | Task B1 is done (K95 to K98): `le_crypto.c`, `le_crypto.h` and their 14 tests are in `freebsd/usr.sbin/bluetooth/bluetoothd/`, every sample value is the Core specification's, and all tests pass on 15.1. Starting OpenSSL before a sandbox closes (`docs/reuse.md`) is left for the daemon. Decided by the owner | 3.11 | K95, K96, K97, K98 |
 | D69 | `le_pairing`: `LE_PAIRING_DIST_LINK_KEY` corrected to 0x08; received reserved Pairing Failed reasons reported as 0x08; reasons 0x0C to 0x10 defined. The passkey bit order is left as `fbsd-ble` has it, recorded as open until a real keyboard pairs. Decided by the owner | 3.11 | K101, K102 |
 | D70 | Task B2 is done (K99 to K103): `le_pairing` builds, matches the specification except for the passkey bit order, which stays open until a real keyboard pairs, and stops before Just Works until the user agrees. Tested only against the simulated device. Decided by the owner | 3.11 | K99, K100, K101, K102, K103 |
+| D71 | B3 keeps `fbsd-ble`'s `gatt.c` whole while renaming, then splits out `att.c` as its own step: the ATT layer there must work differently inside, not merely move, and the 18 old tests unchanged check it. Decided by the owner | 3.13 | K104, K105 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

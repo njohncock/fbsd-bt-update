@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * Copyright (c) 2026 The fbsd-ble authors
+ * Copyright (c) 2026 fbsd-bt-update contributors
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -26,11 +27,11 @@
  */
 
 /*
- * A small GATT client for bthidd, with the GATT server every
+ * A small GATT client for bluetoothd, with the GATT server every
  * LE Central must have: a read-only GAP Service with Device Name and
  * Appearance (Core v7.0, Vol 3, Part C, Section 12).
  *
- * Like hcsecd's btsm.c, it does no I/O: ATT PDUs come in through
+ * Like le_pairing.c, it does no I/O: ATT PDUs come in through
  * gatt_input(), go out through the send callback, and results come back
  * through callbacks.  One request is outstanding at a time (Vol 3, Part F,
  * Section 3.3.2); further procedures queue behind it.  A completion

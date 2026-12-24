@@ -2,13 +2,21 @@
 
 .PATH:	${.CURDIR:H}
 
+CFLAGS+=	-I${.CURDIR:H}
+
+ATF_TESTS_C=	gatt_test
+SRCS.gatt_test=	gatt_test.c simdev.c gatt.c
+
 .if ${MK_OPENSSL} != "no"
-ATF_TESTS_C=	le_crypto_test
+ATF_TESTS_C+=	le_crypto_test
 SRCS.le_crypto_test=	le_crypto_test.c le_crypto.c
 ATF_TESTS_C+=	le_pairing_test
 SRCS.le_pairing_test=	le_pairing_test.c le_pairing.c le_crypto.c
-CFLAGS+=	-I${.CURDIR:H} -DOPENSSL_API_COMPAT=0x30000000L
-LIBADD+=	crypto
+CFLAGS.le_crypto.c+=	-DOPENSSL_API_COMPAT=0x30000000L
+CFLAGS.le_crypto_test.c+=	-DOPENSSL_API_COMPAT=0x30000000L
+CFLAGS.le_pairing_test.c+=	-DOPENSSL_API_COMPAT=0x30000000L
+LIBADD.le_crypto_test+=	crypto
+LIBADD.le_pairing_test+=	crypto
 .endif
 
 WARNS?=		6

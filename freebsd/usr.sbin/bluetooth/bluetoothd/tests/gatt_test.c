@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * Copyright (c) 2026 The fbsd-ble authors
+ * Copyright (c) 2026 fbsd-bt-update contributors
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -62,47 +63,47 @@ mouse_db(void)
 	struct sattr *svc, *a;
 	size_t i;
 
-	sim_reset();
+	simdev_reset();
 
-	svc = service("\x00\x18", 2);
-	characteristic(GATT_PROP_READ, 0x2a00, NULL, "LE Mouse", 8);
-	characteristic(GATT_PROP_READ, 0x2a01, NULL, "\xc2\x03", 2);
-	end_service(svc);
+	svc = simdev_service("\x00\x18", 2);
+	simdev_characteristic(GATT_PROP_READ, 0x2a00, NULL, "LE Mouse", 8);
+	simdev_characteristic(GATT_PROP_READ, 0x2a01, NULL, "\xc2\x03", 2);
+	simdev_end_service(svc);
 
-	svc = service("\x01\x18", 2);
-	characteristic(GATT_PROP_INDICATE, 0x2a05, NULL, "\0\0\0\0", 4);
-	add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
-	end_service(svc);
+	svc = simdev_service("\x01\x18", 2);
+	simdev_characteristic(GATT_PROP_INDICATE, 0x2a05, NULL, "\0\0\0\0", 4);
+	simdev_add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
+	simdev_end_service(svc);
 
-	svc = service(vendor_service, 16);
-	h_vendor = characteristic(GATT_PROP_READ | GATT_PROP_WRITE, 0,
+	svc = simdev_service(vendor_service, 16);
+	h_vendor = simdev_characteristic(GATT_PROP_READ | GATT_PROP_WRITE, 0,
 	    vendor_char, "v", 1)->handle;
 	S.db[h_vendor - 1].writable = 1;
-	end_service(svc);
+	simdev_end_service(svc);
 
-	svc = service("\x12\x18", 2);
+	svc = simdev_service("\x12\x18", 2);
 	h_hid = svc->handle;
 	for (i = 0; i < sizeof(report_map); i++)
 		report_map[i] = i;
-	h_report_map = characteristic(GATT_PROP_READ, 0x2a4b, NULL,
+	h_report_map = simdev_characteristic(GATT_PROP_READ, 0x2a4b, NULL,
 	    report_map, sizeof(report_map))->handle;
-	h_report = characteristic(GATT_PROP_READ | GATT_PROP_NOTIFY, 0x2a4d,
-	    NULL, "\0\0\0\0", 4)->handle;
-	a = add(GATT_UUID_CCC, "\0\0", 2);
+	h_report = simdev_characteristic(GATT_PROP_READ | GATT_PROP_NOTIFY,
+	    0x2a4d, NULL, "\0\0\0\0", 4)->handle;
+	a = simdev_add(GATT_UUID_CCC, "\0\0", 2);
 	a->writable = 1;
 	h_cccd = a->handle;
-	h_ref = add(0x2908, "\x01\x01", 2)->handle;	/* ID 1, Input */
-	a = characteristic(GATT_PROP_READ, 0x2a4a, NULL, "\x01\x01\x00\x03",
-	    4);
+	h_ref = simdev_add(0x2908, "\x01\x01", 2)->handle; /* ID 1, Input */
+	a = simdev_characteristic(GATT_PROP_READ, 0x2a4a, NULL,
+	    "\x01\x01\x00\x03", 4);
 	a->read_error = 0x05;		/* Insufficient Authentication */
 	h_secret = a->handle;
-	end_service(svc);
+	simdev_end_service(svc);
 	h_hid_end = svc->group_end;
 
-	svc = service("\x0f\x18", 2);
-	h_battery = characteristic(GATT_PROP_READ | GATT_PROP_NOTIFY, 0x2a19,
-	    NULL, "\x55", 1)->handle;
-	end_service(svc);
+	svc = simdev_service("\x0f\x18", 2);
+	h_battery = simdev_characteristic(GATT_PROP_READ | GATT_PROP_NOTIFY,
+	    0x2a19, NULL, "\x55", 1)->handle;
+	simdev_end_service(svc);
 }
 
 static void
@@ -119,7 +120,7 @@ cb_value(void *arg __unused, uint16_t handle, const uint8_t *v __unused,
 	S.ntf_len = len;
 }
 
-static const struct gatt_ops ops = { sim_send, cb_value };
+static const struct gatt_ops ops = { simdev_send, cb_value };
 
 /* Deliver everything in flight until quiet. */
 static struct gatt_client *
@@ -238,7 +239,7 @@ ATF_TC_BODY(discover_services, tc)
 	reset_results();
 	c = client(23);
 	ATF_REQUIRE(gatt_discover_services(c, on_service, on_done, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_REQUIRE_EQ(1, R.done);
 	ATF_CHECK_EQ(0, R.error);
 	ATF_REQUIRE_EQ(5, R.nsvc);
@@ -264,7 +265,7 @@ ATF_TC_BODY(discover_services_last_ffff, tc)
 	S.db[h_battery - 2 - 1].group_end = 0xffff;	/* Battery service */
 	c = client(23);
 	ATF_REQUIRE(gatt_discover_services(c, on_service, on_done, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(0, R.error);
 	ATF_CHECK_EQ(5, R.nsvc);
 	ATF_CHECK_EQ(0xffff, R.svc_end[4]);
@@ -286,7 +287,7 @@ ATF_TC_BODY(discover_characteristics, tc)
 	c = client(23);
 	ATF_REQUIRE(gatt_discover_characteristics(c, h_hid, h_hid_end,
 	    on_char, on_done, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_REQUIRE_EQ(1, R.done);
 	ATF_CHECK_EQ(0, R.error);
 	ATF_REQUIRE_EQ(3, R.nchr);
@@ -301,7 +302,7 @@ ATF_TC_BODY(discover_characteristics, tc)
 	reset_results();
 	ATF_REQUIRE(gatt_discover_characteristics(c, h_vendor - 2,
 	    h_vendor, on_char, on_done, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_REQUIRE_EQ(1, R.nchr);
 	ATF_CHECK(memcmp(R.chr_uuid[0].b, vendor_char, 16) == 0);
 	ATF_CHECK_EQ(h_vendor, R.chr_vh[0]);
@@ -320,7 +321,7 @@ ATF_TC_BODY(discover_descriptors, tc)
 	/* The Report's descriptors: value handle + 1 to the next decl - 1 */
 	ATF_REQUIRE(gatt_discover_descriptors(c, h_report + 1, h_ref,
 	    on_desc, on_done, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_REQUIRE_EQ(1, R.done);
 	ATF_CHECK_EQ(0, R.error);
 	ATF_REQUIRE_EQ(2, R.ndesc);
@@ -349,7 +350,7 @@ ATF_TC_BODY(read_long, tc)
 	reset_results();
 	c = client(23);
 	ATF_REQUIRE(gatt_read(c, h_report_map, on_read, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_REQUIRE_EQ(1, R.done);
 	ATF_CHECK_EQ(0, R.error);
 	ATF_REQUIRE_EQ(sizeof(report_map), R.len);
@@ -362,7 +363,7 @@ ATF_TC_BODY(read_long, tc)
 	S.db[h_report_map - 1].len = 22;
 	S.requests = 0;
 	ATF_REQUIRE(gatt_read(c, h_report_map, on_read, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(0, R.error);
 	ATF_CHECK_EQ(22, R.len);
 	ATF_CHECK_EQ(2, S.requests);
@@ -371,7 +372,7 @@ ATF_TC_BODY(read_long, tc)
 	reset_results();
 	S.db[h_report_map - 1].len = GATT_MAX_VALUE;
 	ATF_REQUIRE(gatt_read(c, h_report_map, on_read, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(0, R.error);
 	ATF_CHECK_EQ(GATT_MAX_VALUE, R.len);
 
@@ -379,7 +380,7 @@ ATF_TC_BODY(read_long, tc)
 	reset_results();
 	S.db[h_report_map - 1].len = GATT_MAX_VALUE + 40;
 	ATF_REQUIRE(gatt_read(c, h_report_map, on_read, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(GATT_ERR_PROTOCOL, R.error);
 	gatt_free(c);
 }
@@ -393,20 +394,20 @@ ATF_TC_BODY(read_errors, tc)
 	reset_results();
 	c = client(23);
 	ATF_REQUIRE(gatt_read(c, h_secret, on_read, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(1, R.done);
 	ATF_CHECK_EQ(0x05, R.error);	/* Insufficient Authentication */
 	ATF_CHECK_EQ(0, R.len);
 
 	reset_results();
 	ATF_REQUIRE(gatt_read(c, 0x0fff, on_read, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(0x01, R.error);	/* Invalid Handle */
 
 	/* The bearer is still usable after errors (Part F 3.4.1.1) */
 	reset_results();
 	ATF_REQUIRE(gatt_read(c, h_battery, on_read, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(0, R.error);
 	ATF_CHECK_EQ(1, R.len);
 	ATF_CHECK_EQ(0x55, R.value[0]);
@@ -424,7 +425,7 @@ ATF_TC_BODY(mtu_exchange, tc)
 	S.mtu = 100;
 	c = client(64);
 	ATF_REQUIRE(gatt_exchange_mtu(c, on_done, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(0, R.error);
 	ATF_CHECK_EQ(64, gatt_mtu(c));
 	ATF_CHECK_EQ(64, S.att_mtu);
@@ -435,7 +436,7 @@ ATF_TC_BODY(mtu_exchange, tc)
 	reset_results();
 	S.requests = 0;
 	ATF_REQUIRE(gatt_read(c, h_report_map, on_read, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(sizeof(report_map), R.len);
 	ATF_CHECK(memcmp(R.value, report_map, R.len) == 0);
 	ATF_CHECK_EQ(2, S.requests);
@@ -447,7 +448,7 @@ ATF_TC_BODY(mtu_exchange, tc)
 	S.mtu = 0;
 	c = client(64);
 	ATF_REQUIRE(gatt_exchange_mtu(c, on_done, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(1, R.done);
 	ATF_CHECK_EQ(0, R.error);
 	ATF_CHECK_EQ(GATT_DEFAULT_MTU, gatt_mtu(c));
@@ -459,7 +460,7 @@ ATF_TC_BODY(mtu_exchange, tc)
 	S.mtu = 20;
 	c = client(64);
 	ATF_REQUIRE(gatt_exchange_mtu(c, on_done, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(GATT_DEFAULT_MTU, gatt_mtu(c));
 	gatt_free(c);
 }
@@ -475,7 +476,7 @@ ATF_TC_BODY(write_cccd, tc)
 	c = client(23);
 	le16enc(v, GATT_CCC_NOTIFY);
 	ATF_REQUIRE(gatt_write(c, h_cccd, v, 2, on_done, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(1, R.done);
 	ATF_CHECK_EQ(0, R.error);
 	ATF_CHECK_EQ(2, S.db[h_cccd - 1].len);
@@ -484,7 +485,7 @@ ATF_TC_BODY(write_cccd, tc)
 	/* A read-only attribute */
 	reset_results();
 	ATF_REQUIRE(gatt_write(c, h_battery, v, 2, on_done, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(0x03, R.error);	/* Write Not Permitted */
 
 	/* Too long for the MTU */
@@ -494,7 +495,7 @@ ATF_TC_BODY(write_cccd, tc)
 	/* Write Without Response */
 	ATF_REQUIRE(gatt_write_cmd(c, h_vendor, (const uint8_t *)"abc", 3)
 	    == 0);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(3, S.db[h_vendor - 1].len);
 	ATF_CHECK(memcmp(S.db[h_vendor - 1].value, "abc", 3) == 0);
 	gatt_free(c);
@@ -566,7 +567,7 @@ ATF_TC_BODY(queueing, tc)
 	    on_done_chain, c) == 0);
 	ATF_REQUIRE(gatt_read(c, h_report_map, on_read, NULL) == 0);
 	ATF_CHECK_EQ(1, S.outstanding);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(2, chained);
 	ATF_CHECK_EQ(5, R.nsvc);
 	ATF_CHECK(R.nchr >= 8);
@@ -590,7 +591,7 @@ ATF_TC_BODY(timeout, tc)
 	ATF_CHECK_EQ(0, gatt_deadline(c));
 	ATF_REQUIRE(gatt_read(c, h_battery, on_read, NULL) == 0);
 	ATF_REQUIRE(gatt_discover_services(c, on_service, on_done, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	d = gatt_deadline(c);
 	ATF_CHECK(d != 0);
 	ATF_CHECK_EQ(0, R.done);
@@ -684,7 +685,7 @@ check_protocol_error(corrupt_fn *fn, int what)
 	else
 		ATF_REQUIRE(gatt_discover_characteristics(c, h_hid,
 		    h_hid_end, on_char, on_done, NULL) == 0);
-	run(c);
+	simdev_run(c);
 	ATF_CHECK_EQ(1, R.done);
 	ATF_CHECK_EQ(GATT_ERR_PROTOCOL, R.error);
 	ATF_CHECK(!gatt_dead(c));

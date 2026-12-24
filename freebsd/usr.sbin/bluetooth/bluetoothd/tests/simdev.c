@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * Copyright (c) 2026 The fbsd-ble authors
+ * Copyright (c) 2026 fbsd-bt-update contributors
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -40,7 +41,7 @@
 struct simdev	S;
 
 void
-sim_reset(void)
+simdev_reset(void)
 {
 
 	memset(&S, 0, sizeof(S));
@@ -49,7 +50,7 @@ sim_reset(void)
 }
 
 struct sattr *
-add(uint16_t type, const void *value, size_t len)
+simdev_add(uint16_t type, const void *value, size_t len)
 {
 	struct sattr *a;
 
@@ -66,15 +67,15 @@ add(uint16_t type, const void *value, size_t len)
 }
 
 struct sattr *
-service(const void *uuid, size_t len)
+simdev_service(const void *uuid, size_t len)
 {
 
-	return (add(GATT_UUID_PRIMARY_SERVICE, uuid, len));
+	return (simdev_add(GATT_UUID_PRIMARY_SERVICE, uuid, len));
 }
 
 /* A characteristic declaration and its value; returns the value. */
 struct sattr *
-characteristic(uint8_t props, uint16_t uuid16, const uint8_t *uuid128,
+simdev_characteristic(uint8_t props, uint16_t uuid16, const uint8_t *uuid128,
     const void *value, size_t len)
 {
 	struct sattr *a;
@@ -84,26 +85,26 @@ characteristic(uint8_t props, uint16_t uuid16, const uint8_t *uuid128,
 	le16enc(&v[1], S.n + 2);
 	if (uuid128 != NULL) {
 		memcpy(&v[3], uuid128, 16);
-		add(GATT_UUID_CHARACTERISTIC, v, 19);
-		a = add(0, value, len);
+		simdev_add(GATT_UUID_CHARACTERISTIC, v, 19);
+		a = simdev_add(0, value, len);
 		memcpy(a->type128, uuid128, 16);
 	} else {
 		le16enc(&v[3], uuid16);
-		add(GATT_UUID_CHARACTERISTIC, v, 5);
-		a = add(uuid16, value, len);
+		simdev_add(GATT_UUID_CHARACTERISTIC, v, 5);
+		a = simdev_add(uuid16, value, len);
 	}
 	return (a);
 }
 
 void
-end_service(struct sattr *svc)
+simdev_end_service(struct sattr *svc)
 {
 
 	svc->group_end = S.n;
 }
 
 struct sattr *
-sfind(uint16_t h)
+simdev_find(uint16_t h)
 {
 
 	if (h == 0 || h > S.n)
@@ -124,7 +125,7 @@ serr(uint8_t *r, uint8_t req, uint16_t h, uint8_t code)
 
 /* The device's answer to one PDU from the client; 0 if none. */
 size_t
-answer(const uint8_t *q, size_t n, uint8_t *r)
+simdev_answer(const uint8_t *q, size_t n, uint8_t *r)
 {
 	struct sattr *a;
 	uint16_t s, e, t, h, off;
@@ -205,7 +206,7 @@ answer(const uint8_t *q, size_t n, uint8_t *r)
 	case 0x0c:		/* Read Blob */
 		h = le16dec(&q[1]);
 		off = q[0] == 0x0c ? le16dec(&q[3]) : 0;
-		if ((a = sfind(h)) == NULL)
+		if ((a = simdev_find(h)) == NULL)
 			return (serr(r, q[0], h, 0x01));
 		if (a->read_error)
 			return (serr(r, q[0], h, a->read_error));
@@ -217,7 +218,7 @@ answer(const uint8_t *q, size_t n, uint8_t *r)
 		return (1 + vl);
 	case 0x12:		/* Write */
 		h = le16dec(&q[1]);
-		if ((a = sfind(h)) == NULL)
+		if ((a = simdev_find(h)) == NULL)
 			return (serr(r, q[0], h, 0x01));
 		if (!a->writable)
 			return (serr(r, q[0], h, 0x03));
@@ -227,7 +228,7 @@ answer(const uint8_t *q, size_t n, uint8_t *r)
 		return (1);
 	case 0x52:		/* Write Command */
 		h = le16dec(&q[1]);
-		if ((a = sfind(h)) != NULL && a->writable) {
+		if ((a = simdev_find(h)) != NULL && a->writable) {
 			memcpy(a->value, &q[3], n - 3);
 			a->len = n - 3;
 		}
@@ -241,7 +242,7 @@ answer(const uint8_t *q, size_t n, uint8_t *r)
 }
 
 int
-is_request(uint8_t op)
+simdev_is_request(uint8_t op)
 {
 
 	switch (op) {
@@ -253,7 +254,7 @@ is_request(uint8_t op)
 }
 
 int
-sim_send(void *arg __unused, const uint8_t *pdu, size_t len)
+simdev_send(void *arg __unused, const uint8_t *pdu, size_t len)
 {
 
 	if (S.send_fails)
@@ -263,7 +264,7 @@ sim_send(void *arg __unused, const uint8_t *pdu, size_t len)
 	memcpy(S.q[S.qtail], pdu, len);
 	S.qlen[S.qtail] = len;
 	S.qtail = (S.qtail + 1) % MAXQ;
-	if (is_request(pdu[0])) {
+	if (simdev_is_request(pdu[0])) {
 		S.requests++;
 		if (++S.outstanding > S.max_outstanding)
 			S.max_outstanding = S.outstanding;
@@ -275,7 +276,7 @@ sim_send(void *arg __unused, const uint8_t *pdu, size_t len)
 }
 
 void
-run(struct gatt_client *c)
+simdev_run(struct gatt_client *c)
 {
 	uint8_t r[PDU];
 	size_t n, len;
@@ -287,8 +288,8 @@ run(struct gatt_client *c)
 		S.qhead = (S.qhead + 1) % MAXQ;
 		if (S.silent)
 			continue;
-		n = answer(q, len, r);
-		if (is_request(q[0]))
+		n = simdev_answer(q, len, r);
+		if (simdev_is_request(q[0]))
 			S.outstanding--;
 		if (n == 0)
 			continue;

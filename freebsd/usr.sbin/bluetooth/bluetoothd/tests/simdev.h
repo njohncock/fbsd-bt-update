@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * Copyright (c) 2026 The fbsd-ble authors
+ * Copyright (c) 2026 fbsd-bt-update contributors
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -82,16 +83,16 @@ struct simdev {
 extern struct simdev S;
 
 
-void		 sim_reset(void);
-struct sattr	*add(uint16_t type, const void *value, size_t len);
-struct sattr	*service(const void *uuid, size_t len);
-struct sattr	*characteristic(uint8_t props, uint16_t uuid16,
+void		 simdev_reset(void);
+struct sattr	*simdev_add(uint16_t type, const void *value, size_t len);
+struct sattr	*simdev_service(const void *uuid, size_t len);
+struct sattr	*simdev_characteristic(uint8_t props, uint16_t uuid16,
 		    const uint8_t *uuid128, const void *value, size_t len);
-void		 end_service(struct sattr *svc);
-struct sattr	*sfind(uint16_t h);
-size_t		 answer(const uint8_t *q, size_t n, uint8_t *r);
-int		 is_request(uint8_t op);
-int		 sim_send(void *arg, const uint8_t *pdu, size_t len);
-void		 run(struct gatt_client *c);
+void		 simdev_end_service(struct sattr *svc);
+struct sattr	*simdev_find(uint16_t h);
+size_t		 simdev_answer(const uint8_t *q, size_t n, uint8_t *r);
+int		 simdev_is_request(uint8_t op);
+int		 simdev_send(void *arg, const uint8_t *pdu, size_t len);
+void		 simdev_run(struct gatt_client *c);
 
 #endif /* !_SIMDEV_H_ */
