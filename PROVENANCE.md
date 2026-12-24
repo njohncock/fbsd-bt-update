@@ -1425,6 +1425,38 @@ includes LE links, and what link type and role mean for them.
 `tools/build-modules.sh`: all modules built, no warnings. `mandoc -Tlint`:
 no messages. Nothing loaded.
 
+#### K115. Connection parameter update requests reach the controller (2026-12-25, Read; only compiled)
+Task A9, commit 5, closing K27. From S2 `a3f0465`, its kernel changes
+applied unchanged with `git apply`, except the new default timing in
+`ng_hci_le_send_create()`, which is left out and becomes D74's commit;
+its `PROVENANCE.md` is not taken. L2CAP now checks a Peripheral's
+L2CAP_CONNECTION_PARAMETER_UPDATE_REQ and either rejects it or accepts
+it and sends the new message `NGM_HCI_LP_LE_CON_UPDATE_REQ` (11, the next
+free LP number) to `ng_hci`, which sends HCI_LE_Connection_Update for an
+open LE connection on which we are Central. Checked against Core, Vol 3
+Part A, §4.20 (code 0x12; the Central's host may accept and deliver the
+parameters with HCI_LE_Connection_Update, or reject them; fields as in
+LL_CONNECTION_PARAM_REQ) and §4.21 (code 0x13; result 0x0000 accepted,
+0x0001 rejected, 2 octets); Vol 6 Part B, §2.4.2.16 (Interval_Max not
+below Interval_Min; units 1.25 ms and 10 ms); and Vol 4 Part E, §7.8.18
+(OCF 0x0013; intervals 0x0006 to 0x0C80, latency up to 0x01F3, timeout
+0x000A to 0x0C80; timeout in ms larger than (1 + Max_Latency) ×
+Subrate_Factor × Connection_Interval_Max × 2). The code's test
+4 × Timeout > (1 + Latency) × Interval_Max is that rule in these units
+with Subrate_Factor 1; nothing here turns subrating on. The constants
+used (`NG_HCI_OCF_LE_CONNECTION_UPDATE` 0x0013, accept 0 and reject 1,
+the response sent with `htole16`) were checked in our tree. New
+connections keep S1's timing for now. `tools/build-modules.sh`: all
+modules built, no warnings. Nothing loaded.
+
+#### K116. A parameter update request is accepted before `ng_hci` acts on it (2026-12-25, Read)
+In K115's code, L2CAP answers "accepted" once its message to `ng_hci` is
+sent. `ng_hci` may still refuse it, for instance on a link where we are
+Peripheral, and L2CAP is not told. Core, Vol 3 Part A, §4.20 says a
+Peripheral's host that receives the request answers with
+L2CAP_COMMAND_REJECT_RSP, reason 0x0000. Not met in use: the host is
+Central for a mouse. Not fixed in A9.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
