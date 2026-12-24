@@ -1554,6 +1554,23 @@ comments in our tree still name S2's own numbers (K8, K9, K19, D11),
 against reuse.md's rule 3: `ng_hci_cmds.c`, `ng_hci_evnt.c`,
 `ng_hci_ulpi.c` (two) and `ng_l2cap_llpi.c`. Behaviour is not affected.
 
+#### K122. The mouse reconnects by itself on the A9 modules (2026-12-25, Tested)
+Task A9, booted from `/boot/kernel.btupdate` (`kern.bootfile`) with the
+K121 modules loaded, and `fbsd-ble`'s `hcsecd` and `bthidd` (D64). No
+crash. `ubt0` attached and `hcsecd` logged `LE auto-connect on 'ubt0hci':
+2 device(s)`. About a minute after boot the mouse reconnected without
+being asked, and `bthidd` logged HID over GATT ready (4 input reports, 1
+output report). The owner saw the pointer move. The mouse was then
+switched off for more than 4 s: `hcsecd` logged the link closed with
+Connection Timeout (0x08), the supervision timeout of K117. When it was
+switched on it reconnected by itself, 13 s after the close, on a new
+handle, and the owner saw the pointer move again. Each time,
+`hccontrol read_connection_list` showed only the mouse's link, encrypted
+and `OPEN`, and nothing left in `W4_CONN_COMPLETE` (unlike K93). The
+second paired LE device was asleep and did not connect. The speaker was
+not checked. Read with ordinary user commands and logs; nothing was
+changed.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
