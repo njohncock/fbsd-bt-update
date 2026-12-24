@@ -33,10 +33,10 @@
  *
  * Byte order.  Every value is passed in the order it has in an SMP PDU
  * and in HCI commands: least significant octet first (Vol 3, Part H,
- * Section 3.3 and the PDU figures in Section 3.5).  The specification
- * writes the functions with the most significant octet first; the
- * conversion is done here, so callers copy PDU fields in and out as they
- * are.  In particular:
+ * Section 1.2.1, as the PDU figures in Section 3.5 show).  The
+ * specification writes the functions with the most significant octet
+ * first; the conversion is done here, so callers copy PDU fields in and
+ * out as they are.  In particular:
  *
  *  - preq and pres are the 7 octets of the Pairing Request and Pairing
  *    Response commands, code octet first, as sent (Section 2.2.3).
@@ -131,7 +131,9 @@ int	le_crypto_h7(const uint8_t salt[LE_CRYPTO_KEY_SIZE],
  * least significant octet first, as in the Pairing Public Key command
  * (Section 3.5.6).  le_crypto_p256_dhkey() fails if the peer's key is not
  * a valid point on the curve, which the specification requires the
- * receiver to check (Section 2.3.5.6.1).
+ * receiver to check (Section 2.3.5.6.1).  Private values are between 1
+ * and r / 2 (Vol 2, Part H, Section 7.6): le_crypto_p256_generate() makes
+ * only such keys, and le_crypto_p256_import() refuses others.
  */
 struct le_crypto_p256	*le_crypto_p256_generate(void);
 struct le_crypto_p256	*le_crypto_p256_import(

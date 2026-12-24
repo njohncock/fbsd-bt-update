@@ -38,6 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <openssl/bn.h>
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
 #include <openssl/param_build.h>
@@ -418,6 +419,39 @@ le_crypto_h7(const uint8_t salt[LE_CRYPTO_KEY_SIZE],
  */
 #define	P256_ENCODED_SIZE	(1 + 2 * LE_CRYPTO_P256_SIZE)
 
+/*
+ * Private keys shall be between 1 and r / 2, where r is the order of the
+ * curve's group (Vol 2, Part H, Section 7.6).  r is written here in
+ * decimal, as that section gives it.
+ */
+static const char p256_order[] =
+    "11579208921035624876269744694940757352999695522413"
+    "5760342422259061068512044369";
+
+/* A newly generated key is outside the range about half the time. */
+#define	P256_KEYGEN_TRIES	64
+
+/* Whether the key's private value is between 1 and r / 2. */
+static int
+p256_priv_in_range(const EVP_PKEY *pkey)
+{
+	BIGNUM *d, *half;
+	int ok;
+
+	d = NULL;
+	half = NULL;
+	ok = 0;
+	if (EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_PRIV_KEY, &d) == 1 &&
+	    BN_dec2bn(&half, p256_order) != 0 &&
+	    BN_rshift1(half, half) == 1)
+		ok = !BN_is_zero(d) && !BN_is_negative(d) &&
+		    BN_cmp(d, half) <= 0;
+	BN_clear_free(d);
+	BN_free(half);
+
+	return (ok);
+}
+
 static void
 p256_encode(uint8_t enc[P256_ENCODED_SIZE],
     const uint8_t x[LE_CRYPTO_P256_SIZE], const uint8_t y[LE_CRYPTO_P256_SIZE])
@@ -476,26 +510,39 @@ out:
 	return (pkey);
 }
 
-/* Generate a new key pair (Section 2.3.5.6.1). */
+/*
+ * Generate a new key pair (Section 2.3.5.6.1).  libcrypto picks the
+ * private value between 1 and r - 1, so a pair whose value is above r / 2
+ * is thrown away and another made (Vol 2, Part H, Section 7.6).
+ */
 struct le_crypto_p256 *
 le_crypto_p256_generate(void)
 {
 	struct le_crypto_p256 *key;
+	EVP_PKEY *pkey;
+	int i;
 
 	if ((key = malloc(sizeof(*key))) == NULL)
 		return (NULL);
-	if ((key->pkey = EVP_PKEY_Q_keygen(NULL, NULL, "EC", "P-256")) ==
-	    NULL) {
-		free(key);
-		return (NULL);
+	for (i = 0; i < P256_KEYGEN_TRIES; i++) {
+		if ((pkey = EVP_PKEY_Q_keygen(NULL, NULL, "EC", "P-256")) ==
+		    NULL)
+			break;
+		if (p256_priv_in_range(pkey)) {
+			key->pkey = pkey;
+			return (key);
+		}
+		EVP_PKEY_free(pkey);
 	}
+	free(key);
 
-	return (key);
+	return (NULL);
 }
 
 /*
  * Use a known key pair, such as the debug key (Section 2.3.5.6.1) or
- * sample data.  The pair must be consistent.
+ * sample data.  The pair must be consistent, and the private value
+ * between 1 and r / 2 (Vol 2, Part H, Section 7.6).
  */
 struct le_crypto_p256 *
 le_crypto_p256_import(const uint8_t priv[LE_CRYPTO_P256_SIZE],
@@ -513,7 +560,8 @@ le_crypto_p256_import(const uint8_t priv[LE_CRYPTO_P256_SIZE],
 	}
 	ok = 0;
 	if ((ctx = EVP_PKEY_CTX_new_from_pkey(NULL, key->pkey, NULL)) != NULL)
-		ok = EVP_PKEY_pairwise_check(ctx) == 1;
+		ok = EVP_PKEY_pairwise_check(ctx) == 1 &&
+		    p256_priv_in_range(key->pkey);
 	EVP_PKEY_CTX_free(ctx);
 	if (!ok) {
 		le_crypto_p256_free(key);

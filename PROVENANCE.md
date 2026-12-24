@@ -1073,6 +1073,41 @@ values in the tests are the specification's is not yet checked (step 3).
 OpenSSL is not yet started before a sandbox (`docs/reuse.md`): B1 has
 none.
 
+#### K97. `le_crypto` checked against the Core specification (2026-12-24, Read and Tested)
+Task B1, step 3, against S3 (checksum matched). Read: the function names
+and definitions `e`, `ah`, `c1`, `s1`, AES-CMAC, `f4`, `f5`, `f6`, `g2`,
+`h6` and `h7` are Core, Vol 3, Part H, Sections 2.2.1 to 2.2.11, and the
+code follows each: byte order (Section 2.2 and 1.2.1), the order of the
+inputs, the address type octet of A1 and A2, Counter and Length in `f5`,
+IOcap with AuthReq most significant (2.2.8), `ah` and `g2` taking the
+least significant 24 and 32 bits. `f5`'s SALT and keyID "btle" (2.2.7),
+and the keyIDs and SALTs "tmp1", "tmp2", "lebr" and "brle" (2.4.2.4,
+2.4.2.5) are as written there. The public key check follows 2.3.5.6.1
+and Vol 2, Part H, Section 7.6. Tested by script and read: all 83 hex
+values in the tests occur in 2.2.3, 2.2.4, 2.4.2.5, Appendix D.1 to
+D.12 or Vol 2, Part G, Section 7.1.2 (both P-256 data sets), except the
+test's p, which equals 7.6's decimal p. The `g2` display example
+(0x012eb72a, 838762) is 2.2.9's. Two corrections: the header cited
+Section 3.3 for the byte order, which only draws it; 1.2.1 states it.
+One difference: 7.6 says private keys "shall be between 1 and r÷2", and
+`le_crypto_p256_generate()` took any value from 1 to r - 1 (D67). The
+debug key (2.3.5.6.1) and the four sample private keys are within 1 to
+r÷2. For B2, not crypto: 2.3.5.6.1 requires pairing to fail if both
+public keys have the same X coordinate and neither is the debug key.
+
+#### K98. Private keys are kept between 1 and r÷2 (2026-12-24, Tested)
+Task B1. `le_crypto.c` compares the private value with r / 2, r taken
+in decimal as Vol 2, Part H, Section 7.6 prints it. `generate` makes
+another key while the value is above it (up to 64 tries), and `import`
+refuses such a key. New test `p256_private_range`: the debug key is
+accepted, and the consistent pair (r - d, x, p - y) built from it is
+refused; 32 generated keys all succeed. That test fails against the
+previous `le_crypto.c` (import accepted the pair) and passes with the
+change. Built with `WARNS=6` and `-Werror`, no warnings; `kyua test`: 14
+of 14 passed. Not tested: that generated keys are in range, since
+nothing outside the file can read a private value; generation uses the
+same check that the test shows working in `import`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -1148,6 +1183,7 @@ for, and are proposals until the owner or a test changes them.
 | D64 | For A1 and A9, `hcsecd` and `bthidd` keep running on the test boot, unlike `docs/testing.md`, section 6, step 5: `hcsecd` answers the Classic speaker's key requests, and A9 is tested with `fbsd-ble`'s programs. Decided by the owner | 3.7 | K92 |
 | D65 | An entry added in error may be removed, not only corrected, with the owner's permission each time (rule 8). First used for two entries about the development laptop's sound setup, which is not part of the project (removed in `d5f842f`). Decided by the owner | — | — |
 | D66 | Task A1 is done (K93, K94): `ubt0` attached, the speaker played, and LE auto-connect was missing, as expected. Not expected, and kept in mind for A9: a cancelled LE connection stayed pending, and a scan failed meanwhile (K93). Decided by the owner | 3.7 | K93, K94 |
+| D67 | `le_crypto` keeps private keys between 1 and r÷2 (Vol 2, Part H, Section 7.6), in `generate` and in `import`, although the section is in the BR/EDR part and LE's Section 2.3.5.6.1 refers to it for a, b and p: this meets the rule however it is read, at the cost of about two tries per key. A change to code `docs/reuse.md` marks Keep. Not chosen: leaving it, with the rule judged BR/EDR only. Decided by the owner | 3.11 | K97, K98 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

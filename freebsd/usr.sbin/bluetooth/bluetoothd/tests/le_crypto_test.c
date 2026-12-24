@@ -27,7 +27,7 @@
  */
 
 /*
- * Tests for le_crypto_crypto.c against the specification's sample data
+ * Tests for le_crypto.c against the specification's sample data
  * (Bluetooth Core v7.0, Vol 3, Part H, Section 2.2 and Appendix D; Vol 2,
  * Part G, Section 7.1.2).  The specification prints every value most
  * significant octet first; hex() turns that into the least significant
@@ -41,6 +41,7 @@
 #include <string.h>
 
 #include <atf-c.h>
+#include <openssl/bn.h>
 
 #include "le_crypto.h"
 
@@ -390,6 +391,65 @@ ATF_TC_BODY(p256_invalid_key, tc)
 	le_crypto_p256_free(a);
 }
 
+/*
+ * r and p of P-256, in decimal as Vol 2, Part H, Section 7.6 gives them.
+ */
+static const char *p256_r =
+    "11579208921035624876269744694940757352999695522413"
+    "5760342422259061068512044369";
+static const char *p256_p =
+    "11579208921035624876269744694940757353008614341529"
+    "0314195533631308867097853951";
+
+/* a = m - a, on 32 octets least significant first. */
+static void
+sub_from(uint8_t a[32], const char *m)
+{
+	BIGNUM *bm, *ba;
+	uint8_t be[32];
+	size_t i;
+
+	bm = ba = NULL;
+	ATF_REQUIRE(BN_dec2bn(&bm, m) != 0);
+	ATF_REQUIRE((ba = BN_lebin2bn(a, 32, NULL)) != NULL);
+	ATF_REQUIRE(BN_sub(ba, bm, ba) == 1);
+	ATF_REQUIRE(BN_bn2binpad(ba, be, 32) == 32);
+	for (i = 0; i < 32; i++)
+		a[i] = be[31 - i];
+	BN_free(bm);
+	BN_clear_free(ba);
+}
+
+/*
+ * Private values are between 1 and r / 2 (Vol 2, Part H, Section 7.6).
+ * The debug key's private value d is below r / 2, so r - d is above it.
+ * r - d belongs to the public key (x, p - y), as (r - d)G = -dG, so the
+ * pair is consistent and only its range makes import refuse it.
+ */
+ATF_TC_WITHOUT_HEAD(p256_private_range);
+ATF_TC_BODY(p256_private_range, tc)
+{
+	uint8_t d[32], x[32], y[32];
+	struct le_crypto_p256 *a;
+	int i;
+
+	hex(d, 32, p256_sets[0].priv_a);
+	hex(x, 32, p256_sets[0].ax);
+	hex(y, 32, p256_sets[0].ay);
+	ATF_REQUIRE((a = le_crypto_p256_import(d, x, y)) != NULL);
+	le_crypto_p256_free(a);
+
+	sub_from(d, p256_r);
+	sub_from(y, p256_p);
+	ATF_CHECK(le_crypto_p256_import(d, x, y) == NULL);
+
+	/* Generation keeps going until it finds a value in range. */
+	for (i = 0; i < 32; i++) {
+		ATF_REQUIRE((a = le_crypto_p256_generate()) != NULL);
+		le_crypto_p256_free(a);
+	}
+}
+
 /* Two generated key pairs agree on the DHKey. */
 ATF_TC_WITHOUT_HEAD(p256_generate);
 ATF_TC_BODY(p256_generate, tc)
@@ -424,6 +484,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, ah);
 	ATF_TP_ADD_TC(tp, p256_sample_data);
 	ATF_TP_ADD_TC(tp, p256_invalid_key);
+	ATF_TP_ADD_TC(tp, p256_private_range);
 	ATF_TP_ADD_TC(tp, p256_generate);
 
 	return (atf_no_error());
