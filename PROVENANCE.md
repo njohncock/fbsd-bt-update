@@ -1917,6 +1917,12 @@ passed. Clean under AddressSanitizer and UndefinedBehaviorSanitizer;
 leaks not checked. Tests 4 to 11 for the other commands need the
 modules, `bthid` or the mouse, and wait for C8.
 
+#### K134. casper.md: `adapter_list` waits as long as the kernel (2026-12-25, Read)
+Changes docs/casper.md section 3, which said the kernel's reply to
+`adapter_list` is awaited for at most 1 second. The wait is the kernel's,
+`ng_btsocket_hci_raw_ioctl_timeout`, 5 seconds by default (K133); the
+service cannot shorten it. Agreed with the owner.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

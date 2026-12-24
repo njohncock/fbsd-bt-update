@@ -68,8 +68,9 @@ A seventh, `sdpd_open`, arrives with the Classic engine (section 5).
 ### `adapter_list`
 
 No arguments. Returns `adapters`, an array of names of the `ubt` nodes that
-exist, left out when there are none. The kernel's reply is awaited for at
-most 1 second, then `ETIMEDOUT`.
+exist, left out when there are none. The kernel's reply is awaited for as
+long as the kernel allows, 5 seconds by default (K133); the service cannot
+shorten it.
 
 *Why it exists: after a crash, nobody tells the new `bluetoothd` which
 adapters are present. Later arrivals are announced by `devd`.*
