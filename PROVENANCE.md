@@ -2007,6 +2007,92 @@ with `WARNS=6`: no warnings. `kyua test`: 123 of 123 passed. Clean under
 AddressSanitizer and UndefinedBehaviorSanitizer; leaks not checked.
 Nothing touched the adapter.
 
+#### K136. The LE engine's connections (2026-12-25, Tested; Read)
+Task C3, as agreed, in one piece. `engine.h` (the calls and events of
+docs/engine.md needed so far), `le.h` and `le.c`, and `hci_bdaddr()` in
+`hci.c`. `le.c` keeps its own kqueue and gives the daemon one descriptor.
+
+Checked against Core v7.0, Vol 4 Part E:
+- Set Event Mask (7.3.1; OGF 0x03 for these commands, OCF 0x0001): the
+  default is bits 0 to 44, `0x00001FFFFFFFFFFF`, as
+  `NG_HCI_EVENT_MASK_DEFAULT`; LE Meta is bit 61, as
+  `NG_HCI_EVENT_MASK_LE`; Encryption Change v1 is bit 7, Disconnection
+  Complete bit 4, Encryption Key Refresh Complete bit 47 (not in the
+  default, and not set: `ng_hci` does not handle that event). LE Set
+  Event Mask v1 (7.8.1; OGF 0x08, OCF 0x0001; v2 is 0x00A4): the default
+  is bits 0 to 4, `0x1F`, which `ng_hci.h` calls `NG_HCI_LE_EVENT_MASK_ALL`
+  although it is not all. If LE Enhanced Connection Complete (bit 9) were
+  set with LE Connection Complete, only the enhanced event would come
+  (7.7.65.1), which `ng_hci` does not read: it is never set. `start` sets
+  the default with LE Meta, and the LE default: what S2's `rc.d/bluetooth`
+  sets through `hccontrol le_enable` (K135).
+- LE Enable Encryption (7.8.24): v1 is OCF 0x0019 with Connection_Handle,
+  Random_Number (8), Encrypted_Diversifier (2) and Long_Term_Key (16), the
+  28 octets of `ng_hci_le_start_encryption_cp`; v2 (OCF 0x00AF) adds two
+  parameters and is not used. Central only; Command Status, then the
+  result.
+- LE Set Scan Parameters (7.8.10, OCF 0x000B: LE_Scan_Type, interval and
+  window 0x0004 to 0x4000 in 0.625 ms, Own_Address_Type,
+  Scanning_Filter_Policy) and LE Set Scan Enable (7.8.11, OCF 0x000C:
+  LE_Scan_Enable, Filter_Duplicates).
+- LE Advertising Report (7.7.65.2): Num_Reports 0x01 to 0x19, then each
+  field for all reports in turn; Event_Type 0x00 to 0x04 (0x00 and 0x01
+  connectable, 0x04 a scan response), Address_Type 0x00 to 0x03,
+  Data_Length 0x00 to 0x1F, RSSI.
+- Vol 3 Part C, section 11: AD structures, a length octet that is not 0,
+  the AD type, its data; a 0 length begins the padding. Assigned Numbers:
+  AD types 0x08 Shortened Local Name, 0x09 Complete Local Name, 0x19
+  Appearance.
+- Vol 6 Part B, 5.1.3.1.3: a Peripheral whose host has no LTK answers
+  with PIN or Key Missing (0x06), the Central's host is told, and the link
+  goes on unencrypted; on a MIC failure the link ends and the host is told
+  Connection Terminated due to MIC Failure (0x3D). Vol 1 Part F: 0x06,
+  0x3D.
+
+**Open:** the Core Specification Supplement, which defines the AD data of
+names and of Appearance (2 octets), is not in `refs/`. `le.c` takes a name
+as its bytes and Appearance only when exactly 2 octets, little-endian, as
+other AD data is; to be checked when the Supplement is there. **Open:**
+`hccontrol` reads several advertising reports as if each came whole,
+which disagrees with 7.7.65.2; `le.c` follows 7.7.65.2 and checks the
+total length exactly. With one report, the common case, both are the same
+bytes.
+
+Judgement: active scanning, so that scan responses with names come; a
+window of 30 ms every 60 ms; duplicates filtered; reports dropped when
+1024 events wait. A complete name is kept over a shortened one. A
+refused key is `key_refused`, for both 0x06 and a disconnection with 0x3D
+while encrypting, and the request ends with `EAUTH`. A link already open
+and encrypted when it is taken over counts as secured without
+re-encrypting, since a second LE Enable Encryption would end with a Key
+Refresh event that is not asked for. Only Central-role links are used.
+A device whose channels fail before any link ends its request with the
+channel's error; the kernel's own timeout decides when that is.
+
+Tests, `le_test`, with `hci.c` underneath: the test plays the adapter and
+the kernel over a socket pair, priv.h's calls are stubs handing out
+socket pairs, and the ioctls are stubs. The masks byte for byte, a
+refused mask, no adapter and no address; connecting without and with a
+key (each channel's options, LE Enable Encryption byte for byte, secured
+with the key's strength); PIN or Key Missing and MIC Failure; a link that
+fails or drops at each step (channels not opened, channel failing before
+a link, dropped before Command Status, before Encryption Change, a
+refused command, no answer); a device reconnecting by itself; links open
+at start, one already encrypted, one not listed; scanning (the
+parameters, reports with names, Appearance, two reports, AD running past
+its end, eight damaged reports, scanning off, already off, refused, busy);
+`le_free()` ending each request once, what was decided first; bad
+arguments and too many connections; and no event inside a call. Six
+failures on the way were mistakes in the tests (an event count not reset,
+the first request's event not skipped, a command expected before the one
+ahead of it was answered, a report's length octet one too large), fixed in
+the tests. Of 17 deliberate breaks, 15 were caught at first; the two that
+were not showed gaps in the scan test (the name order, and a report one
+octet too long), which were filled, and then they were caught. Built with
+`WARNS=6`: no warnings. `kyua test`: 134 of 134 passed. Clean under
+AddressSanitizer and UndefinedBehaviorSanitizer; leaks not checked.
+Nothing touched the adapter.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

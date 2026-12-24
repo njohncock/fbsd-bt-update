@@ -22,6 +22,11 @@ SRCS.hci_test=	hci_test.c hci.c
 CFLAGS.hci.c+=	-DHCI_TESTING -I${SRCTOP}/sys
 CFLAGS.hci_test.c+=	-DHCI_TESTING -I${SRCTOP}/sys
 LIBADD.hci_test+=	bluetooth
+ATF_TESTS_C+=	le_test
+SRCS.le_test=	le_test.c le.c hci.c priv.c
+CFLAGS.le.c+=	-DLE_TESTING -DHCI_TESTING -I${SRCTOP}/sys
+CFLAGS.le_test.c+=	-DLE_TESTING -DHCI_TESTING -I${SRCTOP}/sys
+LIBADD.le_test+=	bluetooth nv
 
 .if ${MK_OPENSSL} != "no"
 ATF_TESTS_C+=	le_crypto_test

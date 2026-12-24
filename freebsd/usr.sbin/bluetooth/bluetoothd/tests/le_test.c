@@ -1,0 +1,923 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+
+/*
+ * Tests of le.c, with hci.c underneath: the test plays the adapter and the
+ * kernel over a socket pair, priv.h's calls are stubs that hand out socket
+ * pairs for the SMP and ATT channels, and the kernel's ioctls are stubs.
+ * Packets are laid out as Bluetooth Core v7.0, Vol 4, Part E, sections
+ * 5.4, 7.7 and 7.8 say.
+ */
+
+#include <sys/param.h>
+#include <sys/endian.h>
+#include <sys/socket.h>
+
+#define	L2CAP_SOCKET_CHECKED
+#include <bluetooth.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include <atf-c.h>
+
+#include "hci.h"
+#include "le.h"
+#include "priv.h"
+
+#define	OP(g, c)	NG_HCI_OPCODE((g), (c))
+#define	LEOP(c)		OP(NG_HCI_OGF_LE, (c))
+#define	OP_MASK		OP(NG_HCI_OGF_HC_BASEBAND, NG_HCI_OCF_SET_EVENT_MASK)
+#define	OP_LE_MASK	LEOP(NG_HCI_OCF_LE_SET_EVENT_MASK)
+#define	OP_ENC		LEOP(NG_HCI_OCF_LE_START_ENCRYPTION)
+#define	OP_SCAN_PARAMS	LEOP(NG_HCI_OCF_LE_SET_SCAN_PARAMETERS)
+#define	OP_SCAN		LEOP(NG_HCI_OCF_LE_SET_SCAN_ENABLE)
+#define	OP_CLEAR	LEOP(NG_HCI_OCF_LE_CLEAR_WHITE_LIST)
+#define	OP_ADD		LEOP(NG_HCI_OCF_LE_ADD_DEVICE_TO_WHITE_LIST)
+
+static const uint8_t local[6] = { 0x10, 0x20, 0x30, 0x40, 0x50, 0x60 };
+
+/* --- Stubs: the kernel --- */
+
+static uint64_t now_ms = 5000;
+static uint64_t fake_clock(void) { return (now_ms); }
+
+static int
+fake_setsockopt(int fd __unused, int level __unused, int name __unused,
+    const void *val __unused, socklen_t len __unused)
+{
+	return (0);
+}
+
+static bool k_on, k_bdaddr_fails;
+static ng_hci_node_con_ep k_cons[4];
+static uint32_t k_ncons;
+
+static int
+fake_ioctl(int fd __unused, unsigned long req, void *data)
+{
+	struct ng_btsocket_hci_raw_node_le_autoconnect *a = data;
+	struct ng_btsocket_hci_raw_con_list *cl = data;
+	struct ng_btsocket_hci_raw_node_bdaddr *b = data;
+	uint32_t i;
+
+	switch (req) {
+	case SIOC_HCI_RAW_NODE_GET_BDADDR:
+		if (k_bdaddr_fails) {
+			errno = ENXIO;
+			return (-1);
+		}
+		memcpy(&b->bdaddr, local, 6);
+		return (0);
+	case SIOC_HCI_RAW_NODE_GET_LE_AUTOCONNECT:
+		a->le_autoconnect = k_on;
+		return (0);
+	case SIOC_HCI_RAW_NODE_SET_LE_AUTOCONNECT:
+		k_on = a->le_autoconnect != 0;
+		return (0);
+	case SIOC_HCI_RAW_NODE_GET_CON_LIST:
+		for (i = 0; i < k_ncons && i < cl->num_connections; i++)
+			cl->connections[i] = k_cons[i];
+		cl->num_connections = i;
+		return (0);
+	}
+	errno = EINVAL;
+	return (-1);
+}
+
+/* --- Stubs: priv.h --- */
+
+static int adapter = -1;		/* the test's end */
+static int attach_error;
+
+static int
+fake_attach(const char *name, int *hci, bool *created)
+{
+	int sv[2];
+
+	ATF_CHECK_STREQ(name, "ubt0");
+	if (attach_error != 0)
+		return (attach_error);
+	ATF_REQUIRE(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) == 0);
+	ATF_REQUIRE(fcntl(sv[1], F_SETFL, O_NONBLOCK) == 0);
+	adapter = sv[1];
+	*hci = sv[0];
+	*created = false;
+	return (0);
+}
+
+struct chan {
+	uint8_t	peer[6];
+	int	peer_type, channel;
+	bool	encrypted;
+	int	fd, other;
+};
+
+static struct chan chans[64];
+static int nchans, l2cap_error, sock_error_fd = -1, sock_error;
+
+static int
+fake_l2cap(const uint8_t source[6], const uint8_t peer[6], int peer_type,
+    int channel, bool encrypted, int *sock)
+{
+	struct chan *c;
+	int sv[2];
+
+	ATF_CHECK(memcmp(source, local, 6) == 0);
+	if (l2cap_error != 0)
+		return (l2cap_error);
+	ATF_REQUIRE(nchans < (int)nitems(chans));
+	ATF_REQUIRE(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) == 0);
+	c = &chans[nchans++];
+	memcpy(c->peer, peer, 6);
+	c->peer_type = peer_type;
+	c->channel = channel;
+	c->encrypted = encrypted;
+	c->fd = sv[0];
+	c->other = sv[1];
+	*sock = sv[0];
+	return (0);
+}
+
+static int
+fake_sockerror(int fd)
+{
+	return (fd == sock_error_fd ? sock_error : 0);
+}
+
+/* Is the channel's descriptor still open in le.c? */
+static bool
+chan_open(const struct chan *c)
+{
+	return (fcntl(c->fd, F_GETFD) != -1);
+}
+
+/* --- Events --- */
+
+static struct engine_event evs[256];
+static int nevs, in_call;
+
+static void
+on_event(void *arg __unused, const struct engine_event *e)
+{
+	ATF_CHECK_MSG(in_call == 0, "event %d inside a call", e->kind);
+	ATF_REQUIRE(nevs < (int)nitems(evs));
+	evs[nevs++] = *e;
+}
+
+/* The next event, which must be of kind; NULL if there is none. */
+static int ev_next;
+
+static const struct engine_event *
+ev(enum engine_event_kind kind)
+{
+	const struct engine_event *e;
+
+	if (ev_next >= nevs) {
+		ATF_CHECK_MSG(0, "no event %d", kind);
+		return (NULL);
+	}
+	e = &evs[ev_next++];
+	ATF_CHECK_EQ_MSG(e->kind, kind, "event %d, want %d", e->kind, kind);
+	return (e);
+}
+
+static void
+ev_done(uint32_t req, int error)
+{
+	const struct engine_event *e = ev(ENGINE_DONE);
+
+	if (e != NULL) {
+		ATF_CHECK_EQ(e->req, req);
+		ATF_CHECK_EQ_MSG(e->error, error, "req %u: error %d, want %d",
+		    req, e->error, error);
+	}
+}
+
+static void
+no_more_events(void)
+{
+	ATF_CHECK_EQ_MSG(ev_next, nevs, "%d events left", nevs - ev_next);
+}
+
+/* --- The adapter's side --- */
+
+static void
+run(struct le *l)
+{
+	le_run(l);
+	le_run(l);
+}
+
+static void
+event(struct le *l, uint8_t code, const uint8_t *p, size_t len)
+{
+	uint8_t b[300];
+
+	b[0] = NG_HCI_EVENT_PKT;
+	b[1] = code;
+	b[2] = (uint8_t)len;
+	memcpy(b + 3, p, len);
+	ATF_REQUIRE_EQ(send(adapter, b, 3 + len, 0), (ssize_t)(3 + len));
+	run(l);
+}
+
+static void
+complete(struct le *l, uint16_t op, uint8_t status)
+{
+	uint8_t p[4] = { 1 };
+
+	le16enc(p + 1, op);
+	p[3] = status;
+	event(l, NG_HCI_EVENT_COMMAND_COMPL, p, 4);
+}
+
+static void
+status_ev(struct le *l, uint16_t op, uint8_t status)
+{
+	uint8_t p[4] = { status, 1 };
+
+	le16enc(p + 2, op);
+	event(l, NG_HCI_EVENT_COMMAND_STATUS, p, 4);
+}
+
+/* The next command le.c sent: its opcode, and its parameters. */
+static size_t
+cmd(uint16_t want, uint8_t *params)
+{
+	uint8_t b[300];
+	ssize_t r;
+
+	r = recv(adapter, b, sizeof(b), 0);
+	if (r < 0) {
+		ATF_CHECK_MSG(want == 0, "no command, want %#x", want);
+		return (0);
+	}
+	ATF_REQUIRE(r >= 4);
+	ATF_CHECK_EQ_MSG(le16dec(b + 1), want, "command %#x, want %#x",
+	    le16dec(b + 1), want);
+	if (params != NULL)
+		memcpy(params, b + 4, (size_t)r - 4);
+	return ((size_t)r - 4);
+}
+
+static void
+le_conn(struct le *l, uint16_t handle, uint8_t role, uint8_t type,
+    const uint8_t *addr, uint8_t status)
+{
+	uint8_t p[19] = { NG_HCI_LEEV_CON_COMPL };
+
+	p[1] = status;
+	le16enc(p + 2, handle);
+	p[4] = role;
+	p[5] = type;
+	memcpy(p + 6, addr, 6);
+	le16enc(p + 12, 0x18);
+	le16enc(p + 16, 0x190);
+	event(l, NG_HCI_EVENT_LE, p, 19);
+}
+
+static void
+enc_change(struct le *l, uint16_t handle, uint8_t status, uint8_t on)
+{
+	uint8_t p[4] = { status };
+
+	le16enc(p + 1, handle);
+	p[3] = on;
+	event(l, NG_HCI_EVENT_ENCRYPTION_CHANGE, p, 4);
+}
+
+static void
+discon(struct le *l, uint16_t handle, uint8_t reason)
+{
+	uint8_t p[4] = { 0 };
+
+	le16enc(p + 1, handle);
+	p[3] = reason;
+	event(l, NG_HCI_EVENT_DISCON_COMPL, p, 4);
+}
+
+/* --- Set-up --- */
+
+static const struct engine_device mouse = {
+	7, ENGINE_ADDR_RANDOM, { 1, 2, 3, 4, 5, 0xc6 },
+	{ true, { 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9,
+	    0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf }, 0x1234,
+	    { 1, 2, 3, 4, 5, 6, 7, 8 }, 16, true, false },
+};
+
+static struct engine_device
+nokey(void)
+{
+	struct engine_device d = mouse;
+
+	memset(&d.key, 0, sizeof(d.key));
+	return (d);
+}
+
+/* Starts an engine and answers its two masks. */
+static struct le *
+start(void)
+{
+	struct le *l;
+
+	hci_setsockopt = fake_setsockopt;
+	hci_ioctl = fake_ioctl;
+	hci_clock = fake_clock;
+	le_attach = fake_attach;
+	le_l2cap = fake_l2cap;
+	le_sockerror = fake_sockerror;
+	nevs = ev_next = nchans = 0;
+	l2cap_error = sock_error = 0;
+	sock_error_fd = -1;
+	k_on = k_bdaddr_fails = false;
+	k_ncons = 0;
+	attach_error = 0;
+	in_call++;
+	l = le_new("ubt0", 1, on_event, NULL);
+	in_call--;
+	ATF_REQUIRE(l != NULL);
+	ATF_REQUIRE(le_fd(l) >= 0);
+	cmd(OP_MASK, NULL);
+	complete(l, OP_MASK, 0);
+	cmd(OP_LE_MASK, NULL);
+	complete(l, OP_LE_MASK, 0);
+	ev_done(1, 0);
+	no_more_events();
+	return (l);
+}
+
+#define	CALL(x)	do { in_call++; x; in_call--; } while (0)
+
+/* --- Tests --- */
+
+ATF_TC_WITHOUT_HEAD(start_masks);
+ATF_TC_BODY(start_masks, tc)
+{
+	uint8_t p[16];
+	struct le *l;
+
+	hci_setsockopt = fake_setsockopt;
+	hci_ioctl = fake_ioctl;
+	hci_clock = fake_clock;
+	le_attach = fake_attach;
+	le_l2cap = fake_l2cap;
+	le_sockerror = fake_sockerror;
+	nevs = ev_next = 0;
+	k_bdaddr_fails = false;
+	attach_error = 0;
+	CALL(l = le_new("ubt0", 9, on_event, NULL));
+	ATF_REQUIRE(l != NULL);
+	/* 7.3.1: bits 0 to 44 and 61; 7.8.1: bits 0 to 4, never bit 9. */
+	ATF_REQUIRE_EQ(cmd(OP_MASK, p), 8);
+	ATF_CHECK_EQ(le64dec(p), 0x20001fffffffffffULL);
+	ATF_CHECK_EQ(nevs, 0);
+	complete(l, OP_MASK, 0);
+	ATF_REQUIRE_EQ(cmd(OP_LE_MASK, p), 8);
+	ATF_CHECK_EQ(le64dec(p), 0x1fULL);
+	ATF_CHECK_EQ(nevs, 0);
+	complete(l, OP_LE_MASK, 0);
+	ev_done(9, 0);
+	no_more_events();
+	le_free(l);
+
+	/* A refused mask ends the start with EIO. */
+	nevs = ev_next = 0;
+	CALL(l = le_new("ubt0", 9, on_event, NULL));
+	cmd(OP_MASK, NULL);
+	complete(l, OP_MASK, 0x12);
+	ev_done(9, EIO);
+	cmd(0, NULL);
+	le_free(l);
+	no_more_events();
+
+	/* No adapter, or no address: nothing begins. */
+	nevs = ev_next = 0;
+	attach_error = ENXIO;
+	CALL(l = le_new("ubt0", 9, on_event, NULL));
+	ATF_CHECK(l == NULL && errno == ENXIO);
+	attach_error = 0;
+	k_bdaddr_fails = true;
+	CALL(l = le_new("ubt0", 9, on_event, NULL));
+	ATF_CHECK(l == NULL && errno == ENXIO);
+	ATF_CHECK_EQ(nevs, 0);
+}
+
+ATF_TC_WITHOUT_HEAD(connect_without_key);
+ATF_TC_BODY(connect_without_key, tc)
+{
+	struct engine_device d = nokey();
+	struct le *l;
+	const struct engine_event *e;
+
+	l = start();
+	CALL(ATF_REQUIRE_EQ(le_connect(l, 2, &d), 0));
+	ATF_REQUIRE_EQ(nchans, 2);
+	ATF_CHECK(chans[0].channel == PRIV_CHANNEL_SMP && !chans[0].encrypted);
+	ATF_CHECK(chans[1].channel == PRIV_CHANNEL_ATT && !chans[1].encrypted);
+	ATF_CHECK_EQ(chans[0].peer_type, PRIV_PEER_LE_RANDOM);
+	ATF_CHECK(memcmp(chans[0].peer, d.addr, 6) == 0);
+	run(l);
+	no_more_events();
+	/* A Peripheral-role link, and one to another device: not ours. */
+	le_conn(l, 0x41, 1, 1, d.addr, 0);
+	le_conn(l, 0x42, 0, 0, d.addr, 0);
+	no_more_events();
+	le_conn(l, 0x40, 0, 1, d.addr, 0);
+	if ((e = ev(ENGINE_CONNECTED)) != NULL)
+		ATF_CHECK_EQ(e->dev, 7);
+	ev_done(2, 0);
+	cmd(0, NULL);				/* no key: no encryption */
+	no_more_events();
+	discon(l, 0x40, 0x13);
+	if ((e = ev(ENGINE_DISCONNECTED)) != NULL)
+		ATF_CHECK(e->dev == 7 && e->reason == 0x13);
+	no_more_events();
+	ATF_CHECK(!chan_open(&chans[0]) && !chan_open(&chans[1]));
+	le_free(l);
+}
+
+ATF_TC_WITHOUT_HEAD(connect_with_key);
+ATF_TC_BODY(connect_with_key, tc)
+{
+	const struct engine_event *e;
+	uint8_t p[64];
+	struct le *l;
+
+	l = start();
+	CALL(le_connect(l, 2, &mouse));
+	ATF_CHECK(chans[1].channel == PRIV_CHANNEL_ATT && chans[1].encrypted);
+	ATF_CHECK(!chans[0].encrypted);
+	le_conn(l, 0x40, 0, 1, mouse.addr, 0);
+	ev(ENGINE_CONNECTED);
+	no_more_events();
+	/* 7.8.24 v1: handle, Random_Number, Encrypted_Diversifier, LTK */
+	ATF_REQUIRE_EQ(cmd(OP_ENC, p), 28);
+	ATF_CHECK_EQ(le16dec(p), 0x40);
+	ATF_CHECK(memcmp(p + 2, mouse.key.rand, 8) == 0);
+	ATF_CHECK_EQ(le16dec(p + 10), 0x1234);
+	ATF_CHECK(memcmp(p + 12, mouse.key.ltk, 16) == 0);
+	status_ev(l, OP_ENC, 0);
+	no_more_events();
+	enc_change(l, 0x40, 0, 1);
+	if ((e = ev(ENGINE_SECURED)) != NULL)
+		ATF_CHECK(e->dev == 7 && e->key_size == 16 &&
+		    e->authenticated && !e->sc);
+	ev_done(2, 0);
+	no_more_events();
+	/* A second connect while connected. */
+	CALL(le_connect(l, 3, &mouse));
+	run(l);
+	ev_done(3, EALREADY);
+	discon(l, 0x40, 0x08);
+	ev(ENGINE_DISCONNECTED);
+	no_more_events();
+	le_free(l);
+}
+
+/* The device lost its key: PIN or Key Missing, the link stays. */
+ATF_TC_WITHOUT_HEAD(key_missing);
+ATF_TC_BODY(key_missing, tc)
+{
+	struct le *l;
+
+	l = start();
+	CALL(le_connect(l, 2, &mouse));
+	le_conn(l, 0x40, 0, 1, mouse.addr, 0);
+	ev(ENGINE_CONNECTED);
+	cmd(OP_ENC, NULL);
+	status_ev(l, OP_ENC, 0);
+	enc_change(l, 0x40, 0x06, 0);
+	ev(ENGINE_KEY_REFUSED);
+	ev_done(2, EAUTH);
+	no_more_events();
+	ATF_CHECK(chan_open(&chans[0]));
+	le_free(l);
+}
+
+/* The device has another key: the link ends with MIC Failure. */
+ATF_TC_WITHOUT_HEAD(mic_failure);
+ATF_TC_BODY(mic_failure, tc)
+{
+	const struct engine_event *e;
+	struct le *l;
+
+	l = start();
+	CALL(le_connect(l, 2, &mouse));
+	le_conn(l, 0x40, 0, 1, mouse.addr, 0);
+	ev(ENGINE_CONNECTED);
+	cmd(OP_ENC, NULL);
+	status_ev(l, OP_ENC, 0);
+	discon(l, 0x40, 0x3d);
+	ev(ENGINE_KEY_REFUSED);
+	ev_done(2, EAUTH);
+	if ((e = ev(ENGINE_DISCONNECTED)) != NULL)
+		ATF_CHECK_EQ(e->reason, 0x3d);
+	no_more_events();
+	/* After securing, MIC Failure is only a disconnection. */
+	CALL(le_connect(l, 3, &mouse));
+	le_conn(l, 0x41, 0, 1, mouse.addr, 0);
+	cmd(OP_ENC, NULL);
+	status_ev(l, OP_ENC, 0);
+	enc_change(l, 0x41, 0, 1);
+	ev(ENGINE_CONNECTED);
+	ev(ENGINE_SECURED);
+	ev_done(3, 0);
+	discon(l, 0x41, 0x3d);
+	ev(ENGINE_DISCONNECTED);
+	no_more_events();
+	le_free(l);
+}
+
+/* A link that drops, or never comes, at each step. */
+ATF_TC_WITHOUT_HEAD(drops);
+ATF_TC_BODY(drops, tc)
+{
+	struct le *l;
+
+	l = start();
+	/* The channels cannot be opened. */
+	l2cap_error = EHOSTUNREACH;
+	CALL(le_connect(l, 2, &mouse));
+	run(l);
+	ev_done(2, EHOSTUNREACH);
+	l2cap_error = 0;
+	/* The kernel gives up before a link: the channel fails. */
+	CALL(le_connect(l, 3, &mouse));
+	sock_error_fd = chans[0].fd;
+	sock_error = ETIMEDOUT;
+	run(l);
+	ev_done(3, ETIMEDOUT);
+	no_more_events();
+	ATF_CHECK(!chan_open(&chans[0]) && !chan_open(&chans[1]));
+	sock_error_fd = -1;
+	/* Linked, dropped before Command Status. */
+	CALL(le_connect(l, 4, &mouse));
+	le_conn(l, 0x40, 0, 1, mouse.addr, 0);
+	cmd(OP_ENC, NULL);
+	discon(l, 0x40, 0x08);
+	ev(ENGINE_CONNECTED);
+	ev(ENGINE_DISCONNECTED);
+	ev_done(4, ENOTCONN);
+	status_ev(l, OP_ENC, 0);		/* late: nothing */
+	enc_change(l, 0x40, 0, 1);
+	no_more_events();
+	/* Dropped after Command Status, before Encryption Change. */
+	CALL(le_connect(l, 5, &mouse));
+	le_conn(l, 0x41, 0, 1, mouse.addr, 0);
+	cmd(OP_ENC, NULL);
+	status_ev(l, OP_ENC, 0);
+	discon(l, 0x41, 0x22);
+	ev(ENGINE_CONNECTED);
+	ev(ENGINE_DISCONNECTED);
+	ev_done(5, ENOTCONN);
+	no_more_events();
+	/* The command is refused at once. */
+	CALL(le_connect(l, 6, &mouse));
+	le_conn(l, 0x42, 0, 1, mouse.addr, 0);
+	cmd(OP_ENC, NULL);
+	status_ev(l, OP_ENC, 0x0c);
+	ev(ENGINE_CONNECTED);
+	ev_done(6, EIO);
+	no_more_events();
+	discon(l, 0x42, 0x13);
+	ev(ENGINE_DISCONNECTED);
+	/* No answer at all. */
+	CALL(le_connect(l, 7, &mouse));
+	le_conn(l, 0x43, 0, 1, mouse.addr, 0);
+	cmd(OP_ENC, NULL);
+	ev(ENGINE_CONNECTED);
+	now_ms += HCI_CMD_TIMEOUT_MS;
+	run(l);
+	ev_done(7, ETIMEDOUT);
+	no_more_events();
+	le_free(l);
+}
+
+static void
+answer_list(struct le *l, size_t n)
+{
+	size_t i;
+
+	cmd(OP_CLEAR, NULL);
+	complete(l, OP_CLEAR, 0);
+	for (i = 0; i < n; i++) {
+		cmd(OP_ADD, NULL);
+		complete(l, OP_ADD, 0);
+	}
+}
+
+ATF_TC_WITHOUT_HEAD(reconnect_by_itself);
+ATF_TC_BODY(reconnect_by_itself, tc)
+{
+	struct engine_device other = nokey();
+	const struct engine_event *e;
+	struct le *l;
+
+	other.dev = 8;
+	other.addr[0] = 9;
+	l = start();
+	CALL(ATF_REQUIRE_EQ(le_reconnect_set(l, 2, &mouse, 1), 0));
+	answer_list(l, 1);
+	ev_done(2, 0);
+	ATF_CHECK(k_on);
+	no_more_events();
+	/* The mouse comes back by itself. */
+	le_conn(l, 0x50, 0, 1, mouse.addr, 0);
+	ATF_REQUIRE_EQ(nchans, 2);
+	ATF_CHECK(chans[1].channel == PRIV_CHANNEL_ATT && chans[1].encrypted);
+	if ((e = ev(ENGINE_CONNECTED)) != NULL)
+		ATF_CHECK_EQ(e->dev, 7);
+	cmd(OP_ENC, NULL);
+	status_ev(l, OP_ENC, 0);
+	enc_change(l, 0x50, 0, 1);
+	ev(ENGINE_SECURED);
+	no_more_events();			/* no request: no done */
+	/* A device not in the list: left alone. */
+	le_conn(l, 0x51, 0, 0, other.addr, 0);
+	ATF_CHECK_EQ(nchans, 2);
+	no_more_events();
+	le_free(l);
+}
+
+/* Links already open, as after a restart: the listed ones are taken. */
+ATF_TC_WITHOUT_HEAD(open_links);
+ATF_TC_BODY(open_links, tc)
+{
+	struct engine_device devs[2] = { mouse, mouse };
+	const struct engine_event *e;
+	struct le *l;
+
+	devs[1].dev = 8;
+	devs[1].addr[0] = 0x77;
+	l = start();
+	memset(k_cons, 0, sizeof(k_cons));
+	k_cons[0].link_type = NG_HCI_LINK_LE_RANDOM;
+	k_cons[0].state = NG_HCI_CON_OPEN;
+	k_cons[0].con_handle = 0x60;
+	memcpy(&k_cons[0].bdaddr, mouse.addr, 6);
+	k_cons[1] = k_cons[0];
+	k_cons[1].con_handle = 0x61;
+	k_cons[1].encryption_mode = NG_HCI_ENCRYPTION_MODE_P2P;
+	memcpy(&k_cons[1].bdaddr, devs[1].addr, 6);
+	k_cons[2] = k_cons[0];
+	k_cons[2].con_handle = 0x62;
+	k_cons[2].bdaddr.b[0] = 0x55;		/* not listed */
+	k_ncons = 3;
+	CALL(le_reconnect_set(l, 2, devs, 2));
+	ATF_CHECK_EQ(nchans, 4);
+	run(l);
+	if ((e = ev(ENGINE_CONNECTED)) != NULL)
+		ATF_CHECK_EQ(e->dev, 7);
+	if ((e = ev(ENGINE_CONNECTED)) != NULL)
+		ATF_CHECK_EQ(e->dev, 8);
+	if ((e = ev(ENGINE_SECURED)) != NULL)	/* already encrypted */
+		ATF_CHECK_EQ(e->dev, 8);
+	no_more_events();
+	/* One command at a time: the list's Clear, then the mouse's. */
+	cmd(OP_CLEAR, NULL);
+	complete(l, OP_CLEAR, 0);
+	cmd(OP_ENC, NULL);			/* only the mouse's link */
+	cmd(0, NULL);
+	le_free(l);
+}
+
+static void
+adv(struct le *l, const uint8_t *p, size_t len)
+{
+	uint8_t b[300] = { NG_HCI_LEEV_ADVREP };
+
+	memcpy(b + 1, p, len);
+	event(l, NG_HCI_EVENT_LE, b, 1 + len);
+}
+
+ATF_TC_WITHOUT_HEAD(scan);
+ATF_TC_BODY(scan, tc)
+{
+	/* One report: ADV_IND, random, address, data, RSSI. */
+	static const uint8_t one[] = { 1, 0x00, 0x01, 1, 2, 3, 4, 5, 6,
+	    14, 2, 0x01, 0x06, 3, 0x19, 0xc2, 0x03, 6, 0x08, 'M', 'o', 'u',
+	    's', 'e', 0xc4 };
+	/* Shortened, then complete; a zero length, then padding. */
+	static const uint8_t names[] = { 1, 0x04, 0x00, 1, 2, 3, 4, 5, 6,
+	    12, 3, 0x08, 'M', 'o', 5, 0x09, 'M', 'o', 'u', 's', 0, 0xff,
+	    0xd0 };
+	/* Two reports, field by field. */
+	static const uint8_t two[] = { 2, 0x03, 0x00, 0x00, 0x01,
+	    1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 0, 3, 2, 0x09, 'K',
+	    0xb0, 0xb1 };
+	static const uint8_t bad_ad[] = { 1, 0x00, 0x00, 1, 2, 3, 4, 5, 6,
+	    3, 9, 0x09, 'X', 0xc0 };
+	/* Complete first, then shortened: the complete name stays. */
+	static const uint8_t complete_first[] = { 1, 0x00, 0x00, 1, 2, 3, 4,
+	    5, 6, 8, 4, 0x09, 'A', 'B', 'C', 2, 0x08, 'A', 0xc0 };
+	uint8_t p[16], b[64];
+	const struct engine_event *e;
+	struct le *l;
+
+	l = start();
+	adv(l, one, sizeof(one));		/* not scanning: ignored */
+	no_more_events();
+	CALL(le_scan(l, 2, true));
+	/* 7.8.10: active, interval 0x0060, window 0x0030, public, all */
+	ATF_REQUIRE_EQ(cmd(OP_SCAN_PARAMS, p), 7);
+	ATF_CHECK(memcmp(p, "\x01\x60\x00\x30\x00\x00\x00", 7) == 0);
+	CALL(le_scan(l, 3, true));		/* busy */
+	run(l);
+	ev_done(3, EBUSY);
+	complete(l, OP_SCAN_PARAMS, 0);
+	ATF_REQUIRE_EQ(cmd(OP_SCAN, p), 2);
+	ATF_CHECK(p[0] == 1 && p[1] == 1);
+	complete(l, OP_SCAN, 0);
+	ev_done(2, 0);
+
+	adv(l, one, sizeof(one));
+	if ((e = ev(ENGINE_FOUND)) != NULL) {
+		ATF_CHECK(e->found.addr_type == 1 && e->found.connectable);
+		ATF_CHECK(memcmp(e->found.addr, one + 3, 6) == 0);
+		ATF_CHECK(e->found.has_appearance &&
+		    e->found.appearance == 0x03c2);
+		ATF_CHECK(e->found.name_len == 5 &&
+		    memcmp(e->found.name, "Mouse", 5) == 0);
+		ATF_CHECK_EQ(e->found.rssi, (int8_t)0xc4);
+	}
+	adv(l, names, sizeof(names));
+	if ((e = ev(ENGINE_FOUND)) != NULL) {
+		ATF_CHECK(!e->found.connectable);	/* SCAN_RSP */
+		ATF_CHECK(e->found.name_len == 4 &&
+		    memcmp(e->found.name, "Mous", 4) == 0);
+		ATF_CHECK(!e->found.has_appearance);
+	}
+	adv(l, two, sizeof(two));
+	if ((e = ev(ENGINE_FOUND)) != NULL)
+		ATF_CHECK(e->found.addr[0] == 1 && e->found.name_len == 0 &&
+		    !e->found.connectable && e->found.rssi == (int8_t)0xb0);
+	if ((e = ev(ENGINE_FOUND)) != NULL)
+		ATF_CHECK(e->found.addr[0] == 2 && e->found.addr_type == 1 &&
+		    e->found.name_len == 1 && e->found.name[0] == 'K' &&
+		    e->found.connectable && e->found.rssi == (int8_t)0xb1);
+	adv(l, bad_ad, sizeof(bad_ad));		/* AD runs past the end */
+	if ((e = ev(ENGINE_FOUND)) != NULL)
+		ATF_CHECK_EQ(e->found.name_len, 0);
+	adv(l, complete_first, sizeof(complete_first));
+	if ((e = ev(ENGINE_FOUND)) != NULL)
+		ATF_CHECK(e->found.name_len == 3 &&
+		    memcmp(e->found.name, "ABC", 3) == 0);
+	no_more_events();
+
+	/* Damaged reports: nothing found. */
+	memcpy(b, one, sizeof(one));
+	adv(l, b, sizeof(one) - 1);		/* one short */
+	b[0] = 0;
+	adv(l, b, sizeof(one));			/* no reports */
+	b[0] = 0x1a;
+	adv(l, b, sizeof(one));			/* too many */
+	memcpy(b, one, sizeof(one));
+	b[1] = 0x05;				/* event type */
+	adv(l, b, sizeof(one));
+	b[1] = 0, b[2] = 4;			/* address type */
+	adv(l, b, sizeof(one));
+	memcpy(b, one, sizeof(one));
+	b[9] = 0x20;				/* data too long */
+	adv(l, b, sizeof(one));
+	memcpy(b, two, sizeof(two));
+	b[sizeof(two)] = 0;
+	adv(l, b, sizeof(two) + 1);		/* one too many */
+	adv(l, two, sizeof(two) - 1);		/* one short */
+	no_more_events();
+
+	CALL(le_scan(l, 4, false));
+	ATF_REQUIRE_EQ(cmd(OP_SCAN, p), 2);
+	ATF_CHECK(p[0] == 0);
+	adv(l, one, sizeof(one));		/* after off: ignored */
+	complete(l, OP_SCAN, 0);
+	ev_done(4, 0);
+	CALL(le_scan(l, 5, false));		/* already off */
+	run(l);
+	ev_done(5, 0);
+	cmd(0, NULL);
+	/* Refused: still off. */
+	CALL(le_scan(l, 6, true));
+	cmd(OP_SCAN_PARAMS, NULL);
+	complete(l, OP_SCAN_PARAMS, 0);
+	cmd(OP_SCAN, NULL);
+	complete(l, OP_SCAN, 0x0c);
+	ev_done(6, EIO);
+	adv(l, one, sizeof(one));
+	no_more_events();
+	le_free(l);
+}
+
+ATF_TC_WITHOUT_HEAD(free_cancels);
+ATF_TC_BODY(free_cancels, tc)
+{
+	struct engine_device other = nokey();
+	struct le *l;
+	int i, n;
+
+	other.dev = 8;
+	l = start();
+	CALL(le_connect(l, 2, &mouse));
+	CALL(le_scan(l, 3, true));
+	CALL(le_reconnect_set(l, 4, &other, 1));
+	CALL(le_connect(l, 5, &mouse));		/* EALREADY, decided */
+	le_free(l);
+	ATF_REQUIRE_EQ(nevs - ev_next, 4);	/* after start()'s done */
+	for (i = ev_next, n = 0; i < nevs; i++) {
+		ATF_CHECK_EQ(evs[i].kind, ENGINE_DONE);
+		n += (int)evs[i].req;
+		if (evs[i].req == 5)
+			ATF_CHECK_EQ(evs[i].error, EALREADY);
+		else
+			ATF_CHECK_EQ(evs[i].error, ECANCELED);
+	}
+	ATF_CHECK_EQ(n, 2 + 3 + 4 + 5);
+	ATF_CHECK_EQ(evs[ev_next].req, 5);	/* decided first */
+}
+
+ATF_TC_WITHOUT_HEAD(arguments_and_limits);
+ATF_TC_BODY(arguments_and_limits, tc)
+{
+	struct engine_device d = mouse, many[HCI_RECONNECT_MAX + 1];
+	struct le *l;
+	int i;
+
+	l = start();
+	d.dev = 0;
+	ATF_CHECK_EQ(le_connect(l, 2, &d), EINVAL);
+	d = mouse;
+	d.addr_type = 2;
+	ATF_CHECK_EQ(le_connect(l, 2, &d), EINVAL);
+	d = mouse;
+	d.key.size = 6;
+	ATF_CHECK_EQ(le_connect(l, 2, &d), EINVAL);
+	d.key.size = 17;
+	ATF_CHECK_EQ(le_reconnect_set(l, 2, &d, 1), EINVAL);
+	ATF_CHECK_EQ(le_connect(l, 2, NULL), EINVAL);
+	for (i = 0; i < HCI_RECONNECT_MAX + 1; i++) {
+		many[i] = mouse;
+		many[i].dev = (uint32_t)i + 1;
+	}
+	ATF_CHECK_EQ(le_reconnect_set(l, 2, many, HCI_RECONNECT_MAX + 1),
+	    EINVAL);
+	many[1].dev = 1;			/* the same device twice */
+	ATF_CHECK_EQ(le_reconnect_set(l, 2, many, 2), EINVAL);
+	run(l);
+	no_more_events();
+	cmd(0, NULL);
+	/* Too many connections. */
+	for (i = 0; i < LE_CONNS_MAX + 1; i++) {
+		d = nokey();
+		d.dev = (uint32_t)i + 10;
+		d.addr[0] = (uint8_t)i;
+		CALL(le_connect(l, (uint32_t)i + 10, &d));
+	}
+	run(l);
+	ev_done(LE_CONNS_MAX + 10, ENOBUFS);
+	no_more_events();
+	le_free(l);
+	ATF_CHECK_EQ(nevs - ev_next, LE_CONNS_MAX);	/* each cancelled */
+}
+
+ATF_TP_ADD_TCS(tp)
+{
+	ATF_TP_ADD_TC(tp, start_masks);
+	ATF_TP_ADD_TC(tp, connect_without_key);
+	ATF_TP_ADD_TC(tp, connect_with_key);
+	ATF_TP_ADD_TC(tp, key_missing);
+	ATF_TP_ADD_TC(tp, mic_failure);
+	ATF_TP_ADD_TC(tp, drops);
+	ATF_TP_ADD_TC(tp, reconnect_by_itself);
+	ATF_TP_ADD_TC(tp, open_links);
+	ATF_TP_ADD_TC(tp, scan);
+	ATF_TP_ADD_TC(tp, free_cancels);
+	ATF_TP_ADD_TC(tp, arguments_and_limits);
+	return (atf_no_error());
+}

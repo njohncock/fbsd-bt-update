@@ -1,0 +1,87 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+
+/*
+ * The LE engine, the part that connects (docs/engine.md; task C3): one
+ * adapter, its scan, connections to devices, and encryption with saved
+ * keys.  Pairing (C4) and HID (C5) build on it.
+ *
+ * le.c keeps its own kqueue for its sockets and timers: the daemon
+ * watches le_fd() for reading and calls le_run() when it is readable.
+ * Events are delivered from le_run() only, never from inside a call, and
+ * every request ends with exactly one ENGINE_DONE.  A call returns an
+ * errno only when the request itself is malformed, and then no event
+ * follows.
+ *
+ * For the first working mouse, links are made by the kernel when the SMP
+ * and ATT channels are opened (A9), and by the kernel's auto-connect for
+ * the devices of le_reconnect_set().
+ */
+
+#ifndef _LE_H_
+#define	_LE_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "engine.h"
+
+#define	LE_CONNS_MAX	16	/* docs/engine.md, section 7 */
+#define	LE_EVENTS_MAX	1024	/* waiting events; found ones are dropped */
+
+struct le;
+
+/*
+ * Starts the engine on adapter, such as "ubt0": attaches through priv.h,
+ * reads the adapter's address and sets its event masks.  req ends when the
+ * masks are set.  NULL, with errno, if it could not even begin.
+ */
+struct le	*le_new(const char *adapter, uint32_t req, engine_event_fn *fn,
+		    void *arg);
+/* Ends every open request with ECANCELED, then stops. */
+void		 le_free(struct le *l);
+int		 le_fd(const struct le *l);
+void		 le_run(struct le *l);
+
+int		 le_scan(struct le *l, uint32_t req, bool on);
+/* Connects to d, and encrypts with d's key if it has one. */
+int		 le_connect(struct le *l, uint32_t req,
+		    const struct engine_device *d);
+/* The devices to reconnect by themselves: the whole list. */
+int		 le_reconnect_set(struct le *l, uint32_t req,
+		    const struct engine_device *devs, size_t n);
+
+#ifdef LE_TESTING
+extern int	(*le_attach)(const char *adapter, int *hci, bool *created);
+extern int	(*le_l2cap)(const uint8_t source[6], const uint8_t peer[6],
+		    int peer_type, int channel, bool encrypted, int *sock);
+extern int	(*le_sockerror)(int fd);
+#endif
+
+#endif /* !_LE_H_ */

@@ -687,7 +687,19 @@ hci_timer(struct hci *h)
 	}
 }
 
-/* --- The kernel's connection list --- */
+/* --- What the kernel knows --- */
+
+int
+hci_bdaddr(struct hci *h, uint8_t addr[HCI_ADDR_SIZE])
+{
+	struct ng_btsocket_hci_raw_node_bdaddr r;
+
+	memset(&r, 0, sizeof(r));
+	if (IOCTL(h->fd, SIOC_HCI_RAW_NODE_GET_BDADDR, &r) != 0)
+		return (errno);
+	memcpy(addr, &r.bdaddr, HCI_ADDR_SIZE);
+	return (0);
+}
 
 int
 hci_links(struct hci *h, struct hci_link *links, size_t max, size_t *n)

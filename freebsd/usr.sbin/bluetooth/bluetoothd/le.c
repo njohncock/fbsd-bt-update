@@ -1,0 +1,988 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+
+/*
+ * The LE engine's connections, as le.h describes.  Section numbers are
+ * those of Bluetooth Core v7.0, Vol 4, Part E, unless another part is
+ * named.
+ */
+
+#include <sys/param.h>
+#include <sys/endian.h>
+#include <sys/event.h>
+#include <sys/socket.h>
+
+#define	L2CAP_SOCKET_CHECKED
+#include <bluetooth.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <syslog.h>
+#include <unistd.h>
+
+#include "hci.h"
+#include "le.h"
+#include "priv.h"
+
+static int
+sys_sockerror(int fd)
+{
+	socklen_t len;
+	int error;
+
+	len = sizeof(error);
+	if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &len) != 0)
+		return (errno);
+	return (error);
+}
+
+#ifdef LE_TESTING
+int (*le_attach)(const char *, int *, bool *) = priv_adapter_attach;
+int (*le_l2cap)(const uint8_t *, const uint8_t *, int, int, bool, int *) =
+    priv_l2cap_connect;
+int (*le_sockerror)(int) = sys_sockerror;
+#define	ATTACH		le_attach
+#define	L2CAP		le_l2cap
+#define	SOCKERROR	le_sockerror
+#else
+#define	ATTACH		priv_adapter_attach
+#define	L2CAP		priv_l2cap_connect
+#define	SOCKERROR	sys_sockerror
+#endif
+
+/* The default event mask (7.3.1, bits 0 to 44) and LE Meta, bit 61. */
+#define	EVENT_MASK		(0x00001fffffffffffULL | (1ULL << 61))
+/*
+ * The LE default (7.8.1, bits 0 to 4).  Never bit 9: with it, the
+ * controller sends LE Enhanced Connection Complete in place of the event
+ * the kernel reads (7.7.65.1).
+ */
+#define	LE_EVENT_MASK		0x1fULL
+
+/* Scan: active, 30 ms in every 60 ms (7.8.10; Judgement, K136) */
+#define	SCAN_INTERVAL		0x0060	/* 0.625 ms: 60 ms */
+#define	SCAN_WINDOW		0x0030	/* 30 ms */
+
+/* Controller error codes (Vol 1, Part F) */
+#define	ERR_KEY_MISSING		0x06	/* PIN or Key Missing */
+#define	ERR_MIC_FAILURE		0x3d	/* Connection Terminated: MIC */
+
+#define	KQ_WAKE			1	/* EVFILT_USER */
+#define	KQ_TIMER		2	/* EVFILT_TIMER */
+
+enum conn_state {
+	C_CONNECTING,		/* channels opened, no link yet */
+	C_LINKED,
+	C_ENCRYPTING,
+	C_SECURED,
+};
+
+struct conn {
+	bool			used;
+	uint32_t		id;	/* for callbacks that outlive it */
+	struct engine_device	d;
+	enum conn_state		state;
+	uint16_t		handle;
+	int			smp, att;
+	uint32_t		req;	/* a connect waiting, or 0 */
+};
+
+/* What an hci_cmd() or hci_reconnect_set() callback needs to find. */
+enum ctx_kind { X_MASK, X_LE_MASK, X_SCAN_PARAMS, X_SCAN, X_ENC, X_LIST };
+
+struct ctx {
+	struct le	*l;
+	enum ctx_kind	 kind;
+	uint32_t	 req;
+	uint32_t	 conn;
+	bool		 on;
+};
+
+struct le {
+	engine_event_fn		*fn;
+	void			*arg;
+	struct hci		*hci;
+	int			 kq;
+	uint8_t			 addr[ENGINE_ADDR_SIZE];
+	bool			 freeing;
+	uint32_t		 next_id;
+
+	bool			 starting;
+	uint32_t		 start_req;
+
+	bool			 scanning;	/* reports are wanted */
+	bool			 scan_busy;
+	uint32_t		 scan_req;
+
+	struct conn		 conns[LE_CONNS_MAX];
+	struct engine_device	 list[HCI_RECONNECT_MAX];
+	size_t			 nlist;
+
+	struct engine_event	*ev;
+	size_t			 nev, evcap;
+};
+
+static void	on_le_connected(void *, const struct hci_le_conn *);
+static void	on_disconnected(void *, uint16_t, uint8_t, uint8_t);
+static void	on_encryption(void *, uint16_t, uint8_t, bool);
+static void	on_adv(void *, const uint8_t *, size_t);
+
+static const struct hci_ops hci_ops = {
+	on_le_connected, on_disconnected, on_encryption, on_adv,
+};
+
+/* --- Events, delivered from le_run() --- */
+
+static void
+wake(struct le *l)
+{
+	struct kevent k;
+
+	EV_SET(&k, KQ_WAKE, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+	(void)kevent(l->kq, &k, 1, NULL, 0, NULL);
+}
+
+static void
+queue(struct le *l, const struct engine_event *e)
+{
+	struct engine_event *n;
+	size_t cap;
+
+	if (l->nev == l->evcap) {
+		if (l->evcap >= LE_EVENTS_MAX && e->kind == ENGINE_FOUND)
+			return;		/* found again at the next report */
+		cap = l->evcap == 0 ? 16 : l->evcap * 2;
+		if ((n = realloc(l->ev, cap * sizeof(*n))) == NULL) {
+			if (e->kind == ENGINE_FOUND)
+				return;
+			syslog(LOG_CRIT, "le: out of memory for an event");
+			abort();	/* a request would never end */
+		}
+		l->ev = n;
+		l->evcap = cap;
+	}
+	l->ev[l->nev++] = *e;
+	wake(l);
+}
+
+static void
+done(struct le *l, uint32_t req, int error)
+{
+	struct engine_event e;
+
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_DONE;
+	e.req = req;
+	e.error = error;
+	queue(l, &e);
+}
+
+static void
+dev_event(struct le *l, enum engine_event_kind kind, const struct conn *c,
+    uint8_t reason)
+{
+	struct engine_event e;
+
+	memset(&e, 0, sizeof(e));
+	e.kind = kind;
+	e.dev = c->d.dev;
+	e.reason = reason;
+	if (kind == ENGINE_SECURED) {
+		e.key_size = c->d.key.size;
+		e.authenticated = c->d.key.authenticated;
+		e.sc = c->d.key.sc;
+	}
+	queue(l, &e);
+}
+
+/* Delivers the events waiting when it began; later ones wake again. */
+static void
+deliver(struct le *l)
+{
+	struct engine_event e;
+	size_t n;
+
+	for (n = l->nev; n > 0 && l->nev > 0; n--) {
+		e = l->ev[0];
+		memmove(l->ev, l->ev + 1, --l->nev * sizeof(e));
+		l->fn(l->arg, &e);
+	}
+	if (l->nev > 0)
+		wake(l);
+}
+
+/* hci.c's next deadline, as a one-shot kqueue timer. */
+static void
+rearm(struct le *l)
+{
+	struct kevent k;
+	int t;
+
+	if (l->hci == NULL)
+		return;
+	t = hci_timeout(l->hci);
+	if (t == 0)
+		wake(l);
+	else if (t > 0) {
+		EV_SET(&k, KQ_TIMER, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0, t,
+		    NULL);
+		(void)kevent(l->kq, &k, 1, NULL, 0, NULL);
+	}
+}
+
+/* --- Commands --- */
+
+static void	cmd_done(void *, int, uint8_t, const uint8_t *, size_t);
+
+static int
+command(struct le *l, enum ctx_kind kind, uint32_t req, uint32_t conn,
+    uint16_t opcode, const void *p, size_t len)
+{
+	struct ctx *x;
+	int error;
+
+	if ((x = calloc(1, sizeof(*x))) == NULL)
+		return (ENOMEM);
+	x->l = l;
+	x->kind = kind;
+	x->req = req;
+	x->conn = conn;
+	if ((error = hci_cmd(l->hci, opcode, p, len, cmd_done, x)) != 0)
+		free(x);
+	return (error);
+}
+
+static int
+set_mask(struct le *l, enum ctx_kind kind, uint16_t opcode, uint64_t mask)
+{
+	uint8_t p[8];
+
+	le64enc(p, mask);
+	return (command(l, kind, l->start_req, 0, opcode, p, sizeof(p)));
+}
+
+static struct conn *
+conn_by_id(struct le *l, uint32_t id)
+{
+	size_t i;
+
+	for (i = 0; i < LE_CONNS_MAX; i++)
+		if (l->conns[i].used && l->conns[i].id == id)
+			return (&l->conns[i]);
+	return (NULL);
+}
+
+static struct conn *
+conn_by_handle(struct le *l, uint16_t handle)
+{
+	size_t i;
+
+	for (i = 0; i < LE_CONNS_MAX; i++)
+		if (l->conns[i].used && l->conns[i].state != C_CONNECTING &&
+		    l->conns[i].handle == handle)
+			return (&l->conns[i]);
+	return (NULL);
+}
+
+static struct conn *
+conn_by_dev(struct le *l, uint32_t dev)
+{
+	size_t i;
+
+	for (i = 0; i < LE_CONNS_MAX; i++)
+		if (l->conns[i].used && l->conns[i].d.dev == dev)
+			return (&l->conns[i]);
+	return (NULL);
+}
+
+static struct conn *
+conn_by_fd(struct le *l, int fd)
+{
+	size_t i;
+
+	for (i = 0; i < LE_CONNS_MAX; i++)
+		if (l->conns[i].used && (l->conns[i].smp == fd ||
+		    l->conns[i].att == fd))
+			return (&l->conns[i]);
+	return (NULL);
+}
+
+static void
+conn_free(struct conn *c)
+{
+	if (c->smp >= 0)
+		close(c->smp);
+	if (c->att >= 0)
+		close(c->att);
+	explicit_bzero(c, sizeof(*c));
+	c->smp = c->att = -1;
+}
+
+/* A request that ends with the connection's setup. */
+static void
+conn_done(struct le *l, struct conn *c, int error)
+{
+	if (c->req != 0) {
+		done(l, c->req, error);
+		c->req = 0;
+	}
+}
+
+/* LE Enable Encryption [v1] with the saved key (7.8.24). */
+static void
+encrypt(struct le *l, struct conn *c)
+{
+	ng_hci_le_start_encryption_cp cp;
+	int error;
+
+	memset(&cp, 0, sizeof(cp));
+	cp.connection_handle = htole16(c->handle);
+	memcpy(&cp.random_number, c->d.key.rand, sizeof(cp.random_number));
+	cp.encrypted_diversifier = htole16(c->d.key.ediv);
+	memcpy(cp.long_term_key, c->d.key.ltk, sizeof(cp.long_term_key));
+	error = command(l, X_ENC, 0, c->id, NG_HCI_OPCODE(NG_HCI_OGF_LE,
+	    NG_HCI_OCF_LE_START_ENCRYPTION), &cp, sizeof(cp));
+	explicit_bzero(&cp, sizeof(cp));
+	if (error != 0) {
+		conn_done(l, c, error);
+		return;
+	}
+	c->state = C_ENCRYPTING;
+}
+
+static void
+scan_end(struct le *l, int error)
+{
+	l->scan_busy = false;
+	done(l, l->scan_req, error);
+}
+
+static void
+cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret __unused,
+    size_t len __unused)
+{
+	struct ctx *x = arg;
+	struct le *l = x->l;
+	struct conn *c;
+	uint8_t p[2];
+
+	if (l->freeing) {
+		free(x);
+		return;
+	}
+	if (error == 0 && status != 0) {
+		syslog(LOG_WARNING, "le: command for step %d failed, " \
+		    "status %#x", x->kind, status);
+		error = EIO;
+	}
+	switch (x->kind) {
+	case X_MASK:
+		if (error == 0)
+			error = set_mask(l, X_LE_MASK, NG_HCI_OPCODE(
+			    NG_HCI_OGF_LE, NG_HCI_OCF_LE_SET_EVENT_MASK),
+			    LE_EVENT_MASK);
+		if (error != 0) {
+			l->starting = false;
+			done(l, x->req, error);
+		}
+		break;
+	case X_LE_MASK:
+		l->starting = false;
+		done(l, x->req, error);
+		break;
+	case X_SCAN_PARAMS:
+		if (error == 0) {
+			p[0] = 1;	/* LE_Scan_Enable */
+			p[1] = 1;	/* Filter_Duplicates */
+			error = command(l, X_SCAN, x->req, 0, NG_HCI_OPCODE(
+			    NG_HCI_OGF_LE, NG_HCI_OCF_LE_SET_SCAN_ENABLE), p,
+			    sizeof(p));
+			if (error == 0)
+				l->scanning = true;
+		}
+		if (error != 0)
+			scan_end(l, error);
+		break;
+	case X_SCAN:
+		if (error != 0)
+			l->scanning = !l->scanning;	/* back as it was */
+		scan_end(l, error);
+		break;
+	case X_ENC:
+		/* Command Status: a failure here is at once (7.7.15). */
+		if (error != 0 && (c = conn_by_id(l, x->conn)) != NULL &&
+		    c->state == C_ENCRYPTING) {
+			c->state = C_LINKED;
+			conn_done(l, c, error);
+		}
+		break;
+	case X_LIST:
+		break;
+	}
+	free(x);
+}
+
+/* --- Connections --- */
+
+static int
+peer_type(uint8_t addr_type)
+{
+	return (addr_type == ENGINE_ADDR_RANDOM ? PRIV_PEER_LE_RANDOM :
+	    PRIV_PEER_LE_PUBLIC);
+}
+
+static void
+watch_write(struct le *l, int fd)
+{
+	struct kevent k;
+
+	EV_SET(&k, fd, EVFILT_WRITE, EV_ADD | EV_ONESHOT, 0, 0,
+	    (void *)(intptr_t)fd);
+	(void)kevent(l->kq, &k, 1, NULL, 0, NULL);
+}
+
+/*
+ * Opens the SMP and ATT channels to c's device.  On a device with no link
+ * this makes the kernel create one; on a linked one they join it.  ATT
+ * passes no data until the link is encrypted, if there is a key.
+ */
+static int
+open_channels(struct le *l, struct conn *c)
+{
+	int error;
+
+	if ((error = L2CAP(l->addr, c->d.addr, peer_type(c->d.addr_type),
+	    PRIV_CHANNEL_SMP, false, &c->smp)) != 0)
+		return (error);
+	watch_write(l, c->smp);
+	if ((error = L2CAP(l->addr, c->d.addr, peer_type(c->d.addr_type),
+	    PRIV_CHANNEL_ATT, c->d.key.present, &c->att)) != 0)
+		return (error);
+	watch_write(l, c->att);
+	return (0);
+}
+
+static struct conn *
+conn_new(struct le *l, const struct engine_device *d, uint32_t req)
+{
+	size_t i;
+
+	for (i = 0; i < LE_CONNS_MAX; i++)
+		if (!l->conns[i].used)
+			break;
+	if (i == LE_CONNS_MAX)
+		return (NULL);
+	memset(&l->conns[i], 0, sizeof(l->conns[i]));
+	l->conns[i].used = true;
+	l->conns[i].id = ++l->next_id;
+	l->conns[i].d = *d;
+	l->conns[i].smp = l->conns[i].att = -1;
+	l->conns[i].req = req;
+	return (&l->conns[i]);
+}
+
+/* c has a link: tell, then secure it if there is a key. */
+static void
+linked(struct le *l, struct conn *c, uint16_t handle, bool encrypted)
+{
+	c->handle = handle;
+	c->state = C_LINKED;
+	dev_event(l, ENGINE_CONNECTED, c, 0);
+	if (encrypted && c->d.key.present) {
+		c->state = C_SECURED;
+		dev_event(l, ENGINE_SECURED, c, 0);
+		conn_done(l, c, 0);
+	} else if (c->d.key.present)
+		encrypt(l, c);
+	else
+		conn_done(l, c, 0);
+}
+
+static const struct engine_device *
+listed(struct le *l, uint8_t type, const uint8_t *addr)
+{
+	size_t i;
+
+	for (i = 0; i < l->nlist; i++)
+		if (l->list[i].addr_type == type &&
+		    memcmp(l->list[i].addr, addr, ENGINE_ADDR_SIZE) == 0)
+			return (&l->list[i]);
+	return (NULL);
+}
+
+/* A link that nobody here asked for, to a listed device: take it. */
+static void
+adopt(struct le *l, const struct engine_device *d, uint16_t handle,
+    bool encrypted)
+{
+	struct conn *c;
+	int error;
+
+	if ((c = conn_new(l, d, 0)) == NULL) {
+		syslog(LOG_WARNING, "le: too many connections");
+		return;
+	}
+	if ((error = open_channels(l, c)) != 0) {
+		syslog(LOG_WARNING, "le: no channels on a reconnected link: " \
+		    "%s", strerror(error));
+		conn_free(c);
+		return;
+	}
+	linked(l, c, handle, encrypted);
+}
+
+static void
+on_le_connected(void *arg, const struct hci_le_conn *lc)
+{
+	struct le *l = arg;
+	const struct engine_device *d;
+	struct conn *c;
+	size_t i;
+
+	/* A failure carries no usable address; the channels will fail. */
+	if (lc->status != 0 || lc->role != 0)
+		return;
+	for (i = 0; i < LE_CONNS_MAX; i++) {
+		c = &l->conns[i];
+		if (c->used && c->state == C_CONNECTING &&
+		    c->d.addr_type == lc->peer_type &&
+		    memcmp(c->d.addr, lc->peer, ENGINE_ADDR_SIZE) == 0) {
+			linked(l, c, lc->handle, false);
+			return;
+		}
+	}
+	if ((d = listed(l, lc->peer_type, lc->peer)) != NULL &&
+	    conn_by_dev(l, d->dev) == NULL)
+		adopt(l, d, lc->handle, false);
+}
+
+static void
+on_encryption(void *arg, uint16_t handle, uint8_t status, bool on)
+{
+	struct le *l = arg;
+	struct conn *c;
+
+	if ((c = conn_by_handle(l, handle)) == NULL ||
+	    c->state != C_ENCRYPTING)
+		return;
+	if (status == 0 && on) {
+		c->state = C_SECURED;
+		dev_event(l, ENGINE_SECURED, c, 0);
+		conn_done(l, c, 0);
+		return;
+	}
+	c->state = C_LINKED;
+	/* The device has no key for us (Vol 6 Part B, 5.1.3.1.3). */
+	if (status == ERR_KEY_MISSING) {
+		dev_event(l, ENGINE_KEY_REFUSED, c, 0);
+		conn_done(l, c, EAUTH);
+	} else
+		conn_done(l, c, EIO);
+}
+
+static void
+on_disconnected(void *arg, uint16_t handle, uint8_t status, uint8_t reason)
+{
+	struct le *l = arg;
+	struct conn *c;
+
+	if (status != 0 || (c = conn_by_handle(l, handle)) == NULL)
+		return;
+	/* A different key on the device ends the link (5.1.3.1.3). */
+	if (c->state == C_ENCRYPTING && reason == ERR_MIC_FAILURE) {
+		dev_event(l, ENGINE_KEY_REFUSED, c, 0);
+		conn_done(l, c, EAUTH);
+	}
+	dev_event(l, ENGINE_DISCONNECTED, c, reason);
+	conn_done(l, c, ENOTCONN);
+	conn_free(c);
+}
+
+/* A channel's connect has finished, one way or the other. */
+static void
+channel_ready(struct le *l, int fd)
+{
+	struct conn *c;
+	int error;
+
+	if ((c = conn_by_fd(l, fd)) == NULL)
+		return;
+	if ((error = SOCKERROR(fd)) == 0)
+		return;
+	close(fd);
+	if (c->smp == fd)
+		c->smp = -1;
+	else
+		c->att = -1;
+	if (c->state == C_CONNECTING) {		/* no link came */
+		conn_done(l, c, error);
+		conn_free(c);
+	} else
+		syslog(LOG_WARNING, "le: a channel to device %u failed: %s",
+		    c->d.dev, strerror(error));
+}
+
+/* --- Advertising reports (7.7.65.2) --- */
+
+/*
+ * The AD structures of one report (Vol 3 Part C, section 11): a length
+ * octet, not 0, then the AD type and its data.  A 0 length begins the
+ * padding.  Names: AD types 0x09 and 0x08; Appearance: 0x19 (Assigned
+ * Numbers).
+ */
+static void
+ad_parse(const uint8_t *d, size_t len, struct engine_found *f)
+{
+	size_t i, n;
+	bool complete = false;
+
+	for (i = 0; i < len && d[i] != 0; i += 1 + d[i]) {
+		if (i + 1 + d[i] > len)
+			break;		/* the rest is malformed */
+		n = d[i] - 1u;
+		switch (d[i + 1]) {
+		case 0x09:
+		case 0x08:
+			if (complete || n > ENGINE_NAME_MAX)
+				break;
+			complete = d[i + 1] == 0x09;
+			memcpy(f->name, d + i + 2, n);
+			f->name_len = (uint8_t)n;
+			break;
+		case 0x19:
+			if (n == 2) {
+				f->has_appearance = true;
+				f->appearance = le16dec(d + i + 2);
+			}
+			break;
+		}
+	}
+}
+
+/*
+ * Num_Reports, then each field for all reports in turn (Event_Type[i],
+ * Address_Type[i], Address[i], Data_Length[i], Data[i], RSSI[i]).  With
+ * one report this is the same as each report whole (K136).
+ */
+static void
+on_adv(void *arg, const uint8_t *p, size_t len)
+{
+	struct le *l = arg;
+	struct engine_event e;
+	size_t n, i, want, data;
+	const uint8_t *et, *at, *ad, *dl, *dd, *rs;
+
+	if (!l->scanning || len < 1)
+		return;
+	n = p[0];
+	if (n < 1 || n > 0x19)
+		return;
+	want = 1 + n * 10;
+	if (len < want)
+		return;
+	et = p + 1;
+	at = et + n;
+	ad = at + n;
+	dl = ad + 6 * n;
+	dd = dl + n;
+	for (i = 0, data = 0; i < n; i++) {
+		if (dl[i] > 0x1f)
+			return;
+		data += dl[i];
+	}
+	if (len != want + data)
+		return;
+	rs = dd + data;
+	for (i = 0; i < n; i++) {
+		if (et[i] > 0x04 || at[i] > 0x03) {
+			dd += dl[i];
+			continue;
+		}
+		memset(&e, 0, sizeof(e));
+		e.kind = ENGINE_FOUND;
+		e.found.addr_type = at[i];
+		memcpy(e.found.addr, ad + 6 * i, ENGINE_ADDR_SIZE);
+		e.found.rssi = (int8_t)rs[i];
+		e.found.connectable = et[i] <= 0x01;
+		ad_parse(dd, dl[i], &e.found);
+		dd += dl[i];
+		queue(l, &e);
+	}
+}
+
+/* --- Calls --- */
+
+struct le *
+le_new(const char *adapter, uint32_t req, engine_event_fn *fn, void *arg)
+{
+	struct kevent k;
+	struct le *l;
+	bool created;
+	int fd = -1, error;
+	size_t i;
+
+	if (fn == NULL || adapter == NULL) {
+		errno = EINVAL;
+		return (NULL);
+	}
+	if ((l = calloc(1, sizeof(*l))) == NULL)
+		return (NULL);
+	l->fn = fn;
+	l->arg = arg;
+	for (i = 0; i < LE_CONNS_MAX; i++)
+		l->conns[i].smp = l->conns[i].att = -1;
+	if ((l->kq = kqueue()) < 0)
+		goto fail;
+	EV_SET(&k, KQ_WAKE, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
+	if (kevent(l->kq, &k, 1, NULL, 0, NULL) != 0)
+		goto fail;
+	if ((error = ATTACH(adapter, &fd, &created)) != 0) {
+		errno = error;
+		goto fail;
+	}
+	if ((l->hci = hci_new(fd, &hci_ops, l)) == NULL) {
+		close(fd);
+		goto fail;
+	}
+	EV_SET(&k, fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
+	if (kevent(l->kq, &k, 1, NULL, 0, NULL) != 0 ||
+	    (error = hci_bdaddr(l->hci, l->addr)) != 0) {
+		if (error != 0)
+			errno = error;
+		goto fail;
+	}
+	l->starting = true;
+	l->start_req = req;
+	if ((error = set_mask(l, X_MASK, NG_HCI_OPCODE(NG_HCI_OGF_HC_BASEBAND,
+	    NG_HCI_OCF_SET_EVENT_MASK), EVENT_MASK)) != 0) {
+		errno = error;
+		goto fail;
+	}
+	rearm(l);
+	return (l);
+fail:
+	error = errno;
+	l->freeing = true;
+	hci_free(l->hci);
+	if (l->kq >= 0)
+		close(l->kq);
+	free(l);
+	errno = error;
+	return (NULL);
+}
+
+int
+le_fd(const struct le *l)
+{
+	return (l->kq);
+}
+
+void
+le_run(struct le *l)
+{
+	struct kevent evs[16];
+	struct timespec zero = { 0, 0 };
+	int n, i;
+
+	while ((n = kevent(l->kq, NULL, 0, evs, nitems(evs), &zero)) > 0)
+		for (i = 0; i < n; i++)
+			if (evs[i].filter == EVFILT_READ &&
+			    (int)evs[i].ident == hci_fd(l->hci))
+				hci_input(l->hci);
+			else if (evs[i].filter == EVFILT_WRITE)
+				channel_ready(l, (int)evs[i].ident);
+	hci_timer(l->hci);
+	deliver(l);
+	rearm(l);
+}
+
+int
+le_scan(struct le *l, uint32_t req, bool on)
+{
+	uint8_t p[7];
+	int error;
+
+	if (l->scan_busy) {
+		done(l, req, EBUSY);
+		return (0);
+	}
+	if (on == l->scanning) {
+		done(l, req, 0);
+		return (0);
+	}
+	l->scan_busy = true;
+	l->scan_req = req;
+	if (on) {
+		/* LE_Scan_Type, Interval, Window, Own_Address_Type, Policy */
+		p[0] = 1;
+		le16enc(p + 1, SCAN_INTERVAL);
+		le16enc(p + 3, SCAN_WINDOW);
+		p[5] = 0;
+		p[6] = 0;
+		error = command(l, X_SCAN_PARAMS, req, 0, NG_HCI_OPCODE(
+		    NG_HCI_OGF_LE, NG_HCI_OCF_LE_SET_SCAN_PARAMETERS), p, 7);
+	} else {
+		l->scanning = false;
+		p[0] = 0;
+		p[1] = 0;
+		error = command(l, X_SCAN, req, 0, NG_HCI_OPCODE(
+		    NG_HCI_OGF_LE, NG_HCI_OCF_LE_SET_SCAN_ENABLE), p, 2);
+	}
+	if (error != 0)
+		scan_end(l, error);
+	rearm(l);
+	return (0);
+}
+
+static bool
+device_ok(const struct engine_device *d)
+{
+	return (d->dev != 0 && d->addr_type <= ENGINE_ADDR_RANDOM &&
+	    (!d->key.present || (d->key.size >= 7 && d->key.size <= 16)));
+}
+
+int
+le_connect(struct le *l, uint32_t req, const struct engine_device *d)
+{
+	struct conn *c;
+	int error;
+
+	if (d == NULL || !device_ok(d))
+		return (EINVAL);
+	if (conn_by_dev(l, d->dev) != NULL)
+		done(l, req, EALREADY);
+	else if ((c = conn_new(l, d, req)) == NULL)
+		done(l, req, ENOBUFS);
+	else if ((error = open_channels(l, c)) != 0) {
+		conn_done(l, c, error);
+		conn_free(c);
+	} else
+		c->state = C_CONNECTING;
+	rearm(l);
+	return (0);
+}
+
+static void
+list_done(void *arg, int error, size_t added __unused)
+{
+	struct ctx *x = arg;
+
+	struct engine_event e;
+
+	/* While freeing, hci_free() ends each list once: told at once. */
+	if (x->l->freeing) {
+		memset(&e, 0, sizeof(e));
+		e.kind = ENGINE_DONE;
+		e.req = x->req;
+		e.error = error;
+		x->l->fn(x->l->arg, &e);
+	} else
+		done(x->l, x->req, error);
+	free(x);
+}
+
+int
+le_reconnect_set(struct le *l, uint32_t req, const struct engine_device *devs,
+    size_t n)
+{
+	struct hci_device hd[HCI_RECONNECT_MAX];
+	struct hci_link links[HCI_LINKS_MAX];
+	const struct engine_device *d;
+	struct ctx *x;
+	size_t i, j, nl;
+	int error;
+
+	if (n > HCI_RECONNECT_MAX || (n > 0 && devs == NULL))
+		return (EINVAL);
+	for (i = 0; i < n; i++) {
+		if (!device_ok(&devs[i]))
+			return (EINVAL);
+		for (j = 0; j < i; j++)
+			if (devs[j].dev == devs[i].dev)
+				return (EINVAL);
+	}
+	if ((x = calloc(1, sizeof(*x))) == NULL)
+		return (ENOMEM);
+	explicit_bzero(l->list, sizeof(l->list));
+	if (n > 0)
+		memcpy(l->list, devs, n * sizeof(devs[0]));
+	l->nlist = n;
+	memset(hd, 0, sizeof(hd));
+	for (i = 0; i < n; i++) {
+		hd[i].type = devs[i].addr_type;
+		memcpy(hd[i].addr, devs[i].addr, ENGINE_ADDR_SIZE);
+	}
+	x->l = l;
+	x->kind = X_LIST;
+	x->req = req;
+	if ((error = hci_reconnect_set(l->hci, hd, n, list_done, x)) != 0) {
+		free(x);
+		done(l, req, error);
+	}
+	/* Links already open, as after a restart (K16): take the listed. */
+	if (hci_links(l->hci, links, nitems(links), &nl) == 0)
+		for (i = 0; i < nl; i++)
+			if (links[i].role == 0 && (d = listed(l,
+			    links[i].peer_type, links[i].peer)) != NULL &&
+			    conn_by_dev(l, d->dev) == NULL &&
+			    conn_by_handle(l, links[i].handle) == NULL)
+				adopt(l, d, links[i].handle,
+				    links[i].encrypted);
+	rearm(l);
+	return (0);
+}
+
+void
+le_free(struct le *l)
+{
+	size_t i;
+
+	if (l == NULL)
+		return;
+	/* What is already decided is told first. */
+	deliver(l);
+	l->freeing = true;
+	if (l->starting)
+		done(l, l->start_req, ECANCELED);
+	if (l->scan_busy)
+		done(l, l->scan_req, ECANCELED);
+	for (i = 0; i < LE_CONNS_MAX; i++)
+		if (l->conns[i].used) {
+			conn_done(l, &l->conns[i], ECANCELED);
+			conn_free(&l->conns[i]);
+		}
+	while (l->nev > 0) {
+		l->fn(l->arg, &l->ev[0]);
+		memmove(l->ev, l->ev + 1, --l->nev * sizeof(l->ev[0]));
+	}
+	hci_free(l->hci);
+	explicit_bzero(l->list, sizeof(l->list));
+	close(l->kq);
+	free(l->ev);
+	free(l);
+}

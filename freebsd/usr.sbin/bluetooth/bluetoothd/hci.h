@@ -151,6 +151,9 @@ int		 hci_cmd(struct hci *h, uint16_t opcode, const void *params,
 int		 hci_reconnect_set(struct hci *h, const struct hci_device *devs,
 		    size_t n, hci_reconnect_done_t *done, void *arg);
 
+/* The adapter's address, LSB first, from the kernel.  0 or an errno. */
+int		 hci_bdaddr(struct hci *h, uint8_t addr[HCI_ADDR_SIZE]);
+
 /* The open LE links, from the kernel.  Returns 0 or an errno. */
 int		 hci_links(struct hci *h, struct hci_link *links, size_t max,
 		    size_t *n);
