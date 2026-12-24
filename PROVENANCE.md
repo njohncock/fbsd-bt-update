@@ -1360,6 +1360,31 @@ with Subrate max 4. S1 opens LE connections at 18.75 ms (0x000f) with a
 32 s timeout (0x0c80); S2 changed that to 7.5 ms to 15 ms and 2 s, HOGP's
 Default mode (S2 `a3f0465`).
 
+#### K111. LE auto-connect and one LE initiation at a time (2026-12-25, Read; only compiled)
+Task A9, commit 2. From S2, the kernel parts of `7011654` and `bcb7778`
+together (reuse.md section 1), applied unchanged with `git apply`; their
+`hcsecd` and `bthidd` parts are not taken. Also from S2 `43cc92c`, the
+parts of `ng_hci.4` and `ng_btsocket.4` that describe auto-connect; its
+wording about LE links in the connection list waits for the role commit
+(`c306d19`). What it does: `ng_hci` keeps one LE Create Connection
+pending at a time, requests wait (`NG_HCI_CON_LE_DEFERRED`), a background
+one with Initiator_Filter_Policy 0x01 runs while the new node setting
+`NGM_HCI_NODE_SET_LE_AUTOCONNECT` is on, a timed-out initiation is
+cancelled, a refused one fails at once, an unrequested LE connection
+reaches L2CAP with its handle, and two raw-socket ioctls (K58) read and
+set the setting. Checked against Core, Vol 4 Part E: §7.8.12 (OCF 0x000D;
+only one pending, else Command Disallowed 0x0C; pending until an LE
+Connection Complete event; scan values 0x0004 to 0x4000 in 0.625 ms, the
+window no longer than the interval; filter policy 0x01 ignores the peer
+address), §7.8.13 (OCF 0x000E; Command Disallowed when nothing is
+pending; a successful cancel is followed by LE Connection Complete with
+Unknown Connection Identifier 0x02), §7.8.16 (the Filter Accept List
+cannot change while such a command is pending) and Vol 1 Part F (0x02,
+0x0C). Connection timing is still S1's (18.75 ms, 32 s) until D74's
+commit. One disagreement with §7.8.12, fixed in the next commit (K112).
+`tools/build-modules.sh`: all modules built, no warnings. Nothing
+loaded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

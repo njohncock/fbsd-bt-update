@@ -136,6 +136,16 @@ typedef struct ng_hci_unit {
 	ng_hci_node_packet_mask_ep	packet_mask;	/* packet mask */
 	ng_hci_node_role_switch_ep	role_switch;	/* role switch */
 
+	/*
+	 * LE connection initiation. The controller takes one LE Create
+	 * Connection at a time (Vol 4 Part E, 7.8.12), so requested
+	 * connections wait their turn (NG_HCI_CON_LE_DEFERRED) and the
+	 * background one (le_autoconnect) runs only while nothing else does.
+	 */
+	ng_hci_node_le_autoconnect_ep	le_autoconnect;	/* setting */
+	u_int8_t			le_initiating;	/* one is pending */
+	u_int8_t			le_background;	/* and it is ours */
+
 	ng_hci_node_stat_ep		stat;           /* statistic */
 #define NG_HCI_STAT_CMD_SENT(s)		(s).cmd_sent ++
 #define NG_HCI_STAT_EVNT_RECV(s)	(s).evnt_recv ++
@@ -163,6 +173,10 @@ typedef struct ng_hci_unit {
 } ng_hci_unit_t;
 typedef ng_hci_unit_t *			ng_hci_unit_p;
 
+/* Controller error codes used here (Vol 1, Part F) */
+#define NG_HCI_ERR_UNKNOWN_CON_ID		0x02
+#define NG_HCI_ERR_CMD_DISALLOWED		0x0c
+
 /* 
  * Unit connection descriptor
  */
@@ -175,6 +189,7 @@ typedef struct ng_hci_unit_con {
 #define NG_HCI_CON_TIMEOUT_PENDING		(1 << 0)
 #define NG_HCI_CON_NOTIFY_ACL			(1 << 1)
 #define NG_HCI_CON_NOTIFY_SCO			(1 << 2)
+#define NG_HCI_CON_LE_DEFERRED			(1 << 3) /* not sent yet */
 
 	bdaddr_t			bdaddr;          /* remote address */
 	u_int16_t			con_handle;      /* con. handle */
