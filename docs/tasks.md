@@ -1,7 +1,7 @@
 # First tasks, and how we work
 
-**Status: in progress.** Done: tasks 1 to 4, A1 to A8 and B1 to B3. Left: A9,
-B4 and B5. Covers Phase 1a and the parts of the first working mouse that need no
+**Status: in progress.** Done: tasks 1 to 4, A1 to A9 and B1 to B3. Left: B4
+and B5. Covers Phase 1a and the parts of the first working mouse that need no
 kernel; later tasks are planned when these have taught us something.
 
 ## 1. Who does what

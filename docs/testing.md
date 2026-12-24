@@ -1,8 +1,9 @@
 # Testing on the laptop
 
 **Status: in use.** Run so far: the rehearsal (section 5, K64), stage 2 for
-`bthid` (tasks A2 to A8a), one stage 3 boot with the unchanged modules
-(section 6, task A1, K93), and the kernel with extra checks (section 7,
+`bthid` (tasks A2 to A8a), stage 3 boots with the unchanged modules
+(section 6, task A1, K93) and with `fbsd-ble`'s kernel changes (task A9,
+K122), and the kernel with extra checks (section 7,
 task A8b, K90). Stage 1 runs for `le_crypto`, `le_pairing`, `att` and
 `gatt` (tasks B1 to B3, K96, K103, K108).
 Marks such as **K52** refer to [PROVENANCE.md](../PROVENANCE.md).
