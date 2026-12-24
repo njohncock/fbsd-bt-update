@@ -328,7 +328,7 @@ att_input(struct att_bearer *b, const uint8_t *p, size_t n)
 		return;
 	}
 	if (p[0] & ATT_COMMAND_FLAG)
-		return;		/* 3.4: unsupported commands ignored */
+		return;		/* 3.3: unsupported commands ignored */
 	if (b->ops->request != NULL)
 		b->ops->request(b->arg, p, n);
 	else

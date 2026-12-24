@@ -835,7 +835,7 @@ serve(void *arg, const uint8_t *p, size_t n)
 		break;
 
 	default:
-		/* Part F 3.4: other requests are not supported */
+		/* Part F 3.3: other requests are not supported */
 		att_send_error(c->att, p[0], 0, ATT_ERR_REQUEST_NOT_SUPPORTED);
 		return;
 	}

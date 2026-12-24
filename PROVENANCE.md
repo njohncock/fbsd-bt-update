@@ -1259,6 +1259,43 @@ finishes with success, where the old code left it queued. Built with
 `WARNS=6` and `-Werror`: no warnings. `kyua test`: 61 of 61 passed; `nm`
 shows the GATT test program using the 13 `att_*` functions.
 
+#### K107. `att` and `gatt` checked against the Core specification (2026-12-25, Read)
+Task B3, step 3, against S3. As written there: every ATT opcode (Part F,
+Table 3.42) and error code (Table 3.4) the code defines; one request
+outstanding (3.3.2); the 30 s transaction timeout and the dead bearer
+after it (3.3.3; Part G 4.14); the Error Response format (3.4.1.1); MTU
+exchange either way, the same Rx MTU in our request and response, and
+the default kept when either value is below 23 (3.4.2.1, 3.4.2.2);
+notifications with an invalid handle ignored and indications confirmed
+even then (3.4.7.1, 3.4.7.2). Our server: handle 0x0000 for unsupported
+and invalid requests, Invalid Handle and Attribute Not Found with the
+starting handle, values cut to min(ATT_MTU-4, 253) and min(ATT_MTU-6,
+251) (3.3, 3.4.3, 3.4.4). The GATT procedures: Exchange MTU once,
+default kept on Request Not Supported (Part G 4.3.1); Discover All
+Primary Services, All Characteristics and All Descriptors, their ranges
+and end conditions (4.4.1, 4.6.1, 4.7.1); Read and Read Long, ending on
+a short part, Attribute Not Long or Invalid Offset (4.8.1, 4.8.3;
+Part F 3.4.4.5); writes of at most ATT_MTU-3 (4.9.1, 4.9.3). Property
+bits (Part G, Table 3.5), CCC bits (Table 3.11), the 512-octet limit
+(Part F 3.2.9), the Base UUID (Part B 2.5.1). The 17 UUIDs used in the
+code and tests (0x2800 to 0x2803, 0x2902, 0x2908, 0x1800, 0x1801,
+0x2A00, 0x2A01, 0x2A05, 0x1812, 0x180F, 0x2A19, 0x2A4A, 0x2A4B, 0x2A4D)
+match S3's Assigned Numbers. Our GAP Service has the two
+characteristics a Central needs, Device Name of at most 248 octets and
+Appearance (Part C 12, Tables 12.1 and 12.2); our server never changes,
+so it has no Service Changed (Part G 7.1). The simulated device's raw
+opcodes and error codes match the same tables. Every other section the
+comments cite says what they claim. One difference: two comments cited
+Part F 3.4 for ignoring unsupported commands and refusing unsupported
+requests, which 3.3 states; corrected. Notes: a client must support the
+Service Changed indication (Part G, Table 7.1), which is task B3 step
+4. If Link Layer privacy is ever used, a Central's GAP Service must also
+hold Central Address Resolution (Part C, Table 12.2, C.2). A PDU longer
+than ATT_MTU is accepted, not dropped, on purpose. Correction to K106:
+after its last two edits the files are `att.c` 336 lines, `att.h` 174
+and `gatt.c` 863, not 335, 167 and 862. Rebuilt: no warnings; `kyua
+test`: 61 of 61 passed.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
