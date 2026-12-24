@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * Copyright (c) 2026 The fbsd-ble authors
+ * Copyright (c) 2026 fbsd-bt-update contributors
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -26,10 +27,10 @@
  */
 
 /*
- * Tests for btsm.c, the Central side of the Security Manager Protocol.
+ * Tests for le_pairing.c, the Central side of the Security Manager Protocol.
  * A simulated Peripheral runs the responder side of each method from the
  * specification (Bluetooth Core v7.0, Vol 3, Part H, Sections 2.3.5 and
- * 3.6) on btsm_crypto.c, and a simulated controller checks that both
+ * 3.6) on le_crypto.c, and a simulated controller checks that both
  * sides arrive at the same key before reporting the link encrypted.
  */
 
@@ -42,12 +43,12 @@
 
 #include <atf-c.h>
 
-#include "btsm.h"
+#include "le_pairing.h"
 
 #define	QLEN	64
 
 struct pdu {
-	uint8_t		b[BTSM_MAX_PDU];
+	uint8_t		b[LE_PAIRING_MAX_PDU];
 	size_t		len;
 };
 
@@ -81,7 +82,7 @@ static struct {
 	/* Peripheral state */
 	uint8_t		preq[7], pres[7];
 	uint8_t		tk[16], srand[16], mconfirm[16];
-	struct btsm_p256 *key;
+	struct le_crypto_p256 *key;
 	uint8_t		pkax[32], pkay[32], pkbx[32], pkby[32], dhkey[32];
 	uint8_t		na[16], nb[16], cai[16];
 	int		round;
@@ -98,7 +99,7 @@ static struct {
 	int		paired, failed, how, nsecreq;
 	int		sent_failed;	/* Pairing Failed sent, + reason */
 	uint8_t		reason, secreq_auth;
-	struct btsm_keys keys;
+	struct le_pairing_keys keys;
 } S;
 
 static const uint8_t IA[6] = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 };
@@ -110,7 +111,7 @@ static void
 push(struct queue *q, const uint8_t *b, size_t len)
 {
 
-	ATF_REQUIRE(len <= BTSM_MAX_PDU);
+	ATF_REQUIRE(len <= LE_PAIRING_MAX_PDU);
 	ATF_REQUIRE(q->tail - q->head < QLEN);
 	memcpy(q->q[q->tail % QLEN].b, b, len);
 	q->q[q->tail % QLEN].len = len;
@@ -130,7 +131,7 @@ pop(struct queue *q, struct pdu *p)
 static void
 psend(uint8_t code, const uint8_t *v, size_t len)
 {
-	uint8_t b[BTSM_MAX_PDU];
+	uint8_t b[LE_PAIRING_MAX_PDU];
 
 	b[0] = code;
 	memcpy(&b[1], v, len);
@@ -141,7 +142,7 @@ static void
 pfail(uint8_t reason)
 {
 
-	psend(BTSM_PAIRING_FAILED, &reason, 1);
+	psend(LE_PAIRING_PAIRING_FAILED, &reason, 1);
 }
 
 /* --- The Central's callbacks --- */
@@ -150,7 +151,7 @@ static int
 cb_send(void *arg __unused, const uint8_t *pdu, size_t len)
 {
 
-	if (pdu[0] == BTSM_PAIRING_FAILED && len == 2)
+	if (pdu[0] == LE_PAIRING_PAIRING_FAILED && len == 2)
 		S.sent_failed = 0x100 | pdu[1];
 	push(&S.to_periph, pdu, len);
 	return (0);
@@ -187,7 +188,7 @@ cb_security_request(void *arg __unused, uint8_t auth)
 }
 
 static void
-cb_paired(void *arg __unused, const struct btsm_keys *keys)
+cb_paired(void *arg __unused, const struct le_pairing_keys *keys)
 {
 
 	S.paired++;
@@ -203,7 +204,7 @@ cb_failed(void *arg __unused, int how, uint8_t reason)
 	S.reason = reason;
 }
 
-static const struct btsm_ops ops = {
+static const struct le_pairing_ops ops = {
 	.send = cb_send,
 	.encrypt = cb_encrypt,
 	.passkey = cb_passkey,
@@ -236,8 +237,8 @@ p_request(const struct pdu *p)
 	uint8_t auth;
 
 	memcpy(S.preq, p->b, 7);
-	auth = BTSM_AUTH_BONDING | (S.cfg.sc ? BTSM_AUTH_SC : 0);
-	S.pres[0] = BTSM_PAIRING_RESPONSE;
+	auth = LE_PAIRING_AUTH_BONDING | (S.cfg.sc ? LE_PAIRING_AUTH_SC : 0);
+	S.pres[0] = LE_PAIRING_PAIRING_RESPONSE;
 	S.pres[1] = S.cfg.io;
 	S.pres[2] = 0;
 	S.pres[3] = auth;
@@ -255,15 +256,15 @@ p_legacy_confirm(const struct pdu *p)
 
 	memcpy(S.mconfirm, &p->b[1], 16);
 	memset(S.tk, 0, 16);
-	if (S.cfg.io == BTSM_IO_KEYBOARD_ONLY ||
-	    S.cfg.io == BTSM_IO_KEYBOARD_DISPLAY)
+	if (S.cfg.io == LE_PAIRING_IO_KEYBOARD_ONLY ||
+	    S.cfg.io == LE_PAIRING_IO_KEYBOARD_DISPLAY)
 		passkey_r(S.tk, typed_passkey());
 	arc4random_buf(S.srand, 16);
-	ATF_REQUIRE(btsm_c1(S.tk, S.srand, S.preq, S.pres, IAT, IA, RAT, RA,
-	    sconfirm) == 0);
+	ATF_REQUIRE(le_crypto_c1(S.tk, S.srand, S.preq, S.pres, IAT, IA, RAT,
+	    RA, sconfirm) == 0);
 	if (S.cfg.bad_confirm)
 		sconfirm[0] ^= 1;
-	psend(BTSM_PAIRING_CONFIRM, sconfirm, 16);
+	psend(LE_PAIRING_PAIRING_CONFIRM, sconfirm, 16);
 }
 
 static void
@@ -271,14 +272,14 @@ p_legacy_random(const struct pdu *p)
 {
 	uint8_t c[16];
 
-	ATF_REQUIRE(btsm_c1(S.tk, &p->b[1], S.preq, S.pres, IAT, IA, RAT, RA,
-	    c) == 0);
+	ATF_REQUIRE(le_crypto_c1(S.tk, &p->b[1], S.preq, S.pres, IAT, IA, RAT,
+	    RA, c) == 0);
 	if (memcmp(c, S.mconfirm, 16) != 0) {
-		pfail(BTSM_ERR_CONFIRM_VALUE_FAILED);
+		pfail(LE_PAIRING_ERR_CONFIRM_VALUE_FAILED);
 		return;
 	}
-	psend(BTSM_PAIRING_RANDOM, S.srand, 16);
-	ATF_REQUIRE(btsm_s1(S.tk, S.srand, &p->b[1], S.expect_key) == 0);
+	psend(LE_PAIRING_PAIRING_RANDOM, S.srand, 16);
+	ATF_REQUIRE(le_crypto_s1(S.tk, S.srand, &p->b[1], S.expect_key) == 0);
 }
 
 /* Secure Connections (Section 2.3.5.6), responder side. */
@@ -286,8 +287,8 @@ static int
 p_passkey_method(void)
 {
 
-	return (S.cfg.io == BTSM_IO_KEYBOARD_ONLY ||
-	    S.cfg.io == BTSM_IO_KEYBOARD_DISPLAY);
+	return (S.cfg.io == LE_PAIRING_IO_KEYBOARD_ONLY ||
+	    S.cfg.io == LE_PAIRING_IO_KEYBOARD_DISPLAY);
 }
 
 static void
@@ -297,10 +298,10 @@ p_sc_round(void)
 
 	arc4random_buf(S.nb, 16);
 	z = p_passkey_method() ? 0x80 | ((typed_passkey() >> S.round) & 1) : 0;
-	ATF_REQUIRE(btsm_f4(S.pkbx, S.pkax, S.nb, z, cb) == 0);
+	ATF_REQUIRE(le_crypto_f4(S.pkbx, S.pkax, S.nb, z, cb) == 0);
 	if (S.cfg.bad_confirm)
 		cb[0] ^= 1;
-	psend(BTSM_PAIRING_CONFIRM, cb, 16);
+	psend(LE_PAIRING_PAIRING_CONFIRM, cb, 16);
 }
 
 static void
@@ -327,17 +328,17 @@ p_public_key(const struct pdu *p)
 	memcpy(S.pkax, &p->b[1], 32);
 	memcpy(S.pkay, &p->b[33], 32);
 	if (S.cfg.debug_pk)
-		S.key = btsm_p256_import(dpriv, dx, dy);
+		S.key = le_crypto_p256_import(dpriv, dx, dy);
 	else
-		S.key = btsm_p256_generate();
+		S.key = le_crypto_p256_generate();
 	ATF_REQUIRE(S.key != NULL);
-	ATF_REQUIRE(btsm_p256_public(S.key, S.pkbx, S.pkby) == 0);
-	ATF_REQUIRE(btsm_p256_dhkey(S.key, S.pkax, S.pkay, S.dhkey) == 0);
+	ATF_REQUIRE(le_crypto_p256_public(S.key, S.pkbx, S.pkby) == 0);
+	ATF_REQUIRE(le_crypto_p256_dhkey(S.key, S.pkax, S.pkay, S.dhkey) == 0);
 	memcpy(b, S.pkbx, 32);
 	memcpy(&b[32], S.pkby, 32);
 	if (S.cfg.invalid_pk)
 		b[32] ^= 1;
-	psend(BTSM_PAIRING_PUBLIC_KEY, b, 64);
+	psend(LE_PAIRING_PAIRING_PUBLIC_KEY, b, 64);
 
 	S.round = 0;
 	if (!p_passkey_method())
@@ -361,14 +362,14 @@ p_sc_random(const struct pdu *p)
 	memcpy(S.na, &p->b[1], 16);
 	if (p_passkey_method()) {
 		z = 0x80 | ((typed_passkey() >> S.round) & 1);
-		ATF_REQUIRE(btsm_f4(S.pkax, S.pkbx, S.na, z, c) == 0);
+		ATF_REQUIRE(le_crypto_f4(S.pkax, S.pkbx, S.na, z, c) == 0);
 		if (memcmp(c, S.cai, 16) != 0) {
-			pfail(BTSM_ERR_CONFIRM_VALUE_FAILED);
+			pfail(LE_PAIRING_ERR_CONFIRM_VALUE_FAILED);
 			return;
 		}
 		S.round++;
 	}
-	psend(BTSM_PAIRING_RANDOM, S.nb, 16);
+	psend(LE_PAIRING_PAIRING_RANDOM, S.nb, 16);
 }
 
 static void
@@ -379,19 +380,19 @@ p_dhkey_check(const struct pdu *p)
 	memset(S.r, 0, 16);
 	if (p_passkey_method())
 		passkey_r(S.r, typed_passkey());
-	ATF_REQUIRE(btsm_f5(S.dhkey, S.na, S.nb, IAT, IA, RAT, RA, mackey,
+	ATF_REQUIRE(le_crypto_f5(S.dhkey, S.na, S.nb, IAT, IA, RAT, RA, mackey,
 	    ltk) == 0);
-	ATF_REQUIRE(btsm_f6(mackey, S.na, S.nb, S.r, &S.preq[1], IAT, IA, RAT,
-	    RA, ea) == 0);
+	ATF_REQUIRE(le_crypto_f6(mackey, S.na, S.nb, S.r, &S.preq[1], IAT, IA,
+	    RAT, RA, ea) == 0);
 	if (memcmp(ea, &p->b[1], 16) != 0) {
-		pfail(BTSM_ERR_DHKEY_CHECK_FAILED);
+		pfail(LE_PAIRING_ERR_DHKEY_CHECK_FAILED);
 		return;
 	}
-	ATF_REQUIRE(btsm_f6(mackey, S.nb, S.na, S.r, &S.pres[1], RAT, RA, IAT,
-	    IA, eb) == 0);
+	ATF_REQUIRE(le_crypto_f6(mackey, S.nb, S.na, S.r, &S.pres[1], RAT, RA,
+	    IAT, IA, eb) == 0);
 	if (S.cfg.bad_check)
 		eb[0] ^= 1;
-	psend(BTSM_PAIRING_DHKEY_CHECK, eb, 16);
+	psend(LE_PAIRING_PAIRING_DHKEY_CHECK, eb, 16);
 	memcpy(S.expect_key, ltk, 16);
 }
 
@@ -401,23 +402,23 @@ p_distribute(void)
 {
 	uint8_t b[10], a[7];
 
-	if (!S.cfg.sc && (S.cfg.rdist & BTSM_DIST_ENC_KEY)) {
+	if (!S.cfg.sc && (S.cfg.rdist & LE_PAIRING_DIST_ENC_KEY)) {
 		arc4random_buf(S.ltk, 16);
 		arc4random_buf(S.rand, 8);
 		S.ediv = 0xbeef;
-		psend(BTSM_ENCRYPTION_INFORMATION, S.ltk, 16);
+		psend(LE_PAIRING_ENCRYPTION_INFORMATION, S.ltk, 16);
 		le16enc(b, S.ediv);
 		memcpy(&b[2], S.rand, 8);
-		psend(BTSM_CENTRAL_IDENTIFICATION, b, 10);
+		psend(LE_PAIRING_CENTRAL_IDENTIFICATION, b, 10);
 	}
-	if (S.cfg.rdist & BTSM_DIST_ID_KEY) {
+	if (S.cfg.rdist & LE_PAIRING_DIST_ID_KEY) {
 		arc4random_buf(S.irk, 16);
 		memcpy(S.id, RA, 6);
 		S.id[5] |= 0xc0;		/* static random */
-		psend(BTSM_IDENTITY_INFORMATION, S.irk, 16);
+		psend(LE_PAIRING_IDENTITY_INFORMATION, S.irk, 16);
 		a[0] = 1;
 		memcpy(&a[1], S.id, 6);
-		psend(BTSM_IDENTITY_ADDRESS_INFORMATION, a, 7);
+		psend(LE_PAIRING_IDENTITY_ADDRESS_INFORMATION, a, 7);
 	}
 }
 
@@ -428,28 +429,28 @@ periph_input(const struct pdu *p)
 	if (S.cfg.silent)
 		return;
 	switch (p->b[0]) {
-	case BTSM_PAIRING_REQUEST:
+	case LE_PAIRING_PAIRING_REQUEST:
 		p_request(p);
 		break;
-	case BTSM_PAIRING_CONFIRM:
+	case LE_PAIRING_PAIRING_CONFIRM:
 		if (S.cfg.sc)
 			p_sc_confirm(p);
 		else
 			p_legacy_confirm(p);
 		break;
-	case BTSM_PAIRING_RANDOM:
+	case LE_PAIRING_PAIRING_RANDOM:
 		if (S.cfg.sc)
 			p_sc_random(p);
 		else
 			p_legacy_random(p);
 		break;
-	case BTSM_PAIRING_PUBLIC_KEY:
+	case LE_PAIRING_PAIRING_PUBLIC_KEY:
 		p_public_key(p);
 		break;
-	case BTSM_PAIRING_DHKEY_CHECK:
+	case LE_PAIRING_PAIRING_DHKEY_CHECK:
 		p_dhkey_check(p);
 		break;
-	case BTSM_PAIRING_FAILED:
+	case LE_PAIRING_PAIRING_FAILED:
 		break;
 	default:
 		atf_tc_fail("peripheral got unexpected code %#x", p->b[0]);
@@ -458,7 +459,7 @@ periph_input(const struct pdu *p)
 
 /* Pass PDUs both ways, and play the controller, until nothing moves. */
 static void
-run(struct btsm_conn *c)
+run(struct le_pairing_conn *c)
 {
 	struct pdu p;
 	int moved;
@@ -470,7 +471,7 @@ run(struct btsm_conn *c)
 			moved = 1;
 		}
 		while (pop(&S.to_central, &p)) {
-			btsm_input(c, p.b, p.len);
+			le_pairing_input(c, p.b, p.len);
 			moved = 1;
 		}
 		if (S.encrypt_req) {
@@ -482,35 +483,36 @@ run(struct btsm_conn *c)
 			if (S.cfg.early_keys) {
 				p_distribute();
 				while (pop(&S.to_central, &p))
-					btsm_input(c, p.b, p.len);
+					le_pairing_input(c, p.b, p.len);
 			}
-			btsm_encrypted(c, S.cfg.enc_status);
+			le_pairing_encrypted(c, S.cfg.enc_status);
 			if (!S.cfg.early_keys && S.cfg.enc_status == 0)
 				p_distribute();
 		}
 	} while (moved);
 }
 
-static struct btsm_conn *
+static struct le_pairing_conn *
 setup(uint8_t io, int sc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
 	memset(&S, 0, sizeof(S));
 	S.cfg.io = io;
 	S.cfg.sc = sc;
 	S.cfg.max_key = 16;
-	S.cfg.rdist = BTSM_DIST_ENC_KEY | BTSM_DIST_ID_KEY;
-	ATF_REQUIRE((c = btsm_conn_new(&ops, NULL, IAT, IA, RAT, RA)) != NULL);
+	S.cfg.rdist = LE_PAIRING_DIST_ENC_KEY | LE_PAIRING_DIST_ID_KEY;
+	ATF_REQUIRE((c = le_pairing_conn_new(&ops, NULL, IAT, IA, RAT, RA)) !=
+	    NULL);
 	return (c);
 }
 
 static void
-teardown(struct btsm_conn *c)
+teardown(struct le_pairing_conn *c)
 {
 
-	btsm_conn_free(c);
-	btsm_p256_free(S.key);
+	le_pairing_conn_free(c);
+	le_crypto_p256_free(S.key);
 }
 
 static void
@@ -548,7 +550,7 @@ check_failed(int how, uint8_t reason)
 	ATF_CHECK_EQ_MSG(reason, S.reason, "reason %#x, wanted %#x",
 	    S.reason, reason);
 	/* A local failure is told to the peer (Section 3.5.5). */
-	if (how == BTSM_FAIL_LOCAL)
+	if (how == LE_PAIRING_FAIL_LOCAL)
 		ATF_CHECK_EQ(0x100 | reason, S.sent_failed);
 	else
 		ATF_CHECK_EQ(0, S.sent_failed);
@@ -558,40 +560,40 @@ check_failed(int how, uint8_t reason)
 ATF_TC_WITHOUT_HEAD(pairing_request);
 ATF_TC_BODY(pairing_request, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 	struct pdu p;
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 0);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 0);
 	S.cfg.silent = 1;
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	ATF_REQUIRE(pop(&S.to_periph, &p));
 	ATF_REQUIRE_EQ(7, p.len);
-	ATF_CHECK_EQ(BTSM_PAIRING_REQUEST, p.b[0]);
-	ATF_CHECK_EQ(BTSM_IO_DISPLAY_ONLY, p.b[1]);
+	ATF_CHECK_EQ(LE_PAIRING_PAIRING_REQUEST, p.b[0]);
+	ATF_CHECK_EQ(LE_PAIRING_IO_DISPLAY_ONLY, p.b[1]);
 	ATF_CHECK_EQ(0, p.b[2]);
-	ATF_CHECK_EQ(BTSM_AUTH_BONDING | BTSM_AUTH_MITM | BTSM_AUTH_SC |
-	    BTSM_AUTH_CT2, p.b[3]);
+	ATF_CHECK_EQ(LE_PAIRING_AUTH_BONDING | LE_PAIRING_AUTH_MITM |
+	    LE_PAIRING_AUTH_SC | LE_PAIRING_AUTH_CT2, p.b[3]);
 	ATF_CHECK_EQ(16, p.b[4]);
 	ATF_CHECK_EQ(0, p.b[5]);
-	ATF_CHECK_EQ(BTSM_DIST_ENC_KEY | BTSM_DIST_ID_KEY, p.b[6]);
-	ATF_CHECK(btsm_busy(c));
-	ATF_CHECK(btsm_deadline(c) != 0);
-	ATF_CHECK(btsm_pair(c) == -1);		/* already pairing */
+	ATF_CHECK_EQ(LE_PAIRING_DIST_ENC_KEY | LE_PAIRING_DIST_ID_KEY, p.b[6]);
+	ATF_CHECK(le_pairing_busy(c));
+	ATF_CHECK(le_pairing_deadline(c) != 0);
+	ATF_CHECK(le_pairing_start(c) == -1);		/* already pairing */
 	teardown(c);
 }
 
 ATF_TC_WITHOUT_HEAD(legacy_just_works);
 ATF_TC_BODY(legacy_just_works, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 0);
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
 	check_paired(0, 0);
 	ATF_CHECK_EQ(0, S.npasskey);
-	ATF_CHECK(!btsm_busy(c));
-	ATF_CHECK_EQ(0, btsm_deadline(c));
+	ATF_CHECK(!le_pairing_busy(c));
+	ATF_CHECK_EQ(0, le_pairing_deadline(c));
 	teardown(c);
 }
 
@@ -599,10 +601,10 @@ ATF_TC_BODY(legacy_just_works, tc)
 ATF_TC_WITHOUT_HEAD(legacy_passkey);
 ATF_TC_BODY(legacy_passkey, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_KEYBOARD_ONLY, 0);
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	c = setup(LE_PAIRING_IO_KEYBOARD_ONLY, 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
 	ATF_CHECK_EQ(1, S.npasskey);
 	check_paired(0, 0);
@@ -612,40 +614,42 @@ ATF_TC_BODY(legacy_passkey, tc)
 ATF_TC_WITHOUT_HEAD(legacy_wrong_passkey);
 ATF_TC_BODY(legacy_wrong_passkey, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_KEYBOARD_DISPLAY, 0);
+	c = setup(LE_PAIRING_IO_KEYBOARD_DISPLAY, 0);
 	S.cfg.wrong_passkey = 1;
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
 	/*
 	 * The responder checks first, on LP_RAND_I (Section 2.3.5.5), and
 	 * sends Pairing Failed.
 	 */
-	check_failed(BTSM_FAIL_REMOTE, BTSM_ERR_CONFIRM_VALUE_FAILED);
+	check_failed(LE_PAIRING_FAIL_REMOTE,
+	    LE_PAIRING_ERR_CONFIRM_VALUE_FAILED);
 	teardown(c);
 }
 
 ATF_TC_WITHOUT_HEAD(legacy_bad_confirm);
 ATF_TC_BODY(legacy_bad_confirm, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 0);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 0);
 	S.cfg.bad_confirm = 1;
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
-	check_failed(BTSM_FAIL_LOCAL, BTSM_ERR_CONFIRM_VALUE_FAILED);
+	check_failed(LE_PAIRING_FAIL_LOCAL,
+	    LE_PAIRING_ERR_CONFIRM_VALUE_FAILED);
 	teardown(c);
 }
 
 ATF_TC_WITHOUT_HEAD(sc_just_works);
 ATF_TC_BODY(sc_just_works, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_DISPLAY_YES_NO, 1);
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	c = setup(LE_PAIRING_IO_DISPLAY_YES_NO, 1);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
 	check_paired(1, 0);
 	ATF_CHECK_EQ(0, S.npasskey);
@@ -657,10 +661,10 @@ ATF_TC_BODY(sc_just_works, tc)
 ATF_TC_WITHOUT_HEAD(sc_passkey);
 ATF_TC_BODY(sc_passkey, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_KEYBOARD_ONLY, 1);
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	c = setup(LE_PAIRING_IO_KEYBOARD_ONLY, 1);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
 	ATF_CHECK_EQ(1, S.npasskey);
 	ATF_CHECK_EQ(20, S.round);
@@ -671,43 +675,45 @@ ATF_TC_BODY(sc_passkey, tc)
 ATF_TC_WITHOUT_HEAD(sc_wrong_passkey);
 ATF_TC_BODY(sc_wrong_passkey, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_KEYBOARD_DISPLAY, 1);
+	c = setup(LE_PAIRING_IO_KEYBOARD_DISPLAY, 1);
 	S.cfg.wrong_passkey = 1;
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
 	/* Whichever side meets the differing bit first fails it. */
 	ATF_CHECK_EQ(0, S.paired);
 	ATF_REQUIRE_EQ(1, S.failed);
-	ATF_CHECK(S.how == BTSM_FAIL_LOCAL || S.how == BTSM_FAIL_REMOTE);
-	ATF_CHECK_EQ(BTSM_ERR_CONFIRM_VALUE_FAILED, S.reason);
+	ATF_CHECK(S.how == LE_PAIRING_FAIL_LOCAL ||
+	    S.how == LE_PAIRING_FAIL_REMOTE);
+	ATF_CHECK_EQ(LE_PAIRING_ERR_CONFIRM_VALUE_FAILED, S.reason);
 	teardown(c);
 }
 
 ATF_TC_WITHOUT_HEAD(sc_bad_confirm);
 ATF_TC_BODY(sc_bad_confirm, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 1);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
 	S.cfg.bad_confirm = 1;
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
-	check_failed(BTSM_FAIL_LOCAL, BTSM_ERR_CONFIRM_VALUE_FAILED);
+	check_failed(LE_PAIRING_FAIL_LOCAL,
+	    LE_PAIRING_ERR_CONFIRM_VALUE_FAILED);
 	teardown(c);
 }
 
 ATF_TC_WITHOUT_HEAD(sc_bad_dhkey_check);
 ATF_TC_BODY(sc_bad_dhkey_check, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 1);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
 	S.cfg.bad_check = 1;
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
-	check_failed(BTSM_FAIL_LOCAL, BTSM_ERR_DHKEY_CHECK_FAILED);
+	check_failed(LE_PAIRING_FAIL_LOCAL, LE_PAIRING_ERR_DHKEY_CHECK_FAILED);
 	teardown(c);
 }
 
@@ -715,13 +721,13 @@ ATF_TC_BODY(sc_bad_dhkey_check, tc)
 ATF_TC_WITHOUT_HEAD(sc_invalid_public_key);
 ATF_TC_BODY(sc_invalid_public_key, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 1);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
 	S.cfg.invalid_pk = 1;
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
-	check_failed(BTSM_FAIL_LOCAL, BTSM_ERR_DHKEY_CHECK_FAILED);
+	check_failed(LE_PAIRING_FAIL_LOCAL, LE_PAIRING_ERR_DHKEY_CHECK_FAILED);
 	teardown(c);
 }
 
@@ -729,13 +735,13 @@ ATF_TC_BODY(sc_invalid_public_key, tc)
 ATF_TC_WITHOUT_HEAD(sc_debug_key_refused);
 ATF_TC_BODY(sc_debug_key_refused, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 1);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
 	S.cfg.debug_pk = 1;
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
-	check_failed(BTSM_FAIL_LOCAL, BTSM_ERR_INVALID_PARAMETERS);
+	check_failed(LE_PAIRING_FAIL_LOCAL, LE_PAIRING_ERR_INVALID_PARAMETERS);
 	teardown(c);
 }
 
@@ -743,13 +749,13 @@ ATF_TC_BODY(sc_debug_key_refused, tc)
 ATF_TC_WITHOUT_HEAD(short_key_refused);
 ATF_TC_BODY(short_key_refused, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 1);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
 	S.cfg.max_key = 7;
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
-	check_failed(BTSM_FAIL_LOCAL, BTSM_ERR_ENCRYPTION_KEY_SIZE);
+	check_failed(LE_PAIRING_FAIL_LOCAL, LE_PAIRING_ERR_ENCRYPTION_KEY_SIZE);
 	teardown(c);
 }
 
@@ -757,26 +763,26 @@ ATF_TC_BODY(short_key_refused, tc)
 ATF_TC_WITHOUT_HEAD(unrequested_keys_refused);
 ATF_TC_BODY(unrequested_keys_refused, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 0);
-	S.cfg.idist = BTSM_DIST_ENC_KEY;
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 0);
+	S.cfg.idist = LE_PAIRING_DIST_ENC_KEY;
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
-	check_failed(BTSM_FAIL_LOCAL, BTSM_ERR_INVALID_PARAMETERS);
+	check_failed(LE_PAIRING_FAIL_LOCAL, LE_PAIRING_ERR_INVALID_PARAMETERS);
 	teardown(c);
 }
 
 ATF_TC_WITHOUT_HEAD(bad_length);
 ATF_TC_BODY(bad_length, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 0);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 0);
 	S.cfg.short_pdu = 1;
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
-	check_failed(BTSM_FAIL_LOCAL, BTSM_ERR_INVALID_PARAMETERS);
+	check_failed(LE_PAIRING_FAIL_LOCAL, LE_PAIRING_ERR_INVALID_PARAMETERS);
 	teardown(c);
 }
 
@@ -784,11 +790,11 @@ ATF_TC_BODY(bad_length, tc)
 ATF_TC_WITHOUT_HEAD(early_keys);
 ATF_TC_BODY(early_keys, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 0);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 0);
 	S.cfg.early_keys = 1;
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
 	check_paired(0, 0);
 	teardown(c);
@@ -798,11 +804,11 @@ ATF_TC_BODY(early_keys, tc)
 ATF_TC_WITHOUT_HEAD(no_keys_distributed);
 ATF_TC_BODY(no_keys_distributed, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 1);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
 	S.cfg.rdist = 0;
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
 	ATF_REQUIRE_EQ(1, S.paired);
 	ATF_CHECK_EQ(1, S.keys.have_ltk);	/* SC: our own LTK */
@@ -813,28 +819,31 @@ ATF_TC_BODY(no_keys_distributed, tc)
 ATF_TC_WITHOUT_HEAD(encryption_failure);
 ATF_TC_BODY(encryption_failure, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 1);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
 	S.cfg.enc_status = 0x06;	/* PIN or Key Missing */
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
-	check_failed(BTSM_FAIL_ENCRYPTION, 0x06);
+	check_failed(LE_PAIRING_FAIL_ENCRYPTION, 0x06);
 	teardown(c);
 }
 
 ATF_TC_WITHOUT_HEAD(remote_failure);
 ATF_TC_BODY(remote_failure, tc)
 {
-	struct btsm_conn *c;
-	uint8_t f[2] = { BTSM_PAIRING_FAILED, BTSM_ERR_PAIRING_NOT_SUPPORTED };
+	struct le_pairing_conn *c;
+	uint8_t f[2] = {
+		LE_PAIRING_PAIRING_FAILED, LE_PAIRING_ERR_PAIRING_NOT_SUPPORTED
+	};
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 1);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
 	S.cfg.silent = 1;
-	ATF_REQUIRE(btsm_pair(c) == 0);
-	btsm_input(c, f, sizeof(f));
-	check_failed(BTSM_FAIL_REMOTE, BTSM_ERR_PAIRING_NOT_SUPPORTED);
-	ATF_CHECK(btsm_pair(c) == 0);		/* may pair again */
+	ATF_REQUIRE(le_pairing_start(c) == 0);
+	le_pairing_input(c, f, sizeof(f));
+	check_failed(LE_PAIRING_FAIL_REMOTE,
+	    LE_PAIRING_ERR_PAIRING_NOT_SUPPORTED);
+	ATF_CHECK(le_pairing_start(c) == 0);		/* may pair again */
 	teardown(c);
 }
 
@@ -842,20 +851,21 @@ ATF_TC_BODY(remote_failure, tc)
 ATF_TC_WITHOUT_HEAD(timeout);
 ATF_TC_BODY(timeout, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 	struct pdu p;
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 1);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
 	S.cfg.silent = 1;
-	ATF_REQUIRE(btsm_pair(c) == 0);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
-	btsm_timeout(c);
-	check_failed(BTSM_FAIL_TIMEOUT, 0);
-	ATF_CHECK_EQ(0, btsm_deadline(c));
+	le_pairing_timeout(c);
+	check_failed(LE_PAIRING_FAIL_TIMEOUT, 0);
+	ATF_CHECK_EQ(0, le_pairing_deadline(c));
 	while (pop(&S.to_periph, &p))
 		;
-	ATF_CHECK(btsm_pair(c) == -1);
-	ATF_CHECK(btsm_reject(c, BTSM_ERR_PAIRING_NOT_SUPPORTED) == -1);
+	ATF_CHECK(le_pairing_start(c) == -1);
+	ATF_CHECK(le_pairing_reject(c, LE_PAIRING_ERR_PAIRING_NOT_SUPPORTED) ==
+	    -1);
 	ATF_CHECK(!pop(&S.to_periph, &p));
 	teardown(c);
 }
@@ -864,17 +874,18 @@ ATF_TC_BODY(timeout, tc)
 ATF_TC_WITHOUT_HEAD(security_request);
 ATF_TC_BODY(security_request, tc)
 {
-	struct btsm_conn *c;
-	uint8_t sr[2] = { BTSM_SECURITY_REQUEST,
-	    BTSM_AUTH_BONDING | BTSM_AUTH_MITM };
+	struct le_pairing_conn *c;
+	uint8_t sr[2] = { LE_PAIRING_SECURITY_REQUEST,
+	    LE_PAIRING_AUTH_BONDING | LE_PAIRING_AUTH_MITM };
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 1);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
 	S.cfg.silent = 1;
-	btsm_input(c, sr, sizeof(sr));
+	le_pairing_input(c, sr, sizeof(sr));
 	ATF_CHECK_EQ(1, S.nsecreq);
-	ATF_CHECK_EQ(BTSM_AUTH_BONDING | BTSM_AUTH_MITM, S.secreq_auth);
-	ATF_REQUIRE(btsm_pair(c) == 0);
-	btsm_input(c, sr, sizeof(sr));
+	ATF_CHECK_EQ(LE_PAIRING_AUTH_BONDING | LE_PAIRING_AUTH_MITM,
+	    S.secreq_auth);
+	ATF_REQUIRE(le_pairing_start(c) == 0);
+	le_pairing_input(c, sr, sizeof(sr));
 	ATF_CHECK_EQ(1, S.nsecreq);
 	ATF_CHECK_EQ(0, S.failed);
 	teardown(c);
@@ -884,17 +895,17 @@ ATF_TC_BODY(security_request, tc)
 ATF_TC_WITHOUT_HEAD(reserved_code_ignored);
 ATF_TC_BODY(reserved_code_ignored, tc)
 {
-	struct btsm_conn *c;
+	struct le_pairing_conn *c;
 	uint8_t x[3] = { 0x0a, 1, 2 };
 
-	c = setup(BTSM_IO_NO_INPUT_NO_OUTPUT, 1);
+	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
 	S.cfg.silent = 1;
-	ATF_REQUIRE(btsm_pair(c) == 0);
-	btsm_input(c, x, sizeof(x));
+	ATF_REQUIRE(le_pairing_start(c) == 0);
+	le_pairing_input(c, x, sizeof(x));
 	x[0] = 0x7f;
-	btsm_input(c, x, sizeof(x));
+	le_pairing_input(c, x, sizeof(x));
 	ATF_CHECK_EQ(0, S.failed);
-	ATF_CHECK(btsm_busy(c));
+	ATF_CHECK(le_pairing_busy(c));
 	teardown(c);
 }
 

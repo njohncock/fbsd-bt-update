@@ -1119,6 +1119,24 @@ All three carry the full BSD-2-Clause notice of K95, word for word
 specification, with no `fbsd-ble` K or D numbers. The section numbers
 they cite are not checked yet. Not built: no Makefile names them yet.
 
+#### K100. `le_pairing` builds and its 22 tests pass on 15.1 (2026-12-24, Tested)
+Task B2, step 2. The K99 files were renamed `le_pairing.c`,
+`le_pairing.h` and `tests/le_pairing_test.c`. Names were changed by a
+fixed list, whole words only: the crypto names they use became K96's
+`le_crypto_*` and `LE_CRYPTO_*`, `btsm_pair()` became
+`le_pairing_start()`, and every other `btsm_*` and `BTSM_*` became
+`le_pairing_*` and `LE_PAIRING_*` (roadmap 3.13). Two comments naming
+`btsm_crypto.h` and `btsm_crypto.c` first became `le_pairing_crypto.*`,
+and were corrected before the commit. Lines past 80 columns were
+rewrapped, the header's `#define` blocks and one struct's comments
+realigned, and the contributor line added (rule 10). Compared token by
+token with K99 after the same renaming, nothing else differs. The test
+was added to `tests/Makefile`, linked with `le_crypto.c`. Built as in
+K96, `WARNS=6` with `-Werror`: no warnings. `kyua test`: 36 of 36 passed,
+the 22 of `le_pairing_test` and the 14 of `le_crypto_test`. The
+constants and rules in the code are not yet checked against the
+specification (step 3).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
