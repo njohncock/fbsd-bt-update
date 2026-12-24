@@ -1509,6 +1509,25 @@ Connection_Handle (2 octets) and Encryption_Enabled, matching
 sends such an event. `tools/build-modules.sh`: all modules built, no
 warnings. Nothing loaded.
 
+#### K120. Peripheral_Latency is 2 octets in `ng_hci.h` (2026-12-25, Read; only compiled)
+Task A9, commit 9, fixing K113. New code: `latency` in
+`ng_hci_le_connection_complete_ep` is now `u_int16_t`. Core, Vol 4
+Part E, §7.7.65.1, after the subevent code: Status 1, Connection_Handle
+2, Role 1, Peer_Address_Type 1, Peer_Address 6, Connection_Interval 2,
+Peripheral_Latency 2, Supervision_Timeout 2, Central_Clock_Accuracy 1
+octets, 18 in all. A small program built against our header printed
+size 18, `supervision_timeout` at offset 15 and `master_clock_accuracy`
+at 17, as the specification gives. `le_event()` removes the subevent
+code before `le_connection_complete()` pulls up `sizeof(*ep)`, now the
+event's full 18 octets. The kernel reads none of the moved fields. In
+`releng/15.1`, `hccontrol`'s `le_connect` output (`le.c`, around line
+1077) prints these fields through the same structure, built against the
+installed header, so it stays wrong there until a new header is
+installed; it also prints the interval as 6.25 × N ms, where §7.7.65.1
+gives 1.25 × N ms. `hccontrol` is used unchanged (reuse.md section 5),
+so neither is fixed here. `tools/build-modules.sh`: all modules built,
+no warnings. Nothing loaded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

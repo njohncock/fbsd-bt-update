@@ -2155,7 +2155,7 @@ typedef struct {
 	u_int8_t 	address_type;
 	bdaddr_t	address;
 	u_int16_t 	interval;
-	u_int8_t	latency;
+	u_int16_t	latency;	/* 2 octets (Vol 4 Part E, 7.7.65.1) */
 	u_int16_t	supervision_timeout;
 	u_int8_t	master_clock_accuracy;
 
