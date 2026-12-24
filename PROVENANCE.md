@@ -1205,6 +1205,20 @@ stop. Against a copy with the stop disabled the five stop tests fail and
 `no_agreement_for_passkey` passes. Built with `WARNS=6` and `-Werror`: no
 warnings. `kyua test`: 43 of 43 passed.
 
+#### K104. `fbsd-ble`'s GATT files are copied unchanged (2026-12-25, Read)
+Task B3, step 1. From `fbsd-ble` at `4919de3`,
+`freebsd/usr.sbin/bluetooth/bthidd/`: `gatt.c` (1024 lines), `gatt.h`
+(151), `tests/gatt_test.c` (876, 18 tests), `tests/simdev.c` (300) and
+`tests/simdev.h` (97), the simulated device, which B4 will also use.
+Copied under their original names into
+`freebsd/usr.sbin/bluetooth/bluetoothd/`. Each file's git object ID
+equals the original's (`bb175fa5`, `fc7e34e4`, `5c9a898e`, `77299e00`,
+`9ed28213`). All five carry the full BSD-2-Clause notice, "Copyright (c)
+2026 The fbsd-ble authors", word for word the same as `btsm.c`'s (K99).
+None mentions GPL code. No `fbsd-ble` K or D numbers; `gatt.h` names
+`bthidd` and `hcsecd`'s `btsm.c` in its opening comment, to be reworded
+when the file is renamed. Not built: no Makefile names them yet.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
