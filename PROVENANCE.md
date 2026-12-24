@@ -1019,7 +1019,7 @@ Afterwards only these four files differ from `/boot/kernel`. `ng_ubt.ko`,
 with the AX201 fix, is `fbsd-ble`'s, as `docs/testing.md`, section 6,
 says. `/boot/kernel` and `loader.conf` were not changed.
 
-#### K93. The first boot of the unchanged modules (2026-12-24, Tested; playback not yet)
+#### K93. The first boot of the unchanged modules (2026-12-24, Tested; playback not yet, see K94)
 Task A1, booted from `/boot/kernel.btupdate` (`kern.bootfile`), the K92
 modules loaded. `ubt0` attached. The Classic speaker connected: its ACL
 link was open and encrypted, the two A2DP L2CAP channels (PSM 25) were
@@ -1034,6 +1034,13 @@ the controller refuses to scan while an LE connection is pending. This
 was read from the connection list and logs, not checked by sending a scan
 command. All of this was read with ordinary user commands (`hccontrol`,
 `btsockstat`, logs); nothing was changed.
+
+#### K94. The speaker plays on the unchanged modules (2026-12-24, Tested)
+Task A1, the same boot as K93; completes K93's "playback not yet". The
+speaker's `/dev/dsp.<alias>` was added to PulseAudio as `fbsd-btgui` adds
+it (`module-oss`), and a 1.5 s 440 Hz tone at low volume was played to it
+with `paplay`, twice. The owner heard it the second time. The ACL link
+stayed open throughout.
 
 ### Decisions
 
