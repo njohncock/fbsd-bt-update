@@ -1923,6 +1923,90 @@ Changes docs/casper.md section 3, which said the kernel's reply to
 `ng_btsocket_hci_raw_ioctl_timeout`, 5 seconds by default (K133); the
 service cannot shorten it. Agreed with the owner.
 
+#### K135. One adapter's control socket (2026-12-25, Tested; Read)
+Task C2, as agreed, in one piece. `hci.c` and `hci.h` in `bluetoothd`.
+
+Read in our tree (S1a's, with A9's changes):
+- A raw HCI socket gets only Command Complete and Command Status unless
+  its filter says otherwise (`ng_btsocket_hci_raw_attach()`); the filter
+  is `SO_HCI_RAW_FILTER` at level `SOL_HCI_RAW`, one bit per packet type
+  and per event code less one, and a socket created by root passes every
+  event (`ng_btsocket_hci_raw_filter()`).
+- Commands from a raw socket go into `ng_hci`'s command queue, which
+  sends them as the adapter's credits allow (`ng_hci_raw_rcvdata()`);
+  events reach raw sockets before `ng_hci` handles them (`ng_hci_mtap()`
+  in `ng_hci_evnt.c`). The kernel's own commands are answered on the same
+  socket. `ng_hci` gives up on a command after
+  `net.bluetooth.hci.command_timeout`, 5 seconds by default
+  (`common/ng_bluetooth.c`).
+- `SIOC_HCI_RAW_NODE_GET_CON_LIST` fills `ng_hci_node_con_ep`, with
+  `NG_HCI_LINK_LE_PUBLIC` 0x02 and `_LE_RANDOM` 0x03 for LE links and
+  `NG_HCI_CON_OPEN` 3; `ng_hci_node_le_autoconnect_ep` is 16 bits
+  (`ng_hci.h`).
+- **FreeBSD's `rc.d/bluetooth` does not switch LE events on,** in 15.1 or
+  `main`. The laptop's does, with `hccontrol le_enable enable`, which comes
+  from S2 (`92528f6`); that command sets the event mask with the LE Meta
+  bit and the LE event mask to all (`hccontrol/le.c`). So with D79's graph
+  on a stock system no LE Connection Complete would arrive: `bluetoothd`
+  must set both masks itself, at C3's `start`, with the constants looked
+  up (Phase 1 step 2 notes that some in `ng_hci.h` are wrong).
+
+Checked against Core v7.0, Vol 4 Part E: the HCI Command packet (5.4.1)
+and Event packet (5.4.4: Event_Code, Parameter_Total_Length, up to 255
+octets; events not supported are ignored); Disconnection Complete
+(7.7.5, 0x05: Status, Connection_Handle, Reason; handles 0x0000 to
+0x0EFF, 12 bits meaningful); Encryption Change v1 (7.7.8, 0x08: Status,
+Connection_Handle, Encryption_Enabled; v2 0x59 and v3 0x5A are not read);
+Command Complete (7.7.14, 0x0E: Num_HCI_Command_Packets, Command_Opcode,
+Return_Parameters; opcode 0x0000 belongs to no command); Command Status
+(7.7.15, 0x0F: Status, Num_HCI_Command_Packets, Command_Opcode);
+Encryption Key Refresh Complete v1 (7.7.39, 0x30: Status,
+Connection_Handle; v2 0x5B not read); LE Meta (7.7.65, 0x3E, subevent
+first) and LE Connection Complete (7.7.65.1, 19 octets with the
+subevent, fields as in K113); LE Clear Filter Accept List (7.8.15, OCF
+0x0010, returns Status) and LE Add Device To Filter Accept List (7.8.16,
+OCF 0x0011: Address_Type 0x00 public or 0x01 random, Address; returns
+Status). Vol 1 Part F: 0x07 Memory Capacity Exceeded, 0x0C Command
+Disallowed. The constants used are those of `ng_hci.h`, compared with
+these. The auto-connect sequence is S2's (`hcsecd/le_accept.c`): setting
+off, then read back, which returns once the node has done it; clear;
+add each; setting on if any were added; Command Disallowed retried.
+
+Judgement: a command not answered in 10 seconds fails, twice the
+kernel's own wait, since ours may queue behind one of the kernel's;
+events of fixed length must have exactly that length, and handles above
+0x0EFF, or a Role or Peer_Address_Type above 1 in a successful LE
+Connection Complete, count as damage; a device the adapter refuses is
+skipped, and Memory Capacity Exceeded stops the adds; the list counts as
+given only when every device was taken, so a later call tries again;
+`EINVAL`, `ENOTTY` or `EOPNOTSUPP` from reading the setting means a
+kernel without auto-connect (`ENOTSUP`); a newer list replaces one being
+set, which ends with `ECANCELED` at its next step; results of
+`hci_reconnect_set()` and a failed send are given by `hci_timer()`, so
+none comes from inside the call. Commands are sent with `MSG_NOSIGNAL`
+and their copy is wiped, since LE Enable Encryption carries a key.
+
+Tests, `hci_test`, with a socket pair for the raw socket and stubs for
+the filter, the ioctls and the clock: the filter's bits; every event
+read, with flag bits in the handle ignored and 0x0EFF accepted; 22
+damaged packets (empty, cut short, wrong type, lengths over and under,
+longer than any packet, each fixed event one octet short and long, bad
+handle, Role and address type) counted, with nothing handed on; 20,000
+random packets; commands one at a time, others' answers ignored, a
+Command Complete without return parameters, a late answer, the timeout,
+a full queue, a failed send reported later, and `hci_free()` ending each
+waiting command once; the auto-connect sequence byte for byte, sorted,
+the same list sending nothing, a reset adapter, an empty list, Command
+Disallowed retried and given up, no answer leaving it off, a refused
+device, a full list, a refused Clear, a kernel without auto-connect, a
+list replaced while running and while waiting to retry; and the
+connection list. Two failures on the first run were mistakes in the test
+(a stub's log not ended after a reset, and 0x0EFF taken for a bad
+handle); fixed in the test. Sixteen deliberate breaks each caught. Built
+with `WARNS=6`: no warnings. `kyua test`: 123 of 123 passed. Clean under
+AddressSanitizer and UndefinedBehaviorSanitizer; leaks not checked.
+Nothing touched the adapter.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
