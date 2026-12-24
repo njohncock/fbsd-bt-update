@@ -90,15 +90,17 @@ struct hogp_ops {
 	void	(*input)(void *arg, const uint8_t *packet, size_t len);
 };
 
+/*
+ * hogp_free() stops the notifications it enabled, turning them off at the
+ * device if the bearer still works.  Call it before gatt_free(), and not
+ * while setup is still running unless gatt_free() follows at once: the
+ * client calls back into it for every procedure it started.
+ */
 struct hogp	*hogp_new(struct gatt_client *gc, const struct hogp_ops *ops,
 		    void *arg, int read_report_map);
 void		 hogp_free(struct hogp *h);
 int		 hogp_start(struct hogp *h);
 const struct hogp_info *hogp_info(const struct hogp *h);
-
-/* Give every notification and indication from gatt.c to this. */
-void		 hogp_value(struct hogp *h, uint16_t handle,
-		    const uint8_t *value, size_t len);
 
 /* An output report as a classic DATA packet: 0xa2[, Report ID], data */
 int		 hogp_output(struct hogp *h, const uint8_t *packet, size_t len);

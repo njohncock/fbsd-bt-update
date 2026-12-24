@@ -1637,6 +1637,28 @@ unchanged, and so is what every test checks. `tests/Makefile` builds
 `-Wshadow`, `-Wcast-qual` and `-Werror` among others: no warnings.
 `kyua test`: 78 of 78 passed, the 11 HOGP tests among them.
 
+#### K127. `hogp.c` subscribes to each Input Report (2026-12-25, Tested)
+Task B4, step 2b. `hogp.c` no longer needs every notification handed to
+it: `hogp_value()` is gone, and phase 5 calls `gatt_subscribe()` (K108)
+for each usable Input Report with a CCC, in place of writing the CCC
+itself. Each report's notifications then reach it alone, with the Report
+ID put in front as before (HOGP §4.8.1); other handles, Boot reports
+among them, have no subscriber and are ignored (HOGP §4.14). The
+subscription is counted before it starts, as `START` does, since its CCC
+write may end at once; one that cannot start returns NULL without a
+callback (read in `subscribe()`), and counts as `GATT_ERR_CLOSED`.
+`hogp_free()` unsubscribes, which turns notifications off at the device
+while the bearer works. It must come before `gatt_free()`, and while
+setup runs only if `gatt_free()` follows at once: `att_free()` drops
+queued procedures without calling back (read in `att.c`), but a live
+client would call into the freed `hogp`. That rule is written in
+`hogp.h`. The test's `gatt_ops` has no `value` callback. One new test,
+`free_turns_off`; with the unsubscribe loop removed in a scratch build
+it fails, on all four CCCs. Built with `WARNS=6`: no warnings. `kyua
+test`: 79 of 79 passed. The 12 HOGP tests also pass under
+AddressSanitizer and UndefinedBehaviorSanitizer with no reports; leaks
+were not checked.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

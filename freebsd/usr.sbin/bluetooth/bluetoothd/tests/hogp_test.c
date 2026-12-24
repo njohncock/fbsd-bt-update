@@ -56,15 +56,7 @@ static uint16_t h_report[5], h_cccd[5], h_ref[5], h_boot, h_boot_cccd;
 static uint16_t h_map;
 static uint8_t map[189];
 
-static void
-cb_value(void *arg __unused, uint16_t handle, const uint8_t *v, size_t len,
-    int indication __unused)
-{
-
-	hogp_value(hp, handle, v, len);
-}
-
-static const struct gatt_ops gops = { simdev_send, cb_value };
+static const struct gatt_ops gops = { simdev_send, NULL };
 
 static void
 on_ready(void *arg __unused, int error)
@@ -403,6 +395,23 @@ ATF_TC_BODY(two_hid_services, tc)
 	teardown();
 }
 
+/* hogp_free() turns the notifications off again */
+ATF_TC_WITHOUT_HEAD(free_turns_off);
+ATF_TC_BODY(free_turns_off, tc)
+{
+	int i;
+
+	mouse();
+	setup(0);
+	ATF_REQUIRE_EQ(0, R.error);
+	hogp_free(hp);
+	hp = NULL;
+	simdev_run(gc);
+	for (i = 0; i < 4; i++)
+		ATF_CHECK_EQ(0, le16dec(S.db[h_cccd[i] - 1].value));
+	gatt_free(gc);
+}
+
 ATF_TC_WITHOUT_HEAD(timeout_during_setup);
 ATF_TC_BODY(timeout_during_setup, tc)
 {
@@ -441,6 +450,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, bad_report_reference);
 	ATF_TP_ADD_TC(tp, cccd_write_refused);
 	ATF_TP_ADD_TC(tp, two_hid_services);
+	ATF_TP_ADD_TC(tp, free_turns_off);
 	ATF_TP_ADD_TC(tp, timeout_during_setup);
 	ATF_TP_ADD_TC(tp, send_failure_at_start);
 

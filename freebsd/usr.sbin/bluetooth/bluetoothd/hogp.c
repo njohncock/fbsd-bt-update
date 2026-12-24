@@ -91,6 +91,7 @@ struct hreport {
 	uint8_t		 props;
 	uint8_t		 id, type;
 	int		 usable;	/* its Report Reference was read */
+	struct gatt_sub	*sub;		/* its notifications, once enabled */
 };
 
 struct hogp {
@@ -135,9 +136,12 @@ hogp_new(struct gatt_client *gc, const struct hogp_ops *ops, void *arg,
 void
 hogp_free(struct hogp *h)
 {
+	int i;
 
 	if (h == NULL)
 		return;
+	for (i = 0; i < h->nreports; i++)
+		gatt_unsubscribe(h->gc, h->reports[i].sub);
 	free(h->map);
 	free(h);
 }
@@ -454,14 +458,15 @@ start_reads(struct hogp *h)
 
 /* --- Phase 5: notifications (HOGP 4.8) --- */
 
+static void	on_report(void *arg, uint16_t handle, const uint8_t *value,
+		    size_t len, int indication);
+
 static void
 start_notifications(struct hogp *h)
 {
 	struct hreport *r;
-	uint8_t v[2];
 	int i;
 
-	le16enc(v, GATT_CCC_NOTIFY);
 	for (i = 0; i < h->nreports; i++) {
 		r = &h->reports[i];
 		if (!r->usable)
@@ -471,7 +476,15 @@ start_notifications(struct hogp *h)
 		if (r->type != HOGP_REPORT_INPUT || r->cccd == 0)
 			continue;
 		h->info.ninput++;
-		START(h, gatt_write(h->gc, r->cccd, v, sizeof(v), on_done, h));
+		/* Counted first, as in START: the CCC write may end at once. */
+		h->pending++;
+		r->sub = gatt_subscribe(h->gc, r->vh, r->cccd, GATT_CCC_NOTIFY,
+		    on_report, r, on_done, h);
+		if (r->sub == NULL) {
+			h->pending--;
+			if (h->error == 0)
+				h->error = GATT_ERR_CLOSED;
+		}
 	}
 }
 
@@ -521,32 +534,27 @@ next_phase(struct hogp *h)
 
 /* --- Reports --- */
 
-void
-hogp_value(struct hogp *h, uint16_t handle, const uint8_t *value,
-    size_t len)
+/*
+ * A notification of one of the Input Reports subscribed to above.  Other
+ * handles, Boot reports among them, reach no subscriber here and are
+ * ignored (HOGP 4.14).
+ */
+static void
+on_report(void *arg, uint16_t handle __unused, const uint8_t *value,
+    size_t len, int indication __unused)
 {
 	uint8_t packet[2 + GATT_MAX_VALUE];
-	struct hreport *r;
+	struct hreport *r = arg;
 	size_t n;
-	int i;
 
-	for (i = 0; i < h->nreports; i++) {
-		r = &h->reports[i];
-		if (r->vh != handle)
-			continue;
-		if (!r->usable || r->type != HOGP_REPORT_INPUT)
-			return;
-		/* HOGP 4.8.1: the Report ID goes in front, if there is one */
-		n = 0;
-		packet[n++] = 0xa1;
-		if (r->id != 0)
-			packet[n++] = r->id;
-		len = MIN(len, (size_t)GATT_MAX_VALUE);
-		memcpy(&packet[n], value, len);
-		h->ops->input(h->arg, packet, n + len);
-		return;
-	}
-	/* Other handles, Boot reports among them, are ignored (HOGP 4.14) */
+	/* HOGP 4.8.1: the Report ID goes in front, if there is one */
+	n = 0;
+	packet[n++] = 0xa1;
+	if (r->id != 0)
+		packet[n++] = r->id;
+	len = MIN(len, (size_t)GATT_MAX_VALUE);
+	memcpy(&packet[n], value, len);
+	r->h->ops->input(r->h->arg, packet, n + len);
 }
 
 int
