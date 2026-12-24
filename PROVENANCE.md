@@ -1528,6 +1528,32 @@ gives 1.25 × N ms. `hccontrol` is used unchanged (reuse.md section 5),
 so neither is fixed here. `tools/build-modules.sh`: all modules built,
 no warnings. Nothing loaded.
 
+#### K121. The A9 modules are in `/boot/kernel.btupdate` (2026-12-25, Tested)
+Task A9. Built by `tools/build-modules.sh` at `8b4617f`, against S1a, with
+no compiler warnings. Installed with `doas`, with the owner's agreement,
+by `install -o root -g wheel -m 555` into `/boot/kernel.btupdate`, which
+until then differed from `/boot/kernel` only in K92's four modules, then
+`kldxref`. SHA-256:
+
+- `ng_bluetooth.ko` `b1a09d5c6a1ea4644f2912ddc4e02e3c0c91b41161fdb4638847693b750c2740` (as in K92)
+- `ng_hci.ko` `52ba55e86cd25832e6ed8c12f334f03545e38a953d5f6da007d83d12cede5065`
+- `ng_l2cap.ko` `93f56f6f3989b404c7423da986f5eb97fc26bcbf294cef275ee1dc6805e3484a`
+- `ng_btsocket.ko` `5099295e2c245c6ca2e07e388b6081d30afe956b4ee480096445d07f109e0eb8`
+
+Afterwards `ng_bluetooth.ko`, `ng_hci.ko` and `ng_btsocket.ko` differ
+from `/boot/kernel`; `ng_l2cap.ko` is byte for byte the one already there
+from S2. Our `l2cap` sources differ from S2 `main` only in one comment
+and one line wrap. `ng_ubt.ko` is S2's, with the AX201 fix.
+`/boot/kernel`, `loader.conf` and `/etc` were not changed, and
+`/boot/nextboot.conf` does not exist.
+
+Found while comparing: S2's `93ec3a0` and `ca882fb` were not applied,
+though reuse.md section 1 joins them with the commits they belong to.
+Their kernel parts change only comments and line wrapping, but five
+comments in our tree still name S2's own numbers (K8, K9, K19, D11),
+against reuse.md's rule 3: `ng_hci_cmds.c`, `ng_hci_evnt.c`,
+`ng_hci_ulpi.c` (two) and `ng_l2cap_llpi.c`. Behaviour is not affected.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
