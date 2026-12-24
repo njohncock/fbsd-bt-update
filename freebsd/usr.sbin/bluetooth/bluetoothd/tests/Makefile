@@ -5,7 +5,7 @@
 CFLAGS+=	-I${.CURDIR:H}
 
 ATF_TESTS_C=	gatt_test
-SRCS.gatt_test=	gatt_test.c simdev.c gatt.c
+SRCS.gatt_test=	gatt_test.c simdev.c gatt.c att.c
 
 .if ${MK_OPENSSL} != "no"
 ATF_TESTS_C+=	le_crypto_test

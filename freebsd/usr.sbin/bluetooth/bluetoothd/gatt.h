@@ -33,10 +33,11 @@
  *
  * Like le_pairing.c, it does no I/O: ATT PDUs come in through
  * gatt_input(), go out through the send callback, and results come back
- * through callbacks.  One request is outstanding at a time (Vol 3, Part F,
- * Section 3.3.2); further procedures queue behind it.  A completion
- * callback may start new procedures.  It may be called before the
- * function that started the procedure returns.
+ * through callbacks.  The ATT bearer underneath (att.h) keeps one request
+ * outstanding at a time (Vol 3, Part F, Section 3.3.2); further
+ * procedures queue behind it.  A completion callback may start new
+ * procedures.  It may be called before the function that started the
+ * procedure returns.
  *
  * UUIDs are kept as 128-bit values, least significant octet first, as ATT
  * sends them; 16-bit UUIDs are expanded with the Bluetooth Base UUID
@@ -50,9 +51,12 @@
 #include <stdint.h>
 #include <time.h>
 
-#define	GATT_DEFAULT_MTU	23	/* LE default ATT_MTU, Part G 5.2.1 */
-#define	GATT_MAX_VALUE		512	/* Part F 3.2.9 */
-#define	GATT_TIMEOUT		30	/* seconds, Part F 3.3.3 */
+#include "att.h"
+
+/* The ATT values the GATT interface uses, under its own names */
+#define	GATT_DEFAULT_MTU	ATT_DEFAULT_MTU
+#define	GATT_MAX_VALUE		ATT_MAX_VALUE
+#define	GATT_TIMEOUT		ATT_TIMEOUT
 
 /* Attribute types (Assigned Numbers) used here */
 #define	GATT_UUID_PRIMARY_SERVICE	0x2800
@@ -79,9 +83,9 @@
  * Errors given to completion callbacks: 0 for success, an ATT error code
  * (Part F, Table 3.4) from the server, or one of these.
  */
-#define	GATT_ERR_TIMEOUT	(-1)	/* no response in 30 s: bearer dead */
-#define	GATT_ERR_PROTOCOL	(-2)	/* malformed or inconsistent response */
-#define	GATT_ERR_CLOSED		(-3)	/* bearer dead (timeout, send error) */
+#define	GATT_ERR_TIMEOUT	ATT_ERR_TIMEOUT
+#define	GATT_ERR_PROTOCOL	ATT_ERR_PROTOCOL
+#define	GATT_ERR_CLOSED		ATT_ERR_CLOSED
 
 struct gatt_uuid {
 	uint8_t		b[16];		/* least significant octet first */

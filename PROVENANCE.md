@@ -1237,6 +1237,28 @@ shows `gatt_test` without `libcrypto`. A token comparison with the step
 with `WARNS=6` and `-Werror`: no warnings. `kyua test`: 61 of 61
 passed, the 18 GATT tests among them.
 
+#### K106. `att.c` split out of `gatt.c` (2026-12-25, Tested)
+Task B3, step 2b (D71). `att.c` and `att.h` (335 and 167 lines) hold the
+ATT bearer: the transaction queue with one request outstanding, the 30 s
+timer, ATT_MTU and answering the peer's Exchange MTU Request, checking
+that a response answers the outstanding request (an Error Response must
+be 5 octets and name it), passing notifications and indications on and
+confirming indications, ignoring unknown commands, and refusing requests
+when nobody serves them. The ATT opcodes and error codes moved there.
+`gatt.c` (now 862 lines) keeps the procedures, each a transaction with
+three functions (send the next request, take a response, report the
+result), what an Error Response means for each procedure, the reply
+parsers, and the GAP Service, which `att.c` calls for the peer's other
+requests. The code was moved, not rewritten, except for those
+connections; the parsers and the GAP Service keep their bodies. The
+public `gatt_*` interface is unchanged, and `gatt.h` gives the ATT
+values under its old `GATT_*` names, so `gatt_test.c` and the simulated
+device are byte for byte as in step 2. One difference, unreachable
+today: a procedure that asks for more but has nothing to send now
+finishes with success, where the old code left it queued. Built with
+`WARNS=6` and `-Werror`: no warnings. `kyua test`: 61 of 61 passed; `nm`
+shows the GATT test program using the 13 `att_*` functions.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

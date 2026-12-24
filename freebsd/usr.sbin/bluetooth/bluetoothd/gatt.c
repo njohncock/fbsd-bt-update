@@ -34,7 +34,6 @@
 
 #include <sys/param.h>
 #include <sys/endian.h>
-#include <sys/queue.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,53 +41,13 @@
 
 #include "gatt.h"
 
-/* ATT opcodes (Part F 3.4.8) */
-#define	ATT_ERROR_RSP			0x01
-#define	ATT_EXCHANGE_MTU_REQ		0x02
-#define	ATT_EXCHANGE_MTU_RSP		0x03
-#define	ATT_FIND_INFORMATION_REQ	0x04
-#define	ATT_FIND_INFORMATION_RSP	0x05
-#define	ATT_FIND_BY_TYPE_VALUE_REQ	0x06
-#define	ATT_FIND_BY_TYPE_VALUE_RSP	0x07
-#define	ATT_READ_BY_TYPE_REQ		0x08
-#define	ATT_READ_BY_TYPE_RSP		0x09
-#define	ATT_READ_REQ			0x0a
-#define	ATT_READ_RSP			0x0b
-#define	ATT_READ_BLOB_REQ		0x0c
-#define	ATT_READ_BLOB_RSP		0x0d
-#define	ATT_READ_MULTIPLE_RSP		0x0f
-#define	ATT_READ_BY_GROUP_TYPE_REQ	0x10
-#define	ATT_READ_BY_GROUP_TYPE_RSP	0x11
-#define	ATT_WRITE_REQ			0x12
-#define	ATT_WRITE_RSP			0x13
-#define	ATT_PREPARE_WRITE_RSP		0x17
-#define	ATT_EXECUTE_WRITE_RSP		0x19
-#define	ATT_HANDLE_VALUE_NTF		0x1b
-#define	ATT_HANDLE_VALUE_IND		0x1d
-#define	ATT_HANDLE_VALUE_CFM		0x1e
-#define	ATT_READ_MULTIPLE_VARIABLE_RSP	0x21
-#define	ATT_MULTIPLE_HANDLE_VALUE_NTF	0x23
-#define	ATT_WRITE_CMD			0x52
-#define	ATT_COMMAND_FLAG		0x40
-
-/* ATT error codes (Part F, Table 3.4) */
-#define	ATT_ERR_INVALID_HANDLE		0x01
-#define	ATT_ERR_INVALID_PDU		0x04
-#define	ATT_ERR_REQUEST_NOT_SUPPORTED	0x06
-#define	ATT_ERR_INVALID_OFFSET		0x07
-#define	ATT_ERR_ATTRIBUTE_NOT_FOUND	0x0a
-#define	ATT_ERR_ATTRIBUTE_NOT_LONG	0x0b
-#define	ATT_ERR_UNSUPPORTED_GROUP_TYPE	0x10
-
 #define	GAP_DEVICE_NAME_MAX		248	/* Part C 12.1 */
 
 /*
  * What the response handlers return: 0, an ATT error code (1-255) or a
- * GATT_ERR_* value finishes the procedure; MORE sends its next request.
- * MORE must not be a value an ATT error code can take.
+ * GATT_ERR_* value finishes the procedure; ATT_MORE sends its next
+ * request.
  */
-#define	MORE				0x100
-#define	GATT_MAX_PDU			517	/* 512-octet value + header */
 
 enum op_type {
 	OP_MTU,
@@ -100,6 +59,7 @@ enum op_type {
 };
 
 struct gatt_op {
+	struct att_trans	 trans;		/* first: see op_of() */
 	enum op_type		 type;
 	uint16_t		 start;		/* next handle to ask for */
 	uint16_t		 end;
@@ -114,7 +74,6 @@ struct gatt_op {
 	void			*cbarg;
 	uint8_t			*buf;		/* read value, write value */
 	size_t			 len;
-	STAILQ_ENTRY(gatt_op)	 next;
 };
 
 /* One attribute of the GAP Service we serve */
@@ -131,13 +90,8 @@ struct attr {
 struct gatt_client {
 	const struct gatt_ops	*ops;
 	void			*arg;
-	uint16_t		 rx_mtu;
-	uint16_t		 mtu;		/* ATT_MTU */
+	struct att_bearer	*att;
 	int			 mtu_requested;
-	int			 dead;
-	uint8_t			 pending;	/* request opcode, or 0 */
-	time_t			 deadline;
-	STAILQ_HEAD(, gatt_op)	 queue;
 
 	/* The GAP Service (Part C 12): handles 1-5 */
 	struct attr		 attrs[NATTRS];
@@ -153,16 +107,11 @@ static const uint8_t base_uuid[16] = {	/* Part B 2.5.1, LSO first */
 	0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
 };
 
-static void	kick(struct gatt_client *c);
-
-static time_t
-mono_now(void)
-{
-	struct timespec ts;
-
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (ts.tv_sec);
-}
+static int	op_start(struct att_bearer *b, struct att_trans *t);
+static int	op_response(struct att_bearer *b, struct att_trans *t,
+		    int error, const uint8_t *p, size_t n);
+static void	op_done(struct att_bearer *b, struct att_trans *t, int error);
+static void	serve(void *arg, const uint8_t *p, size_t n);
 
 void
 gatt_uuid16(struct gatt_uuid *uuid, uint16_t v)
@@ -202,6 +151,29 @@ get_uuid(struct gatt_uuid *uuid, const uint8_t *p, size_t len)
 		memcpy(uuid->b, p, sizeof(uuid->b));
 }
 
+static int
+att_send_cb(void *arg, const uint8_t *pdu, size_t len)
+{
+	struct gatt_client *c = arg;
+
+	return (c->ops->send(c->arg, pdu, len));
+}
+
+static void
+att_value_cb(void *arg, uint16_t handle, const uint8_t *value, size_t len,
+    int indication)
+{
+	struct gatt_client *c = arg;
+
+	c->ops->value(c->arg, handle, value, len, indication);
+}
+
+static const struct att_ops att_ops = {
+	.send = att_send_cb,
+	.value = att_value_cb,
+	.request = serve,
+};
+
 struct gatt_client *
 gatt_new(const struct gatt_ops *ops, void *arg, uint16_t rx_mtu,
     const char *name, uint16_t appearance)
@@ -213,9 +185,10 @@ gatt_new(const struct gatt_ops *ops, void *arg, uint16_t rx_mtu,
 		return (NULL);
 	c->ops = ops;
 	c->arg = arg;
-	c->rx_mtu = MAX(MIN(rx_mtu, GATT_MAX_PDU), GATT_DEFAULT_MTU);
-	c->mtu = GATT_DEFAULT_MTU;
-	STAILQ_INIT(&c->queue);
+	if ((c->att = att_new(&att_ops, c, rx_mtu)) == NULL) {
+		free(c);
+		return (NULL);
+	}
 
 	le16enc(c->gap_uuid, GATT_UUID_GAP_SERVICE);
 	c->name_decl[0] = GATT_PROP_READ;
@@ -242,6 +215,13 @@ gatt_new(const struct gatt_ops *ops, void *arg, uint16_t rx_mtu,
 	return (c);
 }
 
+static struct gatt_op *
+op_of(struct att_trans *t)
+{
+
+	return ((struct gatt_op *)(void *)t);
+}
+
 static void
 op_free(struct gatt_op *op)
 {
@@ -250,18 +230,21 @@ op_free(struct gatt_op *op)
 	free(op);
 }
 
+static void
+op_release(struct att_trans *t)
+{
+
+	op_free(op_of(t));
+}
+
 /* Must not be called from one of this client's callbacks. */
 void
 gatt_free(struct gatt_client *c)
 {
-	struct gatt_op *op;
 
 	if (c == NULL)
 		return;
-	while ((op = STAILQ_FIRST(&c->queue)) != NULL) {
-		STAILQ_REMOVE_HEAD(&c->queue, next);
-		op_free(op);
-	}
+	att_free(c->att, op_release);
 	free(c);
 }
 
@@ -269,32 +252,29 @@ uint16_t
 gatt_mtu(const struct gatt_client *c)
 {
 
-	return (c->mtu);
+	return (att_mtu(c->att));
 }
 
 int
 gatt_dead(const struct gatt_client *c)
 {
 
-	return (c->dead);
+	return (att_dead(c->att));
 }
 
 time_t
 gatt_deadline(const struct gatt_client *c)
 {
 
-	return (c->pending != 0 ? c->deadline : 0);
+	return (att_deadline(c->att));
 }
 
-/* Remove the first procedure and report its result. */
+/* Report a procedure's result; it is no longer queued. */
 static void
-finish(struct gatt_client *c, int error)
+op_done(struct att_bearer *b __unused, struct att_trans *t, int error)
 {
-	struct gatt_op *op;
+	struct gatt_op *op = op_of(t);
 
-	if ((op = STAILQ_FIRST(&c->queue)) == NULL)
-		return;
-	STAILQ_REMOVE_HEAD(&c->queue, next);
 	if (op->type == OP_READ) {
 		if (error == 0)
 			op->read_done(op->cbarg, 0, op->buf, op->len);
@@ -305,51 +285,18 @@ finish(struct gatt_client *c, int error)
 	op_free(op);
 }
 
-/* The bearer can no longer be used: fail every procedure. */
-static void
-kill_bearer(struct gatt_client *c, int error)
-{
-
-	c->dead = 1;
-	c->pending = 0;
-	while (!STAILQ_EMPTY(&c->queue))
-		finish(c, error);
-}
-
-static int
-send_pdu(struct gatt_client *c, const uint8_t *pdu, size_t len)
-{
-
-	if (c->dead)
-		return (-1);
-	if (c->ops->send(c->arg, pdu, len) != 0) {
-		kill_bearer(c, GATT_ERR_CLOSED);
-		return (-1);
-	}
-	return (0);
-}
-
-static void
-send_request(struct gatt_client *c, const uint8_t *pdu, size_t len)
-{
-
-	c->pending = pdu[0];
-	c->deadline = mono_now() + GATT_TIMEOUT;
-	if (send_pdu(c, pdu, len) != 0)
-		c->pending = 0;
-}
-
 /* Send the next request of the first procedure, or finish it. */
 static int
-step(struct gatt_client *c, struct gatt_op *op)
+op_start(struct att_bearer *b, struct att_trans *t)
 {
-	uint8_t pdu[GATT_MAX_PDU];
+	struct gatt_op *op = op_of(t);
+	uint8_t pdu[ATT_MAX_PDU];
 
 	switch (op->type) {
 	case OP_MTU:
 		pdu[0] = ATT_EXCHANGE_MTU_REQ;
-		le16enc(&pdu[1], c->rx_mtu);
-		send_request(c, pdu, 3);
+		le16enc(&pdu[1], att_rx_mtu(b));
+		att_request(b, pdu, 3);
 		break;
 	case OP_SERVICES:
 	case OP_CHARACTERISTICS:
@@ -359,7 +306,7 @@ step(struct gatt_client *c, struct gatt_op *op)
 		le16enc(&pdu[3], op->end);
 		le16enc(&pdu[5], op->type == OP_SERVICES ?
 		    GATT_UUID_PRIMARY_SERVICE : GATT_UUID_CHARACTERISTIC);
-		send_request(c, pdu, 7);
+		att_request(b, pdu, 7);
 		break;
 	case OP_DESCRIPTORS:
 		/* A characteristic may have no descriptors (Part G 4.7.1). */
@@ -368,60 +315,60 @@ step(struct gatt_client *c, struct gatt_op *op)
 		pdu[0] = ATT_FIND_INFORMATION_REQ;
 		le16enc(&pdu[1], op->start);
 		le16enc(&pdu[3], op->end);
-		send_request(c, pdu, 5);
+		att_request(b, pdu, 5);
 		break;
 	case OP_READ:
 		if (op->len == 0) {
 			pdu[0] = ATT_READ_REQ;
 			le16enc(&pdu[1], op->handle);
-			send_request(c, pdu, 3);
+			att_request(b, pdu, 3);
 		} else {
 			pdu[0] = ATT_READ_BLOB_REQ;
 			le16enc(&pdu[1], op->handle);
 			le16enc(&pdu[3], op->len);
-			send_request(c, pdu, 5);
+			att_request(b, pdu, 5);
 		}
 		break;
 	case OP_WRITE:
 		pdu[0] = ATT_WRITE_REQ;
 		le16enc(&pdu[1], op->handle);
 		memcpy(&pdu[3], op->buf, op->len);
-		send_request(c, pdu, 3 + op->len);
+		att_request(b, pdu, 3 + op->len);
 		break;
 	}
 
 	return (1);
 }
 
-/* Start the first queued procedure if no request is outstanding. */
-static void
-kick(struct gatt_client *c)
-{
-	struct gatt_op *op;
-
-	while (!c->dead && c->pending == 0 &&
-	    (op = STAILQ_FIRST(&c->queue)) != NULL) {
-		if (step(c, op))
-			return;
-		finish(c, 0);
-	}
-}
-
 static struct gatt_op *
-enqueue(struct gatt_client *c, enum op_type type, void *cbarg)
+op_new(struct gatt_client *c, enum op_type type, void *cbarg)
 {
 	struct gatt_op *op;
 
-	if (c->dead) {
+	if (att_dead(c->att)) {
 		errno = EPIPE;
 		return (NULL);
 	}
 	if ((op = calloc(1, sizeof(*op))) == NULL)
 		return (NULL);
+	op->trans.start = op_start;
+	op->trans.response = op_response;
+	op->trans.done = op_done;
 	op->type = type;
 	op->cbarg = cbarg;
-	STAILQ_INSERT_TAIL(&c->queue, op, next);
 	return (op);
+}
+
+/* Queue a procedure; it may finish before this returns. */
+static int
+op_queue(struct gatt_client *c, struct gatt_op *op)
+{
+
+	if (att_queue(c->att, &op->trans) != 0) {
+		op_free(op);
+		return (-1);
+	}
+	return (0);
 }
 
 int
@@ -434,12 +381,11 @@ gatt_exchange_mtu(struct gatt_client *c, gatt_done_cb *done, void *cbarg)
 		errno = EALREADY;
 		return (-1);
 	}
-	if ((op = enqueue(c, OP_MTU, cbarg)) == NULL)
+	if ((op = op_new(c, OP_MTU, cbarg)) == NULL)
 		return (-1);
 	c->mtu_requested = 1;
 	op->done = done;
-	kick(c);
-	return (0);
+	return (op_queue(c, op));
 }
 
 int
@@ -448,14 +394,13 @@ gatt_discover_services(struct gatt_client *c, gatt_service_cb *found,
 {
 	struct gatt_op *op;
 
-	if ((op = enqueue(c, OP_SERVICES, cbarg)) == NULL)
+	if ((op = op_new(c, OP_SERVICES, cbarg)) == NULL)
 		return (-1);
 	op->start = 0x0001;
 	op->end = 0xffff;
 	op->found.service = found;
 	op->done = done;
-	kick(c);
-	return (0);
+	return (op_queue(c, op));
 }
 
 int
@@ -468,14 +413,13 @@ gatt_discover_characteristics(struct gatt_client *c, uint16_t start,
 		errno = EINVAL;
 		return (-1);
 	}
-	if ((op = enqueue(c, OP_CHARACTERISTICS, cbarg)) == NULL)
+	if ((op = op_new(c, OP_CHARACTERISTICS, cbarg)) == NULL)
 		return (-1);
 	op->start = start;
 	op->end = end;
 	op->found.characteristic = found;
 	op->done = done;
-	kick(c);
-	return (0);
+	return (op_queue(c, op));
 }
 
 int
@@ -484,14 +428,13 @@ gatt_discover_descriptors(struct gatt_client *c, uint16_t start,
 {
 	struct gatt_op *op;
 
-	if ((op = enqueue(c, OP_DESCRIPTORS, cbarg)) == NULL)
+	if ((op = op_new(c, OP_DESCRIPTORS, cbarg)) == NULL)
 		return (-1);
 	op->start = start;
 	op->end = end;
 	op->found.descriptor = found;
 	op->done = done;
-	kick(c);
-	return (0);
+	return (op_queue(c, op));
 }
 
 int
@@ -504,17 +447,15 @@ gatt_read(struct gatt_client *c, uint16_t handle, gatt_read_cb *done,
 		errno = EINVAL;
 		return (-1);
 	}
-	if ((op = enqueue(c, OP_READ, cbarg)) == NULL)
+	if ((op = op_new(c, OP_READ, cbarg)) == NULL)
 		return (-1);
 	if ((op->buf = malloc(GATT_MAX_VALUE)) == NULL) {
-		STAILQ_REMOVE(&c->queue, op, gatt_op, next);
 		op_free(op);
 		return (-1);
 	}
 	op->handle = handle;
 	op->read_done = done;
-	kick(c);
-	return (0);
+	return (op_queue(c, op));
 }
 
 int
@@ -525,14 +466,13 @@ gatt_write(struct gatt_client *c, uint16_t handle, const uint8_t *value,
 
 	/* Part F 3.4.5.1: the value is 0 to (ATT_MTU-3) octets */
 	/* ATT_MTU only grows, so this still holds when the write is sent */
-	if (handle == 0 || len > (size_t)c->mtu - 3) {
+	if (handle == 0 || len > (size_t)gatt_mtu(c) - 3) {
 		errno = handle == 0 ? EINVAL : EMSGSIZE;
 		return (-1);
 	}
-	if ((op = enqueue(c, OP_WRITE, cbarg)) == NULL)
+	if ((op = op_new(c, OP_WRITE, cbarg)) == NULL)
 		return (-1);
 	if (len > 0 && (op->buf = malloc(len)) == NULL) {
-		STAILQ_REMOVE(&c->queue, op, gatt_op, next);
 		op_free(op);
 		return (-1);
 	}
@@ -541,8 +481,7 @@ gatt_write(struct gatt_client *c, uint16_t handle, const uint8_t *value,
 	op->len = len;
 	op->handle = handle;
 	op->done = done;
-	kick(c);
-	return (0);
+	return (op_queue(c, op));
 }
 
 /* Write Without Response (Part G 4.9.1): a command, sent at once. */
@@ -550,29 +489,27 @@ int
 gatt_write_cmd(struct gatt_client *c, uint16_t handle, const uint8_t *value,
     size_t len)
 {
-	uint8_t pdu[GATT_MAX_PDU];
+	uint8_t pdu[ATT_MAX_PDU];
 
-	if (handle == 0 || len > (size_t)c->mtu - 3) {
+	if (handle == 0 || len > (size_t)gatt_mtu(c) - 3) {
 		errno = handle == 0 ? EINVAL : EMSGSIZE;
 		return (-1);
 	}
-	if (c->dead) {
+	if (att_dead(c->att)) {
 		errno = EPIPE;
 		return (-1);
 	}
 	pdu[0] = ATT_WRITE_CMD;
 	le16enc(&pdu[1], handle);
 	memcpy(&pdu[3], value, len);
-	return (send_pdu(c, pdu, 3 + len));
+	return (att_send(c->att, pdu, 3 + len));
 }
 
 void
 gatt_timeout(struct gatt_client *c)
 {
 
-	/* Part F 3.3.3: the transaction failed; no more PDUs on the bearer */
-	if (c->pending != 0)
-		kill_bearer(c, GATT_ERR_TIMEOUT);
+	att_timeout(c->att);
 }
 
 /* --- Responses to our requests --- */
@@ -603,7 +540,7 @@ got_services(struct gatt_op *op, const uint8_t *p, size_t n)
 	if (last == 0xffff)
 		return (0);
 	op->start = last + 1;
-	return (MORE);
+	return (ATT_MORE);
 }
 
 /* Read By Type, Characteristic (Part G 4.6.1) */
@@ -633,7 +570,7 @@ got_characteristics(struct gatt_op *op, const uint8_t *p, size_t n)
 	if (last >= op->end)
 		return (0);
 	op->start = last + 1;
-	return (MORE);
+	return (ATT_MORE);
 }
 
 /* Find Information (Part G 4.7.1) */
@@ -665,12 +602,12 @@ got_descriptors(struct gatt_op *op, const uint8_t *p, size_t n)
 	if (last >= op->end)
 		return (0);
 	op->start = last + 1;
-	return (MORE);
+	return (ATT_MORE);
 }
 
 /* Read and Read Long (Part G 4.8.1, 4.8.3) */
 static int
-got_value(struct gatt_client *c, struct gatt_op *op, const uint8_t *p,
+got_value(struct att_bearer *b, struct gatt_op *op, const uint8_t *p,
     size_t n)
 {
 	size_t part = n - 1;
@@ -680,99 +617,58 @@ got_value(struct gatt_client *c, struct gatt_op *op, const uint8_t *p,
 	memcpy(op->buf + op->len, &p[1], part);
 	op->len += part;
 	/* A full part means there may be more (Part F 3.4.4.5) */
-	if (part == (size_t)c->mtu - 1 && op->len < GATT_MAX_VALUE)
-		return (MORE);
+	if (part == (size_t)att_mtu(b) - 1 && op->len < GATT_MAX_VALUE)
+		return (ATT_MORE);
 	return (0);
 }
 
 /*
- * Handle a response.  Returns nothing; the first procedure goes on with
- * its next request or is finished.
+ * A response to a procedure's request, already matched to it by att.c:
+ * error is 0, or the code of an Error Response.
  */
-static void
-got_response(struct gatt_client *c, const uint8_t *p, size_t n)
+static int
+op_response(struct att_bearer *b, struct att_trans *t, int error,
+    const uint8_t *p, size_t n)
 {
-	struct gatt_op *op = STAILQ_FIRST(&c->queue);
-	int r;
+	struct gatt_op *op = op_of(t);
 
-	if (c->pending == 0 || op == NULL)
-		return;			/* nothing asked: ignore */
-
-	if (p[0] == ATT_ERROR_RSP) {
-		if (n != 5 || p[1] != c->pending)
-			r = GATT_ERR_PROTOCOL;
-		else if (p[4] == ATT_ERR_ATTRIBUTE_NOT_FOUND &&
+	if (error != 0) {
+		if (error == ATT_ERR_ATTRIBUTE_NOT_FOUND &&
 		    (op->type == OP_SERVICES ||
 		    op->type == OP_CHARACTERISTICS ||
 		    op->type == OP_DESCRIPTORS))
-			r = 0;		/* the end of a discovery */
-		else if (op->type == OP_READ && op->len > 0 &&
-		    (p[4] == ATT_ERR_ATTRIBUTE_NOT_LONG ||
-		    p[4] == ATT_ERR_INVALID_OFFSET))
-			r = 0;		/* the end of a long value */
-		else if (op->type == OP_MTU &&
-		    p[4] == ATT_ERR_REQUEST_NOT_SUPPORTED)
-			r = 0;		/* default MTU stays (Part G 4.3.1) */
-		else
-			r = p[4];
-	} else if (p[0] != c->pending + 1) {
-		r = GATT_ERR_PROTOCOL;
-	} else {
-		switch (op->type) {
-		case OP_MTU:
-			if (n != 3) {
-				r = GATT_ERR_PROTOCOL;
-				break;
-			}
-			/* Part F 3.4.2.2 */
-			if (le16dec(&p[1]) >= GATT_DEFAULT_MTU)
-				c->mtu = MIN(c->rx_mtu, le16dec(&p[1]));
-			r = 0;
-			break;
-		case OP_SERVICES:
-			r = got_services(op, p, n);
-			break;
-		case OP_CHARACTERISTICS:
-			r = got_characteristics(op, p, n);
-			break;
-		case OP_DESCRIPTORS:
-			r = got_descriptors(op, p, n);
-			break;
-		case OP_READ:
-			r = got_value(c, op, p, n);
-			break;
-		case OP_WRITE:
-			r = n == 1 ? 0 : GATT_ERR_PROTOCOL;
-			break;
-		default:
-			r = GATT_ERR_PROTOCOL;
-			break;
-		}
+			return (0);	/* the end of a discovery */
+		if (op->type == OP_READ && op->len > 0 &&
+		    (error == ATT_ERR_ATTRIBUTE_NOT_LONG ||
+		    error == ATT_ERR_INVALID_OFFSET))
+			return (0);	/* the end of a long value */
+		if (op->type == OP_MTU &&
+		    error == ATT_ERR_REQUEST_NOT_SUPPORTED)
+			return (0);	/* default MTU stays (Part G 4.3.1) */
+		return (error);
 	}
 
-	c->pending = 0;
-	if (r == MORE) {
-		step(c, op);
-		return;
+	switch (op->type) {
+	case OP_MTU:
+		if (n != 3)
+			return (GATT_ERR_PROTOCOL);
+		att_mtu_offered(b, le16dec(&p[1]));	/* Part F 3.4.2.2 */
+		return (0);
+	case OP_SERVICES:
+		return (got_services(op, p, n));
+	case OP_CHARACTERISTICS:
+		return (got_characteristics(op, p, n));
+	case OP_DESCRIPTORS:
+		return (got_descriptors(op, p, n));
+	case OP_READ:
+		return (got_value(b, op, p, n));
+	case OP_WRITE:
+		return (n == 1 ? 0 : GATT_ERR_PROTOCOL);
 	}
-	finish(c, r);
-	kick(c);
+	return (GATT_ERR_PROTOCOL);
 }
 
 /* --- Our GAP Service, for the peer's requests (Part F 3.4) --- */
-
-static void
-send_error(struct gatt_client *c, uint8_t req, uint16_t handle,
-    uint8_t code)
-{
-	uint8_t pdu[5];
-
-	pdu[0] = ATT_ERROR_RSP;
-	pdu[1] = req;
-	le16enc(&pdu[2], handle);
-	pdu[4] = code;
-	send_pdu(c, pdu, sizeof(pdu));
-}
 
 static const struct attr *
 attr_get(const struct gatt_client *c, uint16_t handle)
@@ -794,9 +690,10 @@ req_type(const uint8_t *p, size_t len, uint16_t *type)
 }
 
 static void
-serve(struct gatt_client *c, const uint8_t *p, size_t n)
+serve(void *arg, const uint8_t *p, size_t n)
 {
-	uint8_t rsp[GATT_MAX_PDU];
+	struct gatt_client *c = arg;
+	uint8_t rsp[ATT_MAX_PDU];
 	const struct attr *a;
 	size_t pos, vl, tl, l, i;
 	uint16_t start = 0, end = 0, type = 0, off, mtu;
@@ -815,19 +712,9 @@ serve(struct gatt_client *c, const uint8_t *p, size_t n)
 		break;
 	}
 
-	mtu = c->mtu;
+	mtu = att_mtu(c->att);
 	pos = 0;
 	switch (p[0]) {
-	case ATT_EXCHANGE_MTU_REQ:
-		if (n != 3)
-			goto invalid_pdu;
-		rsp[0] = ATT_EXCHANGE_MTU_RSP;
-		le16enc(&rsp[1], c->rx_mtu);
-		if (send_pdu(c, rsp, 3) == 0 &&
-		    le16dec(&p[1]) >= GATT_DEFAULT_MTU)
-			c->mtu = MIN(c->rx_mtu, le16dec(&p[1]));
-		return;
-
 	case ATT_FIND_INFORMATION_REQ:
 		if (n != 5)
 			goto invalid_pdu;
@@ -884,7 +771,7 @@ serve(struct gatt_client *c, const uint8_t *p, size_t n)
 		if (p[0] == ATT_READ_BY_GROUP_TYPE_REQ && (!known ||
 		    (type != GATT_UUID_PRIMARY_SERVICE &&
 		    type != GATT_UUID_SECONDARY_SERVICE))) {
-			send_error(c, p[0], start,
+			att_send_error(c->att, p[0], start,
 			    ATT_ERR_UNSUPPORTED_GROUP_TYPE);
 			return;
 		}
@@ -937,7 +824,8 @@ serve(struct gatt_client *c, const uint8_t *p, size_t n)
 		if ((a = attr_get(c, start)) == NULL)
 			goto invalid_handle;
 		if (off > a->len) {
-			send_error(c, p[0], start, ATT_ERR_INVALID_OFFSET);
+			att_send_error(c->att, p[0], start,
+			    ATT_ERR_INVALID_OFFSET);
 			return;
 		}
 		rsp[0] = ATT_READ_BLOB_RSP;
@@ -948,78 +836,28 @@ serve(struct gatt_client *c, const uint8_t *p, size_t n)
 
 	default:
 		/* Part F 3.4: other requests are not supported */
-		send_error(c, p[0], 0, ATT_ERR_REQUEST_NOT_SUPPORTED);
+		att_send_error(c->att, p[0], 0, ATT_ERR_REQUEST_NOT_SUPPORTED);
 		return;
 	}
 
-	send_pdu(c, rsp, pos);
+	att_send(c->att, rsp, pos);
 	return;
 
 invalid_pdu:
-	send_error(c, p[0], 0, ATT_ERR_INVALID_PDU);
+	att_send_error(c->att, p[0], 0, ATT_ERR_INVALID_PDU);
 	return;
 invalid_handle:
-	send_error(c, p[0], start, ATT_ERR_INVALID_HANDLE);
+	att_send_error(c->att, p[0], start, ATT_ERR_INVALID_HANDLE);
 	return;
 not_found:
-	send_error(c, p[0], start, ATT_ERR_ATTRIBUTE_NOT_FOUND);
+	att_send_error(c->att, p[0], start, ATT_ERR_ATTRIBUTE_NOT_FOUND);
 }
 
 /* --- Input --- */
 
-static int
-is_response(uint8_t opcode)
-{
-
-	switch (opcode) {
-	case ATT_ERROR_RSP:
-	case ATT_EXCHANGE_MTU_RSP:
-	case ATT_FIND_INFORMATION_RSP:
-	case ATT_FIND_BY_TYPE_VALUE_RSP:
-	case ATT_READ_BY_TYPE_RSP:
-	case ATT_READ_RSP:
-	case ATT_READ_BLOB_RSP:
-	case ATT_READ_MULTIPLE_RSP:
-	case ATT_READ_BY_GROUP_TYPE_RSP:
-	case ATT_WRITE_RSP:
-	case ATT_PREPARE_WRITE_RSP:
-	case ATT_EXECUTE_WRITE_RSP:
-	case ATT_READ_MULTIPLE_VARIABLE_RSP:
-		return (1);
-	}
-	return (0);
-}
-
 void
 gatt_input(struct gatt_client *c, const uint8_t *p, size_t n)
 {
-	uint8_t cfm;
 
-	if (n < 1 || n > GATT_MAX_PDU || c->dead)
-		return;
-
-	if (is_response(p[0])) {
-		got_response(c, p, n);
-		return;
-	}
-	switch (p[0]) {
-	case ATT_HANDLE_VALUE_NTF:
-		/* Part F 3.4.7.1: an invalid handle is ignored */
-		if (n >= 3 && le16dec(&p[1]) != 0)
-			c->ops->value(c->arg, le16dec(&p[1]), &p[3], n - 3, 0);
-		return;
-	case ATT_HANDLE_VALUE_IND:
-		/* Part F 3.4.7.2: confirmed even when invalid */
-		if (n >= 3 && le16dec(&p[1]) != 0)
-			c->ops->value(c->arg, le16dec(&p[1]), &p[3], n - 3, 1);
-		cfm = ATT_HANDLE_VALUE_CFM;
-		send_pdu(c, &cfm, 1);
-		return;
-	case ATT_HANDLE_VALUE_CFM:
-	case ATT_MULTIPLE_HANDLE_VALUE_NTF:
-		return;		/* we send no indications, enabled no MHVN */
-	}
-	if (p[0] & ATT_COMMAND_FLAG)
-		return;		/* Part F 3.4: unsupported commands ignored */
-	serve(c, p, n);
+	att_input(c->att, p, n);
 }
