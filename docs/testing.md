@@ -5,7 +5,8 @@
 (section 6, task A1, K93) and with `fbsd-ble`'s kernel changes (task A9,
 K122), and the kernel with extra checks (section 7,
 task A8b, K90). Stage 1 runs for `le_crypto`, `le_pairing`, `att`,
-`gatt` and `hogp` (tasks B1 to B4, K96, K103, K108, K128).
+`gatt`, `hogp` and `device_store` (tasks B1 to B5, K96, K103, K108, K128,
+K132).
 Marks such as **K52** refer to [PROVENANCE.md](../PROVENANCE.md).
 
 The test machine is a laptop in daily use: FreeBSD 15.1, UFS, an Intel AX201

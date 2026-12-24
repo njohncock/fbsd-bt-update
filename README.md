@@ -7,8 +7,8 @@ Bluetooth keyboards and mice use FreeBSD's own HID drivers. It builds on
 the existing Netgraph Bluetooth stack.
 
 **Status: early development.** The `bthid` kernel module, the LE pairing
-cryptography, the GATT client, HID over GATT and `fbsd-ble`'s kernel
-changes are written and tested.
+cryptography, the GATT client, HID over GATT, the device store and
+`fbsd-ble`'s kernel changes are written and tested.
 Nothing is ready to install yet.
 The first goal is one Bluetooth LE mouse working from pairing to pointer.
 

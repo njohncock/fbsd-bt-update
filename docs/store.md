@@ -1,6 +1,8 @@
 # Saved devices
 
-**Status: a design, version 0.** Nothing here has been built. Marks such as
+**Status: version 0, partly built.** Sections 2 to 4, 6 (`forget`) and 7
+are in `device_store.c`, without the cache and the `adapter` file (task B5,
+K129 to K132). Marks such as
 **K54** refer to [PROVENANCE.md](../PROVENANCE.md).
 
 ## 1. Where
