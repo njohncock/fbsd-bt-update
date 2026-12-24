@@ -3,7 +3,7 @@
 **Status: track C in progress.** Done: tasks 1 to 4, A1 to A9 and B1 to B5
 (D78). They covered Phase 1a and the parts of the first working mouse that
 need no kernel. Track C, the rest of that mouse, is in section 5 (D79); C1
-is done (D80).
+and C2 are done (D80, D81).
 
 ## 1. Who does what
 
@@ -121,7 +121,7 @@ adapter and the mouse.
 | --- | --- | --- |
 | C1 | `priv.c`: the one internal interface for privileged actions (roadmap 3.6), run inside `bluetoothd` for now, as [casper.md](casper.md) section 7 allows: `adapter_list`, `adapter_attach`, `l2cap_connect` (ATT and SMP, by name), `bthid_open`, with the service's argument checks | Tests 1 to 3 of casper.md section 9, adapted to the functions, pass |
 | C2 | `hci.c`: one raw HCI socket per adapter; the LE events handed out by link; commands sent one at a time; the auto-connect list set as `fbsd-ble` does it (accept list, then the node's auto-connect setting, K111) | Tests with event bytes played over a socket pair pass, damaged events among them |
-| C3 | `le.c`, connections: `start`, `scan`, `connect`, `reconnect_set`; on a connection, the SMP and ATT sockets, encryption with a saved key, and `connected`, `secured`, `key_refused`, `disconnected` | Tests with a fake `hci.c` and the simulated device: a link that drops at each step, a refused key |
+| C3 | `le.c`, connections: `start` (including the event masks, so that LE events arrive on a stock system: K135), `scan`, `connect`, `reconnect_set`; on a connection, the SMP and ATT sockets, encryption with a saved key, and `connected`, `secured`, `key_refused`, `disconnected` | Tests with a fake `hci.c` and the simulated device: a link that drops at each step, a refused key |
 | C4 | `le.c`, pairing through `le_pairing.c`: `pair`, `answer`, `needs_agreement`, `keys` | Pairing through the engine with the test peer, cancelled and dropped at each step |
 | C5 | `le.c`, HID through `hogp.c` once the link is encrypted: `hid_service`, `hid_report`, `hid_ready`, output reports | The simulated mouse's reports arrive as events; a drop during setup ends cleanly |
 | C6 | `bluetoothd.c`, `device.c`, `pairing.c`, `hid.c`: the main loop (`kqueue`, timers, events queued for the next turn), known devices from the store, the reconnect list, keys saved before success is told, `forget`, one `/dev/bthid` for each HID service, kept through a sleep (O2) | Tests with a fake engine giving events in any order, and a fake `/dev/bthid` |

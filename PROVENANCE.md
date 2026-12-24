@@ -2096,6 +2096,7 @@ for, and are proposals until the owner or a test changes them.
 | D78 | Task B5 is done (K129 to K132): `device_store.c` writes and reads device files strictly, saves them safely, forgets them, reads an adapter's directory as store.md section 4 says, and works in capability mode with 11 rights; tests 1 to 6 of store.md section 7 pass, without the cache rows. Test 3 stops a process and test 4 uses a file size limit: a real power cut and a real full disk were not made. The cache, the `adapter` file and import are left for their phases (store.md section 8). With B5 the first tasks of docs/tasks.md are all done. Decided by the owner | 3.2, 3.6 | K129, K130, K131, K132 |
 | D79 | Track C of docs/tasks.md, C1 to C8, is the plan for the first working mouse. For that milestone `bluetoothd` uses the adapter graph that `/etc/rc.d/bluetooth` builds, as `hcsecd` and `bthidd` do; building it through `libnetgraph` stays in Phase 2a. Decided by the owner | 3.6, 3.7 | D78 |
 | D80 | Task C1 is done (K133): `priv.c` passes tests 1 to 3 of docs/casper.md section 9. The other commands' tests with real sockets wait for C8. Decided by the owner | 3.6 | K133 |
+| D81 | Task C2 is done (K135): `hci.c` passes its tests with event bytes over a socket pair, damaged ones among them. Setting the event masks so that LE events arrive on a stock system (K135) belongs to C3's `start`. Decided by the owner | 3.2 | K135 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
