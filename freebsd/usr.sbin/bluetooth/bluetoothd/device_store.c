@@ -32,9 +32,12 @@
  */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "device_store.h"
 
@@ -624,4 +627,130 @@ device_store_parse(const char *buf, size_t len,
 		seen |= bit;
 	}
 	DAMAGED("cut off");
+}
+
+/* --- Files --- */
+
+#ifdef DEVICE_STORE_TESTING
+void	(*device_store_step)(int step);
+#define	STEP(n) do {							\
+	if (device_store_step != NULL)					\
+		device_store_step(n);					\
+} while (0)
+#else
+#define	STEP(n)	do { } while (0)
+#endif
+
+void
+device_store_new_id(uint8_t id[DEVICE_STORE_ID_SIZE])
+{
+
+	arc4random_buf(id, DEVICE_STORE_ID_SIZE);
+}
+
+void
+device_store_file(const uint8_t id[DEVICE_STORE_ID_SIZE], const char *suffix,
+    char name[DEVICE_STORE_NAME_SIZE])
+{
+	int i;
+
+	for (i = 0; i < DEVICE_STORE_ID_SIZE; i++) {
+		name[2 * i] = hexdigits[id[i] >> 4];
+		name[2 * i + 1] = hexdigits[id[i] & 0xf];
+	}
+	strlcpy(name + 2 * DEVICE_STORE_ID_SIZE, suffix,
+	    DEVICE_STORE_NAME_SIZE - 2 * DEVICE_STORE_ID_SIZE);
+}
+
+static int
+write_all(int fd, const char *p, size_t n)
+{
+	ssize_t w;
+
+	while (n > 0) {
+		if ((w = write(fd, p, n)) < 0) {
+			if (errno == EINTR)
+				continue;
+			return (-1);
+		}
+		p += w;
+		n -= w;
+	}
+	return (0);
+}
+
+/*
+ * store.md, section 3: write a temporary file, flush it, rename it over
+ * the old one, flush the directory.  rename(2) keeps the old or the new
+ * file under the name across a crash (K55).
+ */
+int
+device_store_save(int dirfd, const struct device_store_device *d)
+{
+	char text[DEVICE_STORE_FILE_MAX], tmp[DEVICE_STORE_NAME_SIZE];
+	char name[DEVICE_STORE_NAME_SIZE];
+	int fd, len, saved;
+
+	if ((len = device_store_format(d, text, sizeof(text))) < 0)
+		return (-1);
+	device_store_file(d->id, ".device.tmp", tmp);
+	device_store_file(d->id, ".device", name);
+	fd = openat(dirfd, tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW |
+	    O_CLOEXEC, 0600);
+	if (fd < 0)
+		return (-1);
+	STEP(1);
+	if (write_all(fd, text, len / 2) != 0)
+		goto fail;
+	STEP(2);
+	if (write_all(fd, text + len / 2, len - len / 2) != 0)
+		goto fail;
+	STEP(3);
+	/* Otherwise a power cut can leave the new name on an empty file. */
+	if (fsync(fd) != 0)
+		goto fail;
+	STEP(4);
+	if (close(fd) != 0) {
+		fd = -1;
+		goto fail;
+	}
+	fd = -1;
+	if (renameat(dirfd, tmp, dirfd, name) != 0)
+		goto fail;
+	STEP(5);
+	if (fsync(dirfd) != 0) {
+		errno = EIO;
+		return (-1);
+	}
+	STEP(6);
+	return (0);
+fail:
+	saved = errno;
+	if (fd >= 0)
+		close(fd);
+	unlinkat(dirfd, tmp, 0);
+	errno = saved;
+	return (-1);
+}
+
+/*
+ * The cache goes first: a stop in between leaves a device without its
+ * cache, which may be deleted at any time (store.md, section 1), never a
+ * cache without its device.
+ */
+int
+device_store_forget(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE])
+{
+	static const char *const suffixes[] = {
+		".cache", ".device.tmp", ".device"
+	};
+	char name[DEVICE_STORE_NAME_SIZE];
+	size_t i;
+
+	for (i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); i++) {
+		device_store_file(id, suffixes[i], name);
+		if (unlinkat(dirfd, name, 0) != 0 && errno != ENOENT)
+			return (-1);
+	}
+	return (fsync(dirfd));
 }

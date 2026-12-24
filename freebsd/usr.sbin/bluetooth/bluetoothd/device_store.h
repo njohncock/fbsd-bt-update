@@ -129,4 +129,31 @@ int	device_store_parse(const char *buf, size_t len,
 int	device_store_valid(const struct device_store_device *d,
 	    const char **why);
 
+/*
+ * Files in an adapter's directory, given as a descriptor opened at start
+ * (store.md, section 3): "<id>.device", "<id>.cache" and, while a device
+ * is being saved, "<id>.device.tmp", the ID as 32 lower-case hex digits.
+ */
+#define	DEVICE_STORE_NAME_SIZE	(2 * DEVICE_STORE_ID_SIZE + 12)	/* .tmp */
+
+void	device_store_new_id(uint8_t id[DEVICE_STORE_ID_SIZE]);
+void	device_store_file(const uint8_t id[DEVICE_STORE_ID_SIZE],
+	    const char *suffix, char name[DEVICE_STORE_NAME_SIZE]);
+
+/*
+ * Save a device under its ID, replacing its file in one step: 0, or -1
+ * with errno.  After -1 the old file is still there, unless errno is
+ * EIO, from flushing the directory: the new file is then in place but
+ * may not survive a power cut.
+ */
+int	device_store_save(int dirfd, const struct device_store_device *d);
+
+/* Delete a device's files; 0 if none are left, or -1 with errno. */
+int	device_store_forget(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE]);
+
+#ifdef DEVICE_STORE_TESTING
+/* Called at each step of device_store_save(), for the tests only. */
+extern void	(*device_store_step)(int step);
+#endif
+
 #endif /* !_DEVICE_STORE_H_ */

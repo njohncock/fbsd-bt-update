@@ -26,16 +26,24 @@
  */
 
 /*
- * Tests for the device file format of device_store.c: docs/store.md,
- * section 7, tests 1 and 2, and the strictness that test 2 relies on.
+ * Tests for device_store.c, docs/store.md section 7: the file format
+ * (tests 1 and 2, and the strictness that test 2 relies on), and saving
+ * and forgetting (tests 3 and 4).  Built with DEVICE_STORE_TESTING.
  */
 
 #include <sys/param.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 
 #include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <atf-c.h>
 
@@ -464,6 +472,324 @@ ATF_TC_BODY(format_refuses, tc)
 	ATF_CHECK_EQ(len, device_store_format(&d, text, len + 1));
 }
 
+/* --- Saving and forgetting --- */
+
+/* A fresh directory in the test's own working directory */
+static int
+fresh_dir(void)
+{
+	char path[] = "store.XXXXXX";
+	int fd;
+
+	ATF_REQUIRE(mkdtemp(path) != NULL);
+	ATF_REQUIRE((fd = open(path, O_RDONLY | O_DIRECTORY)) >= 0);
+	return (fd);
+}
+
+/* A file's contents, or -1 if it does not exist */
+static int
+read_file(int dirfd, const char *name, char *buf, size_t size)
+{
+	ssize_t n;
+	int fd;
+
+	if ((fd = openat(dirfd, name, O_RDONLY)) < 0) {
+		ATF_REQUIRE_EQ(ENOENT, errno);
+		return (-1);
+	}
+	n = read(fd, buf, size);
+	ATF_REQUIRE(n >= 0);
+	close(fd);
+	return ((int)n);
+}
+
+static int
+exists(int dirfd, const char *name)
+{
+	struct stat st;
+
+	return (fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW) == 0);
+}
+
+static int
+same_text(int dirfd, const char *name, const struct device_store_device *d)
+{
+	char want[sizeof(text)], got[sizeof(text)];
+	int wlen, glen;
+
+	wlen = device_store_format(d, want, sizeof(want));
+	ATF_REQUIRE(wlen > 0);
+	glen = read_file(dirfd, name, got, sizeof(got));
+	return (glen == wlen && memcmp(want, got, wlen) == 0);
+}
+
+ATF_TC_WITHOUT_HEAD(ids_and_names);
+ATF_TC_BODY(ids_and_names, tc)
+{
+	uint8_t a[DEVICE_STORE_ID_SIZE], b[DEVICE_STORE_ID_SIZE];
+	char name[DEVICE_STORE_NAME_SIZE];
+	int i;
+
+	device_store_new_id(a);
+	device_store_new_id(b);
+	ATF_CHECK(memcmp(a, b, sizeof(a)) != 0);
+	for (i = 0; i < DEVICE_STORE_ID_SIZE; i++)
+		a[i] = (uint8_t)(0x0f * i);
+	device_store_file(a, ".device.tmp", name);
+	ATF_CHECK_STREQ("000f1e2d3c4b5a69788796a5b4c3d2e1.device.tmp", name);
+	device_store_file(a, ".cache", name);
+	ATF_CHECK_STREQ("000f1e2d3c4b5a69788796a5b4c3d2e1.cache", name);
+}
+
+ATF_TC_WITHOUT_HEAD(save_and_replace);
+ATF_TC_BODY(save_and_replace, tc)
+{
+	struct device_store_device d, back;
+	char name[DEVICE_STORE_NAME_SIZE], tmp[DEVICE_STORE_NAME_SIZE];
+	char buf[sizeof(text)];
+	struct stat st;
+	int dirfd, len;
+
+	dirfd = fresh_dir();
+	le_device(&d);
+	device_store_new_id(d.id);
+	device_store_file(d.id, ".device", name);
+	device_store_file(d.id, ".device.tmp", tmp);
+	ATF_REQUIRE_EQ(0, device_store_save(dirfd, &d));
+	ATF_CHECK(same_text(dirfd, name, &d));
+	ATF_CHECK(!exists(dirfd, tmp));
+	/* Closed to everyone else (store.md, section 1) */
+	ATF_REQUIRE_EQ(0, fstatat(dirfd, name, &st, 0));
+	ATF_CHECK_EQ(0600, st.st_mode & 07777);
+	ATF_CHECK(S_ISREG(st.st_mode));
+
+	/* Replaced, and read back the same */
+	memcpy(d.alias, "Desk", 4);
+	d.alias_len = 4;
+	ATF_REQUIRE_EQ(0, device_store_save(dirfd, &d));
+	ATF_CHECK(same_text(dirfd, name, &d));
+	len = read_file(dirfd, name, buf, sizeof(buf));
+	memset(&back, 0, sizeof(back));
+	memcpy(back.id, d.id, sizeof(back.id));
+	ATF_REQUIRE_EQ(0, device_store_parse(buf, len, &back, NULL));
+	ATF_CHECK(memcmp(&d, &back, sizeof(d)) == 0);
+	close(dirfd);
+}
+
+/* Nothing is written for a device that could not be read back */
+ATF_TC_WITHOUT_HEAD(save_refuses_invalid);
+ATF_TC_BODY(save_refuses_invalid, tc)
+{
+	struct device_store_device d;
+	char name[DEVICE_STORE_NAME_SIZE], tmp[DEVICE_STORE_NAME_SIZE];
+	int dirfd;
+
+	dirfd = fresh_dir();
+	le_device(&d);
+	d.ltk.size = 3;
+	errno = 0;
+	ATF_CHECK_EQ(-1, device_store_save(dirfd, &d));
+	ATF_CHECK_EQ(EINVAL, errno);
+	device_store_file(d.id, ".device", name);
+	device_store_file(d.id, ".device.tmp", tmp);
+	ATF_CHECK(!exists(dirfd, name));
+	ATF_CHECK(!exists(dirfd, tmp));
+	close(dirfd);
+}
+
+static int	stop_at;
+
+static void
+stop_here(int step)
+{
+
+	if (step == stop_at)
+		_exit(0);
+}
+
+/* Save in a child that stops at the given step, as a crash would. */
+static void
+save_stopped(int dirfd, const struct device_store_device *d, int step)
+{
+	pid_t pid;
+	int status;
+
+	ATF_REQUIRE((pid = fork()) >= 0);
+	if (pid == 0) {
+		stop_at = step;
+		device_store_step = stop_here;
+		device_store_save(dirfd, d);
+		_exit(1);
+	}
+	ATF_REQUIRE_EQ(pid, waitpid(pid, &status, 0));
+	ATF_REQUIRE_MSG(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "step %d not reached", step);
+}
+
+/*
+ * Test 3: stopping at each step of store.md section 3 leaves the old or
+ * the new file under the name, never anything else.  The process stops;
+ * a power cut, which the flushes are for, cannot be made here.
+ */
+ATF_TC_WITHOUT_HEAD(stop_at_each_step);
+ATF_TC_BODY(stop_at_each_step, tc)
+{
+	struct device_store_device old, new;
+	char name[DEVICE_STORE_NAME_SIZE], tmp[DEVICE_STORE_NAME_SIZE];
+	int dirfd, step;
+
+	dirfd = fresh_dir();
+	le_device(&old);
+	device_store_new_id(old.id);
+	new = old;
+	memcpy(new.alias, "New", 3);
+	new.alias_len = 3;
+	device_store_file(old.id, ".device", name);
+	device_store_file(old.id, ".device.tmp", tmp);
+
+	for (step = 1; step <= 6; step++) {
+		ATF_REQUIRE_EQ(0, device_store_save(dirfd, &old));
+		save_stopped(dirfd, &new, step);
+		/* Up to the rename the old file; from it on the new one */
+		if (step <= 4)
+			ATF_CHECK_MSG(same_text(dirfd, name, &old),
+			    "step %d", step);
+		else
+			ATF_CHECK_MSG(same_text(dirfd, name, &new),
+			    "step %d", step);
+		/* A left-over temporary file is for reading to delete */
+		unlinkat(dirfd, tmp, 0);
+	}
+
+	/* With no file before: none, or the new one */
+	for (step = 1; step <= 6; step++) {
+		ATF_REQUIRE_EQ(0, device_store_forget(dirfd, old.id));
+		save_stopped(dirfd, &new, step);
+		if (step <= 4)
+			ATF_CHECK_MSG(!exists(dirfd, name), "step %d", step);
+		else
+			ATF_CHECK_MSG(same_text(dirfd, name, &new),
+			    "step %d", step);
+	}
+	close(dirfd);
+}
+
+/*
+ * Test 4: a full disk.  A file size limit makes the write fail with
+ * EFBIG, by the same path a full disk takes with ENOSPC: the old file
+ * stays, no temporary file is left, and the caller is told.
+ */
+ATF_TC_WITHOUT_HEAD(disk_full);
+ATF_TC_BODY(disk_full, tc)
+{
+	struct device_store_device old, new;
+	char name[DEVICE_STORE_NAME_SIZE], tmp[DEVICE_STORE_NAME_SIZE];
+	struct rlimit rl;
+	pid_t pid;
+	int dirfd, status, limit;
+
+	dirfd = fresh_dir();
+	full_device(&old);
+	device_store_new_id(old.id);
+	new = old;
+	new.reconnect = 0;
+	device_store_file(old.id, ".device", name);
+	device_store_file(old.id, ".device.tmp", tmp);
+	ATF_REQUIRE_EQ(0, device_store_save(dirfd, &old));
+
+	/* Room for nothing, for part of the first write, and the second */
+	for (limit = 0; limit <= 1200; limit += 600) {
+		ATF_REQUIRE((pid = fork()) >= 0);
+		if (pid == 0) {
+			signal(SIGXFSZ, SIG_IGN);
+			rl.rlim_cur = rl.rlim_max = limit;
+			if (setrlimit(RLIMIT_FSIZE, &rl) != 0)
+				_exit(2);
+			errno = 0;
+			if (device_store_save(dirfd, &new) != -1)
+				_exit(3);
+			_exit(errno == EFBIG ? 0 : 4);
+		}
+		ATF_REQUIRE_EQ(pid, waitpid(pid, &status, 0));
+		ATF_CHECK_MSG(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+		    "limit %d: status %d", limit, status);
+		ATF_CHECK_MSG(same_text(dirfd, name, &old), "limit %d", limit);
+		ATF_CHECK_MSG(!exists(dirfd, tmp), "limit %d", limit);
+	}
+	close(dirfd);
+}
+
+/* A failed rename keeps the old state and removes the temporary file */
+ATF_TC_WITHOUT_HEAD(save_fails_cleanly);
+ATF_TC_BODY(save_fails_cleanly, tc)
+{
+	struct device_store_device d;
+	char name[DEVICE_STORE_NAME_SIZE], tmp[DEVICE_STORE_NAME_SIZE];
+	char inside[DEVICE_STORE_NAME_SIZE + 8];
+	int dirfd;
+
+	dirfd = fresh_dir();
+	le_device(&d);
+	device_store_new_id(d.id);
+	device_store_file(d.id, ".device", name);
+	device_store_file(d.id, ".device.tmp", tmp);
+
+	/* The name is a directory that is not empty */
+	ATF_REQUIRE_EQ(0, mkdirat(dirfd, name, 0700));
+	snprintf(inside, sizeof(inside), "%s/x", name);
+	ATF_REQUIRE(openat(dirfd, inside, O_WRONLY | O_CREAT, 0600) >= 0);
+	ATF_CHECK_EQ(-1, device_store_save(dirfd, &d));
+	ATF_CHECK(errno != 0);
+	ATF_CHECK(!exists(dirfd, tmp));
+	ATF_CHECK(exists(dirfd, inside));
+
+	/* A link planted at the temporary name is not followed */
+	ATF_REQUIRE_EQ(0, unlinkat(dirfd, inside, 0));
+	ATF_REQUIRE_EQ(0, unlinkat(dirfd, name, AT_REMOVEDIR));
+	ATF_REQUIRE_EQ(0, symlinkat("elsewhere", dirfd, tmp));
+	ATF_CHECK_EQ(-1, device_store_save(dirfd, &d));
+	ATF_CHECK(!exists(dirfd, "elsewhere"));
+	ATF_CHECK(!exists(dirfd, name));
+	close(dirfd);
+}
+
+ATF_TC_WITHOUT_HEAD(forget);
+ATF_TC_BODY(forget, tc)
+{
+	struct device_store_device a, b;
+	char name[DEVICE_STORE_NAME_SIZE];
+	int dirfd, fd;
+
+	dirfd = fresh_dir();
+	le_device(&a);
+	device_store_new_id(a.id);
+	bare_device(&b);
+	device_store_new_id(b.id);
+	ATF_REQUIRE_EQ(0, device_store_save(dirfd, &a));
+	ATF_REQUIRE_EQ(0, device_store_save(dirfd, &b));
+	device_store_file(a.id, ".cache", name);
+	ATF_REQUIRE((fd = openat(dirfd, name, O_WRONLY | O_CREAT,
+	    0600)) >= 0);
+	close(fd);
+	device_store_file(a.id, ".device.tmp", name);
+	ATF_REQUIRE((fd = openat(dirfd, name, O_WRONLY | O_CREAT,
+	    0600)) >= 0);
+	close(fd);
+
+	ATF_CHECK_EQ(0, device_store_forget(dirfd, a.id));
+	device_store_file(a.id, ".device", name);
+	ATF_CHECK(!exists(dirfd, name));
+	device_store_file(a.id, ".cache", name);
+	ATF_CHECK(!exists(dirfd, name));
+	device_store_file(a.id, ".device.tmp", name);
+	ATF_CHECK(!exists(dirfd, name));
+	device_store_file(b.id, ".device", name);
+	ATF_CHECK(same_text(dirfd, name, &b));
+	/* Succeeds when nothing is there (store.md, section 6) */
+	ATF_CHECK_EQ(0, device_store_forget(dirfd, a.id));
+	close(dirfd);
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 
@@ -474,6 +800,13 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, refused_files);
 	ATF_TP_ADD_TC(tp, newer_version);
 	ATF_TP_ADD_TC(tp, format_refuses);
+	ATF_TP_ADD_TC(tp, ids_and_names);
+	ATF_TP_ADD_TC(tp, save_and_replace);
+	ATF_TP_ADD_TC(tp, save_refuses_invalid);
+	ATF_TP_ADD_TC(tp, stop_at_each_step);
+	ATF_TP_ADD_TC(tp, disk_full);
+	ATF_TP_ADD_TC(tp, save_fails_cleanly);
+	ATF_TP_ADD_TC(tp, forget);
 
 	return (atf_no_error());
 }

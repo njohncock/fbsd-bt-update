@@ -1764,6 +1764,43 @@ warnings. `kyua test`: 88 of 88 passed. The 7 tests pass under
 AddressSanitizer and UndefinedBehaviorSanitizer with no reports; leaks
 were not checked. Nothing writes files yet.
 
+#### K130. Device files are saved safely and forgotten (2026-12-25, Tested)
+Task B5, part B5b, as agreed. `device_store_save()` follows store.md
+section 3 in an adapter's directory, given as a descriptor: write
+`<id>.device.tmp`, `fsync` it, `renameat` it over `<id>.device`, `fsync`
+the directory (K55). The ID is 128 bits from `arc4random_buf(3)`,
+written as 32 lower-case hex digits (agreed). The temporary file is
+opened with `O_NOFOLLOW` and mode 0600; on any failure before the rename
+it is removed and the old file stays. A failed flush of the directory
+after the rename is reported as EIO: the new file is then in place but
+may not survive a power cut (Judgement: the caller must not tell the
+user it was saved). `device_store_forget()` removes `<id>.cache`,
+`<id>.device.tmp` and `<id>.device`, in that order, so a stop in between
+leaves a device without its cache, which store.md section 1 allows, never
+a cache without its device (Judgement); it succeeds when they are
+absent (store.md section 6), then flushes the directory. With
+`DEVICE_STORE_TESTING` only, a hook is called at each of six steps.
+
+Tests, store.md section 7: test 3, `stop_at_each_step`, stops a child
+process at each step, with and without an old file: up to the rename the
+old file (or none) is there, from it on the new one, byte for byte.
+Test 4, `disk_full`: a file size limit (`RLIMIT_FSIZE`, `SIGXFSZ`
+ignored) makes the write fail with EFBIG, at no room, part way into the
+first half and into the second; the old file stays, no temporary file is
+left, and the error is returned. A full disk (ENOSPC) takes the same
+path but was not made. Also `ids_and_names`, `save_and_replace` (mode
+0600), `save_refuses_invalid`, `save_fails_cleanly` (a failed rename; a
+planted link not followed), `forget`. Seven deliberate breaks in scratch
+builds (writing straight to the name; the temporary file left after a
+failure; links followed; mode 0644; `forget` failing on a missing file;
+`forget` skipping the temporary file; an error not reported) each make
+a test fail. Not testable here: a missing `fsync`, and a real power cut,
+since a stopped process leaves the kernel's caches in place. Built with
+`WARNS=6`: no warnings. `kyua test`: 95 of 95 passed. The 14 store tests
+pass under AddressSanitizer and UndefinedBehaviorSanitizer with no
+reports; leaks were not checked. Only temporary directories in the test
+work directory were used.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

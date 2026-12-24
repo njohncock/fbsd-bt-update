@@ -10,6 +10,8 @@ ATF_TESTS_C+=	hogp_test
 SRCS.hogp_test=	hogp_test.c simdev.c hogp.c gatt.c att.c
 ATF_TESTS_C+=	device_store_test
 SRCS.device_store_test=	device_store_test.c device_store.c
+CFLAGS.device_store.c+=	-DDEVICE_STORE_TESTING
+CFLAGS.device_store_test.c+=	-DDEVICE_STORE_TESTING
 
 .if ${MK_OPENSSL} != "no"
 ATF_TESTS_C+=	le_crypto_test
