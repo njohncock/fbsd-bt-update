@@ -73,6 +73,7 @@ Original code and changes in this repository are BSD-2-Clause
 | S13 | Project planning documents | an earlier roadmap, a list of architecture risks and an earlier provenance policy, by the project owner, 2026-12 | This project's own | Starting point of the design. Merged into ROADMAP.md and this file. |
 | S14 | Device Information Service | v1.2, version date 2023-06-21, 16 pages, SHA-256 `b0addf04379b9e986fd506d905b5785bd7fd0a81006a8d047c30bd950f126e4c` | © Bluetooth SIG | PnP ID. Cited as "DIS". |
 | S15 | Device Identification Specification | V12r00, adopted 2006-04-27, 20 pages, file `DI_SPEC_V12r00.pdf`, SHA-256 `a4b1f2461b2d0b7829f3b79300c261e5df0d5765b73b7262f99eadd26526f3ca`. Not the same as S14, the Device Information Service. Cited as "DI". | © Bluetooth SIG | The PnP Information SDP record of Classic devices, later |
+| S16 | Supplement to the Bluetooth Core Specification (CSS) | v16, version date 2026-11-02, 44 pages, file `CSS_v16.pdf`, SHA-256 `835d97b23d8d3a19c5b09ef14e594d78fbea1a975d4e7552139c8e3853e31847`. Defines the AD data types | | |
 
 ### 3.1 Hardware tests
 
@@ -2093,6 +2094,18 @@ octet too long), which were filled, and then they were caught. Built with
 AddressSanitizer and UndefinedBehaviorSanitizer; leaks not checked.
 Nothing touched the adapter.
 
+#### K137. Names and Appearance in advertising data (2026-12-25, Read)
+Closes the first open point of K136, with S16. CSS v16, Part A, 1.2: the
+Shortened and Complete Local Name are `utf8s`, and a shortened name holds
+only contiguous characters from the beginning of the full name; 1.12:
+Appearance is a `uint16`, an Assigned Numbers value. The types are those
+of Core v7.0, Vol 1 Part E, 2.9: values are stored little-endian in the
+fewest octets, so a `uint16` is 2 octets, least significant first. This
+is what `le.c` does: Appearance only when exactly 2 octets, read
+little-endian; a name as its bytes, a complete one kept over a shortened
+one. Whether the bytes are valid UTF-8 is checked by the daemon before a
+client sees them (docs/client.md, section 4). No code changed.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -2183,6 +2196,7 @@ for, and are proposals until the owner or a test changes them.
 | D79 | Track C of docs/tasks.md, C1 to C8, is the plan for the first working mouse. For that milestone `bluetoothd` uses the adapter graph that `/etc/rc.d/bluetooth` builds, as `hcsecd` and `bthidd` do; building it through `libnetgraph` stays in Phase 2a. Decided by the owner | 3.6, 3.7 | D78 |
 | D80 | Task C1 is done (K133): `priv.c` passes tests 1 to 3 of docs/casper.md section 9. The other commands' tests with real sockets wait for C8. Decided by the owner | 3.6 | K133 |
 | D81 | Task C2 is done (K135): `hci.c` passes its tests with event bytes over a socket pair, damaged ones among them. Setting the event masks so that LE events arrive on a stock system (K135) belongs to C3's `start`. Decided by the owner | 3.2 | K135 |
+| D82 | Task C3 is done (K136, K137): the LE engine's connections pass their tests, with a link that drops at each step and a refused key. The tests use the real `hci.c` with the test playing the adapter, in place of a fake `hci.c`, as agreed. Decided by the owner | 3.2 | K136, K137 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

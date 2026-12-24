@@ -56,6 +56,6 @@ the document for the task at hand.
 
 | What | Where |
 | --- | --- |
-| Specifications: Core v7.0, HOGP v1.2, HIDS v1.1, Assigned Numbers, DIS v1.2, DI V12r00 | `refs/`, ignored by git. Check them against the checksums in PROVENANCE.md, section 3 |
+| Specifications: Core v7.0, HOGP v1.2, HIDS v1.1, Assigned Numbers, DIS v1.2, DI V12r00, CSS v16 | `refs/`, ignored by git. Check them against the checksums in PROVENANCE.md, section 3 |
 | FreeBSD source, `main` and `releng/15.1` | A clone beside this one, at the commits in section 3 |
 | `fbsd-ble` | A clone beside this one, **including the branch `claude/quirky-maxwell-l69d71`** (docs/reuse.md) |
