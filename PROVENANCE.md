@@ -1108,6 +1108,17 @@ of 14 passed. Not tested: that generated keys are in range, since
 nothing outside the file can read a private value; generation uses the
 same check that the test shows working in `import`.
 
+#### K99. `fbsd-ble`'s LE pairing files are copied unchanged (2026-12-24, Tested)
+Task B2, step 1. `btsm.c`, `btsm.h` and `tests/btsm_test.c` were taken
+with `git show` from S2 at `4919de3` (`freebsd/usr.sbin/bluetooth/hcsecd/`),
+where they last changed in `ca882fb`, and put under
+`freebsd/usr.sbin/bluetooth/bluetoothd/` with their names kept. Their git
+object IDs equal the originals: `33dc6b58`, `dab04518` and `905130e8`.
+All three carry the full BSD-2-Clause notice of K95, word for word
+(rule 3, checked file by file). Their comments cite only the Core
+specification, with no `fbsd-ble` K or D numbers. The section numbers
+they cite are not checked yet. Not built: no Makefile names them yet.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
