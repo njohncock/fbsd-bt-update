@@ -1,9 +1,8 @@
 # First tasks, and how we work
 
-**Status: first tasks done; track C proposed.** Done: tasks 1 to 4, A1 to A9
-and B1 to B5 (D78). They covered Phase 1a and the parts of the first working
-mouse that need no kernel. Track C, the rest of that mouse, is proposed in
-section 5 and not yet agreed.
+**Status: track C in progress.** Done: tasks 1 to 4, A1 to A9 and B1 to B5
+(D78). They covered Phase 1a and the parts of the first working mouse that
+need no kernel. Track C, the rest of that mouse, is in section 5 (D79).
 
 ## 1. Who does what
 
@@ -103,7 +102,7 @@ finished, or go first.
 | B4 | `hogp.c` for several HID services | `two_hid_services` expects both to work |
 | B5 | `device_store.c` | The tests in [store.md](store.md), section 7 |
 
-### Track C: the first working mouse (proposed, not yet agreed)
+### Track C: the first working mouse (agreed, D79)
 
 The milestone of the roadmap: the LE mouse paired through a slim
 `bluetoothd` and a minimal `btctl`, moving the pointer through `/dev/bthid`.
