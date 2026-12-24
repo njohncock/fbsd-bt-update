@@ -1469,6 +1469,32 @@ for the timeout), and 4000 ms is larger than (1 + 0) × 50 ms × 2 =
 CE lengths are unchanged. `tools/build-modules.sh`: all modules built,
 no warnings. Nothing loaded.
 
+#### K118. One socket per fixed channel and device (2026-12-25, Read; only compiled)
+Task A9, commit 7. From S2's branch `claude/quirky-maxwell-l69d71`, the
+changes to `ng_btsocket_l2cap.c` and `ng_btsocket.4` between its base
+`4ae2c5c` and `7528046` (commits `d53be62` and `7528046`), applied
+unchanged with `git apply`; its `bthidcontrol` and `PROVENANCE.md`
+changes are not taken. `connect()` on the ATT or SMP channel of a device
+fails with `EADDRINUSE` while another socket is connecting or connected
+to that channel of that device. S2's reasons, checked in our tree:
+`ng_btsocket_l2cap_pcb_by_cid()` picks a fixed-channel socket by adapter
+address, channel ID and type, not by remote device, taking the first in
+the list; `ng_btsocket_l2cap_attach()` adds sockets at the head
+(`LIST_INSERT_HEAD`), so the newest socket would get the traffic;
+`ng_btsocket_l2cap_detach()` sets the state to closed and takes the
+socket off the list at once, so a program that closes and reconnects is
+not refused. The new check runs in `connect()` with the routing and
+sockets locks held and before the socket's own lock, taking each other
+socket's lock in turn: the order the connectionless receive path in
+`ng_btsocket_l2cap_data_input()` already uses (sockets list, then socket). It
+stays under the sockets lock until the state becomes connecting, so two
+connects cannot both pass. `NG_L2CAP_ATT_CID` 0x0004 and
+`NG_L2CAP_SMP_CID` 0x0006, as named in the manual page, are in
+`ng_l2cap.h`. Matched by remote address only, not by adapter as well:
+two adapters reaching one device would be refused (Judgement: harmless
+with one adapter). `tools/build-modules.sh`: all modules built, no
+warnings. `mandoc -Tlint`: no messages. Nothing loaded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
