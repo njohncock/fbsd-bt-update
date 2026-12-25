@@ -50,6 +50,7 @@
 #include "hogp.h"
 #include "le.h"
 #include "le_pairing.h"
+#include "log.h"
 #include "priv.h"
 
 static int
@@ -214,7 +215,7 @@ queue(struct le *l, const struct engine_event *e)
 			if (e->kind == ENGINE_FOUND ||
 			    e->kind == ENGINE_HID_REPORT)
 				return;
-			syslog(LOG_CRIT, "le: out of memory for an event");
+			log_msg(LOG_CRIT, "le: out of memory for an event");
 			abort();	/* a request would never end */
 		}
 		if (l->nev > 0) {
@@ -485,7 +486,7 @@ cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret __unused,
 		return;
 	}
 	if (error == 0 && status != 0) {
-		syslog(LOG_WARNING, "le: command for step %d failed, " \
+		log_msg(LOG_WARNING, "le: command for step %d failed, " \
 		    "status %#x", x->kind, status);
 		error = EIO;
 	}
@@ -658,11 +659,11 @@ adopt(struct le *l, const struct engine_device *d, uint16_t handle,
 	int error;
 
 	if ((c = conn_new(l, d, 0)) == NULL) {
-		syslog(LOG_WARNING, "le: too many connections");
+		log_msg(LOG_WARNING, "le: too many connections");
 		return;
 	}
 	if ((error = open_channels(l, c, d->key.present)) != 0) {
-		syslog(LOG_WARNING, "le: no channels on a reconnected link: " \
+		log_msg(LOG_WARNING, "le: no channels on a reconnected link: " \
 		    "%s", strerror(error));
 		conn_free(c);
 		return;
@@ -765,7 +766,7 @@ channel_ready(struct le *l, int fd)
 		conn_fail(l, c, error);
 		conn_free(c);
 	} else
-		syslog(LOG_WARNING, "le: a channel to device %u failed: %s",
+		log_msg(LOG_WARNING, "le: a channel to device %u failed: %s",
 		    c->d.dev, strerror(error));
 }
 
@@ -866,7 +867,7 @@ p_security_request(void *arg, uint8_t auth_req)
 	if (c->state == C_ENCRYPTING || c->state == C_SECURED ||
 	    c->pair_req != 0)
 		return;
-	syslog(LOG_INFO, "le: device %u asked to pair (AuthReq %#x); " \
+	log_msg(LOG_INFO, "le: device %u asked to pair (AuthReq %#x); " \
 	    "refused, nobody asked for it", c->d.dev, auth_req);
 	(void)le_pairing_reject(c->pc, LE_PAIRING_ERR_PAIRING_NOT_SUPPORTED);
 }
@@ -924,7 +925,7 @@ p_failed(void *arg, int how, uint8_t reason)
 		error = EIO;
 		break;
 	}
-	syslog(LOG_INFO, "le: pairing with device %u failed: %s, reason %#x",
+	log_msg(LOG_INFO, "le: pairing with device %u failed: %s, reason %#x",
 	    c->d.dev, strerror(error), reason);
 	pair_done(c->l, c, error, reason, how == LE_PAIRING_FAIL_REMOTE);
 }
@@ -1001,7 +1002,7 @@ static void
 pair_link(struct le *l, struct conn *c)
 {
 	if ((c->pc = pc_new(l, c)) == NULL)
-		syslog(LOG_WARNING, "le: no pairing state for device %u",
+		log_msg(LOG_WARNING, "le: no pairing state for device %u",
 		    c->d.dev);
 	if (c->pair_req != 0)
 		pair_start(l, c);
@@ -1038,7 +1039,7 @@ smp_input(struct le *l, struct conn *c)
 			continue;	/* no link yet: not ours */
 		/* le_pairing.c checks each length too (rule 5). */
 		if ((size_t)r > LE_PAIRING_MAX_PDU) {
-			syslog(LOG_NOTICE, "le: SMP PDU of %zd octets from " \
+			log_msg(LOG_NOTICE, "le: SMP PDU of %zd octets from " \
 			    "device %u dropped", r, c->d.dev);
 			continue;
 		}
@@ -1126,7 +1127,7 @@ gatt_link(struct le *l, struct conn *c)
 {
 	if ((c->gc = gatt_new(&gatt_ops, c, GATT_DEFAULT_MTU, l->name,
 	    0x0000)) == NULL)
-		syslog(LOG_WARNING, "le: no GATT client for device %u",
+		log_msg(LOG_WARNING, "le: no GATT client for device %u",
 		    c->d.dev);
 }
 
@@ -1251,7 +1252,7 @@ att_read(struct le *l, struct conn *c)
 			continue;	/* no link yet: not ours */
 		/* att.c checks each length too (rule 5). */
 		if ((size_t)r > ATT_MAX_PDU) {
-			syslog(LOG_NOTICE, "le: ATT PDU of %zd octets from " \
+			log_msg(LOG_NOTICE, "le: ATT PDU of %zd octets from " \
 			    "device %u dropped", r, c->d.dev);
 			continue;
 		}
@@ -1737,7 +1738,7 @@ le_disconnect(struct le *l, uint32_t req, uint32_t dev)
 			if (command(l, X_DISCON, 0, 0, NG_HCI_OPCODE(
 			    NG_HCI_OGF_LINK_CONTROL, NG_HCI_OCF_DISCON), &cp,
 			    sizeof(cp)) != 0)
-				syslog(LOG_WARNING, "le: link not ended");
+				log_msg(LOG_WARNING, "le: link not ended");
 		}
 		conn_fail(l, c, ECANCELED);
 		conn_free(c);	/* closing the channels */

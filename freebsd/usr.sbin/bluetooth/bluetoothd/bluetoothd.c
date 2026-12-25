@@ -47,6 +47,9 @@
 #include <err.h>
 #include <errno.h>
 #include <fcntl.h>
+#ifdef WITH_CASPER
+#include <libcasper.h>
+#endif
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -58,6 +61,7 @@
 #include "client.h"
 #include "daemon.h"
 #include "engine.h"
+#include "log.h"
 #include "priv.h"
 
 #define	STORE_DIR	"/var/db/bluetooth"
@@ -74,7 +78,7 @@ usage(void)
 static void
 priv_log(int prio, const char *msg)
 {
-	syslog(prio, "priv: %s", msg);
+	log_msg(prio, "priv: %s", msg);
 }
 
 /* The client socket: a stale one is replaced; mode 0600 (section 2). */
@@ -126,6 +130,28 @@ conf_name(const char *adapter, char *name, size_t size)
 	return (found);
 }
 
+/*
+ * Before anything is opened: every service is forked from the process
+ * cap_init() leaves, as it is then (docs/casper.md, section 7).
+ */
+static void
+start_casper(int opts)
+{
+#ifdef WITH_CASPER
+	cap_channel_t *casper;
+
+	if ((casper = cap_init()) == NULL)
+		err(1, "cap_init");
+	if ((errno = priv_init(casper)) != 0)
+		err(1, "bluetoothd.casper");
+	if ((errno = log_init(casper, "bluetoothd", opts, LOG_DAEMON)) != 0)
+		err(1, "system.syslog");
+	cap_close(casper);
+#else
+	(void)opts;
+#endif
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -154,13 +180,16 @@ main(int argc, char *argv[])
 	adapter = argv[0];
 	if (strlen(adapter) >= PRIV_ADAPTER_NAME_SIZE)
 		errx(1, "%s: not an adapter name", adapter);
+	/*
+	 * openlog() opens nothing without LOG_NDELAY; called first, the
+	 * services inherit the name and LOG_PID, which bluetoothd.casper
+	 * uses when it logs itself.
+	 */
 	openlog("bluetoothd", opts, LOG_DAEMON);
 	priv_set_log(priv_log);
-	/* Before anything is opened: the service inherits it (casper.md, 7). */
-	if ((errno = priv_init()) != 0)
-		err(1, "bluetoothd.casper");
+	start_casper(opts);
 	if (!priv_separate())
-		syslog(LOG_WARNING, "built without Casper: the privileged part "
+		log_msg(LOG_WARNING, "built without Casper: the privileged part "
 		    "runs in this process");
 
 	if (mkdir(STORE_DIR, 0700) != 0 && errno != EEXIST)
@@ -188,14 +217,14 @@ main(int argc, char *argv[])
 	EV_SET(&k[3], clients_fd(cl), EVFILT_READ, EV_ADD, 0, 0, NULL);
 	if (kevent(kq, k, 4, NULL, 0, NULL) != 0)
 		err(1, "kevent");
-	syslog(LOG_INFO, "started on %s", adapter);
+	log_msg(LOG_INFO, "started on %s", adapter);
 
 	status = 0;
 	for (done = false; !done; ) {
 		if ((n = kevent(kq, NULL, 0, k, 4, NULL)) < 0) {
 			if (errno == EINTR)
 				continue;
-			syslog(LOG_ERR, "kevent: %m");
+			log_msg(LOG_ERR, "kevent: %m");
 			break;
 		}
 		for (i = 0; i < n; i++)
@@ -205,7 +234,7 @@ main(int argc, char *argv[])
 		daemon_run(d);
 		/* Both are restarted together (docs/casper.md, section 7). */
 		if (!priv_alive()) {
-			syslog(LOG_ERR, "bluetoothd.casper has gone; exiting");
+			log_msg(LOG_ERR, "bluetoothd.casper has gone; exiting");
 			status = 1;
 			break;
 		}
@@ -215,6 +244,6 @@ main(int argc, char *argv[])
 	daemon_free(d);
 	close(lfd);
 	(void)unlink(CLIENT_PATH);
-	syslog(LOG_INFO, "stopped");
+	log_msg(LOG_INFO, "stopped");
 	return (status);
 }

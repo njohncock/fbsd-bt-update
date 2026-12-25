@@ -56,6 +56,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct cap_channel;
 struct nvlist;
 
 #define	PRIV_ADAPTER_NAME_SIZE	9	/* "ubt" and 5 digits, and NUL */
@@ -86,12 +87,13 @@ int	priv_command(const char *cmd, const struct nvlist *limits,
 void	priv_set_log(void (*log)(int prio, const char *msg));
 
 /*
- * Starts bluetoothd.casper and opens its channel.  Called before anything
- * else is opened (docs/casper.md, section 7), since the service inherits
- * the process as it is.  Returns 0 or an errno; without Casper support it
+ * Opens bluetoothd.casper through casper, the channel from cap_init(),
+ * which is called before anything else is opened (docs/casper.md,
+ * section 7), since every service inherits the process as it was then.
+ * Returns 0 or an errno; with casper NULL, or without Casper support, it
  * does nothing and returns 0.
  */
-int	priv_init(void);
+int	priv_init(struct cap_channel *casper);
 
 /* True when calls go to a separate process. */
 bool	priv_separate(void);

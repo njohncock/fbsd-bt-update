@@ -468,26 +468,23 @@ CREATE_SERVICE("bluetoothd.casper", NULL, priv_command, 0);
 #endif
 
 int
-priv_init(void)
+priv_init(struct cap_channel *casper)
 {
 #ifdef WITH_CASPER
-	cap_channel_t *casper;
 	int on, error;
 
+	if (casper == NULL)
+		return (0);
 	if (priv_chan != NULL)
 		return (EALREADY);
 	/*
-	 * cap_init() forks: the service inherits this process as it is now,
-	 * then libcasper closes everything but its channel and puts
-	 * /dev/null on stdio (lib/libcasper/libcasper/service.c).
+	 * The service is forked from the process cap_init() left; libcasper
+	 * then closes everything but its channel and puts /dev/null on stdio
+	 * (lib/libcasper/libcasper/service.c).
 	 */
-	if ((casper = cap_init()) == NULL)
+	if ((priv_chan = cap_service_open(casper, "bluetoothd.casper")) ==
+	    NULL)
 		return (errno);
-	priv_chan = cap_service_open(casper, "bluetoothd.casper");
-	error = errno;
-	cap_close(casper);
-	if (priv_chan == NULL)
-		return (error);
 	/*
 	 * libnv sends with no flags (lib/libnv/msgio.c), so a send to a
 	 * service that has gone would raise SIGPIPE; it is to fail instead.
@@ -500,6 +497,8 @@ priv_init(void)
 		priv_chan = NULL;
 		return (error);
 	}
+#else
+	(void)casper;
 #endif
 	return (0);
 }

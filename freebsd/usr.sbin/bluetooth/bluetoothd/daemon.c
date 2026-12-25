@@ -49,6 +49,7 @@
 #include "daemon.h"
 #include "hid.h"
 #include "le.h"
+#include "log.h"
 
 #define	DEVS_MAX	(DEVICE_STORE_DEVICES_MAX + DAEMON_FOUND_MAX)
 #define	SERVICES_MAX	8	/* hogp.c's limit */
@@ -138,7 +139,7 @@ tell(struct daemon *d, const struct daemon_event *ev)
 	if (d->nq == d->qcap) {
 		cap = d->qcap == 0 ? 16 : 2 * d->qcap;
 		if ((q = reallocarray(d->q, cap, sizeof(*q))) == NULL) {
-			syslog(LOG_ERR, "out of memory; an event is lost");
+			log_msg(LOG_ERR, "out of memory; an event is lost");
 			return;
 		}
 		d->q = q;
@@ -337,19 +338,19 @@ reconnect(struct daemon *d)
 		    (v->rec.transport & DEVICE_STORE_LE) == 0)
 			continue;
 		if (n == RECONNECT_MAX) {
-			syslog(LOG_WARNING, "more than %d devices to "
+			log_msg(LOG_WARNING, "more than %d devices to "
 			    "reconnect; the rest wait", RECONNECT_MAX);
 			break;
 		}
 		to_engine(v, &list[n++]);
 	}
 	if ((r = ereq_new(d, E_RECONNECT)) == NULL) {
-		syslog(LOG_ERR, "reconnect list not set: too many requests");
+		log_msg(LOG_ERR, "reconnect list not set: too many requests");
 		explicit_bzero(list, sizeof(list));
 		return;
 	}
 	if ((error = le_reconnect_set(d->le, r->num, list, n)) != 0) {
-		syslog(LOG_ERR, "reconnect list not set: %s",
+		log_msg(LOG_ERR, "reconnect list not set: %s",
 		    strerror(error));
 		r->used = false;
 	}
@@ -374,7 +375,7 @@ static void
 store_log(void *arg, const char *file, const char *what)
 {
 	(void)arg;
-	syslog(LOG_WARNING, "store: %s: %s", file, what);
+	log_msg(LOG_WARNING, "store: %s: %s", file, what);
 }
 
 struct daemon *
@@ -410,7 +411,7 @@ daemon_new(const char *adapter, int storefd, const char *name,
 	    d) < 0)
 		goto fail;
 	if (name != NULL && (error = le_set_name(d->le, name)) != 0)
-		syslog(LOG_WARNING, "name \"%s\" not used: %s", name,
+		log_msg(LOG_WARNING, "name \"%s\" not used: %s", name,
 		    strerror(error));
 	if ((d->hid = hid_new(d->kq, hid_send, d)) == NULL)
 		goto fail;
@@ -472,7 +473,7 @@ on_engine(void *arg, const struct engine_event *ev)
 	if (d->neq == d->eqcap) {
 		cap = d->eqcap == 0 ? 16 : 2 * d->eqcap;
 		if ((eq = calloc(cap, sizeof(*eq))) == NULL) {
-			syslog(LOG_ERR, "out of memory; an event is lost");
+			log_msg(LOG_ERR, "out of memory; an event is lost");
 			return;
 		}
 		if (d->neq > 0)
@@ -623,7 +624,7 @@ save_paired(struct daemon *d, struct dev *v)
 	}
 	if (device_store_save(d->dirfd, &r) != 0) {
 		error = errno;
-		syslog(LOG_ERR, "pairing not saved: %s", strerror(error));
+		log_msg(LOG_ERR, "pairing not saved: %s", strerror(error));
 		explicit_bzero(&r, sizeof(r));
 		return (error);
 	}
@@ -675,7 +676,7 @@ done(struct daemon *d, const struct engine_event *ev)
 	switch (copy.kind) {
 	case E_START:
 		if (ev->error != 0)
-			syslog(LOG_ERR, "adapter not started: %s",
+			log_msg(LOG_ERR, "adapter not started: %s",
 			    strerror(ev->error));
 		else
 			reconnect(d);
@@ -687,7 +688,7 @@ done(struct daemon *d, const struct engine_event *ev)
 		break;
 	case E_RECONNECT:
 		if (ev->error != 0 && ev->error != ECANCELED)
-			syslog(LOG_WARNING, "reconnect list: %s",
+			log_msg(LOG_WARNING, "reconnect list: %s",
 			    strerror(ev->error));
 		break;
 	case E_PAIR:
@@ -698,7 +699,7 @@ done(struct daemon *d, const struct engine_event *ev)
 		break;
 	case E_DISCONNECT:
 		if (ev->error != 0 && ev->error != ENOTCONN)
-			syslog(LOG_WARNING, "link not let go: %s",
+			log_msg(LOG_WARNING, "link not let go: %s",
 			    strerror(ev->error));
 		break;
 	}
@@ -728,7 +729,7 @@ hid_ready(struct daemon *d, struct dev *v, const struct engine_event *ev)
 	int i;
 
 	if (ev->error != 0) {
-		syslog(LOG_WARNING, "HID setup failed: %s",
+		log_msg(LOG_WARNING, "HID setup failed: %s",
 		    strerror(ev->error));
 		goto out;
 	}
@@ -756,7 +757,7 @@ hid_ready(struct daemon *d, struct dev *v, const struct engine_event *ev)
 			if (device_store_save(d->dirfd, &r) == 0)
 				v->rec = r;
 			else
-				syslog(LOG_WARNING, "vendor numbers not "
+				log_msg(LOG_WARNING, "vendor numbers not "
 				    "saved: %m");
 			explicit_bzero(&r, sizeof(r));
 		}
@@ -793,7 +794,7 @@ handle(struct daemon *d, const struct engine_event *ev)
 		break;
 	case ENGINE_KEY_REFUSED:
 		/* The key is kept; only a user pairs again (engine.md 5). */
-		syslog(LOG_WARNING, "a device refused its key");
+		log_msg(LOG_WARNING, "a device refused its key");
 		if (!v->known)
 			break;
 		v->key_refused = true;
@@ -975,7 +976,7 @@ daemon_forget(struct daemon *d, uint32_t req,
 	hid_remove(d->hid, v->num);
 	/* A forgotten device keeps no link (store.md, section 6). */
 	if ((r = ereq_new(d, E_DISCONNECT)) == NULL)
-		syslog(LOG_ERR, "link not let go: too many requests");
+		log_msg(LOG_ERR, "link not let go: too many requests");
 	else if (le_disconnect(d->le, r->num, v->num) != 0)
 		r->used = false;
 	tell_device(d, v, true, DAEMON_W_NONE);
@@ -1074,7 +1075,7 @@ daemon_conf_name(FILE *f, char *name, size_t size)
 			continue;
 		if (conf_value(s + 11, value, sizeof(value)) != 1 ||
 		    strlen(value) >= size) {
-			syslog(LOG_WARNING, "local_name not understood: %s",
+			log_msg(LOG_WARNING, "local_name not understood: %s",
 			    s);
 			result = -1;	/* the last line is the one used */
 			continue;

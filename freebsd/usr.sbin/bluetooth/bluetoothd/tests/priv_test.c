@@ -52,6 +52,7 @@
 #include <dev/hid/bthid.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <libcasper.h>
 #include <libutil.h>
 #include <limits.h>
 #include <signal.h>
@@ -340,6 +341,7 @@ static char bthid_file[PATH_MAX];
 static void
 start_service(void)
 {
+	cap_channel_t *casper;
 	char cwd[PATH_MAX];
 	int fd;
 
@@ -349,7 +351,9 @@ start_service(void)
 	ATF_REQUIRE(fd >= 0);
 	close(fd);
 	priv_bthid_path = bthid_file;
-	ATF_REQUIRE_EQ(priv_init(), 0);
+	ATF_REQUIRE((casper = cap_init()) != NULL);
+	ATF_REQUIRE_EQ(priv_init(casper), 0);
+	cap_close(casper);
 	ATF_REQUIRE(priv_separate());
 	ATF_REQUIRE(priv_alive());
 }
@@ -433,13 +437,17 @@ count_fds(pid_t pid)
 ATF_TC_WITHOUT_HEAD(service_separate);
 ATF_TC_BODY(service_separate, tc)
 {
+	cap_channel_t *casper;
 	pid_t pid;
 
 	start_service();
 	pid = service_pid();
 	ATF_CHECK(pid != getpid());
 	ATF_CHECK(!ended(pid));
-	ATF_CHECK_EQ(priv_init(), EALREADY);
+	ATF_REQUIRE((casper = cap_init()) != NULL);
+	ATF_CHECK_EQ(priv_init(casper), EALREADY);
+	cap_close(casper);
+	ATF_CHECK_EQ(priv_init(NULL), 0);
 	ATF_CHECK_EQ(service_pid(), pid);
 }
 

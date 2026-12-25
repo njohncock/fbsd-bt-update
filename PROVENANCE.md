@@ -2988,6 +2988,57 @@ opened by the separate service work on the laptop. Not yet tried here:
 the service dying while the daemon runs, which the tests cover (K165).
 The day of use (K158, D96) continues on this build.
 
+#### K167. Logging in the sandbox, and Casper always built (2026-12-25, Read)
+From the releng/15.1 clone (S1a, `3eb35a58c777`):
+- libc's `syslog(3)` connects to the log socket on first use, or at
+  `openlog()` with `LOG_NDELAY`, and reconnects with `connect(2)` after a
+  failed send (`lib/libc/gen/syslog.c:289-305, 369-396`), which capability
+  mode refuses (K6); it formats the time with `localtime_r()` (`:176`),
+  which needs the time zone data loaded before the sandbox
+  (`caph_cache_tzdata()`, `lib/libcapsicum/capsicum_helpers.h:134`).
+- `rtsold` and `dhclient`, both sandboxed, log through the `system.syslog`
+  Casper service: `cap_openlog()` and `cap_syslog()`
+  (`usr.sbin/rtsold/rtsold.c:228`, `sbin/dhclient/dhclient.c:386`,
+  `sbin/dhclient/errwarn.c`). The client formats the message itself with
+  `vsnprintf()` and sends it with `cap_xfer_nvlist()`, dropping it
+  silently if the transfer fails
+  (`lib/libcasper/services/cap_syslog/cap_syslog.c:59-75`); with
+  `LOG_PERROR` it passes its standard error to the service, which writes
+  there (`:89-90, 161-166`). The service is registered with flags 0
+  (`:222`). Library `cap_syslog`, header `<casper/cap_syslog.h>`.
+- FreeBSD's `printf(3)` expands `%m` (`lib/libc/stdio/vfprintf.c:819`),
+  so a message formatted before it is sent keeps it.
+- `CASPER` is one of the required options, always `yes`; `WITHOUT_CASPER`
+  is ignored with the warning "it is no longer supported"
+  (`share/mk/src.opts.mk:226`, `share/mk/bsd.mkopt.mk:97-105`). Seen when
+  building `bluetoothd` with it.
+
+#### K168. Task E2a: logging through system.syslog (2026-12-25, Tested)
+As agreed (D100). New `log.c` and `log.h`: `log_init()` opens
+`system.syslog` from the Casper channel, sets `SO_NOSIGPIPE` on it for the
+reason of K164, and calls `cap_openlog()`; `log_msg()` and `log_vmsg()`
+send through it, or call `syslog(3)` when it was never opened, and keep
+`errno` for their callers. The 55 `syslog()` calls in `bluetoothd.c`,
+`client.c`, `daemon.c`, `hci.c`, `hid.c` and `le.c` became `log_msg()`;
+`priv.c` keeps its own fallback to `syslog(3)` and stays independent of
+`log.c`. `main()` now calls `cap_init()` once, in `start_casper()`, opens
+`bluetoothd.casper` (`priv_init()` takes the channel) and
+`system.syslog` from it, and closes it (docs/casper.md, section 7).
+`openlog()` is still called first: without `LOG_NDELAY` it opens
+nothing, and the services inherit the name and `LOG_PID`. The Makefile
+adds `cap_syslog`; the test programs that use the changed files link
+`log.c`, built there without `WITH_CASPER`, and `priv_test` opens its
+own Casper channel. casper.md section 7 now names the log's service and
+says that the "without Casper support" path is kept only for builds by
+hand (K167).
+
+Built clean: no warnings; `kyua test` 183 of 183 passed. `bluetoothd.c`,
+`priv.c` and `log.c` also compile without `WITH_CASPER` with the same
+warning flags (`-fsyntax-only`); the build option for that is gone
+(K167). Messages themselves are not checked by a test, since they leave
+the process. The new `bluetoothd`: SHA-256 begins `1918ac746d52e2c8`.
+Not yet run on the laptop.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

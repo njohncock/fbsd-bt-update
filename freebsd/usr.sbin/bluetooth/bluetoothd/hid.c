@@ -45,6 +45,7 @@
 #include <dev/hid/bthid.h>
 
 #include "hid.h"
+#include "log.h"
 #include "priv.h"
 
 #define	SOURCE_USB	2	/* PnP ID Vendor ID Source, the USB-IF */
@@ -148,7 +149,7 @@ set_link(struct inst *in, bool up)
 	uint32_t v = up ? 1 : 0;
 
 	if (IOCTL(in->fd, BTHID_SET_LINK, &v) != 0) {
-		syslog(LOG_WARNING, "bthid: set link %u: %m", v);
+		log_msg(LOG_WARNING, "bthid: set link %u: %m", v);
 		return (errno);
 	}
 	in->link = up;
@@ -193,24 +194,24 @@ create(struct hid *h, struct inst *in, const char *device_id,
 	int error, fd;
 
 	if ((error = OPEN(&fd)) != 0) {
-		syslog(LOG_ERR, "bthid: open: %s", strerror(error));
+		log_msg(LOG_ERR, "bthid: open: %s", strerror(error));
 		return (error);
 	}
 	memset(&info, 0, sizeof(info));
 	if (IOCTL(fd, BTHID_GET_INFO, &info) != 0) {
 		error = errno;
-		syslog(LOG_ERR, "bthid: get info: %m");
+		log_msg(LOG_ERR, "bthid: get info: %m");
 		close(fd);
 		return (error);
 	}
 	if (info.version != BTHID_VERSION) {
-		syslog(LOG_ERR, "bthid: interface version %u, not %u",
+		log_msg(LOG_ERR, "bthid: interface version %u, not %u",
 		    info.version, BTHID_VERSION);
 		close(fd);
 		return (EPROTONOSUPPORT);
 	}
 	if (in->map_len > info.max_descriptor) {
-		syslog(LOG_ERR, "bthid: descriptor of %u bytes is too long",
+		log_msg(LOG_ERR, "bthid: descriptor of %u bytes is too long",
 		    in->map_len);
 		close(fd);
 		return (E2BIG);
@@ -238,7 +239,7 @@ create(struct hid *h, struct inst *in, const char *device_id,
 	error = IOCTL(fd, BTHID_CREATE, &c) != 0 ? errno : 0;
 	free(packed);
 	if (error != 0) {
-		syslog(LOG_ERR, "bthid: create %s: %s", device_id,
+		log_msg(LOG_ERR, "bthid: create %s: %s", device_id,
 		    strerror(error));
 		close(fd);
 		return (error);
@@ -252,7 +253,7 @@ create(struct hid *h, struct inst *in, const char *device_id,
 	in->fd = fd;
 	in->state = S_ATTACHING;
 	in->link = true;	/* the link starts out connected (4) */
-	syslog(LOG_INFO, "bthid: created %s, \"%s\"", device_id, text);
+	log_msg(LOG_INFO, "bthid: created %s, \"%s\"", device_id, text);
 	return (0);
 }
 
@@ -289,14 +290,14 @@ hid_attach(struct hid *h, uint32_t dev, const char *device_id,
 				    in->out_len);
 			return (0);
 		}
-		syslog(LOG_INFO, "bthid: %s changed; made again", device_id);
+		log_msg(LOG_INFO, "bthid: %s changed; made again", device_id);
 		inst_close(in);
 	}
 
 	for (i = 0; i < HID_INSTANCES_MAX && h->inst[i].used; i++)
 		;
 	if (i == HID_INSTANCES_MAX) {
-		syslog(LOG_WARNING, "bthid: too many input devices");
+		log_msg(LOG_WARNING, "bthid: too many input devices");
 		return (ENOSPC);
 	}
 	in = &h->inst[i];
@@ -321,10 +322,10 @@ hid_input(struct hid *h, uint32_t dev, int index, const uint8_t *report,
 	if (write(in->fd, report, len) >= 0)
 		return;
 	if (errno == ENXIO) {
-		syslog(LOG_WARNING, "bthid: input device gone");
+		log_msg(LOG_WARNING, "bthid: input device gone");
 		inst_close(in);
 	} else
-		syslog(LOG_WARNING, "bthid: write: %m");
+		log_msg(LOG_WARNING, "bthid: write: %m");
 }
 
 void
@@ -372,7 +373,7 @@ answer(struct inst *in, uint32_t sequence, int error)
 	a.sequence = sequence;
 	a.error = (uint32_t)error;
 	if (IOCTL(in->fd, BTHID_ANSWER, &a) != 0 && errno != ESRCH)
-		syslog(LOG_WARNING, "bthid: answer: %m");
+		log_msg(LOG_WARNING, "bthid: answer: %m");
 }
 
 /* One record from the kernel (section 4, read); false to close. */
@@ -389,7 +390,7 @@ record(struct hid *h, struct inst *in, const uint8_t *buf, size_t len)
 	switch (r.operation) {
 	case BTHID_OP_READY:
 		if (r.value != 0) {
-			syslog(LOG_WARNING, "bthid: attaching failed: %s",
+			log_msg(LOG_WARNING, "bthid: attaching failed: %s",
 			    strerror((int)r.value));
 			return (false);
 		}
@@ -430,7 +431,7 @@ hid_io(struct hid *h, int fd, bool eof)
 		if ((n = read(fd, buf, sizeof(buf))) < 0) {
 			if (errno == EAGAIN || errno == EINTR)
 				break;
-			syslog(LOG_WARNING, "bthid: read: %m");
+			log_msg(LOG_WARNING, "bthid: read: %m");
 			inst_close(in);
 			return (true);
 		}

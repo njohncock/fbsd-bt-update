@@ -49,6 +49,7 @@
 #include <unistd.h>
 
 #include "client.h"
+#include "log.h"
 
 #define	READS_MAX	64	/* messages from one client in one turn */
 
@@ -211,7 +212,7 @@ append(struct client *cl, nvlist_t *nvl, bool counted)
 	data = nvlist_pack(nvl, &len);
 	nvlist_destroy(nvl);
 	if (data == NULL || len > CLIENT_OUT_MAX) {
-		syslog(LOG_ERR, "client: a message could not be sent");
+		log_msg(LOG_ERR, "client: a message could not be sent");
 		free(data);
 		return;
 	}
@@ -563,7 +564,7 @@ scan_sync(struct clients *c)
 	if (c->next_num == 0)
 		c->next_num = 1;
 	if ((error = daemon_scan(c->d, num, want)) != 0) {
-		syslog(LOG_WARNING, "client: scan %s: %s", want ? "on" : "off",
+		log_msg(LOG_WARNING, "client: scan %s: %s", want ? "on" : "off",
 		    strerror(error));
 		return;
 	}
@@ -888,12 +889,12 @@ accept_all(struct clients *c)
 		for (i = 0; i < CLIENTS_MAX && c->cl[i].used; i++)
 			;
 		if (i == CLIENTS_MAX) {
-			syslog(LOG_WARNING, "client: too many clients");
+			log_msg(LOG_WARNING, "client: too many clients");
 			close(fd);
 			continue;
 		}
 		if (PEER_UID(fd, &uid) != 0) {
-			syslog(LOG_WARNING, "client: no credentials: %m");
+			log_msg(LOG_WARNING, "client: no credentials: %m");
 			close(fd);
 			continue;
 		}
@@ -923,7 +924,7 @@ receive(struct clients *c, struct client *cl)
 
 	for (count = 0; count < READS_MAX && !cl->dead; ) {
 		if (cl->inlen == sizeof(cl->in)) {
-			syslog(LOG_WARNING, "client: message too long");
+			log_msg(LOG_WARNING, "client: message too long");
 			cl->dead = true;
 			return;
 		}

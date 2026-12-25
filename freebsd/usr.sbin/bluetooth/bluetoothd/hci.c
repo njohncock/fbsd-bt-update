@@ -48,6 +48,7 @@
 #include <unistd.h>
 
 #include "hci.h"
+#include "log.h"
 
 static int
 sys_ioctl(int fd, unsigned long req, void *data)
@@ -601,7 +602,7 @@ rs_cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret __unused,
 	if (status == 0)
 		h->added++;
 	else
-		syslog(LOG_WARNING, "the adapter refused an auto-connect " \
+		log_msg(LOG_WARNING, "the adapter refused an auto-connect " \
 		    "device, status %#x", status);
 	if (status == ERR_MEMORY_FULL)
 		h->i = h->nwant;	/* the list is full */

@@ -221,7 +221,12 @@ restarted together. If `bluetoothd` dies, its channel closes and the service
 ends by itself.
 
 **Without Casper support,** the same functions run inside `bluetoothd`, with
-the same checks and no sandbox, and it says so in the log at startup.
+the same checks and no sandbox, and it says so in the log at startup. Since
+FreeBSD 15.1 base always builds with Casper (K167), so this path is kept
+only for builds made by hand without `WITH_CASPER`.
+
+**The log** goes through the `system.syslog` Casper service, opened from
+the same `cap_init()`, as `rtsold` and `dhclient` do it (E2a, K168).
 
 ## 8. What a taken-over `bluetoothd` can still do
 
