@@ -2836,6 +2836,26 @@ checked on this system: `detect_leaks=1` gives "detect_leaks is not
 supported on this platform", which is why earlier entries leave them
 out. `bluetoothd` itself was not run under sanitizers.
 
+#### K162. Tasks L1 and L2 (2026-12-25, Tested; Read)
+After C8, a draft of tracks D and E was added to docs/tasks.md for the
+owner to review; the owner agreed to L1 and L2 (D93).
+
+L1: `bluetoothd`'s Makefile now includes `src.opts.mk` and sets
+`HAS_TESTS=` and `SUBDIR.${MK_TESTS}= tests`, the pattern of FreeBSD's
+`usr.sbin/certctl/Makefile` at releng/15.1 (`3eb35a58c777`, section 3).
+From an empty object tree, one `make` in `bluetoothd/`, as in K156,
+built `bluetoothd` and the ten test programs: no warnings; `kyua
+test` 177 of 177 passed. The new `bluetoothd` is byte-identical to the
+one of K157 (`48384d61959cbe0b`), so the day of use of K158 still
+tests the same program.
+
+L2: docs/client.md section 11 placed `show-code` in Phase 2b, but tasks
+C4 and C7 built it (K-entries of C4 and C7) and it paired the keyboard
+on the laptop (K160); `watch`, added by D88, was not listed either.
+The first-milestone row now names both; `compare` and `enter-code`
+stay in Phase 2b. Checked by reading `engine.h`, whose only question is
+`ENGINE_Q_SHOW_CODE`, and `client.c`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -2937,6 +2957,7 @@ for, and are proposals until the owner or a test changes them.
 | D90 | Fix FreeBSD's `ng_l2cap` so that a packet answered inside L2CAP (the opening of an LE fixed channel) starts the next queued command, instead of working round it in `bluetoothd` by opening SMP and ATT one after the other. Decided by the owner | 3.2 | K143 |
 | D91 | `forget` also lets go of the device's link, through a new engine request, `le_disconnect`, as docs/engine.md's `disconnect`. Decided by the owner | 3.2 | K148 |
 | D92 | `le_disconnect` ends a link that is up with HCI_Disconnect, reason Remote User Terminated Connection, since the kernel ends by itself only links it made. Decided by the owner | 3.2 | K149 |
+| D93 | Of the draft tracks D and E in docs/tasks.md, tasks L1 (`bluetoothd`'s Makefile builds `tests/`) and L2 (client.md section 11 brought in line with what exists) are agreed; the rest stays a draft for review. Decided by the owner | 3.2 | K162 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

@@ -324,9 +324,9 @@ None of the first six needs an adapter.
 
 | Stage | Parts |
 | --- | --- |
-| First working mouse | `hello`, `devices`, `scan`, `pair`, `answer`, `forget`; root only |
+| First working mouse | `hello`, `devices`, `scan`, `pair`, `answer`, `forget`, `watch` (D88); the `show-code` question, from tasks C4 and C7, which pairs keyboards (K160); root only |
 | Phase 2a | Everything else, except the parts below |
-| Phase 2b | `show-code`, `compare`, `enter-code`; the `gatt-` requests; `battery` |
+| Phase 2b | `compare`, `enter-code`; the `gatt-` requests; `battery` |
 | Phase 3 | `pair-incoming`, `enter-pin`, `incoming` |
 
 **Open, but blocking nothing:** whether to offer a small C library, so that

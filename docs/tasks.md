@@ -142,6 +142,62 @@ to be paired again, because the store does not import `fbsd-ble`'s keys
 back may need pairing it again with `fbsd-ble`'s tools; that is checked
 before C8 starts.
 
+### After the mouse: tracks D and E (draft; L1 and L2 agreed)
+
+**Status: L1 and L2 agreed (D93); tracks D and E a draft** for the owner
+to review. No code is written for a task until it is agreed. Task names and
+order may all change.
+
+Two tracks again, as before. **Track D is the rest of the kernel work**
+(checklists.md, "Phase 1b"); each task needs a kernel test, so it suits days
+when the laptop can be restarted. **Track E is Phase 2a, a safe daemon**
+(roadmap, Phase 2a; checklists.md); most of it is tested without a radio,
+like track C. Phase 1b only has to be done before Phase 2b ends, so the two
+tracks can be mixed.
+
+#### Loose ends from C8
+
+| # | Task | Done when |
+| --- | --- | --- |
+| L1 | `bluetoothd`'s Makefile builds `tests/` too, so that one `make` builds both (K156) | A clean build makes `bluetoothd` and the tests; `kyua test` passes |
+| L2 | client.md section 11 places `show-code` in Phase 2b, but it already works on the laptop (K160); the document is brought in line | The document says what exists |
+
+#### Track D: the rest of the kernel (Phase 1b)
+
+| # | Task | Done when |
+| --- | --- | --- |
+| D1 | The LE event mask constants in `ng_hci.h` corrected (K2), each value looked up in Core Vol 4 Part E §7.8.1. Nothing in the tree uses them, so it changes no behaviour | Every constant checked against the specification, line by line; the modules build. Box: "the event constants match the specification" |
+| D2 | `ng_hci` keeps the result of LE Read Buffer Size (K1) and counts LE data against the LE buffers, or the shared pool when the controller reports zero (Core Vol 4 Part E §7.8.2) | The mouse and the keyboard together, with the speaker playing, and the counts shown never above what the adapter reported. Box: "LE data never exceeds the buffers" |
+| D3 | `ng_hci` accepts the remaining SSP events quietly (K3); raw sockets already get them (K37), so this is tidying | A Classic device paired with SSP through the existing tools, and no kernel error for those events. Box: "the remaining SSP events no longer cause errors" |
+| D4 | Connecting to ATT or SMP needs privilege, with a `sysctl` to turn the check off (O6, D6, K7); its own patch | Root can, an ordinary user cannot, and with the `sysctl` off the user can again; `bluetoothd` and fbsd-ble's tools still work. The checklist's last Phase 1b box |
+
+D2 and D3 change `ng_hci`, D4 changes `ng_btsocket`, which cannot be unloaded
+(K8): each is tried by restarting on `kernel.btupdate`, as A9 and C8 were.
+
+#### Track E: a safe daemon (Phase 2a)
+
+The roadmap's order: **the sandbox first, before other features.**
+
+| # | Task | Done when |
+| --- | --- | --- |
+| E1 | `bluetoothd.casper`: `priv.c`'s four functions become a libcasper service with the same checks (casper.md sections 2, 3, 6), and still run inside `bluetoothd` without Casper support (section 7) | Tests 1 to 3, 6 and 7 of casper.md section 9 (test 7 with the modules loaded) |
+| E2 | Starting in the order of casper.md section 7: `cap_init()` first, then the socket, store and log, then the groups, user and group `_bluetooth`, and capability mode; each descriptor limited to its listed rights | Tests 4 and 5 of casper.md, with the modules and `bthid` loaded; the daemon's tests run sandboxed with the simulated device |
+| E3 | The user `_bluetooth` and the group `bluetooth`, with numbers from FreeBSD's own list, looked up | They are in `freebsd/`, as FreeBSD's files have them. Adding them to the laptop is an `/etc` change, asked first |
+| E4 | Adapters set up by `bluetoothd` itself through `libnetgraph` (`adapter_attach`, `adapter_detach`, `adapter_list`), no longer by `service bluetooth start` (D79); checking that no other stack runs. **Likely to be split** | Tests 8 and 9 of casper.md |
+| E5 | The client socket open to all (`0666`), with the level decided once from `LOCAL_PEERCRED` and the `bluetooth` group (client.md section 3), and the limits of section 9 | Tests 3 to 5 and 7 of client.md section 10 |
+| E6 | The rest of the requests client.md section 11 places in Phase 2a, and `btctl` for them. **Likely to be split**, once section 5 is read request by request | Tests 1, 2, 6 and 9 of client.md section 10, damaged messages among them |
+| E7 | Damaged radio data from the simulated device, at every step, never stops the daemon | Tests with damaged events, ATT and SMP packets and HID reports. A Phase 2a box |
+| E8 | On the laptop: the mouse and keyboard served by the sandboxed daemon | Every box of the milestone again, the socket now open to all with permissions checked; casper.md test 10. The Phase 2a boxes |
+
+**Not here** (Phase 2b or later): the GATT cache, RPA resolution, Battery
+Service, `rc.d` and `devd`, `daemon(8)`, releasing held keys when a device
+sleeps (D86, which needs a HID descriptor parser), and output reports shown
+on hardware (K160: the keyboard has no lights).
+
+**Suggested order:** L1 and L2; D1, which is small and needs no restart;
+then E1 and E2, the sandbox; D2 to D4 on days when the laptop can be
+restarted; then E3 to E8.
+
 ## 6. Suggested start
 
 Tasks 1 to 3, then **A2 to A4**. They give something to see early, a fake
