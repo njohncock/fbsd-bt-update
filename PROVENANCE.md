@@ -2638,6 +2638,28 @@ devices` listed nothing, and the daemon logged no warning. Over the next
 clicked and moved the mouse. This was a link made by L2CAP for pairing;
 the reconnected case is next.
 
+#### K151. C8: forget on the laptop, a reconnected link (2026-12-25, Tested)
+Straight after K150, the same `bluetoothd`. With the mouse freshly in
+pairing mode, a new scan found it at a fourth address, and `btctl pair
+-y` answered `paired`. A script run as an ordinary user recorded every
+2 s the open L2CAP sockets, the controller's links (`hccontrol
+read_connection_list`) and new kernel log lines. The owner clicked once
+too early, after 30 s, while the link of pairing was still up; then left
+the mouse for about 10 minutes, a length chosen at the time. The link
+dropped by itself about 10 minutes 20 seconds after recording began;
+after one click it came back with a new handle, made by the controller
+from the auto-connect list, and the owner felt about 2 seconds. The
+daemon's log has one `bthid: created` for this pairing, so the input
+device again outlived the sleep (K146).
+
+With that link up, `btctl forget` answered success; within 0.5 s the
+connection list was empty and the sockets gone; `bthid0` and its
+children detached, the store held no file, `btctl devices` listed
+nothing, and the daemon logged no warning. Over the next 98 s, while
+the owner clicked and moved the mouse, no link, socket or kernel line
+came. So D92 ends the link the kernel would have kept (K149). Milestone
+box met: `btctl` can forget the mouse, and it then no longer connects.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
