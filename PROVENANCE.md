@@ -3060,6 +3060,24 @@ applied by the process that calls `syslog(3)`, here the service. Read
 from the result, not yet from the source. `rtsold` and `dhclient`, which
 open the service the same way (K167), would show the same; not checked.
 
+#### K170. The log's pid fixed, and on the laptop (2026-12-25, Read; Tested)
+libc's `syslog(3)` stamps `getpid()` unless the name given to
+`openlog()` ends in `[digits]` and `LOG_PID` is not set; then it uses
+those digits (`lib/libc/gen/syslog.c:213-219`, `parse_tag()` at
+`:472-495`). This confirms K169's reading. `log_init()` now passes the
+name as `bluetoothd[<its own pid>]`, without `LOG_PID`, when it goes
+through `system.syslog`. Built clean, 183 of 183 passed; committed as
+`a72db9c`, `bluetoothd` SHA-256 begins `493b6b29bb0d05bc`.
+
+Under D96, with the owner's agreement: the build of K169 was stopped at
+21:02, its two links ended with `hccontrol disconnect` (answers 0x16),
+and the new build started with `-d ubt0`. `started on ubt0` and the
+`bthid: created` lines carry `bluetoothd`'s own pid (45810), on the
+terminal copy and in `/var/log/daemon.log`; the services were 45813 and
+45814. Both devices reconnected from their stored keys, and the owner
+confirmed that both work. With K168 and K169, E2a's "Done when" is met:
+the tests pass unchanged, and the log is as before, with `-d` too.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
