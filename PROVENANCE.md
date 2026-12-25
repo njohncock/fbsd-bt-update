@@ -3188,6 +3188,12 @@ so the normal kernel shows no `ubt0`; `kernel.btupdate` keeps `fbsd-ble`'s
 (`f2d8852b7c7598a2`, K-entry of A9), untouched. `/usr/src` keeps the fix
 (K60).
 
+#### K175. A wrong reference in D106 (2026-12-25)
+D106 rests on "K46", but the AX201 fix's facts are in `fbsd-ble`'s own
+K46 (S2), not this file's K46 (about `SOCK_SEQPACKET`). They came through
+`fbsd-ble`, so task L3 confirms them at their original source,
+`iwmbtfw(8)`'s detection in FreeBSD's source, before the patch is written.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

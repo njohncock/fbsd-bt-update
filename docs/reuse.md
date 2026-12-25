@@ -40,7 +40,7 @@ except where noted.
 | Parameter update requests passed to the controller (`a3f0465`, first half) | Keep | Core Vol 3, Part A (LE signalling); K27 |
 | Connection defaults made fast, for a mouse (`a3f0465`, second half) | **Change:** neutral defaults, then timing set for each device | K19 |
 | One socket per fixed channel and device (branch `claude/quirky-maxwell-l69d71` at `7528046`, never merged) | Keep. **Easy to miss, since it is not on `main`.** | `ng_btsocket_l2cap.c` |
-| Intel AX201 fix in `ng_ubt` (`71d5549`) | **Keep, as its own driver patch (D106, task L3).** It belongs to neither stack. *Earlier: drop, `ng_ubt` used unchanged.* | K46 |
+| Intel AX201 fix in `ng_ubt` (`71d5549`) | **Keep, as its own driver patch (D106, task L3).** It belongs to neither stack. *Earlier: drop, `ng_ubt` used unchanged.* | `fbsd-ble`'s K46; to be confirmed in L3 |
 | Line wrapping and comment changes (`93ec3a0`, `ca882fb`) | Joined with the commits they belong to | |
 | Changes to `ng_hci.4` and `ng_btsocket.4` | Keep, with the code they describe | |
 
