@@ -2732,6 +2732,27 @@ Nothing was paired again. With K152, milestone box met: it comes back
 after a restart without being paired again. Left: the adapted pairing,
 GATT and HOGP tests, and use for a while without a fault.
 
+#### K156. C8: the adapted tests, from a clean build (2026-12-25, Tested)
+The milestone box "the adapted pairing, GATT and HOGP tests pass". At
+`4585730`, whose `freebsd/` tree is unchanged since `dd47d62`, the
+`bluetoothd` object tree was removed with `make cleandir` and
+`bluetoothd` and `tests/` were built again as an ordinary user, as in
+K95 (`-m` the S1a clone's `share/mk`, `SRCTOP` the `freebsd/` tree,
+`MAKEOBJDIRPREFIX` under `obj/prog`, `WARNS=6`): no warnings. `tests/`
+is built from its own directory; `bluetoothd`'s Makefile does not
+descend into it. `kyua test`: 177 of 177 passed: `le_pairing_test` 29
+and `le_crypto_test` 14 (pairing), `gatt_test` 24, `hogp_test` 14,
+and `le_test` 27, `device_store_test` 23, `daemon_test` 16,
+`hci_test` 14, `client_test` 11, `priv_test` 5. Sanitizers not run.
+Box met.
+
+The new `bluetoothd`'s SHA-256 begins `48384d61959cbe0b`, not the
+`b8c99edd8ce74b43` of K154, from the same source. The earlier binary
+was removed by `cleandir`, so the two cannot be compared; it came from
+an incremental build (K148 mentions a stale object file), and why the
+bytes differ is not known. The `bluetoothd` running on the laptop is
+still the process K155 started, from the earlier binary.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
