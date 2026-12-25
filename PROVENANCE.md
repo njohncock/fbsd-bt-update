@@ -2499,6 +2499,7 @@ for, and are proposals until the owner or a test changes them.
 | D86 | Task C6 is built in one piece, as planned (K140). Releasing what is held when a device sleeps (bthid.md, section 6) waits for a later task, with a HID descriptor parser; SET and GET are answered EOPNOTSUPP until feature reports; start-up sets the reconnect list once; device names come from scans; for the first working mouse the daemon runs as root with its privileged part in the same process. Decided by the owner | 3.2 | K140 |
 | D87 | Task C6 is done (K140): tests with a fake engine giving events in any order, and a fake `/dev/bthid`, pass. Decided by the owner | 3.2 | K140 |
 | D88 | Task C7 is built in one piece, as planned (K141): `watch` is added to the requests of the first working mouse; root has Control and anyone else View until the group check; cancelling an ended request replies `ok`; empty `abilities` and `warnings` are left out; `btctl` is only built until C8. Decided by the owner | 3.2 | K141 |
+| D89 | Task C7 is done (K141): the tests of client.md section 10 that apply pass, damaged messages among them. Decided by the owner | 3.2 | K141 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
