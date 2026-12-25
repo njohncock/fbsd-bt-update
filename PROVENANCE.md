@@ -2785,6 +2785,22 @@ the mouse reconnected from the stored key, the daemon logged `bthid:
 created ... "KM BT5.0"`, `hms1` attached, and the owner confirmed the
 pointer. The day of use starts at 19:46 and is to end on 2026-12-26.
 
+#### K159. Beyond C8: a BLE keyboard beside the mouse, the plan (2026-12-25, Plan)
+At the owner's request, outside the milestone, which needs no second
+device. A keyboard pairs by Passkey Entry with this daemon's
+DisplayOnly IO capability (`le_pairing.c`, Core Vol 3 Part H Table
+2.8): `btctl` shows the code, the owner types it on the keyboard. That
+path, output reports (C5) and two HID devices at once have been tested
+only against the fake peer, never on the laptop. The owner chose to
+try it during the day of use of K158, which then counts the mouse and
+the keyboard together, and accepts that the keyboard may have to be
+paired again with another host afterwards. Steps, as root through
+`doas`, through the running `bluetoothd` of K158 with nothing
+restarted: `btctl scan` with the keyboard in pairing mode; beside it,
+`btctl pair` with the keyboard's address; the owner types the code
+and Enter; then types text and tries Caps Lock. If the laptop hangs or
+crashes, restarting without choosing starts `/boot/kernel`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
