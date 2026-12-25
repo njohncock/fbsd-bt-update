@@ -3140,6 +3140,30 @@ reading that the drop does not affect the HCI socket. The way back is in
 K171's plan: stop, `chown -R root:wheel /var/db/bluetooth`, the build of
 `f41fa82`.
 
+#### K173. How Bluetooth is started on FreeBSD 15.1, for task E4 (2026-12-25, Read; Observed)
+In releng/15.1:
+- `libexec/rc/rc.d/bluetooth` has `KEYWORD: nojail nostart`: it is never
+  run at boot, only for one device at a time, by `devd`
+  (`sbin/devd/bluetooth.conf`: on attach of `ubt[0-9]+`, priority 100,
+  `service bluetooth quietstart $device-name`; on detach, `quietstop`).
+- `hcsecd`, `sdpd` and `bthidd` are separate boot services with
+  `REQUIRE: DAEMON` and `BEFORE: LOGIN`; `bthidd` also requires `hcsecd`.
+  They work with whatever adapter graphs exist.
+- devd.conf(5), lines 84 to 89: when two statements match one event, only
+  the one with the highest priority runs. A rule of our own for `ubt`
+  would replace the stock one, not add to it.
+- `bthidd` writes `/var/run/bthidd.pid` (`bthidd.h:39`); FreeBSD's
+  `hcsecd` writes no pidfile. `kinfo_getallproc(3)` in libutil lists all
+  processes.
+- Read only, to be confirmed: a raw HCI socket is told nothing when its
+  node goes; its `send` fails with `ENETDOWN` only when the whole
+  `btsock_hci_raw` node is gone (`ng_btsocket_hci_raw.c:1592`).
+On the laptop (`usbconfig`, `dmesg`): the adapter is internal, an Intel
+AX201 on USB (`ugen0.5`, `ubt0`), so it cannot be unplugged; a USB reset
+or `service bluetooth restart ubt0` stands in for that. The laptop's
+`rc.conf` enables `bluetooth`, `ubt` loading, `hcsecd`, `sdpd` and
+`bthidd`, with fbsd-ble's builds in `/etc/rc.d`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
