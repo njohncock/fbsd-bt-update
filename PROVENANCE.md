@@ -2753,6 +2753,26 @@ an incremental build (K148 mentions a stale object file), and why the
 bytes differ is not known. The `bluetoothd` running on the laptop is
 still the process K155 started, from the earlier binary.
 
+#### K157. C8: clean builds are reproducible; the plan for a day of use (2026-12-25, Tested; Plan)
+After K156, `bluetoothd` was built clean twice more in the same object
+tree, once with `-j` and once without: all three binaries are
+byte-identical (`48384d61959cbe0b`). So the `b8c99edd8ce74b43` of K154
+did not come from a clean build of this source, most likely from an
+incremental build with a stale object file (K148). It works, as K155
+shows, but its contents cannot be named. `tests/` was built again
+after the clean builds: 177 of 177 passed.
+
+The plan, agreed with the owner, written before the change: the
+running `bluetoothd` is stopped with SIGTERM; after L2CAP's timer the
+connection list is read, and a link still up is ended with
+`hccontrol disconnect` only if the owner agrees; the clean build
+(`48384d61959cbe0b`, from `5b144ae`, source unchanged since
+`dd47d62`) is started as root with `-d ubt0`, logging to a file
+outside the repository. Once the owner confirms the pointer after a
+click, the mouse is used for a day, for the milestone box "used for a
+while without a fault". At the end, the `bluetoothd` log and `dmesg`
+are read for faults and the owner says whether anything went wrong.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
