@@ -142,10 +142,10 @@ to be paired again, because the store does not import `fbsd-ble`'s keys
 back may need pairing it again with `fbsd-ble`'s tools; that is checked
 before C8 starts.
 
-### After the mouse: tracks D and E (draft; L1, L2, D1 and E1 agreed)
+### After the mouse: tracks D and E (draft in part)
 
-**Status: L1, L2 (D93), D1 (D94) and E1 (D97) agreed; D1 (D95) and E1
-(D98) done; the rest a draft** for the owner to review. No code is written
+**Status: L1, L2 (D93), D1 (D94), E1 (D97), E2a, E2b and E3 (D100)
+agreed; D1 (D95) and E1 (D98) done; the rest a draft** for the owner to review. No code is written
 for a task until it is agreed. Task names and order may all change.
 
 Two tracks again, as before. **Track D is the rest of the kernel work**
@@ -181,7 +181,8 @@ The roadmap's order: **the sandbox first, before other features.**
 | # | Task | Done when |
 | --- | --- | --- |
 | E1 | `bluetoothd.casper`: `priv.c`'s four functions become a libcasper service with the same checks (casper.md sections 2, 3, 6), and still run inside `bluetoothd` without Casper support (section 7) | Tests 1 to 3, 6 and 7 of casper.md section 9 (test 7 with the modules loaded) |
-| E2 | Starting in the order of casper.md section 7: `cap_init()` first, then the socket, store and log, then the groups, user and group `_bluetooth`, and capability mode; each descriptor limited to its listed rights | Tests 4 and 5 of casper.md, with the modules and `bthid` loaded; the daemon's tests run sandboxed with the simulated device |
+| E2a | Logging through the `system.syslog` Casper service, as `rtsold` and `dhclient` do; plain `syslog()` without Casper support | The tests pass unchanged; on the laptop the log is as before, with `-d` too |
+| E2b | Starting in the order of casper.md section 7: `cap_init()` first, then the socket, store, settings files and log, OpenSSL and the time zone data, then the groups, user and group `_bluetooth`, and capability mode; each descriptor limited to its listed rights; settings, store and adapter only after | Tests 4 and 5 of casper.md, in capability mode as an ordinary user; on the laptop both devices work with `bluetoothd` running as `_bluetooth` |
 | E3 | The user and group `_bluetooth`, made with `pw(8)`, not by patching `master.passwd` (D99); numbers free in base, in the ports lists and on the laptop, recorded in casper.md section 7. The people's group `bluetooth` comes with E5 | Made on the laptop with `pw`, an `/etc` change asked first; `/var/db/bluetooth` given to `_bluetooth`, a `/var/db` change asked first, so that stored devices stay paired |
 | E4 | Adapters set up by `bluetoothd` itself through `libnetgraph` (`adapter_attach`, `adapter_detach`, `adapter_list`), no longer by `service bluetooth start` (D79); checking that no other stack runs. **Likely to be split** | Tests 8 and 9 of casper.md |
 | E5 | The client socket open to all (`0666`), with the level decided once from `LOCAL_PEERCRED` and the `bluetooth` group (client.md section 3), and the limits of section 9 | Tests 3 to 5 and 7 of client.md section 10 |
