@@ -144,10 +144,10 @@ before C8 starts.
 
 ### After the mouse: tracks D and E (draft in part)
 
-**Status: L1, L2 (D93), D1 (D94), E1 (D97), E2a, E2b and E3 (D100) agreed;
-D1 (D95), E1 (D98), E2a (D101), E2b and E3 (D102) done; the rest a draft** for the owner to
-review. No code is written for a task until it is agreed. Task names and
-order may all change.
+**Status: L1, L2 (D93), D1 (D94), E1 (D97), E2a, E2b and E3 (D100), E4a,
+E4b, E4c and L3 (D106) agreed; D1 (D95), E1 (D98), E2a (D101), E2b and E3
+(D102) done; the rest a draft** for the owner to review. No code is written
+for a task until it is agreed. Task names and order may all change.
 
 Two tracks again, as before. **Track D is the rest of the kernel work**
 (checklists.md, "Phase 1b"); each task needs a kernel test, so it suits days
@@ -187,6 +187,8 @@ The roadmap's order: **the sandbox first, before other features.**
 | E3 | The user and group `_bluetooth`, made with `pw(8)`, not by patching `master.passwd` (D99); numbers free in base, in the ports lists and on the laptop, recorded in casper.md section 7. The people's group `bluetooth` comes with E5 | Made on the laptop with `pw`, an `/etc` change asked first; `/var/db/bluetooth` given to `_bluetooth`, a `/var/db` change asked first, so that stored devices stay paired |
 | E4a | **Starting as a service, and switching stacks (D104).** Our own startup script `bth`, enabled with `bth_enable` (roadmap 3.7); the stock `rc.d/bluetooth` and its `devd` rule stay untouched (D103). Like `hcsecd`: `REQUIRE: DAEMON`, `BEFORE: LOGIN`. It runs `bluetoothd` under `daemon(8)` with a pidfile and restart on exit (casper.md 7: "restarted together"); the adapter is `bth_adapter`, default `ubt0`. `bth` refuses to start while `hcsecd_enable` or `bthidd_enable` is set, saying which lines to change; before the sandbox `bluetoothd` also refuses while base's `hcsecd` or `bthidd` runs, found in the process list (`kinfo_getallproc(3)`, K173). On stop it turns LE auto-connect off, leaving the adapter as base expects | Tests: the other-stack check against a fake process list. On the laptop: `service bth onestart` and `onestop` with both devices working; with `hcsecd` running it refuses and says why; killing `bluetoothd` gets it restarted |
 | E4b | **The graph comes and goes.** At start the graph may not be there yet (devd builds it, K173): `bluetoothd` waits for it. While running it checks every few seconds that its adapter is still there (an ioctl on the socket it holds); when it is gone it closes the adapter's devices and links and waits, and when it is back it attaches again and sets up LE. Clients stay connected throughout. **Likely to be split** | Tests: with a simulated adapter that goes and returns, devices are released and come back, nothing leaks. On the laptop, each asked first: `service bluetooth restart ubt0`, and a USB reset of the adapter (`usbconfig`), each leaving both devices working without pairing again |
+| E4c | **Base still works on our kernel** (roadmap 3.7, point 4): base's `hcsecd` and `bthidd`, now the installed ones (K174), start on `kernel.btupdate` with `bluetoothd` stopped, and `bluetoothd` starts again after them are stopped, without a restart of the laptop | On the laptop, each step asked first: both start and log no error, `hccontrol` works, and the mouse and keyboard work again under `bluetoothd` afterwards |
+| L3 | **The AX201 fix** (S2 `71d5549`) kept as its own small driver patch to `ng_ubt_intel.c`, separate from either stack (D106): imported unchanged from `main`, then the fix, checked against its facts (K46) | It builds; `kernel.btupdate`'s `ng_ubt` built from it attaches the AX201 as `ubt0` |
 | E5 | The client socket open to all (`0666`), with the level decided once from `LOCAL_PEERCRED` and the `bluetooth` group (client.md section 3), and the limits of section 9 | Tests 3 to 5 and 7 of client.md section 10 |
 | E6 | The rest of the requests client.md section 11 places in Phase 2a, and `btctl` for them. **Likely to be split**, once section 5 is read request by request | Tests 1, 2, 6 and 9 of client.md section 10, damaged messages among them |
 | E7 | Damaged radio data from the simulated device, at every step, never stops the daemon | Tests with damaged events, ATT and SMP packets and HID reports. A Phase 2a box |
