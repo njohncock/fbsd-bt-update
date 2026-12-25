@@ -3122,6 +3122,24 @@ parent. Clean build, no warnings, `bluetoothd` SHA-256 begins
 Under ASan and UBSan with K161's flags (all 22 compiles, all 11 links):
 the same. Not yet: `drop` as root, and the laptop.
 
+#### K172. E2b on the laptop: bluetoothd as _bluetooth in capability mode (2026-12-25, Tested)
+With the owner's agreement: `sandbox_test drop` passed as root (a child
+became uid and gid 27 with only that group and could not regain root).
+uid and gid 27 were free; `pw groupadd _bluetooth -g 27` and `pw useradd
+_bluetooth -u 27 -g 27 -d /var/empty -s /usr/sbin/nologin` made them
+(E3, D99, D100). Under D96: the build of K170 was stopped at 21:22, its two
+links ended (answers 0x16), `/var/db/bluetooth` given to `_bluetooth`
+(`chown -R`; modes stayed 0700 and 0600), and the build of K171
+(`66e172d`, SHA-256 begins `0fa7dc2f12fd79fa`) started with `-d ubt0`.
+`procstat` showed `bluetoothd` with real, effective and saved uid and
+gid 27, groups 27 only, and flag C (capability mode); `bluetoothd.casper`
+and `system.syslog` stayed root. At 21:23 the mouse and the keyboard
+reconnected from their stored keys, read by `_bluetooth`, with nothing
+paired again, and the owner confirmed that both work. This confirms K171's
+reading that the drop does not affect the HCI socket. The way back is in
+K171's plan: stop, `chown -R root:wheel /var/db/bluetooth`, the build of
+`f41fa82`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
