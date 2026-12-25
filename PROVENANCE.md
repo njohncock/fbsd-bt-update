@@ -3466,6 +3466,7 @@ for, and are proposals until the owner or a test changes them.
 | D107 | E4b notices its adapter going and coming back by checking every 5 seconds (option A); listening to `devd` may be added later if the delay matters. Decided by the owner | 3.5 | K173, K176 |
 | D108 | E4b tells a rebuilt graph from the old one by Netgraph's node ID: `adapter_attach` also returns the ID of `ubtNhci`, and a new read-only service command, `adapter_id`, returns its current ID or `ENXIO`; compared every 5 seconds. Not chosen: reading back the auto-connect setting, ambiguous whenever it is meant to be off. Decided by the owner | 3.6 | K176, D107 |
 | D109 | Task L4: HID setup on a link waits until its ATT channel has connected, fixing the devices lost after a crash restart (K180); done before E4a's stop test. Decided by the owner | 3.10 | K180 |
+| D110 | Tasks E4a and L4 are done (K178, K179, K181 to K183): `bluetoothd` starts and stops through `bth`, refuses beside the base stack, leaves auto-connect off when stopped, is restarted by `daemon(8)`, and its devices come back by themselves after a crash. Decided by the owner | 3.5, 3.10 | K178 to K183 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
