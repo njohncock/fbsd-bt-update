@@ -3213,6 +3213,20 @@ a new ID (`ng_base.c:676`, `nd_ID = V_nextID++`), and `NGM_NODEINFO`
 returns it (`ng_message.h:125`), so comparing the node's ID tells a new
 graph from the old one. Read, not tried.
 
+#### K177. FreeBSD's Bluetooth tools, for roadmap 3.9 (2026-12-25, Read)
+releng/15.1 has 18 Bluetooth tools: `usr.sbin/bluetooth` holds
+`ath3kfw`, `bcmfw`, `bluetooth-config`, `bthidcontrol`, `bthidd`,
+`btpand`, `hccontrol`, `hcsecd`, `iwmbtfw`, `l2control`, `l2ping`,
+`rfcomm_pppd`, `rtlbtfw`, `sdpcontrol` and `sdpd`; `usr.bin/bluetooth`
+holds `bthost`, `btsockstat` and `rfcomm_sppd`. `bluetooth-config.sh`
+lists adapters and scans with `hccontrol` (lines 43 to 136), starts
+`service bluetooth start` for an adapter without a graph (57, 71), adds
+the device to `/etc/bluetooth/hosts` (171 to 190), then enables `hcsecd`
+if it is not (203 to 209) and writes a block into its configuration,
+asking for `service hcsecd restart` (213 to 236). Roadmap 3.9 now lists
+all 18; it had left out the four firmware loaders, `bthost` and
+`bluetooth-config`, and two of its rows predated D103.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

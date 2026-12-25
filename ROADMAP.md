@@ -236,15 +236,17 @@ HID comes first, but nothing in the design may assume that a BLE device is a HID
 
 ### 3.9 Backwards Compatibility
 
-This applies once the new stack replaces the old one. It was worked out from the source and has not been tested.
+This applies once the new stack replaces the old one. It was worked out from the source and has not been tested. All 18 Bluetooth tools of FreeBSD 15.1 are listed (`usr.sbin/bluetooth`, `usr.bin/bluetooth`; K177).
 
 **Keeps working unchanged**
 
 | What | How |
 | --- | --- |
-| Programs using Bluetooth sockets: `rfcomm_sppd`, `rfcomm_pppd`, `btpand`, `l2ping`, `virtual_oss` | Socket interfaces stay. Kernel changes only add to the public headers; existing structures, messages and ioctls keep their layout and numbers. |
+| Programs using Bluetooth sockets: `rfcomm_sppd`, `rfcomm_pppd`, `btpand`, `l2ping`, `virtual_oss` | Socket interfaces stay. Kernel changes only add to the public headers; existing structures, messages and ioctls keep their layout and numbers. The Classic ones need pairing keys answered, by `bluetoothd` from Phase 3 (D105). |
 | `sdpd`, `sdpcontrol` | Not replaced. |
-| `hccontrol`, `l2control`, `btsockstat` | `bluetoothd` creates the same Netgraph node names (`ubt0hci`, `ubt0l2cap`) and hook connections as `rc.d/bluetooth` does today. |
+| `hccontrol`, `l2control`, `btsockstat` | The stock `rc.d/bluetooth` keeps building the graph, so the node names (`ubt0hci`, `ubt0l2cap`) and hooks are the ones these tools expect (D103). Reading state is safe; `hccontrol` commands that change the controller (reset, scan, LE settings) can undo what `bluetoothd` set up, as they can for `hcsecd` today. |
+| Firmware loaders: `iwmbtfw`, `rtlbtfw`, `ath3kfw`, `bcmfw` | Run by `devd` when the adapter appears, before any stack; they do not talk to it. |
+| `bthost` | Only reads `/etc/bluetooth/hosts`. |
 
 **Supported on purpose**
 
@@ -252,9 +254,15 @@ This applies once the new stack replaces the old one. It was worked out from the
 | --- | --- |
 | Link keys and PINs known to `hcsecd` | Imported on first start; the old files are only read. |
 | `/etc/bluetooth/ubtN.conf` and `/etc/defaults/bluetooth.device.conf` | Still read for adapter name, class, visibility and the other existing settings. |
-| `service bluetooth start ubt0` | Still accepted, and passed to `bluetoothd`. |
+| `service bluetooth start ubt0` | Unchanged: it builds the graph, and `bluetoothd` notices the new graph within 5 seconds (D103, D107, D108). |
 | `hcsecd_enable`, `bthidd_enable` | Accepted as old names, with a warning. |
 | `bthidcontrol` | A small replacement for its common uses, or a message naming the `btctl` command. |
+
+**Not decided yet**
+
+| What | Why |
+| --- | --- |
+| `bluetooth-config` | A script that pairs a Classic device by scanning with `hccontrol`, then writing a block into `hcsecd`'s configuration, enabling `hcsecd` and asking for it to be restarted (K177). With `bluetoothd` it would set up a device for a program that is not running. Either it learns to use `btctl`, or it says that pairing is done with `btctl`. |
 
 **Changes that users may notice**
 * Keyboards and mice appear through `hidbus` instead of `vkbd`, so configuration tied to old device names needs updating.
