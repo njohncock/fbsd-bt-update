@@ -194,16 +194,32 @@ give(int fd, const cap_rights_t *rights, const cap_ioctl_t *ioctls,
 	return (0);
 }
 
-/* The HCI nodes there are: their names and IDs; how many, or -errno. */
+/*
+ * The HCI nodes there are: their names and IDs; how many, or -errno.
+ * The kernel answers no ioctl on a socket without a node name, this one
+ * included (EHOSTUNREACH, ng_btsocket_hci_raw.c), and binding does not
+ * look for the node: so it is bound to node, as hccontrol(8) binds to
+ * "ubt0hci" to list the nodes (find_hci_nodes(), K185).
+ */
 static int
-hci_nodes(struct nodeinfo ni[PRIV_ADAPTERS_MAX])
+hci_nodes(const char *node, struct nodeinfo ni[PRIV_ADAPTERS_MAX])
 {
 	struct ng_btsocket_hci_raw_node_list_names rp;
+	struct sockaddr_hci sa;
 	int s, error;
 
 	s = socket(PF_BLUETOOTH, SOCK_RAW | SOCK_CLOEXEC, BLUETOOTH_PROTO_HCI);
 	if (s < 0)
 		return (-errno);
+	memset(&sa, 0, sizeof(sa));
+	sa.hci_len = sizeof(sa);
+	sa.hci_family = AF_BLUETOOTH;
+	(void)strlcpy(sa.hci_node, node, sizeof(sa.hci_node));
+	if (bind(s, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+		error = errno;
+		close(s);
+		return (-error);
+	}
 	memset(ni, 0, PRIV_ADAPTERS_MAX * sizeof(ni[0]));
 	rp.num_names = PRIV_ADAPTERS_MAX;
 	rp.names = ni;
@@ -228,9 +244,9 @@ node_id(const char *adapter, uint32_t *id)
 	char name[PRIV_ADAPTER_NAME_SIZE + 3];
 	int i, n;
 
-	if ((n = hci_nodes(ni)) < 0)
-		return (-n);
 	(void)snprintf(name, sizeof(name), "%shci", adapter);
+	if ((n = hci_nodes(name, ni)) < 0)
+		return (-n);
 	for (i = 0; i < n; i++) {
 		ni[i].name[sizeof(ni[i].name) - 1] = '\0';
 		if (strcmp(ni[i].name, name) == 0) {
@@ -251,7 +267,7 @@ cmd_adapter_list(const char *cmd, const nvlist_t *in, nvlist_t *out)
 
 	if ((error = check_keys(cmd, in, NULL, 0)) != 0)
 		return (error);
-	if ((m = hci_nodes(ni)) < 0)
+	if ((m = hci_nodes("ubt0hci", ni)) < 0)
 		return (-m);
 	/* HCI nodes are named "ubtNhci" by /etc/rc.d/bluetooth (K40). */
 	for (i = n = 0; i < (size_t)m; i++) {

@@ -3390,6 +3390,29 @@ SHA-256 begins `d214b40e21a4a1cd`; 193 of 194 passed, `drop` skipped;
 the same under ASan and UBSan. Not yet: the laptop, and `adapter_id` as
 root against a real graph.
 
+#### K185. The node list needs a bound socket; daemon(8) did not restart (2026-12-25, Tested; Read)
+On the laptop, `service bth onerestart` onto K184's build (22:34:21):
+the old `bluetoothd` stopped and no new one logged a start. Run by hand
+in the foreground (`-d`, as root, with the owner's agreement), it exited
+at once: `bluetoothd: ubt0: No route to host`. The kernel answers no
+ioctl on a raw HCI socket that has no node name, `LIST_NAMES` included:
+`EHOSTUNREACH` (`ng_btsocket_hci_raw.c`, lines 1047 to 1051), and
+binding does not look for the node. FreeBSD's `hccontrol` binds to
+`ubt0hci` before listing nodes (`usr.sbin/bluetooth/hccontrol/hccontrol.c`,
+`find_hci_nodes()`, lines 284 to 315). K184's `node_id()`, and the
+`adapter_list` command since C2, did not bind; the tests run as an
+ordinary user and cannot reach them. Fixed: `hci_nodes()` binds first,
+to `<adapter>hci` for `adapter_id` and `adapter_attach`, and to `ubt0hci`
+for `adapter_list`, as `hccontrol` does. Clean build, no warnings,
+`bluetoothd` SHA-256 begins `4d69ad19cbcf4a29`; 193 of 194 passed.
+
+Also seen, not explained: `daemon(8)` (pid 2970) did not start the
+program again after it exited; its title still named the child (pid
+4175), which no longer existed, and it waited in `kqread` for over a
+minute. Under K179 and K182 it restarted `bluetoothd` after SIGKILL each
+time. The difference here is an exit with status 1 within about a second
+of starting; not yet looked into.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
