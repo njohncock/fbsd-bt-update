@@ -148,11 +148,15 @@ struct chan {
 	uint8_t	peer[6];
 	int	peer_type, channel;
 	bool	encrypted;
+	bool	connecting;	/* sends refused until le.c checks it */
 	int	fd, other;
 };
 
 static struct chan chans[64];
 static int nchans, l2cap_error, sock_error_fd = -1, sock_error;
+/* ATT channels made now start still connecting (K180). */
+static bool att_connecting;
+static int nsend_refused;
 
 static int
 fake_l2cap(const uint8_t source[6], const uint8_t peer[6], int peer_type,
@@ -176,6 +180,7 @@ fake_l2cap(const uint8_t source[6], const uint8_t peer[6], int peer_type,
 	c->peer_type = peer_type;
 	c->channel = channel;
 	c->encrypted = encrypted;
+	c->connecting = att_connecting && channel == PRIV_CHANNEL_ATT;
 	c->fd = sv[0];
 	c->other = sv[1];
 	*sock = sv[0];
@@ -185,7 +190,28 @@ fake_l2cap(const uint8_t source[6], const uint8_t peer[6], int peer_type,
 static int
 fake_sockerror(int fd)
 {
+	int i;
+
+	/* Asked once it is writable: a connecting channel has connected. */
+	for (i = 0; i < nchans; i++)
+		if (chans[i].fd == fd)
+			chans[i].connecting = false;
 	return (fd == sock_error_fd ? sock_error : 0);
+}
+
+/* A send on a channel still connecting fails, as on a real socket. */
+static ssize_t
+fake_send(int fd, const void *buf, size_t len, int flags)
+{
+	int i;
+
+	for (i = 0; i < nchans; i++)
+		if (chans[i].fd == fd && chans[i].connecting) {
+			nsend_refused++;
+			errno = ENOTCONN;
+			return (-1);
+		}
+	return (send(fd, buf, len, flags));
 }
 
 /* Is the channel's descriptor still open in le.c? */
@@ -373,11 +399,14 @@ start(void)
 	le_attach = fake_attach;
 	le_l2cap = fake_l2cap;
 	le_sockerror = fake_sockerror;
+	le_send = fake_send;
 	le_pairing_clock = fake_time;
 	att_clock = fake_time;
 	now_s = 1000;
 	nevs = ev_next = nchans = 0;
 	l2cap_error = sock_error = 0;
+	att_connecting = false;
+	nsend_refused = 0;
 	sock_error_fd = -1;
 	k_on = k_bdaddr_fails = false;
 	k_ncons = 0;
@@ -412,6 +441,7 @@ ATF_TC_BODY(start_masks, tc)
 	le_attach = fake_attach;
 	le_l2cap = fake_l2cap;
 	le_sockerror = fake_sockerror;
+	le_send = fake_send;
 	nevs = ev_next = 0;
 	k_bdaddr_fails = false;
 	attach_error = 0;
@@ -1547,6 +1577,53 @@ secured_mouse(void)
 	return (l);
 }
 
+/*
+ * A secured link taken over after a crash, its new ATT channel still
+ * connecting when it is secured: HID over GATT waits for the channel
+ * instead of failing on its first send (task L4, K180).
+ */
+ATF_TC_WITHOUT_HEAD(hid_waits_for_channel);
+ATF_TC_BODY(hid_waits_for_channel, tc)
+{
+	const struct engine_event *e;
+	struct le *l;
+	int i;
+
+	simmouse();
+	l = start();
+	memset(k_cons, 0, sizeof(k_cons));
+	k_cons[0].link_type = NG_HCI_LINK_LE_RANDOM;
+	k_cons[0].state = NG_HCI_CON_OPEN;
+	k_cons[0].con_handle = 0x61;
+	k_cons[0].encryption_mode = NG_HCI_ENCRYPTION_MODE_P2P;
+	memcpy(&k_cons[0].bdaddr, mouse.addr, 6);
+	k_ncons = 1;
+	att_connecting = true;
+	CALL(le_reconnect_set(l, 2, &mouse, 1));
+	att_connecting = false;
+	for (i = nchans - 1; i >= 0; i--)
+		if (chans[i].channel == PRIV_CHANNEL_ATT)
+			break;
+	ATF_REQUIRE(i >= 0);
+	ATF_CHECK(chans[i].connecting);
+	ATF_CHECK_EQ(nsend_refused, 0);		/* nothing sent too early */
+	att_peer = chans[i].other;
+	nanswered = 0;
+	gatt_pump(l, -1);
+	if ((e = ev(ENGINE_CONNECTED)) != NULL)
+		ATF_CHECK_EQ(e->dev, 7);
+	if ((e = ev(ENGINE_SECURED)) != NULL)	/* already encrypted */
+		ATF_CHECK_EQ(e->dev, 7);
+	ATF_CHECK(!chans[i].connecting);
+	ATF_CHECK_EQ(nsend_refused, 0);
+	ATF_CHECK(nanswered > 10);
+	if ((e = ev(ENGINE_HID_SERVICE)) != NULL)
+		ATF_CHECK_EQ(e->dev, 7);
+	if ((e = ev(ENGINE_HID_READY)) != NULL)
+		ATF_CHECK(e->dev == 7 && e->error == 0);
+	le_free(l);
+}
+
 static void
 notify_le(uint16_t handle, const uint8_t *v, size_t len)
 {
@@ -1908,6 +1985,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, security_request);
 	ATF_TP_ADD_TC(tp, pair_free);
 	ATF_TP_ADD_TC(tp, hid_mouse);
+	ATF_TP_ADD_TC(tp, hid_waits_for_channel);
 	ATF_TP_ADD_TC(tp, hid_after_pairing);
 	ATF_TP_ADD_TC(tp, hid_needs_security);
 	ATF_TP_ADD_TC(tp, hid_services);

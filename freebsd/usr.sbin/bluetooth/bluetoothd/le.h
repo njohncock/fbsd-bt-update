@@ -140,6 +140,7 @@ extern int	(*le_attach)(const char *adapter, int *hci, bool *created);
 extern int	(*le_l2cap)(const uint8_t source[6], const uint8_t peer[6],
 		    int peer_type, int channel, bool encrypted, int *sock);
 extern int	(*le_sockerror)(int fd);
+extern ssize_t	(*le_send)(int fd, const void *buf, size_t len, int flags);
 #endif
 
 #endif /* !_LE_H_ */

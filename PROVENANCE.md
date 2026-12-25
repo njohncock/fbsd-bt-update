@@ -3305,6 +3305,22 @@ a fresh link the encryption round trip delays HID setup past the
 channel's connection. A race: lost by the mouse at 22:12, by neither at
 22:16:01, by both at 22:16:16. Task L4 (D109).
 
+#### K181. Task L4: HID setup waits for its ATT channel (2026-12-25, Tested; Compiled)
+`le.c`: a link's `att_up` is set when `channel_ready()` finds its ATT
+channel connected; `secured()` starts HID over GATT only if it is set,
+and otherwise `channel_ready()` starts it when the channel connects. A
+failed ATT send now logs its `errno` (`le: device N: ATT send failed`).
+For tests, `le_send` stands in for `send()`.
+
+New test `le_test:hid_waits_for_channel`: a secured link taken over
+(`le_reconnect_set` with an open, encrypted link in the kernel's list),
+its ATT channel faked as still connecting until `le.c` asks for its
+socket error. Without the fix it failed as the laptop did (a send refused,
+then `ENGINE_HID_READY` with an error); with it, nothing is sent early
+and HID setup completes. Clean build, no warnings, `bluetoothd` SHA-256
+begins `7ea7b571c678ac57`; 190 of 191 passed, `drop` skipped; the same
+under ASan and UBSan. Not yet: the laptop.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

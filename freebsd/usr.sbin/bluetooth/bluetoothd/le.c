@@ -70,13 +70,16 @@ int (*le_attach)(const char *, int *, bool *) = priv_adapter_attach;
 int (*le_l2cap)(const uint8_t *, const uint8_t *, int, int, bool, int *) =
     priv_l2cap_connect;
 int (*le_sockerror)(int) = sys_sockerror;
+ssize_t (*le_send)(int, const void *, size_t, int) = send;
 #define	ATTACH		le_attach
 #define	L2CAP		le_l2cap
 #define	SOCKERROR	le_sockerror
+#define	SEND		le_send
 #else
 #define	ATTACH		priv_adapter_attach
 #define	L2CAP		priv_l2cap_connect
 #define	SOCKERROR	sys_sockerror
+#define	SEND		send
 #endif
 
 /* The default event mask (7.3.1, bits 0 to 44) and LE Meta, bit 61. */
@@ -136,6 +139,12 @@ struct conn {
 	struct gatt_client	*gc;
 	struct hogp		*hp;
 	bool			hid_ready;
+	/*
+	 * The ATT channel has connected (channel_ready()).  HID over GATT
+	 * waits for it: on a link taken over after a crash it may still be
+	 * connecting when the link is already secured (K180).
+	 */
+	bool			att_up;
 };
 
 /* What an hci_cmd() or hci_reconnect_set() callback needs to find. */
@@ -611,7 +620,8 @@ secured(struct le *l, struct conn *c)
 {
 	c->state = C_SECURED;
 	dev_event(l, ENGINE_SECURED, c, 0);
-	hid_start(l, c);
+	if (c->att_up)
+		hid_start(l, c);	/* otherwise channel_ready() does */
 }
 
 static void	gatt_link(struct le *, struct conn *);
@@ -755,6 +765,11 @@ channel_ready(struct le *l, int fd)
 	if ((error = SOCKERROR(fd)) == 0) {
 		EV_SET(&k, fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
 		(void)kevent(l->kq, &k, 1, NULL, 0, NULL);
+		if (fd == c->att) {
+			c->att_up = true;
+			if (c->state == C_SECURED)
+				hid_start(l, c);	/* it waited */
+		}
 		return;
 	}
 	close(fd);
@@ -1109,9 +1124,14 @@ g_send(void *arg, const uint8_t *pdu, size_t len)
 {
 	struct conn *c = arg;
 
-	if (c->att < 0 ||
-	    send(c->att, pdu, len, MSG_NOSIGNAL) != (ssize_t)len)
+	if (c->att < 0)
 		return (-1);
+	if (SEND(c->att, pdu, len, MSG_NOSIGNAL) != (ssize_t)len) {
+		/* gatt.c ends the bearer; say why, once (K180). */
+		log_msg(LOG_WARNING, "le: device %u: ATT send failed: %s",
+		    c->d.dev, strerror(errno));
+		return (-1);
+	}
 	return (0);
 }
 
