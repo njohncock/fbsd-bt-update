@@ -2422,6 +2422,67 @@ is fixed, committed and pushed before the next try. If the laptop
 crashes, it restarts on `/boot/kernel` by itself, and the dump is in
 `/var/crash` (docs/testing.md, section 3).
 
+#### K143. C8, first tries: pairing stops in L2CAP; the fix (2026-12-25, Tested; Read)
+The steps of K142 on `/boot/kernel.btupdate`: `bthid.ko` loaded
+(`/dev/bthid`, `crw------- root wheel`, nothing in the log); fbsd-ble's
+`bthidd` and `hcsecd` stopped with `onestop`; `bluetoothd -d ubt0`
+started as root, logging `started on ubt0`, with
+`/var/run/bluetoothd.sock` mode 0600 and `/var/db/bluetooth/<adapter>`
+mode 0700. So the event masks, the empty reconnect list and the socket
+work on the real adapter. `btctl scan 15` found 13 devices, among them
+the owner's mouse ("KM BT5.0", kind `mouse` from its Appearance); one
+name that was not valid UTF-8 came out as U+FFFD, as K141 means it to.
+The IDs of found devices last only as long as their scan (client.md
+section 4), so pairing ran beside a second scan.
+
+Two tries of `btctl pair ... -y` both ended `timed-out` after 30 s: the
+link came up, the SMP and ATT sockets opened, and the 7-octet Pairing
+Request stayed in the SMP socket's send queue (`btsockstat`, Send-Q 7).
+The second try ran with `net.bluetooth.l2cap.sockets.seq.debug_level`
+and the `ubt0l2cap` node's debug level at 4, set back to 3 after. The
+kernel log showed the two fixed channels opened by packets answered
+inside L2CAP, then "0 ACL packets have been sent", and the Pairing
+Request never sent.
+
+Read, in our `ng_l2cap` (`ng_l2cap_ulpi.c`, `ng_l2cap_l2ca_con_req()`;
+`ng_l2cap_llpi.c`, `ng_l2cap_lp_deliver()`; `ng_l2cap_cmds.c`,
+`ng_l2cap_con_wakeup()`), and the same in FreeBSD 15.1 (`3eb35a58c777`),
+there since its LE support (`fbc48c2bfb4b`, 2015-04-07; `3a601a238175`,
+2015-10-27), so the fault is FreeBSD's, not fbsd-ble's: an LE fixed
+channel is opened by a reply packet marked `M_PROTO2` that
+`ng_l2cap_lp_deliver()` hands back to `ng_l2cap_lp_receive()` instead of
+to HCI. Each call of `ng_l2cap_lp_deliver()` starts one queued command;
+otherwise the next starts when HCI reports packets completed
+(`ng_l2cap_main.c`, the connection queue sync). A packet answered inside
+L2CAP brings no such report, so the command after it waits for some
+other call. `bluetoothd` opens SMP and ATT together while the link is
+being made: the link's confirmation started SMP's opening, writing the
+Pairing Request started ATT's, and the Pairing Request itself then
+waited, until the socket's own timer (`net.bluetooth.l2cap.rtx_timeout`,
+60) would drop it (`ng_btsocket_l2cap_process_timeout()`). fbsd-ble's
+programs never met this: `hcsecd` opened SMP on a link already up, and
+`bthidd` opened ATT later.
+
+Fix (D90): after a packet answered inside L2CAP, if nothing else waits
+to be sent, `ng_l2cap_lp_deliver()` starts the next queued command
+(`ng_l2cap_con_wakeup()`, which needs nothing waiting). Each command it
+starts is sent, marked pending or removed, so the loop ends.
+`tools/build-modules.sh`, from `0d9c45c` plus this change: all modules
+built, no warnings. Only compiled and read so far. New `ng_l2cap.ko`:
+SHA-256 begins `547a560c8d6b43e6`; A9's, in `/boot/kernel.btupdate`,
+begins `93f56f6f3989b404`, kept as `obj/ng_l2cap.ko.a9`.
+
+#### K144. Before booting the L2CAP fix (2026-12-25, Plan)
+Written before the test, as CLAUDE.md asks. Each step asked for at the
+time: stop `bluetoothd`; as root, copy the new `ng_l2cap.ko` into
+`/boot/kernel.btupdate` and run `kldxref` there; restart, choosing
+`kernel.btupdate` in the boot menu (docs/testing.md, section 4); stop
+fbsd-ble's `bthidd` and `hcsecd` again, load `bthid.ko`, start
+`bluetoothd`, and pair the mouse as in K143. If the laptop crashes or
+hangs, restarting without choosing starts `/boot/kernel`, which this
+does not touch; the way back for `kernel.btupdate` is copying
+`obj/ng_l2cap.ko.a9` back.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -2520,6 +2581,7 @@ for, and are proposals until the owner or a test changes them.
 | D87 | Task C6 is done (K140): tests with a fake engine giving events in any order, and a fake `/dev/bthid`, pass. Decided by the owner | 3.2 | K140 |
 | D88 | Task C7 is built in one piece, as planned (K141): `watch` is added to the requests of the first working mouse; root has Control and anyone else View until the group check; cancelling an ended request replies `ok`; empty `abilities` and `warnings` are left out; `btctl` is only built until C8. Decided by the owner | 3.2 | K141 |
 | D89 | Task C7 is done (K141): the tests of client.md section 10 that apply pass, damaged messages among them. Decided by the owner | 3.2 | K141 |
+| D90 | Fix FreeBSD's `ng_l2cap` so that a packet answered inside L2CAP (the opening of an LE fixed channel) starts the next queued command, instead of working round it in `bluetoothd` by opening SMP and ATT one after the other. Decided by the owner | 3.2 | K143 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

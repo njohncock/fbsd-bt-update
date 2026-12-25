@@ -877,6 +877,14 @@ ng_l2cap_lp_deliver(ng_l2cap_con_p con)
 
 		if(m->m_flags &M_PROTO2){
 			ng_l2cap_lp_receive(con->l2cap, m);
+			/*
+			 * A packet answered here, such as the opening of an
+			 * LE fixed channel, never reaches the controller, so
+			 * no completed packets will come back to run the next
+			 * queued command: run it now.
+			 */
+			if (con->tx_pkt == NULL)
+				ng_l2cap_con_wakeup(con);
 			continue;
 		}
 		NG_L2CAP_INFO(
