@@ -3451,6 +3451,23 @@ pairing again, and both work. No `bthid: created` line was logged for
 them and the kernel detached no input device: the same `hms` and `hkbd`
 were used, as K184 intends (both had been READY this time; compare K186).
 
+#### K188. E4b on the laptop: a USB reset of the adapter (2026-12-25, Tested)
+`usbconfig -d ugen0.5 reset` at 22:46:26 (with the owner's agreement):
+the kernel detached `ubt0` and attached it again in the same second;
+`devd` built the graph again. At 22:46:31 `bluetoothd` (pid 10130, the
+same process since 22:42:41) logged `ubt0 was set up again; attaching
+again` and `ubt0 is back`. The owner clicked and typed: both devices came
+back without pairing again, and both work. The detach and attach came
+within one 5-second check, so the ID, not the name, is what showed the
+change (D108).
+
+With K184 to K187, E4b's "Done when" is met: the tests (a simulated
+adapter that goes, returns and is rebuilt, nothing leaking), and on the
+laptop `service bluetooth restart ubt0` and a USB reset, each leaving
+both devices working without pairing again. Not shown on the laptop:
+waiting at start with no graph (only in the tests), and a real suspend
+and resume.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
