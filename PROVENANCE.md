@@ -3550,6 +3550,35 @@ or `daemon.log`; run directly, `daemon_test` prints `daemon_test: bthid:
 created …` on standard error. The same under ASan and UBSan. Not yet
 the running `bluetoothd`.
 
+#### K194. Task E4c: base's stack on our kernel, and back (2026-12-25, Tested)
+On `kernel.btupdate`, each step with the owner's agreement. 23:04:03:
+`service bth onestop`, both links ended by hand (0x16). 23:04:17: base's
+`hcsecd` (`service hcsecd onestart`, with `/etc/bluetooth/hcsecd.conf`)
+and base's `bthidd` (`/usr/sbin/bthidd -c <scratch> -H <scratch> -p
+<scratch>`), both the installed ones since K174. Both ran; `hccontrol
+read_bd_addr` and `read_node_state` (0x3) worked; neither logged an
+error. `bthidd` called its one device, a placeholder address from its
+own `bthidd.conf.sample`, as it does a device it has not seen
+(`new_device=1`, whatever `reconnect_initiate` says,
+`usr.sbin/bluetooth/bthidd/client.c`), and gave up: `Host is down`.
+
+The laptop's `/etc/bluetooth/bthidd.conf` was not used: it is in
+`fbsd-ble`'s format, with `transport` and `address_type`, which base's
+lexer does not know (`bthidd/lexer.l`).
+
+23:04:39, with `hcsecd` running: `service bth onestart` (its own check
+passes, `hcsecd_enable` being NO); `bluetoothd` exited with `hcsecd is
+running: the base Bluetooth stack is in use; stop it first (service
+hcsecd stop, service bthidd stop)`, which reached `daemon.log` through
+`daemon(8)` (K189); `bth` was stopped again. This is the refusal K183
+had shown only with a stand-in process.
+
+23:04:49: `service hcsecd onestop`, `bthidd` ended by SIGTERM; 23:04:51
+`service bth onestart`, `bluetoothd` 25802. A click and a key brought
+both devices back (23:05:17, 23:05:23) without pairing again, and the
+owner confirmed both work. E4c's "Done when" is met. No restart of the
+laptop was needed either way.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
