@@ -2538,6 +2538,40 @@ again. The owner confirmed the pointer and a click work. The first half
 of the milestone box "comes back after a restart"; the laptop restart is
 left for last, at the owner's choice.
 
+#### K148. C8: forget left the link up; the fix (2026-12-25, Tested; Read)
+After K147, with the owner's agreement. As root, `btctl forget` on the
+mouse answered success: the device file was gone, `btctl devices`
+listed nothing, and `bthid0` and its children detached. But the link
+stayed up: more than 10 s later `hccontrol read_connection_list` still
+showed it, and both fixed-channel sockets were `OPEN`. Read:
+`daemon_forget()` does what docs/store.md section 6 said, files,
+reconnect list and input device, and nothing about the link; and
+docs/engine.md names a `disconnect` request that no task of track C
+listed, so `le.c` had no way to let go of a link that was up. Also seen:
+after `bluetoothd` restarted, `btctl devices` gave the mouse's kind as
+`unknown`, since the kind comes from scans and is not stored; not a
+milestone box, left for later.
+
+Fix (D91): `le_disconnect(req, dev)` in `le.c` ends what waits on the
+link with ECANCELED and closes its SMP and ATT channels; the kernel
+then ends the link by itself, after `ng_l2cap`'s auto-disconnect
+timeout (`discon_timo`, 5 s, `ng_l2cap_main.c`), as `le_cancel()`
+already relies on. The request ends with 0, or ENOTCONN with no link;
+no ENGINE_DISCONNECTED follows. `daemon_forget()` calls it after
+removing the input device. docs/store.md section 6 now says so. Tests:
+a new `le_test:disconnect` (no link; while connecting, the connect ends
+first and the coming link is not adopted; a secured mouse with HID
+ready, whose channels close and whose later events are nobody's; a
+new connect after) and `daemon_test:forgetting` extended, with the
+fake engine's `le_disconnect`. Two deliberate breaks, forget not
+calling it and it not closing the channels, were each caught. One
+mistake in my test was fixed (a send on a channel already closed);
+one run failed on an object file older than its restored source, and
+passed once rebuilt. Built with `WARNS=6`, the tests and `bluetoothd`:
+no warnings. `kyua test`: 177 of 177 passed. Sanitizers not run. The
+new `bluetoothd`: SHA-256 begins `017cbec13c6fcd19`. Not yet tried on
+the laptop.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -2637,6 +2671,7 @@ for, and are proposals until the owner or a test changes them.
 | D88 | Task C7 is built in one piece, as planned (K141): `watch` is added to the requests of the first working mouse; root has Control and anyone else View until the group check; cancelling an ended request replies `ok`; empty `abilities` and `warnings` are left out; `btctl` is only built until C8. Decided by the owner | 3.2 | K141 |
 | D89 | Task C7 is done (K141): the tests of client.md section 10 that apply pass, damaged messages among them. Decided by the owner | 3.2 | K141 |
 | D90 | Fix FreeBSD's `ng_l2cap` so that a packet answered inside L2CAP (the opening of an LE fixed channel) starts the next queued command, instead of working round it in `bluetoothd` by opening SMP and ATT one after the other. Decided by the owner | 3.2 | K143 |
+| D91 | `forget` also lets go of the device's link, through a new engine request, `le_disconnect`, as docs/engine.md's `disconnect`. Decided by the owner | 3.2 | K148 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

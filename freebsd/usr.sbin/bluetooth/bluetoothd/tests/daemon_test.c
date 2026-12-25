@@ -841,7 +841,10 @@ ATF_TC_BODY(key_refused, tc)
 	stop();
 }
 
-/* Forgetting: the file, the reconnect list and the input device go. */
+/*
+ * Forgetting: the file, the reconnect list and the input device go, and
+ * the link is let go (K148).
+ */
 ATF_TC_WITHOUT_HEAD(forgetting);
 ATF_TC_BODY(forgetting, tc)
 {
@@ -868,6 +871,11 @@ ATF_TC_BODY(forgetting, tc)
 	file_of(a.id, name);
 	ATF_CHECK(faccessat(dirfd_, name, F_OK, 0) != 0);
 	ATF_CHECK_EQ(0, (int)fake.nlist);
+	ATF_CHECK_EQ(1, fake.ndisconnect);
+	ATF_CHECK_EQ(n, fake.disconnect_dev);
+	ev_done(fake.disconnect_req, 0);
+	run();
+	no_more();
 	ATF_CHECK_EQ(0, daemon_forget(D, 31, a.id));
 	run();
 	check_reply(31, ENOENT);

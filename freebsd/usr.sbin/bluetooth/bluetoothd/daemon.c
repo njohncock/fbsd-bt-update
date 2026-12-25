@@ -72,7 +72,7 @@ struct dev {
 	struct engine_hid_service *svc[SERVICES_MAX];
 };
 
-enum ekind { E_START, E_SCAN, E_RECONNECT, E_PAIR, E_SEND };
+enum ekind { E_START, E_SCAN, E_RECONNECT, E_PAIR, E_SEND, E_DISCONNECT };
 
 struct ereq {
 	bool		used;
@@ -696,6 +696,11 @@ done(struct daemon *d, const struct engine_event *ev)
 		break;
 	case E_SEND:
 		break;
+	case E_DISCONNECT:
+		if (ev->error != 0 && ev->error != ENOTCONN)
+			syslog(LOG_WARNING, "link not let go: %s",
+			    strerror(ev->error));
+		break;
 	}
 }
 
@@ -952,6 +957,7 @@ int
 daemon_forget(struct daemon *d, uint32_t req,
     const uint8_t id[DAEMON_ID_SIZE])
 {
+	struct ereq *r;
 	struct dev *v;
 
 	if ((v = by_id(d, id)) == NULL || !v->known) {
@@ -967,6 +973,11 @@ daemon_forget(struct daemon *d, uint32_t req,
 		return (0);
 	}
 	hid_remove(d->hid, v->num);
+	/* A forgotten device keeps no link (store.md, section 6). */
+	if ((r = ereq_new(d, E_DISCONNECT)) == NULL)
+		syslog(LOG_ERR, "link not let go: too many requests");
+	else if (le_disconnect(d->le, r->num, v->num) != 0)
+		r->used = false;
 	tell_device(d, v, true, DAEMON_W_NONE);
 	dev_free(v);
 	reconnect(d);

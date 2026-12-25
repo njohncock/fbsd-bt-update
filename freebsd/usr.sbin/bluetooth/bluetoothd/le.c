@@ -1708,6 +1708,24 @@ le_cancel(struct le *l, uint32_t req)
 	return (ENOENT);
 }
 
+int
+le_disconnect(struct le *l, uint32_t req, uint32_t dev)
+{
+	struct conn *c;
+
+	if (dev == 0)
+		return (EINVAL);
+	if ((c = conn_by_dev(l, dev)) == NULL)
+		done(l, req, ENOTCONN);
+	else {
+		conn_fail(l, c, ECANCELED);
+		conn_free(c);	/* closing the channels ends the link */
+		done(l, req, 0);
+	}
+	rearm(l);
+	return (0);
+}
+
 void
 le_free(struct le *l)
 {

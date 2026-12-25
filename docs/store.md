@@ -124,7 +124,8 @@ background. If they differ, the input device is made again.
 ## 6. Changes
 
 - **`forget`** deletes both files, then removes the device from the adapter's
-  list and closes its input device. It succeeds even if the device is absent.
+  list, closes its input device and lets go of its link, if it has one
+  (K148). It succeeds even if the device is absent.
 - **Pairing again** keeps the ID and settings and replaces the keys.
 - **Import** from `hcsecd` writes ordinary device files. The old files are only
   read. Phase 3, or earlier as a separate tool for `fbsd-ble`'s LE keys.

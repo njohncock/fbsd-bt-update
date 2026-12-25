@@ -126,6 +126,14 @@ int		 le_set_name(struct le *l, const char *name);
  */
 int		 le_cancel(struct le *l, uint32_t req);
 
+/*
+ * Lets go of dev's link: what waits on it ends with ECANCELED, and its
+ * channels are closed, after which the kernel ends the link by itself
+ * (ng_l2cap's auto-disconnect timeout).  req ends with 0, or ENOTCONN if
+ * dev had no link.  No ENGINE_DISCONNECTED follows: dev is gone already.
+ */
+int		 le_disconnect(struct le *l, uint32_t req, uint32_t dev);
+
 #ifdef LE_TESTING
 extern int	(*le_attach)(const char *adapter, int *hci, bool *created);
 extern int	(*le_l2cap)(const uint8_t source[6], const uint8_t peer[6],

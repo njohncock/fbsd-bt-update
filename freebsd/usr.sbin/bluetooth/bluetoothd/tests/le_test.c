@@ -1772,6 +1772,66 @@ ATF_TC_BODY(hid_drops, tc)
 	}
 }
 
+/*
+ * Letting go of a link (K148): what waits ends with ECANCELED, the
+ * channels close, and the link's later events are nobody's.
+ */
+ATF_TC_WITHOUT_HEAD(disconnect);
+ATF_TC_BODY(disconnect, tc)
+{
+	static const uint8_t move[3] = { 1, 2, 3 };
+	struct le *l;
+
+	/* No link, and a bad device. */
+	l = start();
+	ATF_CHECK_EQ(le_disconnect(l, 2, 0), EINVAL);
+	CALL(ATF_CHECK_EQ(le_disconnect(l, 3, 7), 0));
+	run(l);
+	ev_done(3, ENOTCONN);
+	no_more_events();
+
+	/* While connecting: the connect ends first. */
+	CALL(le_connect(l, 4, &mouse));
+	ATF_REQUIRE_EQ(nchans, 2);
+	CALL(ATF_CHECK_EQ(le_disconnect(l, 5, 7), 0));
+	run(l);
+	ev_done(4, ECANCELED);
+	ev_done(5, 0);
+	no_more_events();
+	ATF_CHECK(!chan_open(&chans[0]) && !chan_open(&chans[1]));
+	/* The link that was coming is not adopted. */
+	le_conn(l, 0x40, 0, 1, mouse.addr, 0);
+	run(l);
+	no_more_events();
+	le_free(l);
+	no_more_events();
+
+	/* A secured mouse with HID ready. */
+	simmouse();
+	l = secured_mouse();
+	gatt_pump(l, -1);
+	ev(ENGINE_HID_SERVICE);
+	ev(ENGINE_HID_READY);
+	no_more_events();
+	CALL(ATF_CHECK_EQ(le_disconnect(l, 6, 7), 0));
+	run(l);
+	ev_done(6, 0);
+	no_more_events();
+	ATF_CHECK(!chan_open(&chans[nchans - 2]) &&
+	    !chan_open(&chans[nchans - 1]));
+	/* The mouse's end finds the channel closed. */
+	ATF_CHECK(send(att_peer, move, sizeof(move), 0) < 0);
+	discon(l, 0x40, 0x08);
+	run(l);
+	no_more_events();
+	/* Connecting again works. */
+	CALL(le_connect(l, 8, &mouse));
+	le_conn(l, 0x41, 0, 1, mouse.addr, 0);
+	ev(ENGINE_CONNECTED);
+	no_more_events();
+	le_free(l);
+}
+
 /* The name our GATT server gives (Vol 3 Part C, 12.1). */
 ATF_TC_WITHOUT_HEAD(gap_name);
 ATF_TC_BODY(gap_name, tc)
@@ -1842,6 +1902,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, hid_needs_security);
 	ATF_TP_ADD_TC(tp, hid_services);
 	ATF_TP_ADD_TC(tp, hid_drops);
+	ATF_TP_ADD_TC(tp, disconnect);
 	ATF_TP_ADD_TC(tp, gap_name);
 	return (atf_no_error());
 }

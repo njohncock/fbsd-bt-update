@@ -74,6 +74,9 @@ struct fake {
 	bool			answer_yes;
 	int			ncancel;
 	uint32_t		cancel_req;
+	/* le_disconnect */
+	int			ndisconnect;
+	uint32_t		disconnect_req, disconnect_dev;
 	/* le_hid_send */
 	int			nsend;
 	struct fake_send	send[FAKE_MAX];

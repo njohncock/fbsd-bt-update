@@ -221,3 +221,15 @@ le_cancel(struct le *l, uint32_t req)
 	fake.cancel_req = req;
 	return (0);
 }
+
+int
+le_disconnect(struct le *l, uint32_t req, uint32_t dev)
+{
+	(void)l;
+	if (dev == 0)
+		return (EINVAL);
+	fake.ndisconnect++;
+	fake.disconnect_req = req;
+	fake.disconnect_dev = dev;
+	return (0);
+}
