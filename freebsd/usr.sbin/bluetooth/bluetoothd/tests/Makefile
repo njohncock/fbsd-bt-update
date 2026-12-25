@@ -59,6 +59,10 @@ CFLAGS.le_crypto.c+=	-DOPENSSL_API_COMPAT=0x30000000L
 CFLAGS.le_crypto_test.c+=	-DOPENSSL_API_COMPAT=0x30000000L
 CFLAGS.le_pairing_test.c+=	-DOPENSSL_API_COMPAT=0x30000000L
 LIBADD.le_crypto_test+=	crypto
+# The sandbox (task E2b), with the store and pairing's cryptography.
+ATF_TESTS_C+=	sandbox_test
+SRCS.sandbox_test=	sandbox_test.c sandbox.c device_store.c le_crypto.c
+LIBADD.sandbox_test+=	crypto
 LIBADD.le_pairing_test+=	crypto
 .endif
 

@@ -3078,6 +3078,50 @@ terminal copy and in `/var/log/daemon.log`; the services were 45813 and
 confirmed that both work. With K168 and K169, E2a's "Done when" is met:
 the tests pass unchanged, and the log is as before, with `-d` too.
 
+#### K171. bluetoothd in a sandbox: task E2b written and tested (2026-12-25, Read; Tested; Compiled)
+`sandbox.c` and `sandbox.h` enter the sandbox in docs/casper.md section 7's
+order, and `main()` now: looks up `_bluetooth`; opens the store, the
+client socket and the settings files; warms up OpenSSL and caches the time
+zone and message catalogs (`caph_cache_tzdata`, `caph_cache_catpages`);
+drops to uid and gid 27 with only that group, groups first (K38), and
+checks that root cannot be regained; limits each descriptor; enters
+capability mode; only then reads settings, the store and the adapter. The
+store's rights list moved into `device_store.h` (`DEVICE_STORE_RIGHTS`),
+so the daemon and B5's test use the same one; the store gets them and
+`CAP_MKDIRAT`.
+
+Facts read on the way, in releng/15.1:
+- `fdopen(3)` calls `fcntl(F_GETFL)` (`lib/libc/stdio/fdopen.c:67`), so a
+  settings file read through stdio needs `CAP_FCNTL`, narrowed with
+  `cap_fcntls_limit` to `CAP_FCNTL_GETFL` (rights(4)). Found by the test
+  failing at that step without it.
+- The HCI raw socket checks privilege once, when it is made
+  (`ng_btsocket_hci_raw.c:936`, the tree's copy), and afterwards only its
+  `PRIVILEGED` flag; the socket comes from `bluetoothd.casper`, as root,
+  so the drop does not affect it. Read, not tested yet.
+- Adapter, L2CAP and `/dev/bthid` descriptors all come from the service
+  with limited rights since E1 (`priv.c`); `kqueue()` is allowed in
+  capability mode.
+- With the warm-up removed, pairing's cryptography still worked in
+  capability mode, and `ktrace` showed no file opened by OpenSSL: on this
+  system it needs none. The warm-up is kept, cheap, against a
+  configuration that does; the tests do not show it is needed.
+
+Tests, as an ordinary user: new `sandbox_test` (exact rights on each
+descriptor; inside capability mode a client is accepted with its
+credentials, a device saved, loaded and forgotten in a directory made
+there, a settings file read, P-256, DHKey and AES-CMAC worked; a path, a
+right not given, `..` and a new connection were refused; `drop`, as root
+only) and casper.md test 5 in `priv_test` (`bthid_open` through the
+service from inside capability mode, a direct open refused). Breaks:
+without `CAP_MKDIRAT` the test fails at the store, without `CAP_ACCEPT`
+at the client; the second also showed the parent kept the socket open and
+the client hung until kyua's 300 s limit, fixed by closing it in the
+parent. Clean build, no warnings, `bluetoothd` SHA-256 begins
+`0fa7dc2f12fd79fa`: 186 of 187 passed, `drop` skipped for want of root.
+Under ASan and UBSan with K161's flags (all 22 compiles, all 11 links):
+the same. Not yet: `drop` as root, and the laptop.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -3187,6 +3231,7 @@ for, and are proposals until the owner or a test changes them.
 | D98 | Task E1 is done (K164 to K166): `priv.c` runs as `bluetoothd.casper`, tests 1 to 3, 6 and 7 of docs/casper.md section 9 pass through the channel, and the mouse and keyboard work through it on the laptop. Both processes are still root until E2. Decided by the owner | 3.6 | K165, K166 |
 | D99 | Users and groups that `bluetoothd` needs, such as `_bluetooth`, are made with the command-line tools (`pw(8)`), never by patching `etc/master.passwd` or `etc/group`; FreeBSD's `etc/` files are not imported for them. Task E3 of the draft is changed to match. Decided by the owner | 3.6 | |
 | D100 | Tasks E2a (logging through the `system.syslog` Casper service, as `rtsold` and `dhclient` do) and E2b (the startup order of docs/casper.md section 7, dropping to `_bluetooth` and entering capability mode) are agreed, with E3 as D99 changed it; `_bluetooth` takes user and group number 27, free in base, in the ports lists and on the laptop; the people's group `bluetooth` and its number wait for E5. Decided by the owner, on the assistant's suggestions | 3.6 | D99 |
+| D101 | Task E2a is done (K167 to K170): `bluetoothd` logs through `system.syslog`, the tests pass unchanged, and on the laptop the log is as before, `-d` and the pid included. Decided by the owner | 3.6 | K168, K169, K170 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

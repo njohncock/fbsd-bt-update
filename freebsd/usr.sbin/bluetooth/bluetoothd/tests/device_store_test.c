@@ -1116,21 +1116,9 @@ ATF_TC_BODY(load_limit_and_others, tc)
 
 /* --- In capability mode (test 6) --- */
 
-/*
- * The rights an adapter's directory descriptor needs, from rights(4) in
- * S1a: CAP_LOOKUP for openat and unlinkat; CAP_CREATE, CAP_WRITE and
- * CAP_FTRUNCATE for the temporary file; CAP_READ for reading files and
- * getdirentries; CAP_FSTAT; CAP_SEEK for rewinddir; CAP_FSYNC;
- * CAP_RENAMEAT_SOURCE and _TARGET; CAP_UNLINKAT for unlinkat and for a
- * rename that replaces a file (K55).  Files opened through the
- * descriptor get its rights.
- */
-#define	NRIGHTS	11
-static const uint64_t store_rights[NRIGHTS] = {
-	CAP_LOOKUP, CAP_CREATE, CAP_WRITE, CAP_FTRUNCATE, CAP_READ,
-	CAP_FSTAT, CAP_SEEK, CAP_FSYNC, CAP_RENAMEAT_SOURCE,
-	CAP_RENAMEAT_TARGET, CAP_UNLINKAT,
-};
+/* The rights of device_store.h, checked here one by one. */
+#define	NRIGHTS	DEVICE_STORE_NRIGHTS
+static const uint64_t store_rights[NRIGHTS] = { DEVICE_STORE_RIGHTS };
 
 /*
  * A directory with a device, an unfinished file, a damaged file and two

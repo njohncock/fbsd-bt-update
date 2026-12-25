@@ -144,9 +144,10 @@ before C8 starts.
 
 ### After the mouse: tracks D and E (draft in part)
 
-**Status: L1, L2 (D93), D1 (D94), E1 (D97), E2a, E2b and E3 (D100)
-agreed; D1 (D95) and E1 (D98) done; the rest a draft** for the owner to review. No code is written
-for a task until it is agreed. Task names and order may all change.
+**Status: L1, L2 (D93), D1 (D94), E1 (D97), E2a, E2b and E3 (D100) agreed;
+D1 (D95), E1 (D98) and E2a (D101) done; the rest a draft** for the owner to
+review. No code is written for a task until it is agreed. Task names and
+order may all change.
 
 Two tracks again, as before. **Track D is the rest of the kernel work**
 (checklists.md, "Phase 1b"); each task needs a kernel test, so it suits days

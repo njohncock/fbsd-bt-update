@@ -614,6 +614,35 @@ ATF_TC_BODY(no_buildup, tc)
 	ATF_CHECK_EQ_MSG(count_fds(pid), theirs, "service: %d, was %d", count_fds(pid), theirs);
 }
 
+/* Test 5: bthid_open works from inside the sandbox; a direct open does not. */
+ATF_TC_WITHOUT_HEAD(service_in_sandbox);
+ATF_TC_BODY(service_in_sandbox, tc)
+{
+	pid_t pid;
+	int status;
+
+	start_service();
+	ATF_REQUIRE((pid = fork()) >= 0);
+	if (pid == 0) {
+		cap_rights_t r;
+		int fd;
+
+		if (cap_enter() != 0)
+			_exit(1);
+		if (open(bthid_file, O_RDWR) >= 0 || errno != ECAPMODE)
+			_exit(2);
+		if (priv_bthid_open(&fd) != 0 || fd < 0)
+			_exit(3);
+		if (cap_rights_get(fd, &r) != 0 ||
+		    !cap_rights_is_set(&r, CAP_READ, CAP_WRITE, CAP_IOCTL))
+			_exit(4);
+		_exit(0);
+	}
+	ATF_REQUIRE(waitpid(pid, &status, 0) == pid);
+	ATF_CHECK_MSG(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "step %d", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, bad_arguments);
@@ -627,5 +656,6 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, service_killed);
 	ATF_TP_ADD_TC(tp, client_gone);
 	ATF_TP_ADD_TC(tp, no_buildup);
+	ATF_TP_ADD_TC(tp, service_in_sandbox);
 	return (atf_no_error());
 }

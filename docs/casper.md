@@ -228,6 +228,25 @@ only for builds made by hand without `WITH_CASPER`.
 **The log** goes through the `system.syslog` Casper service, opened from
 the same `cap_init()`, as `rtsold` and `dhclient` do it (E2a, K168).
 
+**As built (E2b, K171):** steps 3 and 4 are `sandbox.c`. Before the drop
+it also warms up OpenSSL and caches the time zone data and `strerror(3)`'s
+catalogs; each descriptor is limited to its listed rights (`sandbox.h`);
+the settings files are opened, not read, before the sandbox. The store
+must belong to the daemon's user: a new one is given to it, an old one
+that is not is refused with the command that fixes it. The client socket's
+name cannot be removed in capability mode, so it stays after a stop and
+the next start replaces it.
+
+**The user** is `_bluetooth`, uid and gid 27, home `/var/empty`, shell
+`/usr/sbin/nologin` (D100). It is made with `pw(8)` (D99), as root:
+
+    pw groupadd _bluetooth -g 27
+    pw useradd _bluetooth -u 27 -g 27 -d /var/empty -s /usr/sbin/nologin \
+        -c "Bluetooth Daemon"
+
+The group `bluetooth`, for the people allowed to use the client socket,
+comes with task E5.
+
 ## 8. What a taken-over `bluetoothd` can still do
 
 - Connect to any device in range, on the channels in the table.

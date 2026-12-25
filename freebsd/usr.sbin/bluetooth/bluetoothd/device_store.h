@@ -52,6 +52,22 @@
 #define	DEVICE_STORE_KEY_SIZE		16	/* Part H 3.6.2, 3.6.4 */
 #define	DEVICE_STORE_NAME_MAX		248	/* Device Name, Part C 12.1 */
 #define	DEVICE_STORE_DEVICES_MAX	256	/* each adapter, store.md 4 */
+
+/*
+ * The rights an adapter's directory descriptor needs, for
+ * cap_rights_init(), from rights(4): CAP_LOOKUP for openat and unlinkat;
+ * CAP_CREATE, CAP_WRITE and CAP_FTRUNCATE for the temporary file;
+ * CAP_READ for reading files and getdirentries; CAP_FSTAT; CAP_SEEK for
+ * rewinddir; CAP_FSYNC; CAP_RENAMEAT_SOURCE and _TARGET; CAP_UNLINKAT for
+ * unlinkat and for a rename that replaces a file (K55).  Files opened
+ * through the descriptor get its rights.  Tested one by one in
+ * device_store_test (task B5).
+ */
+#define	DEVICE_STORE_NRIGHTS	11
+#define	DEVICE_STORE_RIGHTS						\
+	CAP_LOOKUP, CAP_CREATE, CAP_WRITE, CAP_FTRUNCATE, CAP_READ,	\
+	CAP_FSTAT, CAP_SEEK, CAP_FSYNC, CAP_RENAMEAT_SOURCE,		\
+	CAP_RENAMEAT_TARGET, CAP_UNLINKAT
 #define	DEVICE_STORE_KIND_MAX		32
 #define	DEVICE_STORE_ABILITIES_MAX	128
 
