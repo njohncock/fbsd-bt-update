@@ -3528,6 +3528,14 @@ Clean build, no warnings, `bluetoothd` SHA-256 begins `b131607501acf30d`;
 193 of 194 passed, `drop` skipped; the same under ASan and UBSan. The
 empty directory is still in the store; not on the laptop yet.
 
+#### K192. K191 on the laptop; the empty directory removed (2026-12-25, Tested)
+With the owner's agreement: `rmdir /var/db/bluetooth/000000000000`
+(empty; the store now holds only the adapter's own directory), then
+`service bth onerestart` at 22:59:29 onto K191's build (`b1316075`),
+`bluetoothd` pid 21292. Both devices came back by themselves (22:59:29,
+22:59:31), and the owner confirmed both work. Their input devices were
+made again, as a stop of `bluetoothd` closes them (roadmap, 3.10).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
