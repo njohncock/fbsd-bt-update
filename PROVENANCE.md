@@ -2801,6 +2801,22 @@ restarted: `btctl scan` with the keyboard in pairing mode; beside it,
 and Enter; then types text and tries Caps Lock. If the laptop hangs or
 crashes, restarting without choosing starts `/boot/kernel`.
 
+#### K160. Beyond C8: the keyboard paired by Passkey Entry and typing (2026-12-25, Tested)
+The steps of K159, with the owner's agreement. `btctl scan 60` listed
+the keyboard by name, "Logi K580 Keyboard", kind `keyboard`, beside
+three unnamed devices. `btctl pair` with its device ID (no `-y`)
+printed a six-digit code; the owner typed it on the keyboard with
+Enter, and `btctl` answered `paired`. `bluetoothd` logged `bthid:
+created ... "Logi K580 Keyboard"`; the kernel attached `bthid1`
+(vendor 0x046d, product 0xb35a), `hidbus5`, `hkbd3` (`kbd5`), `hcons2`
+and `hsctrl1`, from the keyboard's own report descriptor, beside the
+mouse's `bthid0`. The owner confirmed that typing works and that the
+mouse still works alongside it. So Passkey Entry, with the code shown
+by `btctl`, and two HID devices through one `bluetoothd` and
+`/dev/bthid` work on the laptop. Not shown: output reports, since this
+keyboard has no indicator lights; media keys were not tried. The
+mouse's day of use (K158) continues with both devices.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
