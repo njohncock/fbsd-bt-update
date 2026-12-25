@@ -2715,6 +2715,23 @@ crashes, restarting without choosing starts `/boot/kernel`, which none
 of this touches. The restart ends the working session; a new one
 continues from here.
 
+#### K155. C8: back after a laptop restart (2026-12-25, Tested)
+The steps of K154, with the owner's agreement at each one. The laptop
+restarted on `/boot/kernel.btupdate` (`kern.bootfile`), with the
+`ng_l2cap.ko` of K144 (SHA-256 begins `547a560c8d6b43e6`) and
+`kernel.btupdate` first in `kern.module_path`; `bluetoothd` was the build
+of `dd47d62` (`b8c99edd8ce74b43`). The boot log held nothing about
+Bluetooth beyond `ubt0` attaching. fbsd-ble's `bthidd` and `hcsecd`,
+started from `rc.conf`, were stopped with `onestop`; `bthid.ko` was
+loaded (`/dev/bthid`, `crw------- root wheel`); `bluetoothd -d ubt0` was
+started as root and logged `started on ubt0`. The store held only the
+mouse's file from K152. After one click from the owner, `bluetoothd`
+logged `bthid: created ... "KM BT5.0"`, the kernel attached `bthid0`,
+`hidbus4` and `hms1`, and the owner confirmed that the pointer moves.
+Nothing was paired again. With K152, milestone box met: it comes back
+after a restart without being paired again. Left: the adapted pairing,
+GATT and HOGP tests, and use for a while without a fault.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
