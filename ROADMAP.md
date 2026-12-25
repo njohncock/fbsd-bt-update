@@ -192,9 +192,11 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 | `bthid` | A separate new module. It registers `hidbus` on `bthid` itself, so the `hidbus` in the standard kernel needs no change. |
 | Netgraph modules | Same names as the base ones, so only one set can be loaded. Ours go in a second kernel directory (such as `/boot/kernel.btupdate`), chosen once in the boot menu; the next reboot returns to the normal kernel. It is rebuilt after each kernel update. |
 | Startup script | `bth`, enabled with `bth_enable`. Base already has a script called `bluetooth`. |
-| Adapter startup | Stock `devd` runs `service bluetooth quietstart` for every `ubt`. A higher-priority `devd` rule hands the adapter to the active stack instead. |
+| Adapter startup | Stock `devd` runs `service bluetooth quietstart` for every `ubt`, and the stock `rc.d/bluetooth` builds the graph, for either stack (D103). No `devd` rule of our own is needed. |
 | User and group | The install adds the user `_bluetooth` and the group `bluetooth`, and creates `/var/db/bluetooth`. Removing the new stack removes them. |
 | `sdpd` | Shared. It checks who registers a service, so `bluetoothd.casper` opens that connection. |
+
+**Switching between the base stack and this one is to be as seamless as possible (D104):** the same graph and `devd` rule, one setting in `rc.conf` for each stack, and a clear message when both are enabled. `fbsd-ble` was a proof of concept and is never installed together with this stack.
 
 **Only one stack runs.** `bluetoothd` refuses to start with the stock Netgraph modules, or while `hcsecd` or `bthidd` is running, and the startup scripts check the same. Switching stacks takes a reboot, because `ng_btsocket` cannot be unloaded.
 
