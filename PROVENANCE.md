@@ -2507,6 +2507,21 @@ more. Milestone boxes met: found and paired with `btctl`; moves the
 pointer with buttons and wheel through `/dev/bthid`; control socket for
 root only. Next: the mouse's own sleep, as the owner times it.
 
+#### K146. C8: the mouse's own sleep (2026-12-25, Tested)
+Straight after K145, with the same `bluetoothd`. The owner left the mouse
+untouched for 10 minutes, a length chosen just before the test. A script
+run as an ordinary user recorded every 2 s the L2CAP sockets
+(`btsockstat`) and any new kernel log lines. The mouse dropped the link
+by itself about 9 minutes 16 seconds after recording began: both sockets
+went away. After one click, both were `OPEN` again within one 2 s sample.
+The owner felt about 2 seconds, and said nothing of it getting in the way.
+No kernel log line came during the drop or the return. `devinfo` still
+showed the same `bthid0`, `hidbus4` and `hms1`, `hkbd2`, `hcons1` and
+`hsctrl0`. The daemon's log has one `bthid: created` for the mouse and
+no second one. So the device outlives the link (D2, O2). Milestone boxes
+met: back after its own sleep without a delay that gets in the way;
+the same input device through that sleep.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
