@@ -3497,6 +3497,15 @@ Tried as an ordinary user with the real `bluetoothd` failing: starts at
 denied` in `daemon.log` (syslogd folds identical repeats into its "last
 message repeated" line). Not yet on the laptop's installed `bth`.
 
+#### K190. K189's bth installed on the laptop (2026-12-25, Tested)
+With the owner's agreement, `rc.d/bth` from `df1c1c1` installed as
+`/usr/local/etc/rc.d/bth` (byte-identical, checked with `cmp`), then
+`service bth onerestart` at 22:56:13: `daemon(8)` pid 17845, `bluetoothd`
+17847. Both devices came back by themselves (22:56:13, 22:56:15), and
+the owner confirmed both work. `daemon(8)` replaces its argument list
+with its title, so `ps` does not show the new options; that they are in
+use rests on the installed script.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
