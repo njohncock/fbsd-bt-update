@@ -3332,6 +3332,22 @@ line was logged. The owner confirmed the pointer and typing work after
 the last one. With K181, L4's "Done when" is met. It also shows E4a's
 restart on exit (K179).
 
+#### K183. E4a's stop on the laptop: auto-connect off (2026-12-25, Tested)
+`service bth onestop` at 22:23:29 stopped `bluetoothd` and `daemon(8)`;
+the two links, still up (a stop does not end links), were ended by hand
+(0x16). The owner then clicked the mouse and typed: neither reconnected,
+and the connection list stayed empty, so the stopped `bluetoothd` had
+left auto-connect off (K178's change to `hci_free()`). `service bth
+onestart` at 22:24:06; a click and a key brought both back at 22:24:36
+and 22:24:41, and the owner confirmed both work.
+
+With K178, K179 and K182, E4a's "Done when" is met on the laptop: start
+and stop through `bth` with both devices working; the refusal while the
+base stack is in use (shown against this laptop's `rc.conf` and with a
+stand-in `hcsecd` process, not with the real `hcsecd` running); a
+restart after `bluetoothd` is killed, the devices coming back by
+themselves since L4.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
