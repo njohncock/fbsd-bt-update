@@ -2522,6 +2522,22 @@ no second one. So the device outlives the link (D2, O2). Milestone boxes
 met: back after its own sleep without a delay that gets in the way;
 the same input device through that sleep.
 
+#### K147. C8: back after restarting bluetoothd (2026-12-25, Tested)
+After K146, with the owner's agreement. As root, the device store held
+one `.device` file of 222 bytes, written at pairing, in a folder for the
+adapter; both were mode 0600/0700, owned by root (names and sizes only
+were read). `bluetoothd` was stopped with SIGTERM: it logged `stopped`,
+removed its socket, and the mouse's two sockets closed. Closing
+`/dev/bthid` detached `bthid0` and everything under it, so a HID device
+does not outlive the daemon, only the link (allowed for now, D86).
+Started again the same way, `bluetoothd` reconnected to the still-awake
+mouse at once from the reconnect list, encrypted with the saved key,
+and within a few seconds logged `bthid: created`; `bthid0`, `hidbus4`
+and the same four children attached as at pairing. Nothing was paired
+again. The owner confirmed the pointer and a click work. The first half
+of the milestone box "comes back after a restart"; the laptop restart is
+left for last, at the owner's choice.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
