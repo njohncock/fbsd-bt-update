@@ -1,0 +1,1337 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+
+/*
+ * Tests of daemon.c and hid.c (task C6): the fake engine of fake_le.c
+ * gives events in any order, socket pairs stand in for /dev/bthid with
+ * its ioctls recorded, and the store is the test's own directory.
+ */
+
+#include <sys/param.h>
+#include <sys/nv.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+
+#include <atf-c.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include <dev/hid/bthid.h>
+
+#include "daemon.h"
+#include "device_store.h"
+#include "fake_le.h"
+#include "hid.h"
+
+#define	DIR_NAME	"001122aabbcc"	/* fake_le.c's adapter */
+#define	EVENTS_MAX	512
+
+static struct daemon	*D;
+static struct daemon_event E[EVENTS_MAX];
+static int		 nE, iE;
+static bool		 discard;
+static time_t		 now_;
+static int		 storefd = -1, dirfd_ = -1;
+/* A reply whose file is looked for when it is told. */
+static uint32_t		 check_req;
+static char		 check_file[64];
+static int		 check_found = -1;
+
+/* The fake /dev/bthid. */
+struct fb {
+	bool		open;
+	bool		created;
+	int		fd, peer;
+	char		name[BTHID_MAX_NAME + 1];
+	char		id[BTHID_MAX_NAME + 1];
+	uint8_t		desc[ENGINE_HID_MAX];
+	size_t		desc_len;
+	bool		has_vendor;
+	uint64_t	vendor, product, version;
+	int		nlink;
+	uint32_t	link[16];
+	int		nanswer;
+	struct bthid_answer ans[16];
+};
+static struct fb	FB[64];
+static int		nFB, ncreate;
+static uint32_t		info_version;
+static int		create_error;
+
+static time_t
+fclock(void)
+{
+	return (now_);
+}
+
+static void
+collect(void *arg, const struct daemon_event *ev)
+{
+	(void)arg;
+	if (ev->kind == DAEMON_REPLY && check_req != 0 &&
+	    ev->req == check_req)
+		check_found = faccessat(dirfd_, check_file, F_OK, 0) == 0;
+	if (discard || nE == EVENTS_MAX) {
+		ATF_REQUIRE(discard);
+		return;
+	}
+	E[nE++] = *ev;
+}
+
+static int
+fb_open(int *fd)
+{
+	int sv[2];
+
+	ATF_REQUIRE(nFB < (int)nitems(FB));
+	ATF_REQUIRE_EQ(0, socketpair(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK, 0,
+	    sv));
+	memset(&FB[nFB], 0, sizeof(FB[nFB]));
+	FB[nFB].open = true;
+	FB[nFB].fd = sv[0];
+	FB[nFB].peer = sv[1];
+	nFB++;
+	*fd = sv[0];
+	return (0);
+}
+
+static struct fb *
+fb_by_fd(int fd)
+{
+	int i;
+
+	for (i = nFB - 1; i >= 0; i--)
+		if (FB[i].fd == fd)
+			return (&FB[i]);
+	return (NULL);
+}
+
+static int
+fb_ioctl(int fd, unsigned long cmd, void *arg)
+{
+	struct fb *f;
+	nvlist_t *nvl;
+	const void *p;
+	size_t len;
+
+	ATF_REQUIRE((f = fb_by_fd(fd)) != NULL);
+	switch (cmd) {
+	case BTHID_GET_INFO: {
+		struct bthid_info *i = arg;
+
+		memset(i, 0, sizeof(*i));
+		i->version = info_version;
+		i->max_descriptor = BTHID_MAX_DESCRIPTOR;
+		i->max_report = BTHID_MAX_REPORT;
+		return (0);
+	}
+	case BTHID_CREATE: {
+		struct bthid_create *c = arg;
+
+		ATF_CHECK_EQ(c->version, BTHID_VERSION);
+		ATF_REQUIRE((nvl = nvlist_unpack((void *)(uintptr_t)c->data,
+		    c->length, 0)) != NULL);
+		(void)strlcpy(f->name, nvlist_get_string(nvl,
+		    BTHID_KEY_NAME), sizeof(f->name));
+		(void)strlcpy(f->id, nvlist_get_string(nvl,
+		    BTHID_KEY_DEVICE_ID), sizeof(f->id));
+		p = nvlist_get_binary(nvl, BTHID_KEY_DESCRIPTOR, &len);
+		ATF_REQUIRE(len <= sizeof(f->desc));
+		memcpy(f->desc, p, len);
+		f->desc_len = len;
+		f->has_vendor = nvlist_exists_number(nvl, BTHID_KEY_VENDOR);
+		if (f->has_vendor) {
+			f->vendor = nvlist_get_number(nvl, BTHID_KEY_VENDOR);
+			f->product = nvlist_get_number(nvl,
+			    BTHID_KEY_PRODUCT);
+			f->version = nvlist_get_number(nvl,
+			    BTHID_KEY_VERSION);
+		}
+		nvlist_destroy(nvl);
+		if (create_error != 0) {
+			errno = create_error;
+			return (-1);
+		}
+		f->created = true;
+		ncreate++;
+		return (0);
+	}
+	case BTHID_SET_LINK:
+		ATF_REQUIRE(f->nlink < 16);
+		f->link[f->nlink++] = *(uint32_t *)arg;
+		return (0);
+	case BTHID_ANSWER:
+		ATF_REQUIRE(f->nanswer < 16);
+		f->ans[f->nanswer++] = *(struct bthid_answer *)arg;
+		return (0);
+	}
+	errno = ENOTTY;
+	return (-1);
+}
+
+/* A record from the kernel, sent to the daemon. */
+static void
+fb_record(struct fb *f, uint8_t op, uint32_t seq, uint32_t value,
+    const void *data, size_t len)
+{
+	uint8_t buf[BTHID_MAX_RECORD];
+	struct bthid_record r;
+
+	memset(&r, 0, sizeof(r));
+	r.operation = op;
+	r.sequence = seq;
+	r.value = value;
+	r.length = (uint32_t)len;
+	memcpy(buf, &r, sizeof(r));
+	if (len > 0)
+		memcpy(buf + sizeof(r), data, len);
+	ATF_REQUIRE_EQ((ssize_t)(sizeof(r) + len),
+	    send(f->peer, buf, sizeof(r) + len, 0));
+}
+
+/* An input report written by the daemon, or -1. */
+static ssize_t
+fb_report(struct fb *f, uint8_t *buf, size_t size)
+{
+	return (recv(f->peer, buf, size, MSG_DONTWAIT));
+}
+
+static void
+run(void)
+{
+	int i;
+
+	for (i = 0; i < 8; i++)
+		daemon_run(D);
+}
+
+static struct engine_event *
+mk(enum engine_event_kind kind, uint32_t dev)
+{
+	static struct engine_event e;
+
+	memset(&e, 0, sizeof(e));
+	e.kind = kind;
+	e.dev = dev;
+	return (&e);
+}
+
+static void
+ev_done(uint32_t req, int error)
+{
+	struct engine_event *e = mk(ENGINE_DONE, 0);
+
+	e->req = req;
+	e->error = error;
+	fake_event(e);
+}
+
+static void
+ev(enum engine_event_kind kind, uint32_t dev)
+{
+	fake_event(mk(kind, dev));
+}
+
+static const uint8_t MAP[] = { 0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85,
+    0x01, 0x09, 0x30, 0xc0 };
+static const uint8_t MAP2[] = { 0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0xc0 };
+/* As long as MAP, one byte different. */
+static const uint8_t MAP3[] = { 0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85,
+    0x02, 0x09, 0x30, 0xc0 };
+
+static void
+ev_service(uint32_t dev, int index, const uint8_t *map, size_t len,
+    uint8_t source)
+{
+	struct engine_event *e = mk(ENGINE_HID_SERVICE, dev);
+
+	e->hid.index = index;
+	e->hid.has_pnp = source != 0;
+	e->hid.vendor_source = source;
+	e->hid.vendor = 0x1234;
+	e->hid.product = 0x5678;
+	e->hid.version = 0x0100;
+	e->hid.ninput = 1;
+	e->hid.map_len = (uint16_t)len;
+	memcpy(e->hid.map, map, len);
+	fake_event(e);
+}
+
+static void
+ev_report(uint32_t dev, int index, const void *data, size_t len)
+{
+	struct engine_event *e = mk(ENGINE_HID_REPORT, dev);
+
+	e->report.index = index;
+	e->report.len = (uint16_t)len;
+	memcpy(e->report.data, data, len);
+	fake_event(e);
+}
+
+/* The next event told to the client, which must be of this kind. */
+static const struct daemon_event *
+next(enum daemon_event_kind kind)
+{
+	if (iE >= nE) {
+		ATF_CHECK_MSG(false, "no event of kind %d", kind);
+		return (NULL);
+	}
+	ATF_CHECK_EQ_MSG(kind, E[iE].kind, "event %d", iE);
+	return (E[iE].kind == kind ? &E[iE++] : (iE++, NULL));
+}
+
+static void
+no_more(void)
+{
+	ATF_CHECK_EQ_MSG(nE, iE, "%d events not looked at", nE - iE);
+	iE = nE;
+}
+
+static void
+check_reply(uint32_t req, int error)
+{
+	const struct daemon_event *e;
+
+	if ((e = next(DAEMON_REPLY)) != NULL) {
+		ATF_CHECK_EQ(req, e->req);
+		ATF_CHECK_EQ_MSG(error, e->error, "req %u: %d, not %d", req,
+		    e->error, error);
+	}
+}
+
+/* A saved device: ID and address from one byte, a key if asked. */
+static void
+mkrec(struct device_store_device *r, uint8_t b, bool key, bool again,
+    const char *name)
+{
+	memset(r, 0, sizeof(*r));
+	memset(r->id, b, sizeof(r->id));
+	r->addr[0] = b;
+	r->addr[1] = 0x01;
+	r->addr[5] = 0xc0;	/* static random: bits 47:46 set */
+	r->addr_type = DEVICE_STORE_ADDR_RANDOM_STATIC;
+	r->transport = DEVICE_STORE_LE;
+	r->reconnect = again;
+	r->name_len = strlen(name);
+	memcpy(r->name, name, r->name_len);
+	if (key) {
+		r->ltk.have = 1;
+		memset(r->ltk.key, 0x40 + b, sizeof(r->ltk.key));
+		r->ltk.size = 16;
+		r->ltk.sc = 1;
+	}
+}
+
+static void
+preload(const struct device_store_device *r)
+{
+	int fd;
+
+	if (mkdir(DIR_NAME, 0700) != 0)
+		ATF_REQUIRE_EQ(EEXIST, errno);
+	ATF_REQUIRE((fd = open(DIR_NAME, O_RDONLY | O_DIRECTORY)) >= 0);
+	ATF_REQUIRE_EQ(0, device_store_save(fd, r));
+	close(fd);
+}
+
+static void
+start_named(const char *name)
+{
+	nE = iE = 0;
+	discard = false;
+	check_req = 0;
+	check_found = -1;
+	now_ = 100;
+	daemon_clock = fclock;
+	hid_open = fb_open;
+	hid_ioctl = fb_ioctl;
+	memset(FB, 0, sizeof(FB));
+	nFB = ncreate = 0;
+	info_version = BTHID_VERSION;
+	create_error = 0;
+	fake_reset();
+	ATF_REQUIRE((storefd = open(".", O_RDONLY | O_DIRECTORY)) >= 0);
+	ATF_REQUIRE((D = daemon_new("ubt0", storefd, name, collect, NULL)) !=
+	    NULL);
+	ATF_REQUIRE((dirfd_ = openat(storefd, DIR_NAME,
+	    O_RDONLY | O_DIRECTORY)) >= 0);
+}
+
+static void
+start(void)
+{
+	start_named(NULL);
+	ev_done(fake.start_req, 0);
+	run();
+}
+
+static void
+stop(void)
+{
+	daemon_free(D);
+	D = NULL;
+	ATF_CHECK(!fake.live);
+	close(dirfd_);
+	close(storefd);
+}
+
+/* The engine number of a device in the reconnect list. */
+static uint32_t
+num_of(uint8_t b)
+{
+	size_t i;
+
+	for (i = 0; i < fake.nlist; i++)
+		if (fake.list[i].addr[0] == b)
+			return (fake.list[i].dev);
+	ATF_CHECK_MSG(false, "device %02x not in the reconnect list", b);
+	return (0);
+}
+
+static void
+id_text(uint8_t b, int index, char *out, size_t size)
+{
+	char *p = out;
+	int i;
+
+	for (i = 0; i < DEVICE_STORE_ID_SIZE; i++, p += 2)
+		(void)snprintf(p, 3, "%02x", b);
+	(void)snprintf(p, size - 32, "-%d", index);
+}
+
+static void
+file_of(const uint8_t *id, char *out)
+{
+	device_store_file(id, ".device", out);
+}
+
+/* A known device connected and secured, its one service ready. */
+static uint32_t
+mouse_ready(uint8_t b)
+{
+	uint32_t n = num_of(b);
+
+	ev(ENGINE_CONNECTED, n);
+	ev(ENGINE_SECURED, n);
+	ev_service(n, 0, MAP, sizeof(MAP), 2);
+	ev(ENGINE_HID_READY, n);
+	run();
+	iE = nE;	/* its device events are not looked at */
+	return (n);
+}
+
+/* Starting: the store is read and the reconnect list set once started. */
+ATF_TC_WITHOUT_HEAD(starting);
+ATF_TC_BODY(starting, tc)
+{
+	struct device_store_device a, b, c;
+	struct daemon_device list[8];
+	struct stat st;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	mkrec(&b, 0xb2, false, true, "No key");
+	mkrec(&c, 0xc3, true, false, "Not again");
+	preload(&a);
+	preload(&b);
+	preload(&c);
+	start_named("Test laptop");
+	ATF_CHECK_STREQ("Test laptop", fake.name);
+	ATF_REQUIRE_EQ(0, fstat(dirfd_, &st));
+	ATF_CHECK_EQ(0700, st.st_mode & 0777);
+	ATF_CHECK_EQ(3, (int)daemon_devices(D, list, 8));
+	/* Not before the engine has started. */
+	run();
+	ATF_CHECK_EQ(0, fake.nreconnect);
+	ev_done(fake.start_req, 0);
+	run();
+	ATF_REQUIRE_EQ(1, fake.nreconnect);
+	ATF_REQUIRE_EQ(1, (int)fake.nlist);
+	ATF_CHECK_EQ(0xa1, fake.list[0].addr[0]);
+	ATF_CHECK_EQ(ENGINE_ADDR_RANDOM, fake.list[0].addr_type);
+	ATF_CHECK(fake.list[0].key.present);
+	ATF_CHECK(memcmp(fake.list[0].key.ltk, a.ltk.key, 16) == 0);
+	ATF_CHECK(fake.list[0].key.sc);
+	ATF_CHECK_EQ(16, fake.list[0].key.size);
+	ATF_CHECK(fake.list[0].dev != 0);
+	no_more();
+	stop();
+
+	/* An engine that could not start sets nothing. */
+	start_named(NULL);
+	ATF_CHECK_STREQ("", fake.name);
+	ev_done(fake.start_req, EIO);
+	run();
+	ATF_CHECK_EQ(0, fake.nreconnect);
+	no_more();
+	stop();
+}
+
+/* Found devices: an ID each, once a second, gone when the scan ends. */
+ATF_TC_WITHOUT_HEAD(scanning);
+ATF_TC_BODY(scanning, tc)
+{
+	struct device_store_device a;
+	const struct daemon_event *e;
+	struct engine_event *f;
+	uint8_t id[DAEMON_ID_SIZE], zero[DAEMON_ID_SIZE];
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	ATF_CHECK_EQ(0, daemon_scan(D, 10, true));
+	ATF_CHECK(fake.scan_on);
+	ev_done(fake.scan_req, 0);
+	run();
+	check_reply(10, 0);
+
+	f = mk(ENGINE_FOUND, 0);
+	f->found.addr_type = ENGINE_ADDR_RANDOM;
+	f->found.addr[0] = 0x55;
+	f->found.addr[5] = 0xc0;
+	f->found.name_len = 5;
+	memcpy(f->found.name, "Thing", 5);
+	f->found.has_appearance = true;
+	f->found.appearance = 0x03c2;
+	f->found.rssi = -40;
+	fake_event(f);
+	run();
+	memset(zero, 0, sizeof(zero));
+	if ((e = next(DAEMON_FOUND)) != NULL) {
+		ATF_CHECK(memcmp(e->device.id, zero, sizeof(zero)) != 0);
+		memcpy(id, e->device.id, sizeof(id));
+		ATF_CHECK_EQ(5, (int)e->device.name_len);
+		ATF_CHECK(memcmp(e->device.name, "Thing", 5) == 0);
+		ATF_CHECK(!e->device.paired);
+		ATF_CHECK(e->device.has_appearance);
+		ATF_CHECK_EQ(0x03c2, e->device.appearance);
+		ATF_CHECK_EQ(-40, e->device.rssi);
+	}
+	/* Again in the same second: not told; a second later: told. */
+	f = mk(ENGINE_FOUND, 0);
+	f->found.addr_type = ENGINE_ADDR_RANDOM;
+	f->found.addr[0] = 0x55;
+	f->found.addr[5] = 0xc0;
+	fake_event(f);
+	run();
+	no_more();
+	now_++;
+	fake_event(f);
+	run();
+	if ((e = next(DAEMON_FOUND)) != NULL) {
+		ATF_CHECK(memcmp(e->device.id, id, sizeof(id)) == 0);
+		ATF_CHECK_EQ(5, (int)e->device.name_len);
+	}
+	/* A known device is found under its own ID. */
+	f->found.addr[0] = 0xa1;
+	f->found.addr[1] = 0x01;
+	fake_event(f);
+	run();
+	if ((e = next(DAEMON_FOUND)) != NULL) {
+		ATF_CHECK(memcmp(e->device.id, a.id, sizeof(a.id)) == 0);
+		ATF_CHECK(e->device.paired);
+	}
+	/* The scan ends: found devices with it. */
+	ATF_CHECK_EQ(0, daemon_scan(D, 11, false));
+	ATF_CHECK(!fake.scan_on);
+	ev_done(fake.scan_req, 0);
+	run();
+	check_reply(11, 0);
+	ATF_CHECK_EQ(0, daemon_pair(D, 12, id, true, true));
+	run();
+	check_reply(12, ENOENT);
+	ATF_CHECK_EQ(0, fake.npair);
+	no_more();
+	stop();
+}
+
+/* Starts a scan and finds one new device; returns its ID. */
+static void
+find_new(uint8_t b, uint8_t id[DAEMON_ID_SIZE])
+{
+	const struct daemon_event *e;
+	struct engine_event *f;
+
+	ATF_REQUIRE_EQ(0, daemon_scan(D, 1, true));
+	ev_done(fake.scan_req, 0);
+	f = mk(ENGINE_FOUND, 0);
+	f->found.addr_type = ENGINE_ADDR_RANDOM;
+	f->found.addr[0] = b;
+	f->found.addr[5] = 0xc0;
+	f->found.name_len = 8;
+	memcpy(f->found.name, "New one!", 8);
+	fake_event(f);
+	run();
+	check_reply(1, 0);
+	ATF_REQUIRE((e = next(DAEMON_FOUND)) != NULL);
+	memcpy(id, e->device.id, DAEMON_ID_SIZE);
+}
+
+static void
+ev_keys(uint32_t req, uint32_t dev, uint8_t fill)
+{
+	struct engine_event *e = mk(ENGINE_KEYS, dev);
+
+	e->req = req;
+	e->keys.key.present = true;
+	memset(e->keys.key.ltk, fill, ENGINE_KEY_SIZE);
+	e->keys.key.size = 16;
+	e->keys.key.sc = true;
+	e->keys.key.authenticated = false;
+	fake_event(e);
+}
+
+/* Pairing: agreement given, keys saved before success is told. */
+ATF_TC_WITHOUT_HEAD(pairing);
+ATF_TC_BODY(pairing, tc)
+{
+	struct device_store_device a, r;
+	const struct daemon_event *e;
+	struct daemon_device list[8];
+	uint8_t id[DAEMON_ID_SIZE], buf[DEVICE_STORE_FILE_MAX];
+	char name[DEVICE_STORE_NAME_SIZE];
+	uint32_t n;
+	ssize_t len;
+	int fd;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	find_new(0x66, id);
+	ATF_CHECK_EQ(0, daemon_pair(D, 20, id, true, true));
+	ATF_REQUIRE_EQ(1, fake.npair);
+	ATF_CHECK_EQ(0x66, fake.pair_dev.addr[0]);
+	ATF_CHECK_EQ(ENGINE_ADDR_RANDOM, fake.pair_dev.addr_type);
+	ATF_CHECK(!fake.pair_dev.key.present);
+	ATF_CHECK(fake.pair_can_show);
+	n = fake.pair_dev.dev;
+	ev(ENGINE_CONNECTED, n);
+	fake_event(mk(ENGINE_NEEDS_AGREEMENT, n));	/* another request's */
+	{
+		struct engine_event *g = mk(ENGINE_NEEDS_AGREEMENT, n);
+
+		g->req = fake.pair_req;
+		fake_event(g);
+	}
+	run();
+	ATF_CHECK_EQ(1, fake.nanswer);	/* only the one for this pairing */
+	ATF_CHECK_EQ(fake.pair_req, fake.answer_req);
+	ATF_CHECK(fake.answer_yes);
+	ev_keys(fake.pair_req, n, 0x77);
+	ev_keys(fake.pair_req + 100, n, 0x11);	/* not this pairing's */
+	ev(ENGINE_SECURED, n);
+	ev_done(fake.pair_req, 0);
+	file_of(id, name);
+	check_req = 20;
+	(void)strlcpy(check_file, name, sizeof(check_file));
+	run();
+	check_reply(20, 0);
+	ATF_CHECK_EQ_MSG(1, check_found, "saved before success was told");
+	if ((e = next(DAEMON_DEVICE)) != NULL) {
+		ATF_CHECK(memcmp(e->device.id, id, sizeof(id)) == 0);
+		ATF_CHECK(e->device.paired);
+		ATF_CHECK(e->device.reconnect);
+	}
+	no_more();
+	/* What was saved. */
+	ATF_REQUIRE((fd = openat(dirfd_, name, O_RDONLY)) >= 0);
+	ATF_REQUIRE((len = read(fd, buf, sizeof(buf))) > 0);
+	close(fd);
+	ATF_REQUIRE_EQ(0, device_store_parse((char *)buf, (size_t)len, &r,
+	    NULL));
+	ATF_CHECK_EQ(0x66, r.addr[0]);
+	ATF_CHECK(r.ltk.have);
+	ATF_CHECK_EQ(0x77, r.ltk.key[0]);
+	ATF_CHECK_EQ(8, (int)r.name_len);
+	ATF_CHECK(r.reconnect);
+	/* Both devices are reconnected now, and the found one stays. */
+	ATF_CHECK_EQ(2, (int)fake.nlist);
+	ATF_CHECK_EQ(0, daemon_scan(D, 21, false));
+	ev_done(fake.scan_req, 0);
+	run();
+	check_reply(21, 0);
+	ATF_CHECK_EQ(2, (int)daemon_devices(D, list, 8));
+	no_more();
+	stop();
+}
+
+/* Without agreement the engine is told no: needs-confirmation. */
+ATF_TC_WITHOUT_HEAD(needs_confirmation);
+ATF_TC_BODY(needs_confirmation, tc)
+{
+	struct engine_event *g;
+	uint8_t id[DAEMON_ID_SIZE];
+	char name[DEVICE_STORE_NAME_SIZE];
+
+	start();
+	find_new(0x66, id);
+	ATF_CHECK_EQ(0, daemon_pair(D, 20, id, false, false));
+	ATF_CHECK(!fake.pair_can_show);
+	g = mk(ENGINE_NEEDS_AGREEMENT, fake.pair_dev.dev);
+	g->req = fake.pair_req;
+	fake_event(g);
+	run();
+	ATF_CHECK_EQ(1, fake.nanswer);
+	ATF_CHECK(!fake.answer_yes);
+	ev_done(fake.pair_req, EPERM);
+	run();
+	check_reply(20, ENEEDAUTH);
+	file_of(id, name);
+	ATF_CHECK(faccessat(dirfd_, name, F_OK, 0) != 0);
+	/* The user said no on the device: that is not ours. */
+	ATF_CHECK_EQ(0, daemon_pair(D, 22, id, true, true));
+	ev_done(fake.pair_req, EAUTH);
+	run();
+	check_reply(22, EAUTH);
+	no_more();
+	stop();
+}
+
+/* A pairing whose keys cannot be saved has failed. */
+ATF_TC_WITHOUT_HEAD(pairing_not_saved);
+ATF_TC_BODY(pairing_not_saved, tc)
+{
+	struct daemon_device list[8];
+	uint8_t id[DAEMON_ID_SIZE];
+	int before;
+
+	if (geteuid() == 0)
+		atf_tc_skip("root writes to a read-only directory");
+	start();
+	find_new(0x66, id);
+	before = fake.nreconnect;
+	ATF_CHECK_EQ(0, daemon_pair(D, 20, id, true, true));
+	ev_keys(fake.pair_req, fake.pair_dev.dev, 0x77);
+	ev(ENGINE_SECURED, fake.pair_dev.dev);
+	ev_done(fake.pair_req, 0);
+	ATF_REQUIRE_EQ(0, fchmod(dirfd_, 0500));
+	run();
+	ATF_REQUIRE_EQ(0, fchmod(dirfd_, 0700));
+	check_reply(20, EACCES);
+	ATF_CHECK_EQ(0, (int)daemon_devices(D, list, 8));
+	ATF_CHECK_EQ(before, fake.nreconnect);
+	/* No HID for a device that is not known. */
+	ev_service(fake.pair_dev.dev, 0, MAP, sizeof(MAP), 2);
+	ev(ENGINE_HID_READY, fake.pair_dev.dev);
+	run();
+	ATF_CHECK_EQ(0, ncreate);
+	/* Done without keys is not success either. */
+	ATF_CHECK_EQ(0, daemon_pair(D, 21, id, true, true));
+	ev_done(fake.pair_req, 0);
+	run();
+	check_reply(21, EPROTO);
+	no_more();
+	stop();
+}
+
+/* One pairing at a time; questions; cancelling; refusals by the engine. */
+ATF_TC_WITHOUT_HEAD(pairing_requests);
+ATF_TC_BODY(pairing_requests, tc)
+{
+	const struct daemon_event *e;
+	struct engine_event *q;
+	uint8_t id[DAEMON_ID_SIZE], other[DAEMON_ID_SIZE];
+	int answers;
+
+	start();
+	find_new(0x66, id);
+	ATF_CHECK_EQ(0, daemon_pair(D, 20, id, true, true));
+	ATF_CHECK_EQ(0, daemon_pair(D, 21, id, true, true));
+	ATF_CHECK_EQ(1, fake.npair);
+	ATF_CHECK_EQ(0, nE - iE);	/* nothing from inside a call */
+	memset(other, 0x99, sizeof(other));
+	ATF_CHECK_EQ(0, daemon_forget(D, 22, id));
+	run();
+	check_reply(21, EBUSY);
+	check_reply(22, ENOENT);	/* not known: only found */
+	q = mk(ENGINE_QUESTION, fake.pair_dev.dev);
+	q->req = fake.pair_req;
+	q->question = ENGINE_Q_SHOW_CODE;
+	q->code = 42917;
+	q->seconds = 25;
+	fake_event(q);
+	run();
+	if ((e = next(DAEMON_QUESTION)) != NULL) {
+		ATF_CHECK_EQ(20, e->req);
+		ATF_CHECK_EQ(ENGINE_Q_SHOW_CODE, e->question);
+		ATF_CHECK_EQ(42917, e->code);
+		ATF_CHECK_EQ(25, e->seconds);
+	}
+	/* Questions and agreement of other requests are not ours. */
+	answers = fake.nanswer;
+	q->req = fake.pair_req + 100;
+	fake_event(q);
+	q = mk(ENGINE_NEEDS_AGREEMENT, fake.pair_dev.dev);
+	q->req = fake.pair_req + 100;
+	fake_event(q);
+	run();
+	ATF_CHECK_EQ(answers, fake.nanswer);
+	ATF_CHECK_EQ(ENOENT, daemon_cancel(D, 99));
+	ATF_CHECK_EQ(0, daemon_cancel(D, 20));
+	ATF_CHECK_EQ(fake.pair_req, fake.cancel_req);
+	ev_done(fake.pair_req, ECANCELED);
+	run();
+	check_reply(20, ECANCELED);
+	/* The engine refuses: the call says so, and nothing follows. */
+	fake.pair_error = EINVAL;
+	ATF_CHECK_EQ(EINVAL, daemon_pair(D, 23, id, true, true));
+	fake.pair_error = 0;
+	ATF_CHECK_EQ(0, daemon_pair(D, 24, other, true, true));
+	run();
+	check_reply(24, ENOENT);
+	ATF_CHECK_EQ(0, daemon_pair(D, 25, id, true, true));
+	ev_done(fake.pair_req, ENOTCONN);
+	run();
+	check_reply(25, ENOTCONN);
+	no_more();
+	stop();
+}
+
+/* A refused key is kept, and the device is not reconnected for now. */
+ATF_TC_WITHOUT_HEAD(key_refused);
+ATF_TC_BODY(key_refused, tc)
+{
+	struct device_store_device a;
+	const struct daemon_event *e;
+	char name[DEVICE_STORE_NAME_SIZE];
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	ev(ENGINE_KEY_REFUSED, num_of(0xa1));
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL) {
+		ATF_CHECK_EQ(DAEMON_W_KEY_REFUSED, e->warning);
+		ATF_CHECK(e->device.key_refused);
+		ATF_CHECK(e->device.paired);
+	}
+	ATF_CHECK_EQ(2, fake.nreconnect);
+	ATF_CHECK_EQ(0, (int)fake.nlist);
+	file_of(a.id, name);
+	ATF_CHECK(faccessat(dirfd_, name, F_OK, 0) == 0);
+	no_more();
+	stop();
+}
+
+/* Forgetting: the file, the reconnect list and the input device go. */
+ATF_TC_WITHOUT_HEAD(forgetting);
+ATF_TC_BODY(forgetting, tc)
+{
+	struct device_store_device a;
+	const struct daemon_event *e;
+	char name[DEVICE_STORE_NAME_SIZE];
+	uint32_t n;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	n = mouse_ready(0xa1);
+	ATF_CHECK_EQ(1, daemon_inputs(D, a.id));
+	ATF_CHECK_EQ(0, daemon_forget(D, 30, a.id));
+	ATF_CHECK_EQ(0, nE - iE);
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL) {
+		ATF_CHECK(e->removed);
+		ATF_CHECK(memcmp(e->device.id, a.id, sizeof(a.id)) == 0);
+	}
+	check_reply(30, 0);
+	ATF_CHECK_EQ(-1, daemon_inputs(D, a.id));
+	ATF_CHECK(send(FB[0].peer, "x", 1, 0) < 0);	/* closed */
+	file_of(a.id, name);
+	ATF_CHECK(faccessat(dirfd_, name, F_OK, 0) != 0);
+	ATF_CHECK_EQ(0, (int)fake.nlist);
+	ATF_CHECK_EQ(0, daemon_forget(D, 31, a.id));
+	run();
+	check_reply(31, ENOENT);
+	/* Its link's later events are not a device's any more. */
+	ev_report(n, 0, "\x01\x02", 2);
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	no_more();
+	stop();
+}
+
+/* A mouse: its input device, reports in, output reports out. */
+ATF_TC_WITHOUT_HEAD(hid_mouse);
+ATF_TC_BODY(hid_mouse, tc)
+{
+	struct device_store_device a, r;
+	char want[HID_DEVICE_ID_SIZE], name[DEVICE_STORE_NAME_SIZE];
+	uint8_t buf[DEVICE_STORE_FILE_MAX];
+	uint32_t n;
+	ssize_t len;
+	int fd;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	n = mouse_ready(0xa1);
+	ATF_REQUIRE_EQ(1, ncreate);
+	ATF_CHECK_STREQ("Mouse", FB[0].name);
+	id_text(0xa1, 0, want, sizeof(want));
+	ATF_CHECK_STREQ(want, FB[0].id);
+	ATF_CHECK_EQ(sizeof(MAP), FB[0].desc_len);
+	ATF_CHECK(memcmp(FB[0].desc, MAP, sizeof(MAP)) == 0);
+	ATF_CHECK(FB[0].has_vendor);
+	ATF_CHECK_EQ(0x1234, FB[0].vendor);
+	ATF_CHECK_EQ(0x5678, FB[0].product);
+	ATF_CHECK_EQ(0x0100, FB[0].version);
+	ATF_CHECK_EQ(1, daemon_inputs(D, a.id));
+	/* An input report, as the engine gives it. */
+	ev_report(n, 0, "\x01\x05\xfb", 3);
+	ev_report(n, 1, "\x01\x00", 2);		/* no such service */
+	run();
+	ATF_CHECK_EQ(3, fb_report(&FB[0], buf, sizeof(buf)));
+	ATF_CHECK(memcmp(buf, "\x01\x05\xfb", 3) == 0);
+	ATF_CHECK_EQ(-1, fb_report(&FB[0], buf, sizeof(buf)));
+	/* The kernel's output report goes to the device. */
+	fb_record(&FB[0], BTHID_OP_READY, 0, 0, NULL, 0);
+	fb_record(&FB[0], BTHID_OP_OUTPUT, 0, 0, "\x02\x01", 2);
+	run();
+	ATF_REQUIRE_EQ(1, fake.nsend);
+	ATF_CHECK_EQ(n, fake.send[0].dev);
+	ATF_CHECK_EQ(0, fake.send[0].index);
+	ATF_CHECK_EQ(2, (int)fake.send[0].len);
+	ATF_CHECK(memcmp(fake.send[0].data, "\x02\x01", 2) == 0);
+	/* Vendor numbers issued by USB are saved with the device. */
+	file_of(a.id, name);
+	ATF_REQUIRE((fd = openat(dirfd_, name, O_RDONLY)) >= 0);
+	ATF_REQUIRE((len = read(fd, buf, sizeof(buf))) > 0);
+	close(fd);
+	ATF_REQUIRE_EQ(0, device_store_parse((char *)buf, (size_t)len, &r,
+	    NULL));
+	ATF_CHECK(r.have_hid);
+	ATF_CHECK_EQ(0x1234, r.hid_vendor);
+	ATF_CHECK(r.ltk.have);
+	no_more();
+	stop();
+	ATF_CHECK(send(FB[0].peer, "x", 1, 0) < 0);	/* closed at exit */
+}
+
+/* Asleep and back: the same input device, its link down and up. */
+ATF_TC_WITHOUT_HEAD(hid_sleep);
+ATF_TC_BODY(hid_sleep, tc)
+{
+	struct device_store_device a;
+	const struct daemon_event *e;
+	uint32_t n;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	n = mouse_ready(0xa1);
+	fb_record(&FB[0], BTHID_OP_READY, 0, 0, NULL, 0);
+	fb_record(&FB[0], BTHID_OP_OUTPUT, 0, 0, "\x02\x01", 2);
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL)
+		ATF_CHECK(!e->device.connected);
+	ATF_REQUIRE_EQ(1, FB[0].nlink);
+	ATF_CHECK_EQ(0, FB[0].link[0]);
+	ATF_CHECK_EQ(1, daemon_inputs(D, a.id));
+	ATF_CHECK_EQ(1, fake.nsend);
+	/* While asleep, the newest output report is kept, not sent. */
+	fb_record(&FB[0], BTHID_OP_OUTPUT, 0, 0, "\x02\x03", 2);
+	fb_record(&FB[0], BTHID_OP_OUTPUT, 0, 0, "\x02\x04", 2);
+	run();
+	ATF_CHECK_EQ(1, fake.nsend);
+	/* Back with the same descriptor. */
+	(void)mouse_ready(0xa1);
+	ATF_CHECK_EQ(1, ncreate);
+	ATF_REQUIRE_EQ(2, FB[0].nlink);
+	ATF_CHECK_EQ(1, FB[0].link[1]);
+	ATF_REQUIRE_EQ(2, fake.nsend);
+	ATF_CHECK(memcmp(fake.send[1].data, "\x02\x04", 2) == 0);
+	/* Back with another descriptor: made again. */
+	ev(ENGINE_DISCONNECTED, n);
+	ev(ENGINE_CONNECTED, n);
+	ev(ENGINE_SECURED, n);
+	ev_service(n, 0, MAP3, sizeof(MAP3), 2);
+	ev(ENGINE_HID_READY, n);
+	run();
+	(void)next(DAEMON_DEVICE);
+	(void)next(DAEMON_DEVICE);
+	ATF_CHECK_EQ(2, ncreate);
+	ATF_CHECK_EQ(1, daemon_inputs(D, a.id));
+	ATF_CHECK(send(FB[0].peer, "x", 1, 0) < 0);
+	ATF_CHECK(memcmp(FB[1].desc, MAP3, sizeof(MAP3)) == 0);
+	/* Dropped before the kernel said READY: made again next time. */
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	(void)next(DAEMON_DEVICE);
+	ATF_CHECK_EQ(0, daemon_inputs(D, a.id));
+	(void)mouse_ready(0xa1);
+	ATF_CHECK_EQ(3, ncreate);
+	no_more();
+	stop();
+}
+
+/* The kernel's requests and failures. */
+ATF_TC_WITHOUT_HEAD(hid_kernel);
+ATF_TC_BODY(hid_kernel, tc)
+{
+	struct device_store_device a;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	(void)mouse_ready(0xa1);
+	fb_record(&FB[0], BTHID_OP_READY, 0, 0, NULL, 0);
+	fb_record(&FB[0], BTHID_OP_SET, 5, 0, "\x03\x01", 2);
+	fb_record(&FB[0], BTHID_OP_GET, 6, 8, NULL, 0);
+	fb_record(&FB[0], 9, 7, 0, NULL, 0);	/* not known */
+	fb_record(&FB[0], 9, 0, 0, NULL, 0);	/* no answer wanted */
+	run();
+	ATF_REQUIRE_EQ(3, FB[0].nanswer);
+	ATF_CHECK_EQ(5, FB[0].ans[0].sequence);
+	ATF_CHECK_EQ(EOPNOTSUPP, (int)FB[0].ans[0].error);
+	ATF_CHECK_EQ(6, FB[0].ans[1].sequence);
+	ATF_CHECK_EQ(7, FB[0].ans[2].sequence);
+	ATF_CHECK_EQ(0, FB[0].ans[0].length);
+	ATF_CHECK_EQ(0, fake.nsend);
+	ATF_CHECK_EQ(1, daemon_inputs(D, a.id));
+	/* A record whose length is wrong is ignored. */
+	ATF_REQUIRE_EQ(5, send(FB[0].peer, "\x02\x00\x00\x00\x00", 5, 0));
+	{
+		uint8_t r[sizeof(struct bthid_record) + 2];
+		struct bthid_record h;
+
+		memset(&h, 0, sizeof(h));
+		h.operation = BTHID_OP_OUTPUT;
+		h.length = 4;		/* but 2 follow */
+		memcpy(r, &h, sizeof(h));
+		r[sizeof(h)] = 2;
+		r[sizeof(h) + 1] = 1;
+		ATF_REQUIRE_EQ((ssize_t)sizeof(r), send(FB[0].peer, r,
+		    sizeof(r), 0));
+	}
+	run();
+	ATF_CHECK_EQ(0, fake.nsend);
+	ATF_CHECK_EQ(1, daemon_inputs(D, a.id));
+	/* Attaching failed: the instance is closed. */
+	ev(ENGINE_DISCONNECTED, num_of(0xa1));
+	run();
+	(void)mouse_ready(0xa1);
+	ATF_CHECK_EQ(1, ncreate);
+	fb_record(&FB[0], BTHID_OP_READY, 0, ENXIO, NULL, 0);
+	run();
+	ATF_CHECK_EQ(0, daemon_inputs(D, a.id));
+	/* The kernel side goes away: closed too. */
+	ev(ENGINE_DISCONNECTED, num_of(0xa1));
+	(void)mouse_ready(0xa1);
+	ATF_CHECK_EQ(2, ncreate);
+	ATF_CHECK_EQ(1, daemon_inputs(D, a.id));
+	/* A datagram pair gives no EOF on close: as the device would. */
+	ATF_REQUIRE_EQ(0, shutdown(FB[1].fd, SHUT_RD));
+	run();
+	ATF_CHECK_EQ(0, daemon_inputs(D, a.id));
+	iE = nE;
+	stop();
+}
+
+/* Two services, two input devices; vendor numbers only from USB. */
+ATF_TC_WITHOUT_HEAD(hid_services);
+ATF_TC_BODY(hid_services, tc)
+{
+	struct device_store_device a;
+	char want[HID_DEVICE_ID_SIZE];
+	uint8_t buf[16];
+	uint32_t n;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	n = num_of(0xa1);
+	ev(ENGINE_CONNECTED, n);
+	ev(ENGINE_SECURED, n);
+	ev_service(n, 0, MAP, sizeof(MAP), 1);
+	ev_service(n, 2, MAP2, sizeof(MAP2), 1);
+	ev(ENGINE_HID_READY, n);
+	ev_report(n, 2, "\x07", 1);
+	run();
+	ATF_REQUIRE_EQ(2, ncreate);
+	id_text(0xa1, 0, want, sizeof(want));
+	ATF_CHECK_STREQ(want, FB[0].id);
+	id_text(0xa1, 2, want, sizeof(want));
+	ATF_CHECK_STREQ(want, FB[1].id);
+	ATF_CHECK(!FB[0].has_vendor);
+	ATF_CHECK(!FB[1].has_vendor);
+	ATF_CHECK_EQ(-1, fb_report(&FB[0], buf, sizeof(buf)));
+	ATF_CHECK_EQ(1, fb_report(&FB[1], buf, sizeof(buf)));
+	fb_record(&FB[1], BTHID_OP_OUTPUT, 0, 0, "\x09", 1);
+	run();
+	ATF_REQUIRE_EQ(1, fake.nsend);
+	ATF_CHECK_EQ(2, fake.send[0].index);
+	ATF_CHECK_EQ(2, daemon_inputs(D, a.id));
+	iE = nE;
+	stop();
+}
+
+/* The kernel refuses: no input device, and the daemon goes on. */
+ATF_TC_WITHOUT_HEAD(hid_refused);
+ATF_TC_BODY(hid_refused, tc)
+{
+	struct device_store_device a;
+	uint32_t n;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	info_version = BTHID_VERSION + 1;
+	n = mouse_ready(0xa1);
+	ATF_CHECK_EQ(0, ncreate);
+	ATF_CHECK_EQ(0, daemon_inputs(D, a.id));
+	info_version = BTHID_VERSION;
+	create_error = EEXIST;
+	ev(ENGINE_DISCONNECTED, n);
+	(void)mouse_ready(0xa1);
+	ATF_CHECK_EQ(0, daemon_inputs(D, a.id));
+	create_error = 0;
+	/* Not secured, or HID failed: no input device. */
+	ev(ENGINE_DISCONNECTED, n);
+	ev(ENGINE_CONNECTED, n);
+	ev_service(n, 0, MAP, sizeof(MAP), 2);
+	ev(ENGINE_HID_READY, n);
+	ev(ENGINE_SECURED, n);
+	ev_service(n, 0, MAP, sizeof(MAP), 2);
+	{
+		struct engine_event *e = mk(ENGINE_HID_READY, n);
+
+		e->error = ETIMEDOUT;
+		fake_event(e);
+	}
+	run();
+	ATF_CHECK_EQ(0, ncreate);
+	ATF_CHECK_EQ(0, daemon_inputs(D, a.id));
+	iE = nE;
+	stop();
+}
+
+/* Names for /dev/bthid: printable, cut whole, never empty. */
+ATF_TC_WITHOUT_HEAD(hid_names);
+ATF_TC_BODY(hid_names, tc)
+{
+	struct device_store_device a;
+	uint8_t long_name[200];
+	size_t i;
+
+	/* 78 ASCII bytes, then a 2-byte character that would not fit. */
+	memset(long_name, 'm', 78);
+	long_name[78] = 0xc3;
+	long_name[79] = 0xa9;
+	for (i = 80; i < sizeof(long_name); i++)
+		long_name[i] = 'z';
+	mkrec(&a, 0xa1, true, true, "x");
+	memcpy(a.name, long_name, sizeof(long_name));
+	a.name_len = sizeof(long_name);
+	preload(&a);
+	start();
+	(void)mouse_ready(0xa1);
+	ATF_REQUIRE_EQ(1, ncreate);
+	ATF_CHECK_EQ(78, (int)strlen(FB[0].name));
+	stop();
+
+	mkrec(&a, 0xa1, true, true, "\x01\tbad");
+	preload(&a);
+	start();
+	(void)mouse_ready(0xa1);
+	ATF_CHECK_STREQ("??bad", FB[0].name);
+	stop();
+
+	mkrec(&a, 0xa1, true, true, "");
+	preload(&a);
+	start();
+	(void)mouse_ready(0xa1);
+	ATF_CHECK_STREQ("Bluetooth device", FB[0].name);
+	stop();
+}
+
+/* Events in any order, for any device, never stop the daemon. */
+ATF_TC_WITHOUT_HEAD(any_order);
+ATF_TC_BODY(any_order, tc)
+{
+	struct device_store_device a;
+	struct engine_event *e;
+	uint8_t id[DAEMON_ID_SIZE];
+	uint32_t nums[4];
+	int i, k;
+
+	memset(id, 0x99, sizeof(id));
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	discard = true;
+	nums[0] = 0;
+	nums[1] = num_of(0xa1);
+	nums[2] = 9999;
+	nums[3] = nums[1] + 1;
+	srandom(1);
+	for (i = 0; i < 20000; i++) {
+		k = (int)(random() % 14);
+		if (k == 12) {
+			if (random() & 1)
+				memcpy(id, a.id, sizeof(id));
+			switch (random() % 4) {
+			case 0:
+				(void)daemon_pair(D, (uint32_t)i, id,
+				    random() & 1, random() & 1);
+				break;
+			case 1:
+				(void)daemon_scan(D, (uint32_t)i,
+				    random() & 1);
+				break;
+			case 2:
+				(void)daemon_cancel(D, (uint32_t)(i - 1));
+				break;
+			default:
+				(void)daemon_forget(D, (uint32_t)i, id);
+				if (random() % 50 == 0)
+					preload(&a);
+				break;
+			}
+			continue;
+		}
+		if (k == 13) {
+			if (nFB > 0) {
+				struct fb *f = &FB[random() % nFB];
+				uint8_t r[24];
+				size_t j;
+
+				for (j = 0; j < sizeof(r); j++)
+					r[j] = (uint8_t)random();
+				(void)send(f->peer, r,
+				    (size_t)(random() % sizeof(r)), 0);
+			}
+			run();
+			continue;
+		}
+		e = mk((enum engine_event_kind)k, nums[random() % 4]);
+		e->req = (uint32_t)(random() % 40);
+		e->error = (random() & 1) ? 0 : EIO;
+		e->found.addr_type = (uint8_t)(random() % 2);
+		e->found.addr[0] = (uint8_t)(random() % 8);
+		e->found.addr[5] = 0xc0;
+		e->found.name_len = (uint8_t)random();
+		e->keys.key.present = random() & 1;
+		e->keys.has_id = random() & 1;
+		e->keys.id_type = (uint8_t)(random() % 3);
+		e->keys.id_addr[5] = (uint8_t)random();
+		e->hid.index = (int)(random() % 1200) - 100;
+		e->hid.map_len = (uint16_t)(random() % 600);
+		e->hid.has_pnp = random() & 1;
+		e->hid.vendor_source = (uint8_t)(random() % 3);
+		e->report.index = (int)(random() % 4);
+		e->report.len = (uint16_t)(random() % 600);
+		fake_event(e);
+		if (random() % 4 == 0) {
+			now_ += random() % 3;
+			run();
+		}
+	}
+	run();
+	stop();
+}
+
+/* local_name from FreeBSD's adapter configuration files. */
+static int
+conf(const char *text, char *name, size_t size)
+{
+	FILE *f;
+	int r;
+
+	ATF_REQUIRE((f = fmemopen(__DECONST(char *, text), strlen(text),
+	    "r")) != NULL);
+	r = daemon_conf_name(f, name, size);
+	fclose(f);
+	return (r);
+}
+
+ATF_TC_WITHOUT_HEAD(conf_name);
+ATF_TC_BODY(conf_name, tc)
+{
+	char name[ENGINE_NAME_MAX + 1];
+
+	strcpy(name, "old");
+	ATF_CHECK_EQ(0, conf("# local_name=\"x\"\n"
+	    "authentication_enable=\"NO\"\n", name, sizeof(name)));
+	ATF_CHECK_STREQ("old", name);
+	ATF_CHECK_EQ(1, conf("local_name=\"My laptop\"\n", name,
+	    sizeof(name)));
+	ATF_CHECK_STREQ("My laptop", name);
+	ATF_CHECK_EQ(-1, conf("  local_name='It''s'\n", name, sizeof(name)));
+	ATF_CHECK_EQ(1, conf("local_name='Single $quoted'  # c\n", name,
+	    sizeof(name)));
+	ATF_CHECK_STREQ("Single $quoted", name);
+	ATF_CHECK_EQ(1, conf("local_name=word\n", name, sizeof(name)));
+	ATF_CHECK_STREQ("word", name);
+	ATF_CHECK_EQ(1, conf("local_name=\"a\"\nlocal_name=\"b\"\n", name,
+	    sizeof(name)));
+	ATF_CHECK_STREQ("b", name);
+	/* What would need a shell is not used. */
+	strcpy(name, "old");
+	ATF_CHECK_EQ(-1, conf("local_name=\"`uname -n`\"\n", name,
+	    sizeof(name)));
+	ATF_CHECK_EQ(-1, conf("local_name=\"$host\"\n", name, sizeof(name)));
+	ATF_CHECK_EQ(-1, conf("local_name=two words\n", name, sizeof(name)));
+	ATF_CHECK_EQ(-1, conf("local_name=\"open\n", name, sizeof(name)));
+	ATF_CHECK_EQ(-1, conf("local_name=\"\"\n", name, sizeof(name)));
+	ATF_CHECK_EQ(-1, conf("local_name=\"a\"x\n", name, sizeof(name)));
+	ATF_CHECK_EQ(-1, conf("local_name=\"ok\"\nlocal_name=$x\n", name,
+	    sizeof(name)));
+	ATF_CHECK_STREQ("old", name);
+	ATF_CHECK_EQ(1, conf("local_name=$x\nlocal_name=\"ok\"\n", name,
+	    sizeof(name)));
+	ATF_CHECK_STREQ("ok", name);
+	/* Too long for the caller. */
+	ATF_CHECK_EQ(-1, conf("local_name=\"abcdef\"\n", name, 4));
+}
+
+ATF_TP_ADD_TCS(tp)
+{
+	ATF_TP_ADD_TC(tp, starting);
+	ATF_TP_ADD_TC(tp, scanning);
+	ATF_TP_ADD_TC(tp, pairing);
+	ATF_TP_ADD_TC(tp, needs_confirmation);
+	ATF_TP_ADD_TC(tp, pairing_not_saved);
+	ATF_TP_ADD_TC(tp, pairing_requests);
+	ATF_TP_ADD_TC(tp, key_refused);
+	ATF_TP_ADD_TC(tp, forgetting);
+	ATF_TP_ADD_TC(tp, hid_mouse);
+	ATF_TP_ADD_TC(tp, hid_sleep);
+	ATF_TP_ADD_TC(tp, hid_kernel);
+	ATF_TP_ADD_TC(tp, hid_services);
+	ATF_TP_ADD_TC(tp, hid_refused);
+	ATF_TP_ADD_TC(tp, hid_names);
+	ATF_TP_ADD_TC(tp, any_order);
+	ATF_TP_ADD_TC(tp, conf_name);
+	return (atf_no_error());
+}

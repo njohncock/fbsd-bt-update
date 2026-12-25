@@ -67,6 +67,8 @@ struct le	*le_new(const char *adapter, uint32_t req, engine_event_fn *fn,
 /* Ends every open request with ECANCELED, then stops. */
 void		 le_free(struct le *l);
 int		 le_fd(const struct le *l);
+/* The adapter's address, LSB first, read before le_new() returns. */
+void		 le_addr(const struct le *l, uint8_t addr[ENGINE_ADDR_SIZE]);
 void		 le_run(struct le *l);
 
 int		 le_scan(struct le *l, uint32_t req, bool on);

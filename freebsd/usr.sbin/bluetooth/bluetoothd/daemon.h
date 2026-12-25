@@ -1,0 +1,145 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+
+/*
+ * The daemon's decisions for one adapter (docs/engine.md, section 5):
+ * known devices from the store, the reconnect list, pairing, forgetting,
+ * and input devices through hid.c.  The client socket (task C7) calls the
+ * requests below and is told of their ends, of found devices, questions
+ * and changed devices through one callback.
+ *
+ * As in the engine, nothing waits, and nothing is told from inside a
+ * call: replies and events are queued and given from daemon_run(), on a
+ * later turn.  Every request ends with exactly one DAEMON_REPLY.
+ *
+ * Devices are named by a 128-bit ID (docs/client.md, section 4): the one
+ * in a known device's record, or a random one for a device found by a
+ * scan, kept if it is paired.
+ */
+#ifndef _DAEMON_H_
+#define	_DAEMON_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#include "device_store.h"
+#include "engine.h"
+
+#define	DAEMON_ID_SIZE		DEVICE_STORE_ID_SIZE
+#define	DAEMON_FOUND_MAX	64	/* found devices kept during a scan */
+
+struct daemon_device {
+	uint8_t		id[DAEMON_ID_SIZE];
+	uint8_t		addr_type;		/* ENGINE_ADDR_* */
+	uint8_t		addr[ENGINE_ADDR_SIZE];	/* LSB first */
+	uint8_t		name[DEVICE_STORE_NAME_MAX];	/* not checked */
+	size_t		name_len;
+	bool		paired;			/* has a record */
+	bool		connected;
+	bool		reconnect;
+	bool		key_refused;
+	bool		has_appearance;
+	uint16_t	appearance;
+	int8_t		rssi;			/* found only */
+};
+
+enum daemon_event_kind {
+	DAEMON_REPLY,		/* req, error */
+	DAEMON_FOUND,		/* device */
+	DAEMON_QUESTION,	/* req, question, code, seconds */
+	DAEMON_DEVICE,		/* device, removed, warning */
+};
+
+enum daemon_warning {
+	DAEMON_W_NONE,
+	DAEMON_W_KEY_REFUSED,	/* client.md, section 6 */
+};
+
+struct daemon_event {
+	enum daemon_event_kind	kind;
+	uint32_t		req;
+	/*
+	 * A reply's error: 0, or an errno.  For pair, ENEEDAUTH is
+	 * client.md's needs-confirmation; EBUSY is busy, ETIMEDOUT
+	 * timed-out, ECANCELED cancelled, ENOENT an ID not known.
+	 */
+	int			error;
+	struct daemon_device	device;
+	bool			removed;
+	enum daemon_warning	warning;
+	enum engine_question	question;
+	uint32_t		code;
+	int			seconds;
+};
+
+typedef void	daemon_event_fn(void *arg, const struct daemon_event *ev);
+
+struct daemon;
+
+/*
+ * Starts on adapter, such as "ubt0", with its devices in the directory
+ * named by its address under storefd (/var/db/bluetooth), made if it is
+ * missing.  name: the name the GATT server gives, or NULL for the
+ * engine's own.  NULL, with errno, if it could not start.
+ */
+struct daemon	*daemon_new(const char *adapter, int storefd,
+		    const char *name, daemon_event_fn *fn, void *arg);
+void		 daemon_free(struct daemon *d);
+/* Readable when daemon_run() has work. */
+int		 daemon_fd(const struct daemon *d);
+void		 daemon_run(struct daemon *d);
+
+int		 daemon_scan(struct daemon *d, uint32_t req, bool on);
+int		 daemon_pair(struct daemon *d, uint32_t req,
+		    const uint8_t id[DAEMON_ID_SIZE], bool can_show,
+		    bool agreed);
+int		 daemon_cancel(struct daemon *d, uint32_t req);
+int		 daemon_forget(struct daemon *d, uint32_t req,
+		    const uint8_t id[DAEMON_ID_SIZE]);
+/* The known devices, at most max; how many there are. */
+size_t		 daemon_devices(const struct daemon *d,
+		    struct daemon_device *out, size_t max);
+
+/*
+ * local_name from one of FreeBSD's adapter configuration files
+ * (bluetooth.device.conf(5)), as /etc/rc.d/bluetooth reads them: the last
+ * one wins.  1 if set, 0 if not, -1 if a local_name line could not be
+ * understood without a shell; name is changed only on 1.
+ */
+int		 daemon_conf_name(FILE *f, char *name, size_t size);
+
+#ifdef DAEMON_TESTING
+extern time_t	(*daemon_clock)(void);
+/* A known device's input devices, or -1 if the ID is not known. */
+int		 daemon_inputs(struct daemon *d,
+		    const uint8_t id[DAEMON_ID_SIZE]);
+#endif
+
+#endif /* !_DAEMON_H_ */

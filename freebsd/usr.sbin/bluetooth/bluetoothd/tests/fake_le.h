@@ -1,0 +1,87 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+
+/*
+ * A fake LE engine for the daemon's tests: it implements le.h, records
+ * every call, and gives the events a test queues with fake_event() from
+ * le_run(), in the order queued.
+ */
+#ifndef _FAKE_LE_H_
+#define	_FAKE_LE_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "engine.h"
+
+#define	FAKE_MAX	64
+
+struct fake_send {
+	uint32_t	req, dev;
+	int		index;
+	size_t		len;
+	uint8_t		data[ENGINE_HID_MAX];
+};
+
+struct fake {
+	bool			live;
+	uint8_t			addr[ENGINE_ADDR_SIZE];
+	uint32_t		start_req;
+	char			name[ENGINE_NAME_MAX + 1];
+	/* le_reconnect_set: the calls and the last list */
+	int			nreconnect;
+	uint32_t		reconnect_req;
+	size_t			nlist;
+	struct engine_device	list[32];
+	/* le_scan */
+	int			nscan;
+	uint32_t		scan_req;
+	bool			scan_on;
+	/* le_pair */
+	int			npair;
+	uint32_t		pair_req;
+	struct engine_device	pair_dev;
+	bool			pair_can_show;
+	int			pair_error;	/* returned by le_pair */
+	/* le_answer, le_cancel */
+	int			nanswer;
+	uint32_t		answer_req;
+	bool			answer_yes;
+	int			ncancel;
+	uint32_t		cancel_req;
+	/* le_hid_send */
+	int			nsend;
+	struct fake_send	send[FAKE_MAX];
+};
+
+extern struct fake	fake;
+
+void	fake_reset(void);
+void	fake_event(const struct engine_event *ev);
+
+#endif /* !_FAKE_LE_H_ */

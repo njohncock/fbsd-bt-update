@@ -1,0 +1,223 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "fake_le.h"
+#include "le.h"
+
+#define	QUEUE_MAX	256
+
+struct le {
+	engine_event_fn		*fn;
+	void			*arg;
+	int			 pipe[2];
+	struct engine_event	 q[QUEUE_MAX];
+	int			 nq;
+};
+
+struct fake	fake;
+static struct le *the;
+
+void
+fake_reset(void)
+{
+	memset(&fake, 0, sizeof(fake));
+	fake.addr[0] = 0xcc;	/* "001122aabbcc" */
+	fake.addr[1] = 0xbb;
+	fake.addr[2] = 0xaa;
+	fake.addr[3] = 0x22;
+	fake.addr[4] = 0x11;
+	fake.addr[5] = 0x00;
+}
+
+void
+fake_event(const struct engine_event *ev)
+{
+	if (the == NULL || the->nq == QUEUE_MAX)
+		abort();
+	the->q[the->nq++] = *ev;
+	(void)write(the->pipe[1], "", 1);
+}
+
+struct le *
+le_new(const char *adapter, uint32_t req, engine_event_fn *fn, void *arg)
+{
+	struct le *l;
+
+	(void)adapter;
+	if ((l = calloc(1, sizeof(*l))) == NULL)
+		return (NULL);
+	if (pipe2(l->pipe, O_NONBLOCK) != 0) {
+		free(l);
+		return (NULL);
+	}
+	l->fn = fn;
+	l->arg = arg;
+	the = l;
+	fake.live = true;
+	fake.start_req = req;
+	return (l);
+}
+
+void
+le_free(struct le *l)
+{
+	close(l->pipe[0]);
+	close(l->pipe[1]);
+	free(l);
+	the = NULL;
+	fake.live = false;
+}
+
+int
+le_fd(const struct le *l)
+{
+	return (l->pipe[0]);
+}
+
+void
+le_addr(const struct le *l, uint8_t addr[ENGINE_ADDR_SIZE])
+{
+	(void)l;
+	memcpy(addr, fake.addr, ENGINE_ADDR_SIZE);
+}
+
+void
+le_run(struct le *l)
+{
+	struct engine_event q[QUEUE_MAX];
+	char buf[QUEUE_MAX];
+	int i, n;
+
+	while (read(l->pipe[0], buf, sizeof(buf)) > 0)
+		;
+	n = l->nq;
+	memcpy(q, l->q, (size_t)n * sizeof(q[0]));
+	l->nq = 0;
+	for (i = 0; i < n; i++)
+		l->fn(l->arg, &q[i]);
+}
+
+int
+le_scan(struct le *l, uint32_t req, bool on)
+{
+	(void)l;
+	fake.nscan++;
+	fake.scan_req = req;
+	fake.scan_on = on;
+	return (0);
+}
+
+int
+le_connect(struct le *l, uint32_t req, const struct engine_device *d)
+{
+	(void)l; (void)req; (void)d;
+	return (ENOTSUP);
+}
+
+int
+le_reconnect_set(struct le *l, uint32_t req, const struct engine_device *devs,
+    size_t n)
+{
+	(void)l;
+	if (n > 32)
+		return (EINVAL);
+	fake.nreconnect++;
+	fake.reconnect_req = req;
+	fake.nlist = n;
+	memset(fake.list, 0, sizeof(fake.list));
+	if (n > 0)
+		memcpy(fake.list, devs, n * sizeof(devs[0]));
+	return (0);
+}
+
+int
+le_pair(struct le *l, uint32_t req, const struct engine_device *d,
+    bool can_show)
+{
+	(void)l;
+	if (fake.pair_error != 0)
+		return (fake.pair_error);
+	fake.npair++;
+	fake.pair_req = req;
+	fake.pair_dev = *d;
+	fake.pair_can_show = can_show;
+	return (0);
+}
+
+int
+le_answer(struct le *l, uint32_t req, bool yes)
+{
+	(void)l;
+	fake.nanswer++;
+	fake.answer_req = req;
+	fake.answer_yes = yes;
+	return (0);
+}
+
+int
+le_hid_send(struct le *l, uint32_t req, uint32_t dev, int index,
+    const uint8_t *report, size_t len)
+{
+	struct fake_send *s;
+
+	(void)l;
+	if (fake.nsend == FAKE_MAX || len > ENGINE_HID_MAX)
+		return (EINVAL);
+	s = &fake.send[fake.nsend++];
+	s->req = req;
+	s->dev = dev;
+	s->index = index;
+	s->len = len;
+	memcpy(s->data, report, len);
+	return (0);
+}
+
+int
+le_set_name(struct le *l, const char *name)
+{
+	(void)l;
+	if (name == NULL || strlen(name) > ENGINE_NAME_MAX)
+		return (EINVAL);
+	(void)strlcpy(fake.name, name, sizeof(fake.name));
+	return (0);
+}
+
+int
+le_cancel(struct le *l, uint32_t req)
+{
+	(void)l;
+	fake.ncancel++;
+	fake.cancel_req = req;
+	return (0);
+}

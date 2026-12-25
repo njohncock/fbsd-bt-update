@@ -1,0 +1,1069 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+
+/*
+ * The daemon's decisions for one adapter, as daemon.h describes; the
+ * rules are those of docs/engine.md, section 5.
+ */
+
+#include <sys/types.h>
+#include <sys/event.h>
+#include <sys/stat.h>
+
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <syslog.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "daemon.h"
+#include "hid.h"
+#include "le.h"
+
+#define	DEVS_MAX	(DEVICE_STORE_DEVICES_MAX + DAEMON_FOUND_MAX)
+#define	SERVICES_MAX	8	/* hogp.c's limit */
+#define	EREQS_MAX	64
+#define	RECONNECT_MAX	32	/* the kernel's auto-connect list */
+#define	KQ_WAKE		1	/* EVFILT_USER */
+
+struct dev {
+	bool			used;
+	bool			known;		/* rec is a saved record */
+	uint32_t		num;		/* the engine's device number */
+	struct device_store_device rec;	/* found: id, address, name */
+	bool			connected;
+	bool			secured;
+	bool			key_refused;	/* until the daemon restarts */
+	bool			has_appearance;
+	uint16_t		appearance;
+	int8_t			rssi;
+	time_t			found_at;
+	int			nsvc;
+	struct engine_hid_service *svc[SERVICES_MAX];
+};
+
+enum ekind { E_START, E_SCAN, E_RECONNECT, E_PAIR, E_SEND };
+
+struct ereq {
+	bool		used;
+	uint32_t	num;
+	enum ekind	kind;
+	uint32_t	req;		/* the client's, for scan */
+	bool		on;
+};
+
+struct pairing {
+	bool			active;
+	uint32_t		req, ereq, num;
+	bool			agreed;
+	bool			refused;	/* we said no for want of it */
+	bool			have_keys;
+	struct engine_keys	keys;
+};
+
+struct daemon {
+	struct le		*le;
+	struct hid		*hid;
+	int			 kq;
+	int			 dirfd;
+	daemon_event_fn		*fn;
+	void			*arg;
+	uint32_t		 next_num, next_ereq;
+	struct dev		 devs[DEVS_MAX];
+	struct ereq		 ereqs[EREQS_MAX];
+	struct pairing		 p;
+	struct engine_event	*eq;		/* from the engine */
+	size_t			 neq, eqcap;
+	struct daemon_event	*q;		/* to the client */
+	size_t			 nq, qcap;
+};
+
+static time_t
+real_clock(void)
+{
+	struct timespec ts;
+
+	(void)clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (ts.tv_sec);
+}
+
+#ifdef DAEMON_TESTING
+time_t	(*daemon_clock)(void) = real_clock;
+#define	NOW()	daemon_clock()
+#else
+#define	NOW()	real_clock()
+#endif
+
+static engine_event_fn	on_engine;
+static hid_send_fn	hid_send;
+
+/* Queues an event for the client, given by daemon_run(). */
+static void
+tell(struct daemon *d, const struct daemon_event *ev)
+{
+	struct daemon_event *q;
+	struct kevent k;
+	size_t cap;
+
+	if (d->nq == d->qcap) {
+		cap = d->qcap == 0 ? 16 : 2 * d->qcap;
+		if ((q = reallocarray(d->q, cap, sizeof(*q))) == NULL) {
+			syslog(LOG_ERR, "out of memory; an event is lost");
+			return;
+		}
+		d->q = q;
+		d->qcap = cap;
+	}
+	d->q[d->nq++] = *ev;
+	EV_SET(&k, KQ_WAKE, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+	(void)kevent(d->kq, &k, 1, NULL, 0, NULL);
+}
+
+static void
+reply(struct daemon *d, uint32_t req, int error)
+{
+	struct daemon_event ev;
+
+	memset(&ev, 0, sizeof(ev));
+	ev.kind = DAEMON_REPLY;
+	ev.req = req;
+	ev.error = error;
+	tell(d, &ev);
+}
+
+static void
+info(const struct dev *v, struct daemon_device *o)
+{
+	memset(o, 0, sizeof(*o));
+	memcpy(o->id, v->rec.id, sizeof(o->id));
+	o->addr_type = v->rec.addr_type;
+	memcpy(o->addr, v->rec.addr, sizeof(o->addr));
+	if (v->rec.alias_len > 0) {
+		memcpy(o->name, v->rec.alias, v->rec.alias_len);
+		o->name_len = v->rec.alias_len;
+	} else {
+		memcpy(o->name, v->rec.name, v->rec.name_len);
+		o->name_len = v->rec.name_len;
+	}
+	o->paired = v->known && v->rec.ltk.have;
+	o->connected = v->connected;
+	o->reconnect = v->known && v->rec.reconnect;
+	o->key_refused = v->key_refused;
+	o->has_appearance = v->has_appearance;
+	o->appearance = v->appearance;
+	o->rssi = v->rssi;
+}
+
+static void
+tell_device(struct daemon *d, const struct dev *v, bool removed,
+    enum daemon_warning w)
+{
+	struct daemon_event ev;
+
+	memset(&ev, 0, sizeof(ev));
+	ev.kind = DAEMON_DEVICE;
+	info(v, &ev.device);
+	ev.removed = removed;
+	ev.warning = w;
+	tell(d, &ev);
+}
+
+static struct dev *
+by_num(struct daemon *d, uint32_t num)
+{
+	int i;
+
+	for (i = 0; i < DEVS_MAX; i++)
+		if (d->devs[i].used && d->devs[i].num == num)
+			return (&d->devs[i]);
+	return (NULL);
+}
+
+static struct dev *
+by_id(struct daemon *d, const uint8_t id[DAEMON_ID_SIZE])
+{
+	int i;
+
+	for (i = 0; i < DEVS_MAX; i++)
+		if (d->devs[i].used &&
+		    memcmp(d->devs[i].rec.id, id, DAEMON_ID_SIZE) == 0)
+			return (&d->devs[i]);
+	return (NULL);
+}
+
+static struct dev *
+by_addr(struct daemon *d, uint8_t type, const uint8_t *addr)
+{
+	int i;
+
+	for (i = 0; i < DEVS_MAX; i++)
+		if (d->devs[i].used && d->devs[i].rec.addr_type == type &&
+		    memcmp(d->devs[i].rec.addr, addr, ENGINE_ADDR_SIZE) == 0)
+			return (&d->devs[i]);
+	return (NULL);
+}
+
+static void
+services_free(struct dev *v)
+{
+	int i;
+
+	for (i = 0; i < v->nsvc; i++)
+		free(v->svc[i]);
+	v->nsvc = 0;
+}
+
+static void
+dev_free(struct dev *v)
+{
+	services_free(v);
+	explicit_bzero(v, sizeof(*v));
+}
+
+static struct dev *
+dev_new(struct daemon *d)
+{
+	int i;
+
+	for (i = 0; i < DEVS_MAX; i++)
+		if (!d->devs[i].used) {
+			memset(&d->devs[i], 0, sizeof(d->devs[i]));
+			d->devs[i].used = true;
+			d->devs[i].num = d->next_num++;
+			if (d->next_num == 0)
+				d->next_num = 1;
+			return (&d->devs[i]);
+		}
+	return (NULL);
+}
+
+static struct ereq *
+ereq_new(struct daemon *d, enum ekind kind)
+{
+	int i;
+
+	for (i = 0; i < EREQS_MAX; i++)
+		if (!d->ereqs[i].used) {
+			memset(&d->ereqs[i], 0, sizeof(d->ereqs[i]));
+			d->ereqs[i].used = true;
+			d->ereqs[i].kind = kind;
+			d->ereqs[i].num = d->next_ereq++;
+			if (d->next_ereq == 0)
+				d->next_ereq = 1;
+			return (&d->ereqs[i]);
+		}
+	return (NULL);
+}
+
+static struct ereq *
+ereq_find(struct daemon *d, uint32_t num)
+{
+	int i;
+
+	for (i = 0; i < EREQS_MAX; i++)
+		if (d->ereqs[i].used && d->ereqs[i].num == num)
+			return (&d->ereqs[i]);
+	return (NULL);
+}
+
+static void
+to_engine(const struct dev *v, struct engine_device *e)
+{
+	memset(e, 0, sizeof(*e));
+	e->dev = v->num;
+	e->addr_type = v->rec.addr_type;
+	memcpy(e->addr, v->rec.addr, ENGINE_ADDR_SIZE);
+	if (v->known && v->rec.ltk.have) {
+		e->key.present = true;
+		memcpy(e->key.ltk, v->rec.ltk.key, ENGINE_KEY_SIZE);
+		e->key.ediv = v->rec.ltk.ediv;
+		memcpy(e->key.rand, v->rec.ltk.rand, sizeof(e->key.rand));
+		e->key.size = v->rec.ltk.size;
+		e->key.authenticated = v->rec.ltk.authenticated;
+		e->key.sc = v->rec.ltk.sc;
+	}
+}
+
+/*
+ * The whole reconnect list: known LE devices with a key, set to
+ * reconnect, whose key was not refused.
+ */
+static void
+reconnect(struct daemon *d)
+{
+	struct engine_device list[RECONNECT_MAX];
+	struct ereq *r;
+	size_t n;
+	int i, error;
+
+	n = 0;
+	for (i = 0; i < DEVS_MAX; i++) {
+		struct dev *v = &d->devs[i];
+
+		if (!v->used || !v->known || !v->rec.reconnect ||
+		    !v->rec.ltk.have || v->key_refused ||
+		    (v->rec.transport & DEVICE_STORE_LE) == 0)
+			continue;
+		if (n == RECONNECT_MAX) {
+			syslog(LOG_WARNING, "more than %d devices to "
+			    "reconnect; the rest wait", RECONNECT_MAX);
+			break;
+		}
+		to_engine(v, &list[n++]);
+	}
+	if ((r = ereq_new(d, E_RECONNECT)) == NULL) {
+		syslog(LOG_ERR, "reconnect list not set: too many requests");
+		explicit_bzero(list, sizeof(list));
+		return;
+	}
+	if ((error = le_reconnect_set(d->le, r->num, list, n)) != 0) {
+		syslog(LOG_ERR, "reconnect list not set: %s",
+		    strerror(error));
+		r->used = false;
+	}
+	explicit_bzero(list, sizeof(list));
+}
+
+static void
+store_found(void *arg, const struct device_store_device *rec)
+{
+	struct daemon *d = arg;
+	struct dev *v;
+
+	if ((rec->transport & DEVICE_STORE_LE) == 0)
+		return;		/* Classic only: not yet */
+	if ((v = dev_new(d)) == NULL)
+		return;
+	v->known = true;
+	v->rec = *rec;
+}
+
+static void
+store_log(void *arg, const char *file, const char *what)
+{
+	(void)arg;
+	syslog(LOG_WARNING, "store: %s: %s", file, what);
+}
+
+struct daemon *
+daemon_new(const char *adapter, int storefd, const char *name,
+    daemon_event_fn *fn, void *arg)
+{
+	uint8_t addr[ENGINE_ADDR_SIZE];
+	char dir[2 * ENGINE_ADDR_SIZE + 1];
+	struct daemon *d;
+	struct kevent k[2];
+	int error;
+
+	if ((d = calloc(1, sizeof(*d))) == NULL)
+		return (NULL);
+	d->fn = fn;
+	d->arg = arg;
+	d->dirfd = -1;
+	d->next_num = d->next_ereq = 1;
+	if ((d->kq = kqueue()) < 0)
+		goto fail;
+	if ((d->le = le_new(adapter, ereq_new(d, E_START)->num,
+	    on_engine, d)) == NULL)
+		goto fail;
+	le_addr(d->le, addr);
+	(void)snprintf(dir, sizeof(dir), "%02x%02x%02x%02x%02x%02x",
+	    addr[5], addr[4], addr[3], addr[2], addr[1], addr[0]);
+	if (mkdirat(storefd, dir, 0700) != 0 && errno != EEXIST)
+		goto fail;
+	if ((d->dirfd = openat(storefd, dir,
+	    O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0)
+		goto fail;
+	if (device_store_load(d->dirfd, geteuid(), store_found, store_log,
+	    d) < 0)
+		goto fail;
+	if (name != NULL && (error = le_set_name(d->le, name)) != 0)
+		syslog(LOG_WARNING, "name \"%s\" not used: %s", name,
+		    strerror(error));
+	if ((d->hid = hid_new(d->kq, hid_send, d)) == NULL)
+		goto fail;
+	EV_SET(&k[0], le_fd(d->le), EVFILT_READ, EV_ADD, 0, 0, NULL);
+	EV_SET(&k[1], KQ_WAKE, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
+	if (kevent(d->kq, k, 2, NULL, 0, NULL) != 0)
+		goto fail;
+	return (d);
+fail:
+	error = errno;
+	daemon_free(d);
+	errno = error;
+	return (NULL);
+}
+
+void
+daemon_free(struct daemon *d)
+{
+	size_t i;
+
+	if (d == NULL)
+		return;
+	if (d->le != NULL)
+		le_free(d->le);	/* its last events are dropped below */
+	hid_free(d->hid);
+	for (i = 0; i < DEVS_MAX; i++)
+		if (d->devs[i].used)
+			dev_free(&d->devs[i]);
+	if (d->eq != NULL) {
+		explicit_bzero(d->eq, d->eqcap * sizeof(d->eq[0]));
+		free(d->eq);
+	}
+	free(d->q);
+	explicit_bzero(&d->p, sizeof(d->p));
+	if (d->dirfd >= 0)
+		close(d->dirfd);
+	if (d->kq >= 0)
+		close(d->kq);
+	free(d);
+}
+
+int
+daemon_fd(const struct daemon *d)
+{
+	return (d->kq);
+}
+
+/*
+ * The engine's events are copied and handled once le_run() has
+ * returned, so that the handlers may call the engine.
+ */
+static void
+on_engine(void *arg, const struct engine_event *ev)
+{
+	struct daemon *d = arg;
+	struct engine_event *eq;
+	size_t cap;
+
+	if (d->neq == d->eqcap) {
+		cap = d->eqcap == 0 ? 16 : 2 * d->eqcap;
+		if ((eq = calloc(cap, sizeof(*eq))) == NULL) {
+			syslog(LOG_ERR, "out of memory; an event is lost");
+			return;
+		}
+		if (d->neq > 0)
+			memcpy(eq, d->eq, d->neq * sizeof(*eq));
+		if (d->eq != NULL) {
+			explicit_bzero(d->eq, d->eqcap * sizeof(*eq));
+			free(d->eq);
+		}
+		d->eq = eq;
+		d->eqcap = cap;
+	}
+	d->eq[d->neq++] = *ev;
+}
+
+static void
+hid_send(void *arg, uint32_t dev, int index, const uint8_t *report,
+    size_t len)
+{
+	struct daemon *d = arg;
+	struct ereq *r;
+
+	if ((r = ereq_new(d, E_SEND)) == NULL)
+		return;
+	if (le_hid_send(d->le, r->num, dev, index, report, len) != 0)
+		r->used = false;
+}
+
+static void
+found(struct daemon *d, const struct engine_found *f)
+{
+	struct dev *v, *old;
+	time_t now;
+	int i, nfound;
+
+	if ((v = by_addr(d, f->addr_type, f->addr)) == NULL) {
+		old = NULL;
+		nfound = 0;
+		for (i = 0; i < DEVS_MAX; i++) {
+			struct dev *w = &d->devs[i];
+
+			if (!w->used || w->known)
+				continue;
+			nfound++;
+			if ((!d->p.active || w->num != d->p.num) &&
+			    (old == NULL || w->found_at < old->found_at))
+				old = w;
+		}
+		if (nfound >= DAEMON_FOUND_MAX) {
+			if (old == NULL)
+				return;
+			dev_free(old);
+		}
+		if ((v = dev_new(d)) == NULL)
+			return;
+		device_store_new_id(v->rec.id);
+		v->rec.addr_type = f->addr_type;
+		memcpy(v->rec.addr, f->addr, ENGINE_ADDR_SIZE);
+		v->found_at = NOW() - 1;
+	}
+	if (!v->known && f->name_len > 0) {
+		memcpy(v->rec.name, f->name, f->name_len);
+		v->rec.name_len = f->name_len;
+	}
+	if (f->has_appearance) {
+		v->has_appearance = true;
+		v->appearance = f->appearance;
+	}
+	v->rssi = f->rssi;
+	/* At most once a second for each device (client.md, 7). */
+	now = NOW();
+	if (now == v->found_at)
+		return;
+	v->found_at = now;
+	{
+		struct daemon_event ev;
+
+		memset(&ev, 0, sizeof(ev));
+		ev.kind = DAEMON_FOUND;
+		info(v, &ev.device);
+		tell(d, &ev);
+	}
+}
+
+/* Found devices end with their scan, unless they are being paired. */
+static void
+scan_ended(struct daemon *d)
+{
+	int i;
+
+	for (i = 0; i < DEVS_MAX; i++)
+		if (d->devs[i].used && !d->devs[i].known &&
+		    (!d->p.active || d->devs[i].num != d->p.num))
+			dev_free(&d->devs[i]);
+}
+
+/*
+ * Saves what a pairing gave, before success is told (engine.md, 5):
+ * 0 or an errno.  The record keeps the found device's ID.  A device that
+ * gave an identity address is saved under it, in the record that already
+ * has it if there is one.
+ */
+static int
+save_paired(struct daemon *d, struct dev *v)
+{
+	struct device_store_device r;
+	const struct engine_keys *k = &d->p.keys;
+	struct dev *t;
+	int error;
+
+	t = v;
+	if (k->has_id && (t = by_addr(d, k->id_type, k->id_addr)) == NULL)
+		t = v;
+	if (t != v && !t->known)
+		t = v;
+	if (t->known)
+		r = t->rec;
+	else {
+		memset(&r, 0, sizeof(r));
+		memcpy(r.id, v->rec.id, sizeof(r.id));
+		memcpy(r.name, v->rec.name, v->rec.name_len);
+		r.name_len = v->rec.name_len;
+		r.reconnect = 1;
+	}
+	r.transport |= DEVICE_STORE_LE;
+	if (r.transport == DEVICE_STORE_BOTH && r.last == 0)
+		r.last = DEVICE_STORE_LE;
+	if (k->has_id) {
+		r.addr_type = k->id_type;
+		memcpy(r.addr, k->id_addr, sizeof(r.addr));
+	} else {
+		r.addr_type = v->rec.addr_type;
+		memcpy(r.addr, v->rec.addr, sizeof(r.addr));
+	}
+	memset(&r.ltk, 0, sizeof(r.ltk));
+	if (k->key.present) {
+		r.ltk.have = 1;
+		memcpy(r.ltk.key, k->key.ltk, sizeof(r.ltk.key));
+		r.ltk.size = k->key.size;
+		r.ltk.authenticated = k->key.authenticated;
+		r.ltk.sc = k->key.sc;
+		r.ltk.ediv = k->key.ediv;
+		memcpy(r.ltk.rand, k->key.rand, sizeof(r.ltk.rand));
+	}
+	memset(&r.irk, 0, sizeof(r.irk));
+	if (k->has_irk) {
+		r.irk.have = 1;
+		memcpy(r.irk.key, k->irk, sizeof(r.irk.key));
+	}
+	if (device_store_save(d->dirfd, &r) != 0) {
+		error = errno;
+		syslog(LOG_ERR, "pairing not saved: %s", strerror(error));
+		explicit_bzero(&r, sizeof(r));
+		return (error);
+	}
+	if (t != v) {
+		/* The link is v's: the record takes its number. */
+		t->num = v->num;
+		t->connected = v->connected;
+		t->secured = v->secured;
+		dev_free(v);
+	}
+	t->rec = r;
+	t->known = true;
+	t->key_refused = false;
+	explicit_bzero(&r, sizeof(r));
+	return (0);
+}
+
+static void
+pair_done(struct daemon *d, int error)
+{
+	struct dev *v;
+
+	if (error == EPERM && d->p.refused)
+		error = ENEEDAUTH;	/* client.md: needs-confirmation */
+	v = by_num(d, d->p.num);
+	if (error == 0 && (v == NULL || !d->p.have_keys))
+		error = EPROTO;
+	if (error == 0) {
+		error = save_paired(d, v);
+		v = by_num(d, d->p.num);
+	}
+	reply(d, d->p.req, error);
+	explicit_bzero(&d->p, sizeof(d->p));
+	if (error == 0 && v != NULL) {
+		reconnect(d);
+		tell_device(d, v, false, DAEMON_W_NONE);
+	}
+}
+
+static void
+done(struct daemon *d, const struct engine_event *ev)
+{
+	struct ereq *r, copy;
+
+	if ((r = ereq_find(d, ev->req)) == NULL)
+		return;
+	copy = *r;
+	r->used = false;
+	switch (copy.kind) {
+	case E_START:
+		if (ev->error != 0)
+			syslog(LOG_ERR, "adapter not started: %s",
+			    strerror(ev->error));
+		else
+			reconnect(d);
+		break;
+	case E_SCAN:
+		if (ev->error == 0 && !copy.on)
+			scan_ended(d);
+		reply(d, copy.req, ev->error);
+		break;
+	case E_RECONNECT:
+		if (ev->error != 0 && ev->error != ECANCELED)
+			syslog(LOG_WARNING, "reconnect list: %s",
+			    strerror(ev->error));
+		break;
+	case E_PAIR:
+		if (d->p.active && d->p.ereq == copy.num)
+			pair_done(d, ev->error);
+		break;
+	case E_SEND:
+		break;
+	}
+}
+
+/* The ID given to /dev/bthid: the record's, and the service's index. */
+static void
+device_id(const struct dev *v, int index, char out[HID_DEVICE_ID_SIZE])
+{
+	char *p;
+	int i;
+
+	p = out;
+	for (i = 0; i < DEVICE_STORE_ID_SIZE; i++, p += 2)
+		(void)snprintf(p, 3, "%02x", v->rec.id[i]);
+	(void)snprintf(p, HID_DEVICE_ID_SIZE - 2 * DEVICE_STORE_ID_SIZE,
+	    "-%d", index);
+}
+
+static void
+hid_ready(struct daemon *d, struct dev *v, const struct engine_event *ev)
+{
+	char id[HID_DEVICE_ID_SIZE];
+	const struct engine_hid_service *s;
+	const uint8_t *name;
+	size_t name_len;
+	int i;
+
+	if (ev->error != 0) {
+		syslog(LOG_WARNING, "HID setup failed: %s",
+		    strerror(ev->error));
+		goto out;
+	}
+	if (!v->known || !v->secured)
+		goto out;
+	name = v->rec.alias_len > 0 ? v->rec.alias : v->rec.name;
+	name_len = v->rec.alias_len > 0 ? v->rec.alias_len : v->rec.name_len;
+	for (i = 0; i < v->nsvc; i++) {
+		s = v->svc[i];
+		if (s->index < 0 || s->index > 999)
+			continue;
+		device_id(v, s->index, id);
+		(void)hid_attach(d->hid, v->num, id, name, name_len, s);
+		/* Vendor numbers issued by USB are saved (bthid.md, 4). */
+		if (s->has_pnp && s->vendor_source == 2 &&
+		    (!v->rec.have_hid || v->rec.hid_vendor != s->vendor ||
+		    v->rec.hid_product != s->product ||
+		    v->rec.hid_version != s->version)) {
+			struct device_store_device r = v->rec;
+
+			r.have_hid = 1;
+			r.hid_vendor = s->vendor;
+			r.hid_product = s->product;
+			r.hid_version = s->version;
+			if (device_store_save(d->dirfd, &r) == 0)
+				v->rec = r;
+			else
+				syslog(LOG_WARNING, "vendor numbers not "
+				    "saved: %m");
+			explicit_bzero(&r, sizeof(r));
+		}
+	}
+out:
+	services_free(v);
+}
+
+static void
+handle(struct daemon *d, const struct engine_event *ev)
+{
+	struct engine_hid_service *s;
+	struct dev *v;
+
+	if (ev->kind == ENGINE_DONE) {
+		done(d, ev);
+		return;
+	}
+	if (ev->kind == ENGINE_FOUND) {
+		found(d, &ev->found);
+		return;
+	}
+	if ((v = by_num(d, ev->dev)) == NULL)
+		return;		/* forgotten, or never known */
+	switch (ev->kind) {
+	case ENGINE_CONNECTED:
+		v->connected = true;
+		services_free(v);
+		if (v->known)
+			tell_device(d, v, false, DAEMON_W_NONE);
+		break;
+	case ENGINE_SECURED:
+		v->connected = v->secured = true;
+		break;
+	case ENGINE_KEY_REFUSED:
+		/* The key is kept; only a user pairs again (engine.md 5). */
+		syslog(LOG_WARNING, "a device refused its key");
+		if (!v->known)
+			break;
+		v->key_refused = true;
+		reconnect(d);
+		tell_device(d, v, false, DAEMON_W_KEY_REFUSED);
+		break;
+	case ENGINE_DISCONNECTED:
+		v->connected = v->secured = false;
+		services_free(v);
+		hid_link_down(d->hid, v->num);
+		if (v->known)
+			tell_device(d, v, false, DAEMON_W_NONE);
+		break;
+	case ENGINE_NEEDS_AGREEMENT:
+		if (!d->p.active || ev->req != d->p.ereq)
+			break;
+		if (!d->p.agreed)
+			d->p.refused = true;
+		(void)le_answer(d->le, d->p.ereq, d->p.agreed);
+		break;
+	case ENGINE_QUESTION:
+		if (d->p.active && ev->req == d->p.ereq) {
+			struct daemon_event q;
+
+			memset(&q, 0, sizeof(q));
+			q.kind = DAEMON_QUESTION;
+			q.req = d->p.req;
+			q.question = ev->question;
+			q.code = ev->code;
+			q.seconds = ev->seconds;
+			info(v, &q.device);
+			tell(d, &q);
+		}
+		break;
+	case ENGINE_KEYS:
+		if (d->p.active && ev->req == d->p.ereq) {
+			d->p.keys = ev->keys;
+			d->p.have_keys = true;
+		}
+		break;
+	case ENGINE_HID_SERVICE:
+		if (v->nsvc == SERVICES_MAX ||
+		    (s = malloc(sizeof(*s))) == NULL)
+			break;
+		*s = ev->hid;
+		v->svc[v->nsvc++] = s;
+		break;
+	case ENGINE_HID_READY:
+		hid_ready(d, v, ev);
+		break;
+	case ENGINE_HID_REPORT:
+		if (ev->report.len <= sizeof(ev->report.data))
+			hid_input(d->hid, v->num, ev->report.index,
+			    ev->report.data, ev->report.len);
+		break;
+	default:
+		break;
+	}
+}
+
+void
+daemon_run(struct daemon *d)
+{
+	struct timespec zero = { 0, 0 };
+	struct kevent k[16];
+	size_t i, n;
+	int j, m;
+
+	while ((m = kevent(d->kq, NULL, 0, k, 16, &zero)) > 0) {
+		for (j = 0; j < m; j++) {
+			if (k[j].filter == EVFILT_USER)
+				continue;
+			if ((int)k[j].ident == le_fd(d->le)) {
+				le_run(d->le);
+				for (i = 0; i < d->neq; i++) {
+					handle(d, &d->eq[i]);
+					explicit_bzero(&d->eq[i],
+					    sizeof(d->eq[i]));
+				}
+				d->neq = 0;
+			} else
+				(void)hid_io(d->hid, (int)k[j].ident,
+				    (k[j].flags & EV_EOF) != 0);
+		}
+		if (m < 16)
+			break;
+	}
+	/* Events queued from now on wait for the next turn. */
+	if ((n = d->nq) == 0)
+		return;
+	for (i = 0; i < n; i++) {
+		struct daemon_event ev = d->q[i];	/* fn may queue */
+
+		d->fn(d->arg, &ev);
+	}
+	memmove(d->q, d->q + n, (d->nq - n) * sizeof(d->q[0]));
+	d->nq -= n;
+}
+
+int
+daemon_scan(struct daemon *d, uint32_t req, bool on)
+{
+	struct ereq *r;
+	int error;
+
+	if ((r = ereq_new(d, E_SCAN)) == NULL)
+		return (ENOMEM);
+	r->req = req;
+	r->on = on;
+	if ((error = le_scan(d->le, r->num, on)) != 0) {
+		r->used = false;
+		return (error);
+	}
+	return (0);
+}
+
+int
+daemon_pair(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE],
+    bool can_show, bool agreed)
+{
+	struct engine_device e;
+	struct ereq *r;
+	struct dev *v;
+	int error;
+
+	if (d->p.active) {
+		reply(d, req, EBUSY);
+		return (0);
+	}
+	if ((v = by_id(d, id)) == NULL) {
+		reply(d, req, ENOENT);
+		return (0);
+	}
+	if ((r = ereq_new(d, E_PAIR)) == NULL)
+		return (ENOMEM);
+	memset(&e, 0, sizeof(e));
+	e.dev = v->num;
+	e.addr_type = v->rec.addr_type;
+	memcpy(e.addr, v->rec.addr, sizeof(e.addr));
+	if ((error = le_pair(d->le, r->num, &e, can_show)) != 0) {
+		r->used = false;
+		return (error);
+	}
+	d->p.active = true;
+	d->p.req = req;
+	d->p.ereq = r->num;
+	d->p.num = v->num;
+	d->p.agreed = agreed;
+	return (0);
+}
+
+int
+daemon_cancel(struct daemon *d, uint32_t req)
+{
+	if (!d->p.active || d->p.req != req)
+		return (ENOENT);
+	return (le_cancel(d->le, d->p.ereq));
+}
+
+int
+daemon_forget(struct daemon *d, uint32_t req,
+    const uint8_t id[DAEMON_ID_SIZE])
+{
+	struct dev *v;
+
+	if ((v = by_id(d, id)) == NULL || !v->known) {
+		reply(d, req, ENOENT);
+		return (0);
+	}
+	if (d->p.active && d->p.num == v->num) {
+		reply(d, req, EBUSY);
+		return (0);
+	}
+	if (device_store_forget(d->dirfd, v->rec.id) != 0) {
+		reply(d, req, errno);
+		return (0);
+	}
+	hid_remove(d->hid, v->num);
+	tell_device(d, v, true, DAEMON_W_NONE);
+	dev_free(v);
+	reconnect(d);
+	reply(d, req, 0);
+	return (0);
+}
+
+size_t
+daemon_devices(const struct daemon *d, struct daemon_device *out,
+    size_t max)
+{
+	size_t i, n;
+
+	for (i = n = 0; i < DEVS_MAX; i++) {
+		if (!d->devs[i].used || !d->devs[i].known)
+			continue;
+		if (n < max)
+			info(&d->devs[i], &out[n]);
+		n++;
+	}
+	return (n);
+}
+
+#ifdef DAEMON_TESTING
+int
+daemon_inputs(struct daemon *d, const uint8_t id[DAEMON_ID_SIZE])
+{
+	struct dev *v;
+
+	if ((v = by_id(d, id)) == NULL)
+		return (-1);
+	return (hid_count(d->hid, v->num));
+}
+#endif
+
+/*
+ * One value as sh(1) would read it without expanding anything: a word,
+ * or text in single or double quotes, then nothing but a comment.
+ * Anything that would need a shell is refused.
+ */
+static int
+conf_value(const char *s, char *out, size_t size)
+{
+	const char *end;
+	size_t n;
+
+	if (*s == '"' || *s == '\'') {
+		if ((end = strchr(s + 1, *s)) == NULL)
+			return (-1);
+		n = (size_t)(end - s - 1);
+		if (*s == '"' && strcspn(s + 1, "$`\\") < n)
+			return (-1);
+		s++;
+		end++;
+	} else {
+		n = strcspn(s, " \t#");
+		if (strcspn(s, "$`\\\"';&|<>(){}*?[]~") < n)
+			return (-1);
+		end = s + n;
+	}
+	while (*end == ' ' || *end == '\t')
+		end++;
+	if (*end != '\0' && *end != '#')
+		return (-1);
+	if (n == 0 || n >= size || memchr(s, '\0', n) != NULL)
+		return (-1);
+	memcpy(out, s, n);
+	out[n] = '\0';
+	return (1);
+}
+
+int
+daemon_conf_name(FILE *f, char *name, size_t size)
+{
+	char line[512], value[ENGINE_NAME_MAX + 1], last[ENGINE_NAME_MAX + 1];
+	const char *s;
+	size_t n;
+	int result;
+
+	result = 0;
+	while (fgets(line, sizeof(line), f) != NULL) {
+		n = strlen(line);
+		while (n > 0 && isspace((unsigned char)line[n - 1]))
+			line[--n] = '\0';
+		for (s = line; *s == ' ' || *s == '\t'; s++)
+			;
+		if (strncmp(s, "local_name=", 11) != 0)
+			continue;
+		if (conf_value(s + 11, value, sizeof(value)) != 1 ||
+		    strlen(value) >= size) {
+			syslog(LOG_WARNING, "local_name not understood: %s",
+			    s);
+			result = -1;	/* the last line is the one used */
+			continue;
+		}
+		(void)strlcpy(last, value, sizeof(last));
+		result = 1;
+	}
+	if (result == 1)
+		(void)strlcpy(name, last, size);
+	return (result);
+}

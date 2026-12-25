@@ -22,6 +22,14 @@ SRCS.hci_test=	hci_test.c hci.c
 CFLAGS.hci.c+=	-DHCI_TESTING -I${SRCTOP}/sys
 CFLAGS.hci_test.c+=	-DHCI_TESTING -I${SRCTOP}/sys
 LIBADD.hci_test+=	bluetooth
+# The daemon, with a fake engine in place of le.c.
+ATF_TESTS_C+=	daemon_test
+SRCS.daemon_test=	daemon_test.c fake_le.c daemon.c hid.c device_store.c priv.c
+CFLAGS.daemon.c+=	-DDAEMON_TESTING -DHID_TESTING -I${SRCTOP}/sys
+CFLAGS.hid.c+=	-DHID_TESTING -I${SRCTOP}/sys
+CFLAGS.daemon_test.c+=	-DDAEMON_TESTING -DHID_TESTING -I${SRCTOP}/sys
+CFLAGS.fake_le.c+=	-I${SRCTOP}/sys
+LIBADD.daemon_test+=	bluetooth nv
 .if ${MK_OPENSSL} != "no"
 # The engine pairs through le_pairing.c, so it needs OpenSSL too.
 ATF_TESTS_C+=	le_test

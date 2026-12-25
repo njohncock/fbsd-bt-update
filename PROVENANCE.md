@@ -2244,6 +2244,91 @@ no warnings. `kyua test`: 149 of 149 passed. `le_test` (26 cases),
 UndefinedBehaviorSanitizer; leaks not checked. Nothing touched the
 adapter.
 
+#### K140. The daemon for the first working mouse (2026-12-25, Tested; Read)
+Task C6, in one piece (D86). New: `daemon.c` and `daemon.h` (known
+devices, the reconnect list, pairing, forgetting, found devices, and the
+interface task C7's client socket will call), `hid.c` and `hid.h` (one
+`/dev/bthid` instance for each HID Service), and `bluetoothd.c`, the
+program, with a `Makefile` that builds it. The plan named `device.c` and
+`pairing.c`; their parts are in `daemon.c`, since both work on its one
+table of devices and its engine requests. `le.c` gained `le_addr()`,
+which gives the adapter's address that names the store's directory.
+
+Read: docs/engine.md 5 to 7, docs/bthid.md 2, 4 and 6, docs/store.md 1
+and 3, docs/client.md 4 to 7. Our `bthid.c`: a `name` and a `device-id`
+are 1 to `BTHID_MAX_NAME` (79) bytes, and names are made printable by
+the kernel before they are shown. `priv.c` opens `/dev/bthid`
+non-blocking, with read, write, event and the four ioctls. FreeBSD
+15.1's `libexec/rc/rc.d/bluetooth`: `bluetooth_read_conf()` reads
+`/etc/defaults/bluetooth.device.conf`, then `/etc/bluetooth/<dev>.conf`,
+skipping lines that start with `#`, and evaluates each `name=value` with
+the shell, so the last setting wins; `hccontrol`'s
+`bluetooth.device.conf` has `local_name` only as a comment. On FreeBSD
+15.1 a datagram socket pair gives no end of file when one end is closed
+(seen in a test, not looked up).
+
+What it does. At start it reads the store, creating the adapter's
+directory 0700 if missing, and sets the reconnect list once the engine
+has started: known LE devices with a key and `reconnect` on whose key was
+not refused, at most 32. One `le_reconnect_set()` with the whole list
+stands for engine.md's empty list first, since `hci.c` turns auto-connect
+off and clears the adapter's list before setting it (C2). A found device
+gets a random ID, is told at most once a second, and is dropped when the
+scan ends unless it is being paired. Pairing: one at a time (`EBUSY`);
+agreement is given to the engine only if the client sent it, and
+otherwise the reply is `ENEEDAUTH`, client.md's needs-confirmation; the
+keys of that pairing's request are kept until its done, then saved, and
+only then is success told; a save that fails is the pairing's error, and
+the keys are wiped. A device that gave an identity address is saved
+under it, in the record that already has it if there is one. A refused
+key is kept, the device leaves the reconnect list until the daemon
+restarts, and clients are warned. Forgetting deletes the file and the
+input devices, and sets the list again. HID: once a known device's setup
+is over on a secured link, each service gets an instance, named by the
+device's alias or name with control characters replaced and cut whole at
+79 bytes ("Bluetooth device" if there is none), with the device ID
+`<record ID>-<index>`, and vendor numbers only from a PnP ID whose source
+is the USB-IF (2); those are then saved with the device. On a drop the
+link is set down and the instance kept; one that had not yet read READY
+is closed. A device that returns with the same descriptor and vendor
+numbers gets its link set up and the newest output report again;
+otherwise its instance is made again. SET, GET and operations not known
+are answered `EOPNOTSUPP`. The program runs one adapter as root in the
+foreground, with `local_name` from those two files when it can be read
+without a shell, and stops cleanly on SIGTERM or SIGINT.
+
+Judgement: one newest output report kept for each instance, not one for
+each Report ID. Names are made printable byte by byte, so text that is
+not UTF-8 may pass to the kernel, which shows it printable. A
+`local_name` with `$`, a backquote, a backslash, or a word the shell
+would split is not used and is logged, and the engine's name stays. An
+unknown device's open link is left alone, since the engine has no
+disconnect yet; a forgotten device's link stays until it drops. A device
+that uses only resolvable private addresses will not reconnect, since
+the controller is given no resolving list. Classic-only records are not
+loaded.
+
+Tests, `daemon_test` (16 cases), with `fake_le.c` in place of `le.c` and
+socket pairs as `/dev/bthid`: starting; scanning; pairing, with the file
+looked for at the moment success is told; needs-confirmation; a save that
+fails (skipped as root); busy, questions, cancelling and the engine's
+refusals; a refused key; forgetting; a mouse's instance, reports and
+output; sleep and return, with the same instance and the newest output
+sent again, a changed descriptor of the same length, and a drop before
+READY; the kernel's requests, a failed READY, a record whose length is
+wrong and end of file; two services; refusals by the kernel; names; 20000
+events and requests in random order; `local_name`. Three of my own
+mistakes in tests were fixed before the first build, and one test was
+wrong about end of file on a socket pair. Of 38 deliberate breaks, 35
+were caught at first; three showed gaps (keys from another request,
+a descriptor changed at the same length, a record whose length is
+wrong), which were filled; then all were caught. UndefinedBehaviorSanitizer
+found that `daemon_run()` did arithmetic on a null queue when nothing had
+been queued: fixed. Built with `WARNS=6`, the tests and the program: no
+warnings. `kyua test`: 165 of 165 passed. `daemon_test` clean under
+AddressSanitizer and UndefinedBehaviorSanitizer; leaks not checked.
+Nothing touched the adapter, `/dev/bthid` or `/var/db`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -2338,6 +2423,7 @@ for, and are proposals until the owner or a test changes them.
 | D83 | Task C4 is done (K138): pairing works through the engine with the test device, cancelled and dropped at each step. Pairing over a link already encrypted ends with `EALREADY` for now (K138) | 3.2 | K138 |
 | D84 | The name the LE GATT server gives devices is the one FreeBSD gives an adapter for Classic: the host name and the adapter, such as `host (ubt0)` (`/etc/rc.d/bluetooth`), and it can be configured: `le_set_name()` now, and the daemon reading `local_name` from the adapter's configuration as `rc.d/bluetooth` does, in C6. Decided by the owner | 3.2 | K139 |
 | D85 | Task C5 is done (K139): the simulated mouse's reports arrive as events, and a drop during setup ends cleanly. Decided by the owner | 3.2 | K139 |
+| D86 | Task C6 is built in one piece, as planned (K140). Releasing what is held when a device sleeps (bthid.md, section 6) waits for a later task, with a HID descriptor parser; SET and GET are answered EOPNOTSUPP until feature reports; start-up sets the reconnect list once; device names come from scans; for the first working mouse the daemon runs as root with its privileged part in the same process. Decided by the owner | 3.2 | K140 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

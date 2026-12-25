@@ -1419,6 +1419,12 @@ le_fd(const struct le *l)
 }
 
 void
+le_addr(const struct le *l, uint8_t addr[ENGINE_ADDR_SIZE])
+{
+	memcpy(addr, l->addr, ENGINE_ADDR_SIZE);
+}
+
+void
 le_run(struct le *l)
 {
 	struct kevent evs[16];
