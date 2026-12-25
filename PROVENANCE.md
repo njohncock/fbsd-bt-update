@@ -3468,6 +3468,35 @@ both devices working without pairing again. Not shown on the laptop:
 waiting at start with no graph (only in the tests), and a real suspend
 and resume.
 
+#### K189. daemon(8) did restart; a failing start was silent (2026-12-25, Tested; corrects K185)
+K185 said `daemon(8)` did not start `bluetoothd` again after it exited.
+That was wrong. The child its title named (pid 4175) was about 1,200
+pids after `daemon(8)` itself (2970), so it had forked many times; each
+`bluetoothd` failed within a fraction of a second, so samples found
+`daemon(8)` in its one-second wait (`kqread`) with no child; and each
+failure was printed to standard error, which `daemon(8)` passes to its
+own standard output, `/dev/null` under `-f`
+(`usr.sbin/daemon/daemon.c`, `do_output()`, `daemon_set_child_pipe()`).
+
+Shown by reproducing, nothing Bluetooth involved: under `daemon -r -f
+-P`, a script that exits 1, the real `bluetoothd` failing at once as an
+ordinary user, and, as root with the owner's agreement, a stand-in that
+exits 1, one that first becomes uid and gid 27, and one that also enters
+capability mode: each was restarted every second, its title naming a
+new pid each time, `children=0` in most samples. A process left holding
+the output pipe delays a restart until it exits (`daemon(8)` reads to
+EOF, `piperd`), but `bluetoothd`'s Casper processes have `/dev/null` as
+their standard output and error.
+
+The real fault: a start that keeps failing restarts every second without
+a word in any log. `rc.d/bth` now runs `daemon -R 5 -S -s err -T
+bluetoothd -f -P`: a restart 5 seconds after an exit, and what
+`bluetoothd` prints sent to syslog at `err` with the tag `bluetoothd`.
+Tried as an ordinary user with the real `bluetoothd` failing: starts at
+0, 5, 10 and 15 seconds, and `bluetoothd: /var/db/bluetooth: Permission
+denied` in `daemon.log` (syslogd folds identical repeats into its "last
+message repeated" line). Not yet on the laptop's installed `bth`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

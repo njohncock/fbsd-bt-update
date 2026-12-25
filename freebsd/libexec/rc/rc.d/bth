@@ -54,12 +54,16 @@ load_rc_config $name
 : ${bth_adapter:="ubt0"}
 : ${bth_bluetoothd:="/usr/local/sbin/bluetoothd"}
 
-# daemon(8) restarts bluetoothd if it ends, and on SIGTERM passes the
-# signal on and ends with it.  bluetoothd logs through syslog itself.
+# daemon(8) restarts bluetoothd 5 seconds after it ends (-R 5), and on
+# SIGTERM passes the signal on and ends with it.  bluetoothd logs through
+# syslog itself once it has started; what it prints before that, such as
+# why it could not start, daemon(8) sends to syslog (-S -s err -T), so a
+# start that keeps failing is seen (K189).
 pidfile="/var/run/bth.pid"
 procname="/usr/sbin/daemon"
 command="/usr/sbin/daemon"
-command_args="-r -f -P ${pidfile} ${bth_bluetoothd} ${bth_adapter}"
+command_args="-R 5 -S -s err -T bluetoothd -f -P ${pidfile} \
+    ${bth_bluetoothd} ${bth_adapter}"
 
 bth_prestart()
 {
