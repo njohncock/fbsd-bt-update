@@ -2619,6 +2619,25 @@ warnings. `kyua test`: 177 of 177 passed. Sanitizers not run. The new
 `bluetoothd`: SHA-256 begins `b8c99edd8ce74b43`. Not yet tried on the
 laptop.
 
+#### K150. C8: forget on the laptop, a link L2CAP made (2026-12-25, Tested)
+With the owner's agreement, the `bluetoothd` of K149 (`b8c99edd...`) on
+ubt0, fbsd-ble's daemons still stopped. Two `btctl pair` tries timed out
+after 30 s: both used addresses the mouse had advertised earlier, and
+the mouse takes a new address each time it enters pairing mode (three
+seen this session). With the mouse freshly in pairing mode, a new scan
+found it at its new address and `btctl pair -y` answered `paired` in
+about one second; `bthid0` and its children attached, and the owner
+confirmed the pointer and buttons. So an ID from a scan is only useful
+while the device still uses that address. During the tries, a Classic
+link from some other device came and went; not ours.
+
+`btctl forget` answered success; within 0.5 s the connection list was
+empty and the mouse's sockets were gone; `bthid0` detached, `btctl
+devices` listed nothing, and the daemon logged no warning. Over the next
+90 s, links and sockets sampled every 2 s stayed at none while the owner
+clicked and moved the mouse. This was a link made by L2CAP for pairing;
+the reconnected case is next.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
