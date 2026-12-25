@@ -59,6 +59,11 @@ CFLAGS.le_crypto.c+=	-DOPENSSL_API_COMPAT=0x30000000L
 CFLAGS.le_crypto_test.c+=	-DOPENSSL_API_COMPAT=0x30000000L
 CFLAGS.le_pairing_test.c+=	-DOPENSSL_API_COMPAT=0x30000000L
 LIBADD.le_crypto_test+=	crypto
+# The other stack's daemons in the process list (task E4a).
+ATF_TESTS_C+=	stack_test
+SRCS.stack_test=	stack_test.c stack.c
+LIBADD.stack_test+=	util
+
 # The sandbox (task E2b), with the store and pairing's cryptography.
 ATF_TESTS_C+=	sandbox_test
 SRCS.sandbox_test=	sandbox_test.c sandbox.c device_store.c le_crypto.c

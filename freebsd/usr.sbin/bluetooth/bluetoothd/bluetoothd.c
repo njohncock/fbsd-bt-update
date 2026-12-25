@@ -65,6 +65,7 @@
 #include "log.h"
 #include "priv.h"
 #include "sandbox.h"
+#include "stack.h"
 
 #define	STORE_DIR	"/var/db/bluetooth"
 #define	CONF_DEFAULT	"/etc/defaults/bluetooth.device.conf"
@@ -205,7 +206,7 @@ main(int argc, char *argv[])
 	struct clients *cl;
 	struct daemon *d;
 	struct kevent k[4];
-	const char *adapter;
+	const char *adapter, *who;
 	int ch, kq, n, i, opts, status;
 	bool done, named;
 
@@ -226,6 +227,13 @@ main(int argc, char *argv[])
 	adapter = argv[0];
 	if (strlen(adapter) >= PRIV_ADAPTER_NAME_SIZE)
 		errx(1, "%s: not an adapter name", adapter);
+	/* Only one stack runs (docs/casper.md, section 7, step 1; D105). */
+	if ((errno = stack_other(&who)) == EEXIST)
+		errx(1, "%s is running: the base Bluetooth stack is in use; "
+		    "stop it first (service hcsecd stop, service bthidd stop)",
+		    who);
+	else if (errno != 0)
+		err(1, "reading the process list");
 	/*
 	 * openlog() opens nothing without LOG_NDELAY; called first, the
 	 * services inherit the name and LOG_PID, which bluetoothd.casper

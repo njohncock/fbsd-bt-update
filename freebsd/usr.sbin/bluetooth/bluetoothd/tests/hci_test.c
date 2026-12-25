@@ -657,6 +657,31 @@ ATF_TC_BODY(reconnect_list, tc)
 	hci_free(h);
 }
 
+/* Stopping leaves auto-connect off, as the base stack expects (E4a). */
+ATF_TC_WITHOUT_HEAD(free_turns_off);
+ATF_TC_BODY(free_turns_off, tc)
+{
+	struct rs_rec r = { 0 };
+	struct hci *h;
+
+	h = setup();
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, devs, 2, rs_done, &r), 0);
+	answer_list(h, 2, 0);
+	hci_timer(h);
+	ATF_REQUIRE(k_on);
+	k_log[0] = '\0';
+	hci_free(h);
+	ATF_CHECK(!k_on);
+	ATF_CHECK_STREQ(k_log, "0g");
+
+	/* Without the kernel's support: still freed, nothing else. */
+	h = setup();
+	k_supported = false;
+	hci_free(h);
+	ATF_CHECK(!k_on);
+	k_supported = true;
+}
+
 ATF_TC_WITHOUT_HEAD(reconnect_disallowed);
 ATF_TC_BODY(reconnect_disallowed, tc)
 {
@@ -876,6 +901,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, queue_and_arguments);
 	ATF_TP_ADD_TC(tp, send_fails);
 	ATF_TP_ADD_TC(tp, reconnect_list);
+	ATF_TP_ADD_TC(tp, free_turns_off);
 	ATF_TP_ADD_TC(tp, reconnect_disallowed);
 	ATF_TP_ADD_TC(tp, reconnect_no_answer);
 	ATF_TP_ADD_TC(tp, reconnect_refused);

@@ -1,0 +1,82 @@
+#!/bin/sh
+#
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Copyright (c) 2026 The fbsd-bt-update authors
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions
+# are met:
+# 1. Redistributions of source code must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+# 2. Redistributions in binary form must reproduce the above copyright
+#    notice, this list of conditions and the following disclaimer in the
+#    documentation and/or other materials provided with the distribution.
+#
+# THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+# ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+# ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+# FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+# DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+# OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+# HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+# LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+# OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+# SUCH DAMAGE.
+#
+# The fbsd-bt-update Bluetooth stack (roadmap 3.7, task E4a).  The adapter's
+# graph is still built by the stock rc.d/bluetooth, run by devd (D103);
+# this starts bluetoothd on it.  Only one stack runs: this refuses while
+# the base stack's hcsecd or bthidd is enabled, and bluetoothd refuses
+# while either runs (D105).  Switching back is the reverse.
+#
+# bth_enable		Set to YES to start bluetoothd at boot.
+# bth_adapter		The adapter, ubt0 by default.
+# bth_bluetoothd	Where bluetoothd is (not bth_program, which would
+#			replace daemon(8) as the command).
+
+# PROVIDE: bth
+# REQUIRE: DAEMON
+# BEFORE: LOGIN
+# KEYWORD: nojail shutdown
+
+. /etc/rc.subr
+
+name="bth"
+desc="Bluetooth daemon of fbsd-bt-update"
+rcvar="bth_enable"
+start_precmd="bth_prestart"
+
+load_rc_config $name
+
+: ${bth_enable:="NO"}
+: ${bth_adapter:="ubt0"}
+: ${bth_bluetoothd:="/usr/local/sbin/bluetoothd"}
+
+# daemon(8) restarts bluetoothd if it ends, and on SIGTERM passes the
+# signal on and ends with it.  bluetoothd logs through syslog itself.
+pidfile="/var/run/bth.pid"
+procname="/usr/sbin/daemon"
+command="/usr/sbin/daemon"
+command_args="-r -f -P ${pidfile} ${bth_bluetoothd} ${bth_adapter}"
+
+bth_prestart()
+{
+	local _s _on
+
+	_on=
+	for _s in hcsecd bthidd; do
+		checkyesno ${_s}_enable && _on="${_on} ${_s}"
+	done
+	if [ -n "${_on}" ]; then
+		err 1 "the base Bluetooth stack is enabled (${_on# })." \
+		    "To use this one instead, for each: sysrc <name>_enable=NO," \
+		    "service <name> stop."
+	fi
+	if [ ! -x "${bth_bluetoothd}" ]; then
+		err 1 "${bth_bluetoothd} is not there; set bth_bluetoothd."
+	fi
+}
+
+run_rc_command "$1"

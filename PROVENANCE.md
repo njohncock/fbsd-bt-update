@@ -3227,6 +3227,37 @@ asking for `service hcsecd restart` (213 to 236). Roadmap 3.9 now lists
 all 18; it had left out the four firmware loaders, `bthost` and
 `bluetooth-config`, and two of its rows predated D103.
 
+#### K178. Task E4a written and tested without the laptop (2026-12-25, Read; Tested; Compiled)
+- `freebsd/libexec/rc/rc.d/bth`, our own: `PROVIDE: bth`, `REQUIRE:
+  DAEMON`, `BEFORE: LOGIN`, `bth_enable`, `bth_adapter` (default `ubt0`),
+  `bth_bluetoothd` (default `/usr/local/sbin/bluetoothd`, roadmap 3.7's
+  prefix). Not `bth_program`: rc.subr would put it in place of the
+  command (`rc.subr:1123`). `bluetoothd` runs under `daemon(8) -r -f -P
+  /var/run/bth.pid`: `-r` restarts it a second after it ends, and on
+  SIGTERM the supervisor passes the signal on and ends with it
+  (daemon.8, lines 181 to 183 and 228 to 238). Before starting it refuses,
+  naming each, while `hcsecd_enable` or `bthidd_enable` is set
+  (`/etc/defaults/rc.conf` sets both to NO, lines 468 and 476, so
+  `checkyesno` never sees them unset).
+- `stack.c`: before anything else `bluetoothd` reads the process list
+  (`kinfo_getallproc(3)`) and refuses while a process named exactly
+  `hcsecd` or `bthidd` runs (casper.md 7, step 1; D105).
+- `hci_free()` now turns the kernel's auto-connect off before closing,
+  so a stopped `bluetoothd` leaves the adapter as base expects; until now
+  it stayed on, which is why links came back after the stops of K152 and
+  K158.
+
+Tests: `hci_test:free_turns_off` and `stack_test` (exact names only; the
+real list read as an ordinary user). Breaks: without the line in
+`hci_free` and with a five-letter prefix match, each test failed. Clean
+build, no warnings, `bluetoothd` SHA-256 begins `8715cedc00f02f2a`; 189 of
+190 passed, the root-only `drop` skipped; the same under ASan and UBSan.
+Run for real as an ordinary user: `sh bth onestart` refused with this
+laptop's `rc.conf` ("the base Bluetooth stack is enabled (hcsecd
+bthidd)"); `bluetoothd` refused while a copy of `sleep` named `hcsecd`
+ran. Not yet: the laptop (installing `bth`, `rc.conf`, a start, a restart
+by `daemon(8)`, auto-connect off after a stop).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

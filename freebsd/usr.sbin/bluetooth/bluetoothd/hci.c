@@ -759,6 +759,13 @@ hci_free(struct hci *h)
 	for (i = 0; i < h->nends; i++)
 		h->ends[i].done(h->ends[i].arg, h->ends[i].error,
 		    h->ends[i].added);
+	/*
+	 * Leave the adapter as the base stack expects it, with auto-connect
+	 * off (task E4a); a crash leaves it on, and the next start turns it
+	 * off first (roadmap 3.10).  An error, as when the adapter is gone,
+	 * changes nothing.
+	 */
+	(void)autoconnect(h, 1, false, NULL);
 	close(h->fd);
 	free(h);
 }

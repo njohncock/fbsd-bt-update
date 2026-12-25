@@ -126,7 +126,10 @@ struct hci;
 
 /* Takes fd, the raw HCI socket, and sets its event filter. NULL: errno. */
 struct hci	*hci_new(int fd, const struct hci_ops *ops, void *arg);
-/* Ends every request with ECANCELED, then closes the socket. */
+/*
+ * Ends every request with ECANCELED, turns the kernel's auto-connect off
+ * (E4a), then closes the socket.
+ */
 void		 hci_free(struct hci *h);
 int		 hci_fd(const struct hci *h);
 /* The socket is readable: reads every packet waiting. */

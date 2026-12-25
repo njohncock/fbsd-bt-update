@@ -4,11 +4,12 @@
 
 PROG=	bluetoothd
 SRCS=	bluetoothd.c client.c daemon.c hid.c device_store.c le.c hci.c \
-	log.c priv.c sandbox.c le_pairing.c le_crypto.c hogp.c gatt.c att.c
+	log.c priv.c sandbox.c stack.c le_pairing.c le_crypto.c hogp.c \
+	gatt.c att.c
 MAN=
 
 CFLAGS+=	-I${SRCTOP}/sys -DOPENSSL_API_COMPAT=0x30000000L
-LIBADD=		bluetooth nv crypto
+LIBADD=		bluetooth nv crypto util
 
 # The privileged part runs as bluetoothd.casper, as syslogd does it, and
 # logs go through system.syslog, as rtsold does.
