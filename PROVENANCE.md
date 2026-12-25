@@ -3250,6 +3250,7 @@ for, and are proposals until the owner or a test changes them.
 | D99 | Users and groups that `bluetoothd` needs, such as `_bluetooth`, are made with the command-line tools (`pw(8)`), never by patching `etc/master.passwd` or `etc/group`; FreeBSD's `etc/` files are not imported for them. Task E3 of the draft is changed to match. Decided by the owner | 3.6 | |
 | D100 | Tasks E2a (logging through the `system.syslog` Casper service, as `rtsold` and `dhclient` do) and E2b (the startup order of docs/casper.md section 7, dropping to `_bluetooth` and entering capability mode) are agreed, with E3 as D99 changed it; `_bluetooth` takes user and group number 27, free in base, in the ports lists and on the laptop; the people's group `bluetooth` and its number wait for E5. Decided by the owner, on the assistant's suggestions | 3.6 | D99 |
 | D101 | Task E2a is done (K167 to K170): `bluetoothd` logs through `system.syslog`, the tests pass unchanged, and on the laptop the log is as before, `-d` and the pid included. Decided by the owner | 3.6 | K168, K169, K170 |
+| D102 | Tasks E2b and E3 are done (K171, K172): `bluetoothd` runs as `_bluetooth` (uid and gid 27, made with `pw`) in capability mode, and the mouse and keyboard work under it. Decided by the owner | 3.6 | K171, K172 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
