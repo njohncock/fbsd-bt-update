@@ -2424,6 +2424,7 @@ for, and are proposals until the owner or a test changes them.
 | D84 | The name the LE GATT server gives devices is the one FreeBSD gives an adapter for Classic: the host name and the adapter, such as `host (ubt0)` (`/etc/rc.d/bluetooth`), and it can be configured: `le_set_name()` now, and the daemon reading `local_name` from the adapter's configuration as `rc.d/bluetooth` does, in C6. Decided by the owner | 3.2 | K139 |
 | D85 | Task C5 is done (K139): the simulated mouse's reports arrive as events, and a drop during setup ends cleanly. Decided by the owner | 3.2 | K139 |
 | D86 | Task C6 is built in one piece, as planned (K140). Releasing what is held when a device sleeps (bthid.md, section 6) waits for a later task, with a HID descriptor parser; SET and GET are answered EOPNOTSUPP until feature reports; start-up sets the reconnect list once; device names come from scans; for the first working mouse the daemon runs as root with its privileged part in the same process. Decided by the owner | 3.2 | K140 |
+| D87 | Task C6 is done (K140): tests with a fake engine giving events in any order, and a fake `/dev/bthid`, pass. Decided by the owner | 3.2 | K140 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
