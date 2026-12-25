@@ -3039,6 +3039,27 @@ warning flags (`-fsyntax-only`); the build option for that is gone
 the process. The new `bluetoothd`: SHA-256 begins `1918ac746d52e2c8`.
 Not yet run on the laptop.
 
+#### K169. E2a on the laptop; the pid in the log is the service's (2026-12-25, Tested)
+Under D96, with the owner's agreement. The `bluetoothd` of K166 was
+stopped at 20:58 (`stopped`, exit 0) and its `bluetoothd.casper` ended
+with it; both input devices were removed. Two links were still `OPEN`,
+the mouse's and the keyboard's, and were ended with `hccontrol
+disconnect`, reason 19, answers 0x16. The E2a build
+(`1918ac746d52e2c8`, from `28d8759`) was started as root with `-d ubt0`
+at 20:59. `ps` showed three root processes: `bluetoothd`,
+`bluetoothd: bluetoothd.casper (bluetoothd)` and `bluetoothd:
+system.syslog (bluetoothd)`. `started on ubt0` and, after a click and a
+keypress, both `bthid: created` lines reached the terminal copy (`-d`)
+and `/var/log/daemon.log`, where this laptop's `syslog.conf` files
+`daemon.info`. Both devices reconnected from their stored keys; the
+owner confirmed the pointer and typing.
+
+Not as before: every line carries the pid of the `system.syslog`
+service (43255), not that of `bluetoothd` (43251), since `LOG_PID` is
+applied by the process that calls `syslog(3)`, here the service. Read
+from the result, not yet from the source. `rtsold` and `dhclient`, which
+open the service the same way (K167), would show the same; not checked.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
