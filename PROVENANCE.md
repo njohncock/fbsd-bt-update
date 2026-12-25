@@ -2990,6 +2990,7 @@ for, and are proposals until the owner or a test changes them.
 | D93 | Of the draft tracks D and E in docs/tasks.md, tasks L1 (`bluetoothd`'s Makefile builds `tests/`) and L2 (client.md section 11 brought in line with what exists) are agreed; the rest stays a draft for review. Decided by the owner | 3.2 | K162 |
 | D94 | Task D1 of the draft track D (the LE event mask constants in `ng_hci.h`) is agreed; the rest of tracks D and E stays a draft. Decided by the owner | 3.1 | K2, K163 |
 | D95 | Task D1 is done (K163): the LE event mask constants in `ng_hci.h` match Core, Vol 4 Part E, §7.8.1, checked constant by constant; nothing uses them, so nothing changes on the laptop. The Phase 1b box "the event constants match the specification" is ticked. Decided by the owner | 3.1 | K2, K163 |
+| D96 | The day of use of K158 goes on across restarts of `bluetoothd`, including newer builds, while other work continues: what is judged is how the mouse and keyboard behave in use. Each restart, with the build's SHA-256 and the time, is recorded, and each stop or start is still asked first. A kernel restart is not part of this. Decided by the owner | 3.2 | K158 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
