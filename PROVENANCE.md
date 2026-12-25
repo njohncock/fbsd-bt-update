@@ -3579,6 +3579,32 @@ both devices back (23:05:17, 23:05:23) without pairing again, and the
 owner confirmed both work. E4c's "Done when" is met. No restart of the
 laptop was needed either way.
 
+#### K195. Task L3: the AX201 fix as its own driver patch (2026-12-25, Tested; Read)
+`ng_ubt_intel.c` was already in the tree unchanged from `main`
+(`8e20177`; identical to `main` `eda7715` and to `releng/15.1`). The fix
+from `fbsd-ble`'s `71d5549` (owner's own code, BSD) applied: in the 8260
+case of `ubt_intel_probe()`, when Intel Read Version does not report
+`fw_variant` 0x23, the TLV image-type test that the 9260 case already
+uses (`ubt_intel_get_img_type() == 0x03`) is tried before refusing. The
+file is now byte-identical to `fbsd-ble`'s after that commit.
+
+Its facts confirmed at the original source, FreeBSD `main`'s
+`usr.sbin/bluetooth/iwmbtfw` (D106; they came through `fbsd-ble`'s own
+K46): `main.c` lines 77 to 85, the ID table, files `8087:0026` under
+the 8260 family; `main.c` lines 232 to 288, `iwmbt_identify()`, decides
+again at run time: a legacy Read Version answer (`hw_platform` 0x37)
+is the 8260 family, otherwise the TLV answer is parsed and `hw_variant`
+below 0x17 is 8260, else 9260; `iwmbt_fw.h` line 57,
+`FW_VARIANT_OPERATIONAL` 0x23; lines 139 and 140, TLV image types
+bootloader 0x01 and operational 0x03. The laptop's firmware files are
+named in the TLV style (`ibt-0040-0041.sfi`).
+
+`tools/build-modules.sh`: all modules built, no warnings; `ng_ubt.ko`
+SHA-256 begins `f2d8852b7c7598a2`, byte-identical to
+`/boot/kernel.btupdate/ng_ubt.ko` (K174), the driver that has attached
+the AX201 as `ubt0` all day, including after K188's USB reset. L3's
+"Done when" is met without installing anything.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
