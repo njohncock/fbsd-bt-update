@@ -48,8 +48,10 @@ the document for the task at hand.
   need root are shown to the owner first.
 - **Before any kernel test: commit, push, and write down what is about to
   happen.** A crash ends the session and can lose unsaved work.
-- `/boot/kernel` and `/usr/src` already contain `fbsd-ble`'s changes. Neither is
-  a clean copy of FreeBSD.
+- `fbsd-ble` was uninstalled on 2026-12-25 (K174): `/boot/kernel`, the
+  Bluetooth programs and `/etc/rc.d` are stock again. `/usr/src` still has
+  `fbsd-ble`'s AX201 fix and is not a clean copy. Only `kernel.btupdate`'s
+  `ng_ubt` has that fix, so the normal kernel shows no `ubt0`.
 - Device addresses and keys do not belong in the repository.
 
 ## Reference material, outside git

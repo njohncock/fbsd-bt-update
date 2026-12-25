@@ -3164,6 +3164,30 @@ or `service bluetooth restart ubt0` stands in for that. The laptop's
 `rc.conf` enables `bluetooth`, `ubt` loading, `hcsecd`, `sdpd` and
 `bthidd`, with fbsd-ble's builds in `/etc/rc.d`.
 
+#### K174. fbsd-ble uninstalled from the laptop (2026-12-25, Tested; Read)
+With the owner's agreement (D104), `fbsd-ble`'s `tools/local-install.sh
+uninstall` (S2) put back the 17 files it had replaced: `hcsecd`,
+`bthidd`, `bthidcontrol`, `hccontrol`, `/etc/rc.d/bluetooth`, `bthidd`
+and `hcsecd`, `/etc/defaults/bluetooth.device.conf`, five manual pages,
+and `ng_hci`, `ng_l2cap`, `ng_btsocket` and `ng_ubt` in `/boot/kernel`.
+Its `status` then named all 17 as the system's. Beforehand the three saved
+scripts were compared with releng/15.1: the same; afterwards
+`/etc/rc.d/bluetooth` and `bluetooth.device.conf` are identical to
+releng/15.1's. The running `bluetoothd` was not affected.
+
+`fbsd-ble`'s `rc.d/bluetooth` differed from stock in one step, `hccontrol
+le_enable enable` (the event masks with LE). `bluetoothd` sends both masks
+itself (`le.c:497`, `le.c:1403`), so it should not need that step; read,
+to be shown at the next start of the graph. From now on the laptop's graph
+is built by the stock script, as D103 assumes.
+
+The AX201 fix (S2 `71d5549`, K46) is in neither releng/15.1 nor `main`
+(`eda7715`, `ng_ubt_intel.c` still refuses `fw_variant` other than 0x23).
+`/boot/kernel/ng_ubt.ko` is now stock (SHA-256 begins `75ba994d1ddb4eed`),
+so the normal kernel shows no `ubt0`; `kernel.btupdate` keeps `fbsd-ble`'s
+(`f2d8852b7c7598a2`, K-entry of A9), untouched. `/usr/src` keeps the fix
+(K60).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -3277,6 +3301,7 @@ for, and are proposals until the owner or a test changes them.
 | D102 | Tasks E2b and E3 are done (K171, K172): `bluetoothd` runs as `_bluetooth` (uid and gid 27, made with `pw`) in capability mode, and the mouse and keyboard work under it. Decided by the owner | 3.6 | K171, K172 |
 | D103 | `/etc/rc.d/bluetooth` keeps building and taking down the adapter's graph and sending its HCI set-up, as in stock FreeBSD; `bluetoothd` uses the finished graph, attaches again when it reappears, and sends only its own LE set-up. Building it through `libnetgraph` (`adapter_attach` building, `adapter_detach`) is dropped: the races it was meant to avoid were never seen, and it would add code to the root service. Corrects the roadmap's summary ("Netgraph graph lifecycle"), 3.5 and Phase 2a step 1, and casper.md section 3; keeps D79's arrangement. Decided by the owner | 3.5, 3.6 | K40, D79 |
 | D104 | The goal is to switch between FreeBSD's base Bluetooth stack and this one as seamlessly as possible. `fbsd-ble` was a proof of concept and middle step: it is never installed at the same time as this stack, and nothing is designed for living beside it; the laptop's current `fbsd-ble` install is only the test bed's state. Corrects roadmap 3.7's `devd` row (no rule of our own, after D103). Decided by the owner | 3.7, O4 | D103 |
+| D105 | `hcsecd` does not run beside `bluetoothd`: Classic devices such as the speaker wait for Phase 3, when `bluetoothd` handles both. `bth` refuses while base's `hcsecd` or `bthidd` runs or is enabled (E4a). Decided by the owner | 3.7, O4 | D104 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

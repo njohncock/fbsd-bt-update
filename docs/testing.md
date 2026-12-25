@@ -15,10 +15,11 @@ least dangerous method that can do the job.
 
 ## 1. What "back to normal" means here
 
-`/boot/kernel` on this laptop is not stock. `fbsd-ble` installed its own
-`ng_hci`, `ng_l2cap`, `ng_btsocket` and `ng_ubt` there, and `ng_ubt` holds the
-fix without which the AX201 does not appear as `ubt0`. **The way back from a
-test is therefore to `fbsd-ble`,** which this project never changes.
+Until 2026-12-25 `/boot/kernel` held `fbsd-ble`'s modules. Since K174 it is
+stock again, and stock `ng_ubt` lacks the fix without which the AX201 does
+not appear as `ubt0`. **The way back from a test is the stock kernel:** the
+laptop works, but without Bluetooth. Only `kernel.btupdate` has the fix,
+in the `ng_ubt` copied from `fbsd-ble`.
 
 ## 2. Three stages
 
