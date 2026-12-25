@@ -31,14 +31,17 @@
  * in /var/db/bluetooth, its HID devices given to /dev/bthid.  It uses the
  * adapter graph that /etc/rc.d/bluetooth built (D79), runs as root with
  * its privileged part in the same process, and stays in the foreground;
- * daemon(8) may run it.  The client socket comes with task C7.
+ * daemon(8) may run it.  Clients talk to it over CLIENT_PATH, open to
+ * root only for now (docs/client.md, section 2).
  *
  *	bluetoothd [-d] adapter
  */
 
 #include <sys/types.h>
 #include <sys/event.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 
 #include <err.h>
 #include <errno.h>
@@ -51,6 +54,7 @@
 #include <syslog.h>
 #include <unistd.h>
 
+#include "client.h"
 #include "daemon.h"
 #include "engine.h"
 #include "priv.h"
@@ -72,13 +76,29 @@ priv_log(int prio, const char *msg)
 	syslog(prio, "priv: %s", msg);
 }
 
-/* Until the client socket: events are only logged. */
-static void
-on_event(void *arg, const struct daemon_event *ev)
+/* The client socket: a stale one is replaced; mode 0600 (section 2). */
+static int
+listen_socket(void)
 {
-	(void)arg;
-	if (ev->kind == DAEMON_DEVICE && ev->warning == DAEMON_W_KEY_REFUSED)
-		syslog(LOG_WARNING, "a paired device refused its key");
+	struct sockaddr_un sun;
+	mode_t old;
+	int fd;
+
+	memset(&sun, 0, sizeof(sun));
+	sun.sun_family = AF_UNIX;
+	(void)strlcpy(sun.sun_path, CLIENT_PATH, sizeof(sun.sun_path));
+	if ((fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK |
+	    SOCK_CLOEXEC, 0)) < 0)
+		err(1, "socket");
+	if (unlink(CLIENT_PATH) != 0 && errno != ENOENT)
+		err(1, "%s", CLIENT_PATH);
+	old = umask(0077);
+	if (bind(fd, (struct sockaddr *)&sun, sizeof(sun)) != 0)
+		err(1, "%s", CLIENT_PATH);
+	umask(old);
+	if (chmod(CLIENT_PATH, 0600) != 0 || listen(fd, 16) != 0)
+		err(1, "%s", CLIENT_PATH);
+	return (fd);
 }
 
 /* local_name, as /etc/rc.d/bluetooth reads it: the adapter's file wins. */
@@ -109,10 +129,11 @@ int
 main(int argc, char *argv[])
 {
 	char name[ENGINE_NAME_MAX + 1];
+	struct clients *cl;
 	struct daemon *d;
-	struct kevent k[3];
+	struct kevent k[4];
 	const char *adapter;
-	int ch, kq, n, storefd, i, opts;
+	int ch, kq, n, storefd, i, opts, lfd;
 	bool done;
 
 	opts = LOG_PID;
@@ -140,10 +161,14 @@ main(int argc, char *argv[])
 	if ((storefd = open(STORE_DIR, O_RDONLY | O_DIRECTORY |
 	    O_CLOEXEC)) < 0)
 		err(1, "%s", STORE_DIR);
+	lfd = listen_socket();
+	if ((cl = clients_new(lfd)) == NULL)
+		err(1, "clients");
 	if ((d = daemon_new(adapter, storefd,
 	    conf_name(adapter, name, sizeof(name)) ? name : NULL,
-	    on_event, NULL)) == NULL)
+	    clients_event, cl)) == NULL)
 		err(1, "%s", adapter);
+	clients_attach(cl, d);
 	close(storefd);
 
 	if ((kq = kqueue()) < 0)
@@ -153,12 +178,13 @@ main(int argc, char *argv[])
 	EV_SET(&k[0], daemon_fd(d), EVFILT_READ, EV_ADD, 0, 0, NULL);
 	EV_SET(&k[1], SIGTERM, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
 	EV_SET(&k[2], SIGINT, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
-	if (kevent(kq, k, 3, NULL, 0, NULL) != 0)
+	EV_SET(&k[3], clients_fd(cl), EVFILT_READ, EV_ADD, 0, 0, NULL);
+	if (kevent(kq, k, 4, NULL, 0, NULL) != 0)
 		err(1, "kevent");
 	syslog(LOG_INFO, "started on %s", adapter);
 
 	for (done = false; !done; ) {
-		if ((n = kevent(kq, NULL, 0, k, 3, NULL)) < 0) {
+		if ((n = kevent(kq, NULL, 0, k, 4, NULL)) < 0) {
 			if (errno == EINTR)
 				continue;
 			syslog(LOG_ERR, "kevent: %m");
@@ -167,10 +193,14 @@ main(int argc, char *argv[])
 		for (i = 0; i < n; i++)
 			if (k[i].filter == EVFILT_SIGNAL)
 				done = true;
+		clients_run(cl);
 		daemon_run(d);
 	}
 	/* Closing the input devices removes them (roadmap, 3.10). */
+	clients_free(cl);
 	daemon_free(d);
+	close(lfd);
+	(void)unlink(CLIENT_PATH);
 	syslog(LOG_INFO, "stopped");
 	return (0);
 }

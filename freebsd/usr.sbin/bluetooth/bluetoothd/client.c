@@ -1,0 +1,1078 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+
+/*
+ * The client socket, as client.h describes.  Section numbers are those
+ * of docs/client.md.
+ */
+
+#include <sys/param.h>
+#include <sys/event.h>
+#include <sys/nv.h>
+#include <sys/queue.h>
+#include <sys/socket.h>
+#include <sys/ucred.h>
+#include <sys/un.h>
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <syslog.h>
+#include <unistd.h>
+
+#include "client.h"
+
+#define	READS_MAX	64	/* messages from one client in one turn */
+
+enum level { VIEW, CONTROL };
+enum rkind { R_SCAN, R_PAIR, R_FORGET };
+
+struct msg {
+	STAILQ_ENTRY(msg)	next;
+	size_t			len, off;
+	bool			counted;	/* an event that may be lost */
+	uint8_t			data[];
+};
+STAILQ_HEAD(msgq, msg);
+
+struct req {
+	bool		used;
+	uint64_t	id;		/* the client's */
+	uint32_t	num;		/* the daemon's */
+	enum rkind	kind;
+	bool		active;		/* scan: the adapter scans for it */
+};
+
+struct client {
+	bool		used;
+	bool		dead;		/* closed at the end of the turn */
+	int		fd;
+	enum level	level;
+	bool		hello;
+	bool		watch;
+	int		nevents;	/* counted events waiting */
+	uint64_t	lost;		/* events dropped since the last told */
+	size_t		inlen;
+	uint8_t		in[CLIENT_IN_MAX];
+	struct msgq	out;
+	struct req	reqs[CLIENT_REQUESTS_MAX];
+};
+
+struct clients {
+	int		 lfd, kq;
+	struct daemon	*d;
+	uint32_t	 next_num;
+	bool		 scanning;	/* the adapter scans */
+	uint32_t	 scan_op;	/* a daemon_scan() not yet ended */
+	bool		 scan_op_on;
+	struct client	 cl[CLIENTS_MAX];
+};
+
+static int
+real_peer_uid(int fd, uid_t *uid)
+{
+	struct xucred xu;
+	socklen_t len = sizeof(xu);
+
+	if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERCRED, &xu, &len) != 0)
+		return (-1);
+	if (xu.cr_version != XUCRED_VERSION) {
+		errno = EINVAL;
+		return (-1);
+	}
+	*uid = xu.cr_uid;
+	return (0);
+}
+
+#ifdef CLIENT_TESTING
+int	(*client_peer_uid)(int fd, uid_t *uid) = real_peer_uid;
+#define	PEER_UID(fd, u)	client_peer_uid(fd, u)
+#else
+#define	PEER_UID(fd, u)	real_peer_uid(fd, u)
+#endif
+
+/* Names. */
+
+/* The length of one valid UTF-8 character at s, and its value; 0 if not. */
+static size_t
+utf8_char(const uint8_t *s, size_t len, uint32_t *cp)
+{
+	uint8_t lo, hi;
+	size_t n, i;
+
+	if (s[0] < 0x80) {
+		*cp = s[0];
+		return (1);
+	}
+	lo = 0x80;
+	hi = 0xbf;
+	if (s[0] >= 0xc2 && s[0] <= 0xdf)
+		n = 2;
+	else if (s[0] >= 0xe0 && s[0] <= 0xef) {
+		n = 3;
+		if (s[0] == 0xe0)
+			lo = 0xa0;		/* not overlong */
+		else if (s[0] == 0xed)
+			hi = 0x9f;		/* not a surrogate */
+	} else if (s[0] >= 0xf0 && s[0] <= 0xf4) {
+		n = 4;
+		if (s[0] == 0xf0)
+			lo = 0x90;
+		else if (s[0] == 0xf4)
+			hi = 0x8f;		/* not above U+10FFFF */
+	} else
+		return (0);
+	if (len < n || s[1] < lo || s[1] > hi)
+		return (0);
+	*cp = s[0] & (0xff >> (n + 1));
+	for (i = 1; i < n; i++) {
+		if ((s[i] & 0xc0) != 0x80)
+			return (0);
+		*cp = (*cp << 6) | (s[i] & 0x3f);
+	}
+	return (n);
+}
+
+void
+client_clean_name(const uint8_t *name, size_t len,
+    char out[CLIENT_NAME_MAX + 1])
+{
+	static const uint8_t bad[3] = { 0xef, 0xbf, 0xbd };	/* U+FFFD */
+	const uint8_t *piece;
+	size_t i, n, o, plen;
+	uint32_t cp;
+
+	for (i = o = 0; i < len; i += n) {
+		if ((n = utf8_char(name + i, len - i, &cp)) == 0 ||
+		    cp < 0x20 || cp == 0x7f || (cp >= 0x80 && cp <= 0x9f)) {
+			piece = bad;
+			plen = sizeof(bad);
+			if (n == 0)
+				n = 1;
+		} else {
+			piece = name + i;
+			plen = n;
+		}
+		if (o + plen > CLIENT_NAME_MAX)
+			break;
+		memcpy(out + o, piece, plen);
+		o += plen;
+	}
+	out[o] = '\0';
+}
+
+/* Sending. */
+
+static void
+watch_write(struct clients *c, struct client *cl)
+{
+	struct kevent k;
+
+	EV_SET(&k, cl->fd, EVFILT_WRITE, EV_ADD | EV_ONESHOT, 0, 0, NULL);
+	if (kevent(c->kq, &k, 1, NULL, 0, NULL) != 0)
+		cl->dead = true;
+}
+
+static void
+append(struct client *cl, nvlist_t *nvl, bool counted)
+{
+	struct msg *m;
+	void *data;
+	size_t len;
+
+	data = nvlist_pack(nvl, &len);
+	nvlist_destroy(nvl);
+	if (data == NULL || len > CLIENT_OUT_MAX) {
+		syslog(LOG_ERR, "client: a message could not be sent");
+		free(data);
+		return;
+	}
+	if ((m = malloc(sizeof(*m) + len)) == NULL) {
+		free(data);
+		cl->dead = true;
+		return;
+	}
+	m->len = len;
+	m->off = 0;
+	m->counted = counted;
+	memcpy(m->data, data, len);
+	free(data);
+	STAILQ_INSERT_TAIL(&cl->out, m, next);
+	if (counted)
+		cl->nevents++;
+}
+
+/*
+ * Sends what waits.  A send cut short is carried on with the rest, each
+ * piece with MSG_EOR: the kernel marks only the piece that ends the
+ * message (K46; mc_uiotomc() in sys/kern/uipc_mbuf.c).
+ */
+static void
+flush(struct clients *c, struct client *cl)
+{
+	struct msg *m;
+	nvlist_t *nvl;
+	ssize_t n;
+
+	while (!cl->dead && (m = STAILQ_FIRST(&cl->out)) != NULL) {
+		n = send(cl->fd, m->data + m->off, m->len - m->off,
+		    MSG_EOR | MSG_DONTWAIT | MSG_NOSIGNAL);
+		if (n < 0) {
+			if (errno == EAGAIN || errno == ENOBUFS)
+				watch_write(c, cl);
+			else
+				cl->dead = true;
+			return;
+		}
+		m->off += (size_t)n;
+		if (m->off < m->len)
+			continue;
+		STAILQ_REMOVE_HEAD(&cl->out, next);
+		if (m->counted)
+			cl->nevents--;
+		free(m);
+		/* Room again: one lost event says how many (section 7). */
+		if (cl->lost > 0 && cl->nevents < CLIENT_EVENTS_MAX) {
+			nvl = nvlist_create(0);
+			nvlist_add_string(nvl, "event", "lost");
+			nvlist_add_number(nvl, "count", cl->lost);
+			cl->lost = 0;
+			append(cl, nvl, true);
+		}
+	}
+}
+
+/* Queues a message; an event that may be lost is dropped when full. */
+static void
+queue(struct clients *c, struct client *cl, nvlist_t *nvl, bool counted)
+{
+	if (cl->dead) {
+		nvlist_destroy(nvl);
+		return;
+	}
+	if (counted && (cl->nevents >= CLIENT_EVENTS_MAX || cl->lost > 0)) {
+		cl->lost++;
+		nvlist_destroy(nvl);
+		return;
+	}
+	append(cl, nvl, counted);
+	flush(c, cl);
+}
+
+static const char *
+error_word(int error)
+{
+	switch (error) {
+	case 0:
+		return ("ok");
+	case ENEEDAUTH:
+		return ("needs-confirmation");
+	case EBUSY:
+		return ("busy");
+	case ETIMEDOUT:
+		return ("timed-out");
+	case ECANCELED:
+		return ("cancelled");
+	case ENOENT:
+		return ("no-device");
+	case EAUTH:
+	case EPERM:
+		return ("rejected");
+	case ENOTCONN:
+		return ("unreachable");
+	default:
+		return ("failed");
+	}
+}
+
+static nvlist_t *
+reply_new(uint64_t id, const char *word)
+{
+	nvlist_t *nvl;
+
+	nvl = nvlist_create(0);
+	nvlist_add_number(nvl, "id", id);
+	nvlist_add_string(nvl, "error", word);
+	return (nvl);
+}
+
+static void
+reply(struct clients *c, struct client *cl, uint64_t id, const char *word)
+{
+	queue(c, cl, reply_new(id, word), false);
+}
+
+/* Devices as clients see them (section 7). */
+
+static void
+id_text(const uint8_t id[DAEMON_ID_SIZE], char out[2 * DAEMON_ID_SIZE + 1])
+{
+	int i;
+
+	for (i = 0; i < DAEMON_ID_SIZE; i++)
+		(void)snprintf(out + 2 * i, 3, "%02x", id[i]);
+}
+
+static int
+hex(char ch)
+{
+	if (ch >= '0' && ch <= '9')
+		return (ch - '0');
+	if (ch >= 'a' && ch <= 'f')
+		return (ch - 'a' + 10);
+	if (ch >= 'A' && ch <= 'F')
+		return (ch - 'A' + 10);
+	return (-1);
+}
+
+static int
+id_parse(const char *s, uint8_t id[DAEMON_ID_SIZE])
+{
+	int i, hi, lo;
+
+	if (strlen(s) != 2 * DAEMON_ID_SIZE)
+		return (-1);
+	for (i = 0; i < DAEMON_ID_SIZE; i++) {
+		if ((hi = hex(s[2 * i])) < 0 || (lo = hex(s[2 * i + 1])) < 0)
+			return (-1);
+		id[i] = (uint8_t)(hi << 4 | lo);
+	}
+	return (0);
+}
+
+static void
+addr_text(const uint8_t a[ENGINE_ADDR_SIZE], char out[18])
+{
+	(void)snprintf(out, 18, "%02x:%02x:%02x:%02x:%02x:%02x",
+	    a[5], a[4], a[3], a[2], a[1], a[0]);
+}
+
+/* Assigned Numbers, 2.6.2 and 2.6.3: the HID category, 0x00F. */
+static const char *
+kind_word(const struct daemon_device *v)
+{
+	if (v->kind[0] != '\0')
+		return (v->kind);
+	if (!v->has_appearance || (v->appearance >> 6) != 0x00f)
+		return ("unknown");
+	switch (v->appearance & 0x3f) {
+	case 0x01:
+		return ("keyboard");
+	case 0x02:
+		return ("mouse");
+	case 0x03:
+		return ("joystick");
+	case 0x04:
+		return ("gamepad");
+	case 0x05:
+		return ("tablet");
+	default:
+		return ("hid");
+	}
+}
+
+static nvlist_t *
+device_nvl(struct clients *c, const struct daemon_device *v, bool found)
+{
+	char text[CLIENT_NAME_MAX + 1], addr[18];
+	uint8_t a[ENGINE_ADDR_SIZE];
+	nvlist_t *nvl;
+
+	nvl = nvlist_create(0);
+	id_text(v->id, text);
+	nvlist_add_string(nvl, "device", text);
+	daemon_addr(c->d, a);
+	addr_text(a, addr);
+	nvlist_add_string(nvl, "adapter", addr);
+	client_clean_name(v->name, v->name_len, text);
+	nvlist_add_string(nvl, "name", text);
+	addr_text(v->addr, addr);
+	nvlist_add_string(nvl, "address", addr);
+	nvlist_add_string(nvl, "kind", kind_word(v));
+	nvlist_add_bool(nvl, "paired", v->paired);
+	if (found) {
+		/* dBm, signed, in two's complement; left out if unknown. */
+		if (v->rssi != 127)
+			nvlist_add_number(nvl, "signal",
+			    (uint64_t)(int64_t)v->rssi);
+	} else {
+		nvlist_add_bool(nvl, "connected", v->connected);
+		nvlist_add_bool(nvl, "reconnect", v->reconnect);
+	}
+	return (nvl);
+}
+
+/* Requests. */
+
+struct key {
+	const char	*name;
+	int		 type;
+	bool		 required;
+};
+
+struct op {
+	const char	*name;
+	enum level	 level;		/* section 3: checked in one place */
+	struct key	 keys[4];
+};
+
+static const struct op ops[] = {
+	{ "hello", VIEW, { { "version", NV_TYPE_NUMBER, true } } },
+	{ "devices", VIEW, { { "adapter", NV_TYPE_STRING, false },
+	    { "from", NV_TYPE_NUMBER, false } } },
+	{ "watch", VIEW, { { "on", NV_TYPE_BOOL, true } } },
+	{ "scan", CONTROL, { { "adapter", NV_TYPE_STRING, false } } },
+	{ "pair", CONTROL, { { "device", NV_TYPE_STRING, true },
+	    { "can-show", NV_TYPE_BOOL, true },
+	    { "can-enter", NV_TYPE_BOOL, true },
+	    { "agreed", NV_TYPE_BOOL, false } } },
+	{ "answer", CONTROL, { { "request", NV_TYPE_NUMBER, true },
+	    { "accept", NV_TYPE_BOOL, false },
+	    { "code", NV_TYPE_STRING, false } } },
+	{ "forget", CONTROL, { { "device", NV_TYPE_STRING, true } } },
+	{ "cancel", CONTROL, { { "request", NV_TYPE_NUMBER, true } } },
+};
+
+/* Every key known and of its type, every required one there. */
+static bool
+keys_ok(const nvlist_t *nvl, const struct op *op)
+{
+	const char *name;
+	void *cookie;
+	size_t i;
+	int type;
+
+	cookie = NULL;
+	while ((name = nvlist_next(nvl, &type, &cookie)) != NULL) {
+		if (strcmp(name, "id") == 0 || strcmp(name, "op") == 0)
+			continue;
+		for (i = 0; i < nitems(op->keys) && op->keys[i].name != NULL;
+		    i++)
+			if (strcmp(name, op->keys[i].name) == 0)
+				break;
+		if (i == nitems(op->keys) || op->keys[i].name == NULL ||
+		    op->keys[i].type != type)
+			return (false);
+	}
+	for (i = 0; i < nitems(op->keys) && op->keys[i].name != NULL; i++)
+		if (op->keys[i].required &&
+		    !nvlist_exists_type(nvl, op->keys[i].name,
+		    op->keys[i].type))
+			return (false);
+	return (true);
+}
+
+static struct req *
+req_new(struct clients *c, struct client *cl, uint64_t id, enum rkind kind)
+{
+	int i;
+
+	for (i = 0; i < CLIENT_REQUESTS_MAX; i++)
+		if (!cl->reqs[i].used) {
+			memset(&cl->reqs[i], 0, sizeof(cl->reqs[i]));
+			cl->reqs[i].used = true;
+			cl->reqs[i].id = id;
+			cl->reqs[i].kind = kind;
+			cl->reqs[i].num = c->next_num++;
+			if (c->next_num == 0)
+				c->next_num = 1;
+			return (&cl->reqs[i]);
+		}
+	return (NULL);
+}
+
+static struct req *
+req_by_id(struct client *cl, uint64_t id)
+{
+	int i;
+
+	for (i = 0; i < CLIENT_REQUESTS_MAX; i++)
+		if (cl->reqs[i].used && cl->reqs[i].id == id)
+			return (&cl->reqs[i]);
+	return (NULL);
+}
+
+static struct req *
+req_by_num(struct clients *c, uint32_t num, struct client **clp)
+{
+	int i, j;
+
+	for (i = 0; i < CLIENTS_MAX; i++) {
+		if (!c->cl[i].used)
+			continue;
+		for (j = 0; j < CLIENT_REQUESTS_MAX; j++)
+			if (c->cl[i].reqs[j].used &&
+			    c->cl[i].reqs[j].num == num) {
+				*clp = &c->cl[i];
+				return (&c->cl[i].reqs[j]);
+			}
+	}
+	return (NULL);
+}
+
+/*
+ * The adapter scans while at least one client wants it (section 5): one
+ * daemon_scan() at a time, and again after it if wishes changed.
+ */
+static void
+scan_sync(struct clients *c)
+{
+	bool want;
+	int i, j, error;
+	uint32_t num;
+
+	if (c->scan_op != 0 || c->d == NULL)
+		return;
+	want = false;
+	for (i = 0; i < CLIENTS_MAX; i++)
+		for (j = 0; j < CLIENT_REQUESTS_MAX; j++)
+			if (c->cl[i].used && c->cl[i].reqs[j].used &&
+			    c->cl[i].reqs[j].kind == R_SCAN)
+				want = true;
+	if (want == c->scanning)
+		return;
+	num = c->next_num++;
+	if (c->next_num == 0)
+		c->next_num = 1;
+	if ((error = daemon_scan(c->d, num, want)) != 0) {
+		syslog(LOG_WARNING, "client: scan %s: %s", want ? "on" : "off",
+		    strerror(error));
+		return;
+	}
+	c->scan_op = num;
+	c->scan_op_on = want;
+}
+
+/* The scan ended for all who wanted it, with this word. */
+static void
+scans_end(struct clients *c, const char *word)
+{
+	int i, j;
+
+	for (i = 0; i < CLIENTS_MAX; i++)
+		for (j = 0; j < CLIENT_REQUESTS_MAX; j++) {
+			struct req *r = &c->cl[i].reqs[j];
+
+			if (!c->cl[i].used || !r->used || r->kind != R_SCAN)
+				continue;
+			reply(c, &c->cl[i], r->id, word);
+			r->used = false;
+		}
+}
+
+/* The adapter scans: every scan request now gets found devices. */
+static void
+scans_active(struct clients *c)
+{
+	int i, j;
+
+	for (i = 0; i < CLIENTS_MAX; i++)
+		for (j = 0; j < CLIENT_REQUESTS_MAX; j++)
+			if (c->cl[i].used && c->cl[i].reqs[j].used &&
+			    c->cl[i].reqs[j].kind == R_SCAN)
+				c->cl[i].reqs[j].active = true;
+}
+
+static void
+op_hello(struct clients *c, struct client *cl, uint64_t id,
+    const nvlist_t *nvl)
+{
+	static const char *features[] = { "devices", "watch", "scan", "pair",
+	    "forget" };
+	nvlist_t *r;
+
+	if (nvlist_get_number(nvl, "version") != CLIENT_VERSION) {
+		r = reply_new(id, "version");
+		nvlist_add_number(r, "version", CLIENT_VERSION);
+		queue(c, cl, r, false);
+		return;
+	}
+	cl->hello = true;
+	r = reply_new(id, "ok");
+	nvlist_add_number(r, "version", CLIENT_VERSION);
+	nvlist_add_string(r, "level", cl->level == CONTROL ? "control" :
+	    "view");
+	nvlist_add_string_array(r, "features", features, nitems(features));
+	queue(c, cl, r, false);
+}
+
+static void
+op_devices(struct clients *c, struct client *cl, uint64_t id,
+    const nvlist_t *nvl)
+{
+	struct daemon_device *list;
+	nvlist_t *items[CLIENT_ITEMS_MAX], *r;
+	size_t i, n, from, k;
+
+	from = nvlist_exists_number(nvl, "from") ?
+	    (size_t)nvlist_get_number(nvl, "from") : 0;
+	if ((list = calloc(DEVICE_STORE_DEVICES_MAX, sizeof(*list))) == NULL) {
+		reply(c, cl, id, "failed");
+		return;
+	}
+	n = daemon_devices(c->d, list, DEVICE_STORE_DEVICES_MAX);
+	if (n > DEVICE_STORE_DEVICES_MAX)
+		n = DEVICE_STORE_DEVICES_MAX;
+	r = reply_new(id, "ok");
+	for (i = from, k = 0; i < n && k < CLIENT_ITEMS_MAX; i++, k++)
+		items[k] = device_nvl(c, &list[i], false);
+	if (k > 0)
+		nvlist_add_nvlist_array(r, "items",
+		    (const nvlist_t * const *)items, k);
+	while (k > 0)
+		nvlist_destroy(items[--k]);
+	if (i < n)
+		nvlist_add_number(r, "next", i);
+	free(list);
+	queue(c, cl, r, false);
+}
+
+static void
+op_pair(struct clients *c, struct client *cl, uint64_t id,
+    const nvlist_t *nvl)
+{
+	uint8_t dev[DAEMON_ID_SIZE];
+	struct req *r;
+	int error;
+
+	if (id_parse(nvlist_get_string(nvl, "device"), dev) != 0) {
+		reply(c, cl, id, "bad-request");
+		return;
+	}
+	if ((r = req_new(c, cl, id, R_PAIR)) == NULL) {
+		reply(c, cl, id, "limit");
+		return;
+	}
+	error = daemon_pair(c->d, r->num, dev,
+	    nvlist_get_bool(nvl, "can-show"),
+	    nvlist_exists_bool(nvl, "agreed") &&
+	    nvlist_get_bool(nvl, "agreed"));
+	if (error != 0) {
+		r->used = false;
+		reply(c, cl, id, "failed");
+	}
+}
+
+static void
+op_forget(struct clients *c, struct client *cl, uint64_t id,
+    const nvlist_t *nvl)
+{
+	uint8_t dev[DAEMON_ID_SIZE];
+	struct req *r;
+
+	if (id_parse(nvlist_get_string(nvl, "device"), dev) != 0) {
+		reply(c, cl, id, "bad-request");
+		return;
+	}
+	if ((r = req_new(c, cl, id, R_FORGET)) == NULL) {
+		reply(c, cl, id, "limit");
+		return;
+	}
+	if (daemon_forget(c->d, r->num, dev) != 0) {
+		r->used = false;
+		reply(c, cl, id, "failed");
+	}
+}
+
+static void
+op_cancel(struct clients *c, struct client *cl, uint64_t id,
+    const nvlist_t *nvl)
+{
+	struct req *r;
+
+	/* One that has ended already is not an error: the two crossed. */
+	if ((r = req_by_id(cl, nvlist_get_number(nvl, "request"))) != NULL) {
+		switch (r->kind) {
+		case R_SCAN:
+			reply(c, cl, r->id, "cancelled");
+			r->used = false;
+			scan_sync(c);
+			break;
+		case R_PAIR:
+			(void)daemon_cancel(c->d, r->num);
+			break;
+		case R_FORGET:
+			break;
+		}
+	}
+	reply(c, cl, id, "ok");
+}
+
+/* One message from a client. */
+static void
+request(struct clients *c, struct client *cl, const uint8_t *buf, size_t len)
+{
+	const struct op *op;
+	nvlist_t *nvl;
+	uint64_t id;
+	size_t i;
+
+	if ((nvl = nvlist_unpack(buf, len, 0)) == NULL) {
+		reply(c, cl, 0, "bad-request");
+		return;
+	}
+	if (!nvlist_exists_number(nvl, "id") ||
+	    (id = nvlist_get_number(nvl, "id")) == 0 ||
+	    !nvlist_exists_string(nvl, "op")) {
+		reply(c, cl, 0, "bad-request");
+		goto out;
+	}
+	for (i = 0; i < nitems(ops); i++)
+		if (strcmp(nvlist_get_string(nvl, "op"), ops[i].name) == 0)
+			break;
+	if (i == nitems(ops)) {
+		reply(c, cl, id, "unknown-op");
+		goto out;
+	}
+	op = &ops[i];
+	if (!keys_ok(nvl, op) || (!cl->hello && strcmp(op->name, "hello")) ||
+	    req_by_id(cl, id) != NULL) {
+		reply(c, cl, id, "bad-request");
+		goto out;
+	}
+	if (op->level == CONTROL && cl->level != CONTROL) {
+		reply(c, cl, id, "not-permitted");
+		goto out;
+	}
+	if (nvlist_exists_string(nvl, "adapter")) {
+		char addr[18];
+		uint8_t a[ENGINE_ADDR_SIZE];
+
+		daemon_addr(c->d, a);
+		addr_text(a, addr);
+		if (strcasecmp(nvlist_get_string(nvl, "adapter"), addr) != 0) {
+			reply(c, cl, id, "no-adapter");
+			goto out;
+		}
+	}
+	if (strcmp(op->name, "hello") == 0)
+		op_hello(c, cl, id, nvl);
+	else if (strcmp(op->name, "devices") == 0)
+		op_devices(c, cl, id, nvl);
+	else if (strcmp(op->name, "watch") == 0) {
+		cl->watch = nvlist_get_bool(nvl, "on");
+		reply(c, cl, id, "ok");
+	} else if (strcmp(op->name, "scan") == 0) {
+		if (req_new(c, cl, id, R_SCAN) == NULL)
+			reply(c, cl, id, "limit");
+		else {
+			if (c->scanning && c->scan_op == 0)
+				req_by_id(cl, id)->active = true;
+			scan_sync(c);
+		}
+	} else if (strcmp(op->name, "pair") == 0)
+		op_pair(c, cl, id, nvl);
+	else if (strcmp(op->name, "answer") == 0)
+		reply(c, cl, id, "bad-request");  /* no question waits */
+	else if (strcmp(op->name, "forget") == 0)
+		op_forget(c, cl, id, nvl);
+	else
+		op_cancel(c, cl, id, nvl);
+out:
+	nvlist_destroy(nvl);
+}
+
+/* Clients coming and going. */
+
+struct clients *
+clients_new(int lfd)
+{
+	struct clients *c;
+	struct kevent k;
+	int i;
+
+	if ((c = calloc(1, sizeof(*c))) == NULL)
+		return (NULL);
+	c->lfd = lfd;
+	c->next_num = 1;
+	for (i = 0; i < CLIENTS_MAX; i++)
+		c->cl[i].fd = -1;
+	if ((c->kq = kqueue()) < 0) {
+		free(c);
+		return (NULL);
+	}
+	EV_SET(&k, lfd, EVFILT_READ, EV_ADD, 0, 0, NULL);
+	if (kevent(c->kq, &k, 1, NULL, 0, NULL) != 0) {
+		close(c->kq);
+		free(c);
+		return (NULL);
+	}
+	return (c);
+}
+
+void
+clients_attach(struct clients *c, struct daemon *d)
+{
+	c->d = d;
+}
+
+int
+clients_fd(const struct clients *c)
+{
+	return (c->kq);
+}
+
+/* Its scans and pairings end; its other requests are let finish. */
+static void
+client_close(struct clients *c, struct client *cl)
+{
+	struct msg *m;
+	int i;
+
+	for (i = 0; i < CLIENT_REQUESTS_MAX; i++)
+		if (cl->reqs[i].used && cl->reqs[i].kind == R_PAIR &&
+		    c->d != NULL)
+			(void)daemon_cancel(c->d, cl->reqs[i].num);
+	while ((m = STAILQ_FIRST(&cl->out)) != NULL) {
+		STAILQ_REMOVE_HEAD(&cl->out, next);
+		free(m);
+	}
+	close(cl->fd);	/* also leaves the kqueue */
+	memset(cl, 0, sizeof(*cl));
+	cl->fd = -1;
+	scan_sync(c);
+}
+
+void
+clients_free(struct clients *c)
+{
+	int i;
+
+	if (c == NULL)
+		return;
+	for (i = 0; i < CLIENTS_MAX; i++)
+		if (c->cl[i].used)
+			client_close(c, &c->cl[i]);
+	close(c->kq);
+	free(c);
+}
+
+static void
+accept_all(struct clients *c)
+{
+	struct client *cl;
+	struct kevent k;
+	uid_t uid;
+	int fd, i;
+
+	while ((fd = accept4(c->lfd, NULL, NULL,
+	    SOCK_NONBLOCK | SOCK_CLOEXEC)) >= 0) {
+		for (i = 0; i < CLIENTS_MAX && c->cl[i].used; i++)
+			;
+		if (i == CLIENTS_MAX) {
+			syslog(LOG_WARNING, "client: too many clients");
+			close(fd);
+			continue;
+		}
+		if (PEER_UID(fd, &uid) != 0) {
+			syslog(LOG_WARNING, "client: no credentials: %m");
+			close(fd);
+			continue;
+		}
+		EV_SET(&k, fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
+		if (kevent(c->kq, &k, 1, NULL, 0, NULL) != 0) {
+			close(fd);
+			continue;
+		}
+		cl = &c->cl[i];
+		memset(cl, 0, sizeof(*cl));
+		cl->used = true;
+		cl->fd = fd;
+		/* Root has Control; the group bluetooth comes later. */
+		cl->level = uid == 0 ? CONTROL : VIEW;
+		STAILQ_INIT(&cl->out);
+	}
+}
+
+/* Pieces until one with MSG_EOR; no room is given for descriptors. */
+static void
+receive(struct clients *c, struct client *cl)
+{
+	struct msghdr mh;
+	struct iovec iov;
+	ssize_t n;
+	int count;
+
+	for (count = 0; count < READS_MAX && !cl->dead; ) {
+		if (cl->inlen == sizeof(cl->in)) {
+			syslog(LOG_WARNING, "client: message too long");
+			cl->dead = true;
+			return;
+		}
+		memset(&mh, 0, sizeof(mh));
+		iov.iov_base = cl->in + cl->inlen;
+		iov.iov_len = sizeof(cl->in) - cl->inlen;
+		mh.msg_iov = &iov;
+		mh.msg_iovlen = 1;
+		if ((n = recvmsg(cl->fd, &mh, MSG_DONTWAIT)) < 0) {
+			if (errno != EAGAIN && errno != EINTR)
+				cl->dead = true;
+			return;
+		}
+		if (n == 0) {
+			cl->dead = true;
+			return;
+		}
+		cl->inlen += (size_t)n;
+		if ((mh.msg_flags & MSG_EOR) == 0)
+			continue;
+		request(c, cl, cl->in, cl->inlen);
+		cl->inlen = 0;
+		count++;
+	}
+}
+
+static struct client *
+by_fd(struct clients *c, int fd)
+{
+	int i;
+
+	for (i = 0; i < CLIENTS_MAX; i++)
+		if (c->cl[i].used && c->cl[i].fd == fd)
+			return (&c->cl[i]);
+	return (NULL);
+}
+
+void
+clients_run(struct clients *c)
+{
+	struct timespec zero = { 0, 0 };
+	struct kevent k[16];
+	struct client *cl;
+	int i, n;
+
+	while ((n = kevent(c->kq, NULL, 0, k, 16, &zero)) > 0) {
+		for (i = 0; i < n; i++) {
+			if ((int)k[i].ident == c->lfd) {
+				accept_all(c);
+				continue;
+			}
+			if ((cl = by_fd(c, (int)k[i].ident)) == NULL)
+				continue;
+			if (k[i].filter == EVFILT_WRITE)
+				flush(c, cl);
+			else
+				receive(c, cl);
+		}
+		if (n < 16)
+			break;
+	}
+	for (i = 0; i < CLIENTS_MAX; i++)
+		if (c->cl[i].used && c->cl[i].dead)
+			client_close(c, &c->cl[i]);
+}
+
+/* The daemon's events. */
+
+void
+clients_event(void *arg, const struct daemon_event *ev)
+{
+	struct clients *c = arg;
+	struct client *cl;
+	struct req *r;
+	nvlist_t *nvl;
+	int i, j;
+
+	switch (ev->kind) {
+	case DAEMON_REPLY:
+		if (c->scan_op != 0 && ev->req == c->scan_op) {
+			c->scan_op = 0;
+			if (c->scan_op_on && ev->error == 0) {
+				c->scanning = true;
+				scans_active(c);
+			} else if (c->scan_op_on)
+				scans_end(c, error_word(ev->error));
+			else if (ev->error == 0)
+				c->scanning = false;
+			scan_sync(c);
+			break;
+		}
+		if ((r = req_by_num(c, ev->req, &cl)) == NULL)
+			break;
+		reply(c, cl, r->id, error_word(ev->error));
+		r->used = false;
+		break;
+	case DAEMON_FOUND:
+		for (i = 0; i < CLIENTS_MAX; i++)
+			for (j = 0; j < CLIENT_REQUESTS_MAX; j++) {
+				r = &c->cl[i].reqs[j];
+				if (!c->cl[i].used || !r->used ||
+				    r->kind != R_SCAN || !r->active)
+					continue;
+				nvl = device_nvl(c, &ev->device, true);
+				nvlist_add_string(nvl, "event", "found");
+				queue(c, &c->cl[i], nvl, true);
+				break;
+			}
+		break;
+	case DAEMON_QUESTION:
+		if ((r = req_by_num(c, ev->req, &cl)) == NULL ||
+		    ev->question != ENGINE_Q_SHOW_CODE)
+			break;
+		{
+			char code[8];
+
+			nvl = nvlist_create(0);
+			nvlist_add_string(nvl, "event", "question");
+			nvlist_add_number(nvl, "id", r->id);
+			nvlist_add_string(nvl, "kind", "show-code");
+			(void)snprintf(code, sizeof(code), "%06u",
+			    ev->code % 1000000);
+			nvlist_add_string(nvl, "code", code);
+			nvlist_add_number(nvl, "seconds",
+			    ev->seconds > 0 ? (uint64_t)ev->seconds : 0);
+			queue(c, cl, nvl, false);	/* never dropped */
+		}
+		break;
+	case DAEMON_DEVICE:
+		for (i = 0; i < CLIENTS_MAX; i++) {
+			if (!c->cl[i].used || !c->cl[i].watch)
+				continue;
+			if (ev->removed) {
+				char text[2 * DAEMON_ID_SIZE + 1];
+
+				nvl = nvlist_create(0);
+				id_text(ev->device.id, text);
+				nvlist_add_string(nvl, "device", text);
+				nvlist_add_bool(nvl, "removed", true);
+			} else
+				nvl = device_nvl(c, &ev->device, false);
+			nvlist_add_string(nvl, "event", "device");
+			if (ev->warning == DAEMON_W_KEY_REFUSED) {
+				const char *w[] = { "key-refused" };
+
+				nvlist_add_string_array(nvl, "warnings", w, 1);
+			}
+			queue(c, &c->cl[i], nvl, true);
+		}
+		break;
+	}
+}

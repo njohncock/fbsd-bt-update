@@ -2329,6 +2329,79 @@ warnings. `kyua test`: 165 of 165 passed. `daemon_test` clean under
 AddressSanitizer and UndefinedBehaviorSanitizer; leaks not checked.
 Nothing touched the adapter, `/dev/bthid` or `/var/db`.
 
+#### K141. The client socket and btctl (2026-12-25, Tested; Read)
+Task C7, in one piece (D88). New: `client.c` and `client.h`, the socket
+of docs/client.md for the first working mouse, and `btctl` in
+`usr.sbin/bluetooth/btctl`. `bluetoothd.c` opens `/var/run/bluetoothd.sock`
+(`SOCK_SEQPACKET`, mode 0600, a stale one replaced) and removes it when
+it stops. `daemon.c` gained `daemon_addr()` and gives a known device's
+saved `kind`.
+
+Read: FreeBSD 15.1's `sys/kern/uipc_usrreq.c`,
+`uipc_sosend_stream_or_seqpacket()`, and `sys/kern/uipc_mbuf.c`,
+`mc_uiotomc()` (line 2007): `M_EOR` is cleared from data copied in when
+more of the message remains, so only the piece that ends a message is
+marked, and a sender cut short sends the rest with `MSG_EOR` again (as
+K46). `sys/contrib/libnv/bsd_nvpair.c:1392`: a string array of no
+items is refused (`EINVAL`); `nvlist.c:1121`: `nvlist_unpack()` refuses a
+message whose flags differ from those asked for (`EILSEQ`). Assigned
+Numbers 2.6.2 and 2.6.3: the Human Interface Device category is 0x00F
+(0x03C0 to 0x03FF), with Keyboard 0x03C1, Mouse 0x03C2, Joystick 0x03C3,
+Gamepad 0x03C4 and Digitizer Tablet 0x03C5.
+
+What it does. Requests: `hello`, `devices` (16 a reply, then `next`),
+`watch`, `scan`, `pair`, `answer`, `forget` and `cancel`, with the keys
+and levels of client.md section 5; every key is checked for its type,
+unknown keys and nested lists are refused, `hello` comes first, and an
+`id` in use is refused. Root has Control and anyone else View, decided in
+one place when the client connects. Scans are shared: one `daemon_scan()`
+at a time, set again when wishes change, and found devices go only to
+clients whose scan the adapter is running. A client that goes away
+cancels its pairing and its scan. Questions (`show-code`, the code as six
+digits) are never dropped; other events wait in a queue of 256, then one
+`lost` event gives the count. Messages are collected in pieces, at most
+8192 bytes in (a client that sends more is closed) and 32768 out, sent
+without waiting; no room is given for descriptors. Names are given with
+invalid UTF-8, C0 and C1 control characters and DEL each replaced by
+U+FFFD, cut whole at 248 bytes. `kind` is the saved one, else the
+advertised Appearance as above (`hid` for another HID value), else
+`unknown`. Error words follow section 8: `ENEEDAUTH` needs-confirmation,
+`EBUSY` busy, `ETIMEDOUT` timed-out, `ECANCELED` cancelled, `ENOENT`
+no-device, `EAUTH` and `EPERM` rejected, `ENOTCONN` unreachable, others
+failed. `btctl` has `devices`, `scan [seconds]`, `pair device [-y]`,
+`forget device` and `watch`; `pair` asks before agreeing when the reply
+is needs-confirmation, and shows a code to type.
+
+Judgement: `signal` is a dBm value as a number in two's complement,
+since nvlist numbers are unsigned, and is left out when unknown.
+`abilities` and `warnings` are left out when empty, since libnv refuses
+empty string arrays. Cancelling a request that has ended replies `ok`.
+`answer` is refused with `bad-request`, as no LE question needs an answer
+before Phase 2b. Other characters that may mislead, such as direction
+overrides, are not replaced.
+
+Tests, `client_test` (11 cases), with the real daemon, `fake_le.c` and
+clients whose user the test sets: client.md section 10, test 1 (a message
+cut at every length, every byte changed, 2000 random messages, a nested
+list, no id, an oversized message that closes that client only, while
+another goes on), 2 (a request byte by byte, three at once, and replies
+longer than the client's buffer), 3 (every request at both levels, and
+the common rules), 5 (a client that never reads, 2000 found devices:
+others are answered meanwhile, and found plus lost is 2000), 6, 7 (400
+descriptors sent: none kept), 8 for show-code (needs-confirmation,
+shown, cancelled, timed out, rejected), 9; and devices in parts, shared
+scans, watching. Tests 4, 10 and 11 do not apply yet. One test of mine
+was killed by SIGPIPE writing to the client the daemon had rightly
+closed: fixed in the test. Of 33 deliberate breaks, 31 were caught at
+first; one showed a gap (found devices for a scan asked for while the
+adapter was stopping), which was filled, and one cannot be seen, since
+without the 8192-byte check the full buffer gives a read of 0 bytes,
+which closes the client too: the check is kept for its log line. Built
+with `WARNS=6`, the tests, `bluetoothd` and `btctl`: no warnings. `kyua
+test`: 176 of 176 passed. `client_test` clean under AddressSanitizer and
+UndefinedBehaviorSanitizer; leaks not checked. `btctl` is built only, as
+agreed. Nothing touched the adapter or `/var/run`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -2425,6 +2498,7 @@ for, and are proposals until the owner or a test changes them.
 | D85 | Task C5 is done (K139): the simulated mouse's reports arrive as events, and a drop during setup ends cleanly. Decided by the owner | 3.2 | K139 |
 | D86 | Task C6 is built in one piece, as planned (K140). Releasing what is held when a device sleeps (bthid.md, section 6) waits for a later task, with a HID descriptor parser; SET and GET are answered EOPNOTSUPP until feature reports; start-up sets the reconnect list once; device names come from scans; for the first working mouse the daemon runs as root with its privileged part in the same process. Decided by the owner | 3.2 | K140 |
 | D87 | Task C6 is done (K140): tests with a fake engine giving events in any order, and a fake `/dev/bthid`, pass. Decided by the owner | 3.2 | K140 |
+| D88 | Task C7 is built in one piece, as planned (K141): `watch` is added to the requests of the first working mouse; root has Control and anyone else View until the group check; cancelling an ended request replies `ok`; empty `abilities` and `warnings` are left out; `btctl` is only built until C8. Decided by the owner | 3.2 | K141 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

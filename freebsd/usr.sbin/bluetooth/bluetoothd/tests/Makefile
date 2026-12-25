@@ -30,6 +30,13 @@ CFLAGS.hid.c+=	-DHID_TESTING -I${SRCTOP}/sys
 CFLAGS.daemon_test.c+=	-DDAEMON_TESTING -DHID_TESTING -I${SRCTOP}/sys
 CFLAGS.fake_le.c+=	-I${SRCTOP}/sys
 LIBADD.daemon_test+=	bluetooth nv
+# The client socket, with the real daemon and the fake engine.
+ATF_TESTS_C+=	client_test
+SRCS.client_test=	client_test.c fake_le.c client.c daemon.c hid.c \
+			device_store.c priv.c
+CFLAGS.client.c+=	-DCLIENT_TESTING -I${SRCTOP}/sys
+CFLAGS.client_test.c+=	-DCLIENT_TESTING -DDAEMON_TESTING -I${SRCTOP}/sys
+LIBADD.client_test+=	bluetooth nv
 .if ${MK_OPENSSL} != "no"
 # The engine pairs through le_pairing.c, so it needs OpenSSL too.
 ATF_TESTS_C+=	le_test

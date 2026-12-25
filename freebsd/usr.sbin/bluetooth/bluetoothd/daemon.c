@@ -182,6 +182,8 @@ info(const struct dev *v, struct daemon_device *o)
 	o->has_appearance = v->has_appearance;
 	o->appearance = v->appearance;
 	o->rssi = v->rssi;
+	if (v->known)
+		(void)strlcpy(o->kind, v->rec.kind, sizeof(o->kind));
 }
 
 static void
@@ -970,6 +972,12 @@ daemon_forget(struct daemon *d, uint32_t req,
 	reconnect(d);
 	reply(d, req, 0);
 	return (0);
+}
+
+void
+daemon_addr(const struct daemon *d, uint8_t addr[ENGINE_ADDR_SIZE])
+{
+	le_addr(d->le, addr);
 }
 
 size_t

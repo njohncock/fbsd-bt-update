@@ -68,6 +68,7 @@ struct daemon_device {
 	bool		has_appearance;
 	uint16_t	appearance;
 	int8_t		rssi;			/* found only */
+	char		kind[DEVICE_STORE_KIND_MAX + 1];	/* saved, or "" */
 };
 
 enum daemon_event_kind {
@@ -123,6 +124,9 @@ int		 daemon_pair(struct daemon *d, uint32_t req,
 int		 daemon_cancel(struct daemon *d, uint32_t req);
 int		 daemon_forget(struct daemon *d, uint32_t req,
 		    const uint8_t id[DAEMON_ID_SIZE]);
+/* The adapter's address, LSB first. */
+void		 daemon_addr(const struct daemon *d,
+		    uint8_t addr[ENGINE_ADDR_SIZE]);
 /* The known devices, at most max; how many there are. */
 size_t		 daemon_devices(const struct daemon *d,
 		    struct daemon_device *out, size_t max);

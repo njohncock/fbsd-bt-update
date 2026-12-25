@@ -1,0 +1,1132 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+
+/*
+ * Tests of client.c (task C7): the tests of docs/client.md section 10
+ * that need no adapter.  The real daemon runs with fake_le.c's engine;
+ * test clients connect to a socket in the test's own directory, and the
+ * user each one has is set by the test.
+ */
+
+#include <sys/param.h>
+#include <sys/nv.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+
+#include <atf-c.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "client.h"
+#include "daemon.h"
+#include "device_store.h"
+#include "fake_le.h"
+
+#define	SOCK	"s.sock"
+#define	DIR_NAME "001122aabbcc"
+
+static struct clients	*C;
+static struct daemon	*D;
+static int		 lfd = -1, storefd = -1;
+static uid_t		 next_uid;
+static time_t		 now_;
+
+static int
+fake_uid(int fd, uid_t *uid)
+{
+	(void)fd;
+	*uid = next_uid;
+	return (0);
+}
+
+static time_t
+fclock(void)
+{
+	return (now_);
+}
+
+static void
+turn(void)
+{
+	int i;
+
+	for (i = 0; i < 8; i++) {
+		clients_run(C);
+		daemon_run(D);
+	}
+}
+
+static void
+mkrec(struct device_store_device *r, uint8_t b, const char *name)
+{
+	memset(r, 0, sizeof(*r));
+	memset(r->id, b, sizeof(r->id));
+	r->addr[0] = b;
+	r->addr[5] = 0xc0;
+	r->addr_type = DEVICE_STORE_ADDR_RANDOM_STATIC;
+	r->transport = DEVICE_STORE_LE;
+	r->reconnect = 1;
+	r->name_len = strlen(name);
+	memcpy(r->name, name, r->name_len);
+	r->ltk.have = 1;
+	memset(r->ltk.key, b, sizeof(r->ltk.key));
+	r->ltk.size = 16;
+	r->ltk.sc = 1;
+}
+
+static void
+preload(const struct device_store_device *r)
+{
+	int fd;
+
+	if (mkdir(DIR_NAME, 0700) != 0)
+		ATF_REQUIRE_EQ(EEXIST, errno);
+	ATF_REQUIRE((fd = open(DIR_NAME, O_RDONLY | O_DIRECTORY)) >= 0);
+	ATF_REQUIRE_EQ(0, device_store_save(fd, r));
+	close(fd);
+}
+
+static void
+setup(void)
+{
+	struct sockaddr_un sun;
+
+	fake_reset();
+	now_ = 100;
+	daemon_clock = fclock;
+	client_peer_uid = fake_uid;
+	memset(&sun, 0, sizeof(sun));
+	sun.sun_family = AF_UNIX;
+	strlcpy(sun.sun_path, SOCK, sizeof(sun.sun_path));
+	ATF_REQUIRE((lfd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK,
+	    0)) >= 0);
+	ATF_REQUIRE_EQ(0, bind(lfd, (struct sockaddr *)&sun, sizeof(sun)));
+	ATF_REQUIRE_EQ(0, listen(lfd, 16));
+	ATF_REQUIRE((C = clients_new(lfd)) != NULL);
+	ATF_REQUIRE((storefd = open(".", O_RDONLY | O_DIRECTORY)) >= 0);
+	ATF_REQUIRE((D = daemon_new("ubt0", storefd, NULL, clients_event,
+	    C)) != NULL);
+	clients_attach(C, D);
+	{
+		struct engine_event e;
+
+		memset(&e, 0, sizeof(e));
+		e.kind = ENGINE_DONE;
+		e.req = fake.start_req;
+		fake_event(&e);
+	}
+	turn();
+}
+
+static void
+teardown(void)
+{
+	clients_free(C);
+	daemon_free(D);
+	close(lfd);
+	close(storefd);
+	unlink(SOCK);
+}
+
+/* A client with this user, connected and accepted. */
+static int
+conn(uid_t uid)
+{
+	struct sockaddr_un sun;
+	int fd;
+
+	next_uid = uid;
+	memset(&sun, 0, sizeof(sun));
+	sun.sun_family = AF_UNIX;
+	strlcpy(sun.sun_path, SOCK, sizeof(sun.sun_path));
+	ATF_REQUIRE((fd = socket(AF_UNIX, SOCK_SEQPACKET, 0)) >= 0);
+	ATF_REQUIRE_EQ(0, connect(fd, (struct sockaddr *)&sun, sizeof(sun)));
+	turn();
+	return (fd);
+}
+
+static void
+put(int fd, nvlist_t *nvl)
+{
+	size_t len;
+	void *buf;
+
+	ATF_REQUIRE((buf = nvlist_pack(nvl, &len)) != NULL);
+	nvlist_destroy(nvl);
+	ATF_REQUIRE_EQ((ssize_t)len, send(fd, buf, len, MSG_EOR));
+	free(buf);
+}
+
+/* The next whole message, or NULL if none is there. */
+static nvlist_t *
+get(int fd)
+{
+	static uint8_t buf[CLIENT_OUT_MAX + 1];
+	struct msghdr mh;
+	struct iovec iov;
+	size_t len;
+	ssize_t n;
+	int tries;
+
+	for (len = 0, tries = 0;;) {
+		memset(&mh, 0, sizeof(mh));
+		iov.iov_base = buf + len;
+		iov.iov_len = sizeof(buf) - len;
+		mh.msg_iov = &iov;
+		mh.msg_iovlen = 1;
+		if ((n = recvmsg(fd, &mh, MSG_DONTWAIT)) < 0) {
+			ATF_REQUIRE_EQ(EAGAIN, errno);
+			if (len == 0)
+				return (NULL);
+			/* The rest is still being sent. */
+			ATF_REQUIRE(++tries < 1000);
+			turn();
+			continue;
+		}
+		if (n == 0)
+			return (NULL);
+		len += (size_t)n;
+		if (mh.msg_flags & MSG_EOR)
+			break;
+	}
+	return (nvlist_unpack(buf, len, 0));
+}
+
+static nvlist_t *
+req(uint64_t id, const char *op)
+{
+	nvlist_t *nvl = nvlist_create(0);
+
+	nvlist_add_number(nvl, "id", id);
+	nvlist_add_string(nvl, "op", op);
+	return (nvl);
+}
+
+/* The next message is the reply to id with this error word. */
+static nvlist_t *
+expect(int fd, uint64_t id, const char *word)
+{
+	nvlist_t *m;
+
+	turn();
+	if ((m = get(fd)) == NULL) {
+		ATF_CHECK_MSG(false, "no reply to %ju", (uintmax_t)id);
+		return (NULL);
+	}
+	ATF_CHECK_MSG(nvlist_exists_number(m, "id") &&
+	    nvlist_get_number(m, "id") == id, "reply to %ju",
+	    (uintmax_t)id);
+	ATF_CHECK_MSG(nvlist_exists_string(m, "error") &&
+	    strcmp(nvlist_get_string(m, "error"), word) == 0,
+	    "%ju: %s, not %s", (uintmax_t)id,
+	    nvlist_exists_string(m, "error") ?
+	    nvlist_get_string(m, "error") : "(none)", word);
+	return (m);
+}
+
+static void
+expect_done(int fd, uint64_t id, const char *word)
+{
+	nvlist_t *m;
+
+	if ((m = expect(fd, id, word)) != NULL)
+		nvlist_destroy(m);
+}
+
+static void
+hello(int fd)
+{
+	nvlist_t *r = req(1, "hello");
+
+	nvlist_add_number(r, "version", CLIENT_VERSION);
+	put(fd, r);
+	expect_done(fd, 1, "ok");
+}
+
+static void
+nothing(int fd)
+{
+	nvlist_t *m;
+
+	turn();
+	if ((m = get(fd)) != NULL) {
+		ATF_CHECK_MSG(false, "an unexpected message");
+		nvlist_destroy(m);
+	}
+}
+
+static void
+ev_done(uint32_t r, int error)
+{
+	struct engine_event e;
+
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_DONE;
+	e.req = r;
+	e.error = error;
+	fake_event(&e);
+}
+
+static void
+ev_found(uint8_t b, const void *name, size_t len, uint16_t appearance)
+{
+	struct engine_event e;
+
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_FOUND;
+	e.found.addr_type = ENGINE_ADDR_RANDOM;
+	e.found.addr[0] = b;
+	e.found.addr[5] = 0xc0;
+	e.found.rssi = -50;
+	e.found.name_len = (uint8_t)len;
+	memcpy(e.found.name, name, len);
+	if (appearance != 0) {
+		e.found.has_appearance = true;
+		e.found.appearance = appearance;
+	}
+	fake_event(&e);
+}
+
+/* Test 3: every request at both levels; and the common rules. */
+ATF_TC_WITHOUT_HEAD(levels);
+ATF_TC_BODY(levels, tc)
+{
+	static const char *control[] = { "scan", "pair", "answer", "forget",
+	    "cancel" };
+	nvlist_t *r, *m;
+	size_t i;
+	int v, a;
+
+	setup();
+	v = conn(1001);
+	/* Nothing before hello; then the level is said. */
+	r = req(2, "devices");
+	put(v, r);
+	expect_done(v, 2, "bad-request");
+	r = req(1, "hello");
+	nvlist_add_number(r, "version", 7);
+	put(v, r);
+	if ((m = expect(v, 1, "version")) != NULL) {
+		ATF_CHECK_EQ(CLIENT_VERSION, nvlist_get_number(m, "version"));
+		nvlist_destroy(m);
+	}
+	r = req(1, "hello");
+	nvlist_add_number(r, "version", CLIENT_VERSION);
+	put(v, r);
+	if ((m = expect(v, 1, "ok")) != NULL) {
+		ATF_CHECK_STREQ("view", nvlist_get_string(m, "level"));
+		ATF_CHECK(nvlist_exists_string_array(m, "features"));
+		nvlist_destroy(m);
+	}
+	put(v, req(3, "devices"));
+	expect_done(v, 3, "ok");
+	r = req(4, "watch");
+	nvlist_add_bool(r, "on", true);
+	put(v, r);
+	expect_done(v, 4, "ok");
+	/* Control requests, with every key they need: refused to View. */
+	for (i = 0; i < nitems(control); i++) {
+		r = req(10 + i, control[i]);
+		if (strcmp(control[i], "pair") == 0) {
+			nvlist_add_string(r, "device",
+			    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+			nvlist_add_bool(r, "can-show", true);
+			nvlist_add_bool(r, "can-enter", true);
+		} else if (strcmp(control[i], "forget") == 0)
+			nvlist_add_string(r, "device",
+			    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+		else if (strcmp(control[i], "answer") == 0 ||
+		    strcmp(control[i], "cancel") == 0)
+			nvlist_add_number(r, "request", 1);
+		put(v, r);
+		expect_done(v, 10 + i, "not-permitted");
+	}
+	ATF_CHECK_EQ(0, fake.nscan);
+	ATF_CHECK_EQ(0, fake.npair);
+	put(v, req(20, "gatt-list"));
+	expect_done(v, 20, "unknown-op");
+
+	/* Root: all of them. */
+	a = conn(0);
+	r = req(1, "hello");
+	nvlist_add_number(r, "version", CLIENT_VERSION);
+	put(a, r);
+	if ((m = expect(a, 1, "ok")) != NULL) {
+		ATF_CHECK_STREQ("control", nvlist_get_string(m, "level"));
+		nvlist_destroy(m);
+	}
+	put(a, req(5, "scan"));
+	turn();
+	ATF_CHECK_EQ(1, fake.nscan);
+	r = req(6, "answer");
+	nvlist_add_number(r, "request", 5);
+	put(a, r);
+	expect_done(a, 6, "bad-request");	/* no question waits */
+	r = req(7, "forget");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(a, r);
+	expect_done(a, 7, "no-device");
+	r = req(8, "pair");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", true);
+	put(a, r);
+	expect_done(a, 8, "no-device");
+	/* An id in use, keys unknown, missing or of the wrong type. */
+	r = req(5, "devices");
+	put(a, r);
+	expect_done(a, 5, "bad-request");
+	r = req(9, "devices");
+	nvlist_add_string(r, "colour", "blue");
+	put(a, r);
+	expect_done(a, 9, "bad-request");
+	r = req(9, "pair");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(a, r);
+	expect_done(a, 9, "bad-request");
+	r = req(9, "watch");
+	nvlist_add_string(r, "on", "yes");
+	put(a, r);
+	expect_done(a, 9, "bad-request");
+	r = req(9, "forget");
+	nvlist_add_string(r, "device", "not an id");
+	put(a, r);
+	expect_done(a, 9, "bad-request");
+	r = req(9, "devices");
+	nvlist_add_string(r, "adapter", "00:11:22:aa:bb:cd");
+	put(a, r);
+	expect_done(a, 9, "no-adapter");
+	r = req(9, "devices");
+	nvlist_add_string(r, "adapter", "00:11:22:AA:BB:CC");
+	put(a, r);
+	expect_done(a, 9, "ok");
+	r = req(0, "devices");
+	put(a, r);
+	expect_done(a, 0, "bad-request");
+	r = req(5, "cancel");
+	nvlist_add_number(r, "request", 5);
+	put(a, r);
+	expect_done(a, 5, "bad-request");	/* 5 is the scan's */
+	r = req(11, "cancel");
+	nvlist_add_number(r, "request", 5);
+	put(a, r);
+	expect_done(a, 5, "cancelled");
+	expect_done(a, 11, "ok");
+	r = req(12, "cancel");
+	nvlist_add_number(r, "request", 99);	/* ended, or never was */
+	put(a, r);
+	expect_done(a, 12, "ok");
+	nothing(a);
+	nothing(v);
+	close(v);
+	close(a);
+	teardown();
+}
+
+/* Known devices, in parts. */
+ATF_TC_WITHOUT_HEAD(devices);
+ATF_TC_BODY(devices, tc)
+{
+	struct device_store_device d;
+	const nvlist_t * const *items;
+	nvlist_t *r, *m;
+	char name[16];
+	size_t n;
+	int i, a;
+
+	for (i = 0; i < 20; i++) {
+		snprintf(name, sizeof(name), "Device %d", i);
+		mkrec(&d, (uint8_t)(i + 1), name);
+		if (i == 3)
+			strlcpy(d.kind, "mouse", sizeof(d.kind));
+		preload(&d);
+	}
+	setup();
+	a = conn(0);
+	hello(a);
+	put(a, req(2, "devices"));
+	if ((m = expect(a, 2, "ok")) != NULL) {
+		items = nvlist_get_nvlist_array(m, "items", &n);
+		ATF_CHECK_EQ(CLIENT_ITEMS_MAX, n);
+		ATF_CHECK_EQ(16, nvlist_get_number(m, "next"));
+		ATF_CHECK_STREQ("01010101010101010101010101010101",
+		    nvlist_get_string(items[0], "device"));
+		ATF_CHECK_STREQ("c0:00:00:00:00:01",
+		    nvlist_get_string(items[0], "address"));
+		ATF_CHECK_STREQ("00:11:22:aa:bb:cc",
+		    nvlist_get_string(items[0], "adapter"));
+		ATF_CHECK_STREQ("Device 0", nvlist_get_string(items[0],
+		    "name"));
+		ATF_CHECK_STREQ("unknown", nvlist_get_string(items[0],
+		    "kind"));
+		ATF_CHECK_STREQ("mouse", nvlist_get_string(items[3], "kind"));
+		ATF_CHECK(nvlist_get_bool(items[0], "paired"));
+		ATF_CHECK(!nvlist_get_bool(items[0], "connected"));
+		ATF_CHECK(nvlist_get_bool(items[0], "reconnect"));
+		nvlist_destroy(m);
+	}
+	r = req(3, "devices");
+	nvlist_add_number(r, "from", 16);
+	put(a, r);
+	if ((m = expect(a, 3, "ok")) != NULL) {
+		items = nvlist_get_nvlist_array(m, "items", &n);
+		ATF_CHECK_EQ(4, n);
+		ATF_CHECK(!nvlist_exists(m, "next"));
+		nvlist_destroy(m);
+	}
+	r = req(4, "devices");
+	nvlist_add_number(r, "from", 500);
+	put(a, r);
+	if ((m = expect(a, 4, "ok")) != NULL) {
+		ATF_CHECK(!nvlist_exists(m, "items"));
+		nvlist_destroy(m);
+	}
+	close(a);
+	teardown();
+}
+
+/* Scans are shared; found devices go to scanning clients only. */
+ATF_TC_WITHOUT_HEAD(scanning);
+ATF_TC_BODY(scanning, tc)
+{
+	nvlist_t *m, *r;
+	int a, b, v;
+
+	setup();
+	a = conn(0);
+	b = conn(0);
+	v = conn(1001);
+	hello(a);
+	hello(b);
+	hello(v);
+	put(a, req(2, "scan"));
+	put(b, req(2, "scan"));
+	turn();
+	ATF_CHECK_EQ(1, fake.nscan);
+	ATF_CHECK(fake.scan_on);
+	ev_done(fake.scan_req, 0);
+	ev_found(0x55, "Mouse", 5, 0x03c2);
+	turn();
+	if ((m = get(a)) != NULL) {
+		ATF_CHECK_STREQ("found", nvlist_get_string(m, "event"));
+		ATF_CHECK_STREQ("Mouse", nvlist_get_string(m, "name"));
+		ATF_CHECK_STREQ("mouse", nvlist_get_string(m, "kind"));
+		ATF_CHECK_EQ(-50, (int64_t)nvlist_get_number(m, "signal"));
+		ATF_CHECK(!nvlist_get_bool(m, "paired"));
+		ATF_CHECK_STREQ("c0:00:00:00:00:55",
+		    nvlist_get_string(m, "address"));
+		nvlist_destroy(m);
+	} else
+		ATF_CHECK_MSG(false, "a: no found event");
+	if ((m = get(b)) != NULL)
+		nvlist_destroy(m);
+	else
+		ATF_CHECK_MSG(false, "b: no found event");
+	nothing(v);
+	/* One stops: the adapter goes on for the other. */
+	r = req(3, "cancel");
+	nvlist_add_number(r, "request", 2);
+	put(a, r);
+	expect_done(a, 2, "cancelled");
+	expect_done(a, 3, "ok");
+	ATF_CHECK_EQ(1, fake.nscan);
+	now_++;
+	ev_found(0x55, "Mouse", 5, 0x03c2);
+	turn();
+	nothing(a);
+	if ((m = get(b)) != NULL)
+		nvlist_destroy(m);
+	/* The other stops: the adapter stops. */
+	r = req(3, "cancel");
+	nvlist_add_number(r, "request", 2);
+	put(b, r);
+	expect_done(b, 2, "cancelled");
+	expect_done(b, 3, "ok");
+	ATF_CHECK_EQ(2, fake.nscan);
+	ATF_CHECK(!fake.scan_on);
+	/* A scan asked for while stopping starts again after. */
+	put(a, req(4, "scan"));
+	turn();
+	ATF_CHECK_EQ(2, fake.nscan);
+	now_++;
+	ev_found(0x56, "Late", 4, 0);	/* the old scan's, not this one's */
+	turn();
+	nothing(a);
+	ev_done(fake.scan_req, 0);
+	turn();
+	ATF_CHECK_EQ(3, fake.nscan);
+	ATF_CHECK(fake.scan_on);
+	/* The adapter refuses: every scan ends with it. */
+	put(b, req(5, "scan"));
+	ev_done(fake.scan_req, EIO);
+	turn();
+	expect_done(a, 4, "failed");
+	expect_done(b, 5, "failed");
+	close(a);
+	close(b);
+	close(v);
+	teardown();
+}
+
+/* Test 6: a client that goes away during a scan and a pairing. */
+ATF_TC_WITHOUT_HEAD(client_gone);
+ATF_TC_BODY(client_gone, tc)
+{
+	nvlist_t *m, *r;
+	char id[2 * DAEMON_ID_SIZE + 1];
+	int a, b;
+
+	setup();
+	a = conn(0);
+	b = conn(0);
+	hello(a);
+	hello(b);
+	put(a, req(2, "scan"));
+	turn();
+	ev_done(fake.scan_req, 0);
+	ev_found(0x66, "New", 3, 0);
+	turn();
+	ATF_REQUIRE((m = get(a)) != NULL);
+	strlcpy(id, nvlist_get_string(m, "device"), sizeof(id));
+	nvlist_destroy(m);
+	r = req(3, "pair");
+	nvlist_add_string(r, "device", id);
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", false);
+	put(a, r);
+	turn();
+	ATF_REQUIRE_EQ(1, fake.npair);
+	/* Another pairing meanwhile: busy. */
+	r = req(2, "pair");
+	nvlist_add_string(r, "device", id);
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", false);
+	put(b, r);
+	expect_done(b, 2, "busy");
+	close(a);
+	turn();
+	ATF_CHECK_EQ(1, fake.ncancel);
+	ATF_CHECK_EQ(fake.pair_req, fake.cancel_req);
+	ATF_CHECK_EQ(2, fake.nscan);
+	ATF_CHECK(!fake.scan_on);
+	ev_done(fake.pair_req, ECANCELED);
+	ev_done(fake.scan_req, 0);
+	turn();
+	nothing(b);
+	close(b);
+	teardown();
+}
+
+/* Test 8, for the one question there is: show-code. */
+ATF_TC_WITHOUT_HEAD(questions);
+ATF_TC_BODY(questions, tc)
+{
+	struct engine_event e;
+	nvlist_t *m, *r;
+	char id[2 * DAEMON_ID_SIZE + 1];
+	int a;
+
+	setup();
+	a = conn(0);
+	hello(a);
+	put(a, req(2, "scan"));
+	turn();
+	ev_done(fake.scan_req, 0);
+	ev_found(0x66, "Keys", 4, 0x03c1);
+	turn();
+	ATF_REQUIRE((m = get(a)) != NULL);
+	ATF_CHECK_STREQ("keyboard", nvlist_get_string(m, "kind"));
+	strlcpy(id, nvlist_get_string(m, "device"), sizeof(id));
+	nvlist_destroy(m);
+	/* Without agreement: needs-confirmation. */
+	r = req(3, "pair");
+	nvlist_add_string(r, "device", id);
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", false);
+	put(a, r);
+	turn();
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_NEEDS_AGREEMENT;
+	e.req = fake.pair_req;
+	e.dev = fake.pair_dev.dev;
+	fake_event(&e);
+	turn();
+	ATF_CHECK(!fake.answer_yes);
+	ev_done(fake.pair_req, EPERM);
+	expect_done(a, 3, "needs-confirmation");
+	/* A code to show, then cancelled. */
+	r = req(4, "pair");
+	nvlist_add_string(r, "device", id);
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", false);
+	nvlist_add_bool(r, "agreed", true);
+	put(a, r);
+	turn();
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_QUESTION;
+	e.req = fake.pair_req;
+	e.dev = fake.pair_dev.dev;
+	e.question = ENGINE_Q_SHOW_CODE;
+	e.code = 42;
+	e.seconds = 25;
+	fake_event(&e);
+	turn();
+	if ((m = get(a)) != NULL) {
+		ATF_CHECK_STREQ("question", nvlist_get_string(m, "event"));
+		ATF_CHECK_EQ(4, nvlist_get_number(m, "id"));
+		ATF_CHECK_STREQ("show-code", nvlist_get_string(m, "kind"));
+		ATF_CHECK_STREQ("000042", nvlist_get_string(m, "code"));
+		ATF_CHECK_EQ(25, nvlist_get_number(m, "seconds"));
+		nvlist_destroy(m);
+	} else
+		ATF_CHECK_MSG(false, "no question");
+	r = req(5, "cancel");
+	nvlist_add_number(r, "request", 4);
+	put(a, r);
+	expect_done(a, 5, "ok");
+	ATF_CHECK_EQ(fake.pair_req, fake.cancel_req);
+	ev_done(fake.pair_req, ECANCELED);
+	expect_done(a, 4, "cancelled");
+	/* Ignored: the engine's time runs out. */
+	r = req(6, "pair");
+	nvlist_add_string(r, "device", id);
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", false);
+	nvlist_add_bool(r, "agreed", true);
+	put(a, r);
+	turn();
+	ev_done(fake.pair_req, ETIMEDOUT);
+	expect_done(a, 6, "timed-out");
+	/* Refused by the device. */
+	r = req(7, "pair");
+	nvlist_add_string(r, "device", id);
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", false);
+	nvlist_add_bool(r, "agreed", true);
+	put(a, r);
+	turn();
+	ev_done(fake.pair_req, EAUTH);
+	expect_done(a, 7, "rejected");
+	close(a);
+	teardown();
+}
+
+/* Device events go to watchers only, with their warnings. */
+ATF_TC_WITHOUT_HEAD(watching);
+ATF_TC_BODY(watching, tc)
+{
+	struct device_store_device d;
+	struct engine_event e;
+	nvlist_t *m, *r;
+	int w, n;
+
+	mkrec(&d, 0xa1, "Mouse");
+	preload(&d);
+	setup();
+	w = conn(1001);
+	n = conn(0);
+	hello(w);
+	hello(n);
+	r = req(2, "watch");
+	nvlist_add_bool(r, "on", true);
+	put(w, r);
+	expect_done(w, 2, "ok");
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_KEY_REFUSED;
+	e.dev = fake.list[0].dev;
+	fake_event(&e);
+	turn();
+	if ((m = get(w)) != NULL) {
+		ATF_CHECK_STREQ("device", nvlist_get_string(m, "event"));
+		ATF_CHECK_STREQ("a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+		    nvlist_get_string(m, "device"));
+		ATF_CHECK_STREQ("key-refused", nvlist_get_string_array(m,
+		    "warnings", NULL)[0]);
+		nvlist_destroy(m);
+	} else
+		ATF_CHECK_MSG(false, "no device event");
+	nothing(n);
+	r = req(3, "forget");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(n, r);
+	expect_done(n, 3, "ok");
+	turn();
+	if ((m = get(w)) != NULL) {
+		ATF_CHECK(nvlist_get_bool(m, "removed"));
+		nvlist_destroy(m);
+	} else
+		ATF_CHECK_MSG(false, "no removed event");
+	r = req(4, "watch");
+	nvlist_add_bool(r, "on", false);
+	put(w, r);
+	expect_done(w, 4, "ok");
+	close(w);
+	close(n);
+	teardown();
+}
+
+/* Test 2: messages in pieces and several at once, both ways. */
+ATF_TC_WITHOUT_HEAD(pieces);
+ATF_TC_BODY(pieces, tc)
+{
+	struct device_store_device d;
+	nvlist_t *m, *r;
+	char name[DEVICE_STORE_NAME_MAX + 1];
+	uint8_t *buf;
+	size_t len, i, n;
+	int a, size;
+
+	/* 16 devices with long names make a long reply. */
+	for (i = 0; i < 16; i++) {
+		memset(name, 'n', DEVICE_STORE_NAME_MAX);
+		name[DEVICE_STORE_NAME_MAX] = '\0';
+		mkrec(&d, (uint8_t)(i + 1), name);
+		preload(&d);
+	}
+	setup();
+	a = conn(0);
+	size = 2048;
+	ATF_REQUIRE_EQ(0, setsockopt(a, SOL_SOCKET, SO_RCVBUF, &size,
+	    sizeof(size)));
+	/* A request byte by byte. */
+	r = req(1, "hello");
+	nvlist_add_number(r, "version", CLIENT_VERSION);
+	ATF_REQUIRE((buf = nvlist_pack(r, &len)) != NULL);
+	nvlist_destroy(r);
+	for (i = 0; i < len; i++) {
+		ATF_REQUIRE_EQ(1, send(a, buf + i, 1,
+		    i == len - 1 ? MSG_EOR : 0));
+		turn();
+	}
+	free(buf);
+	expect_done(a, 1, "ok");
+	/* Three at once. */
+	put(a, req(2, "devices"));
+	put(a, req(3, "devices"));
+	r = req(4, "watch");
+	nvlist_add_bool(r, "on", true);
+	put(a, r);
+	turn();
+	/* Replies longer than the client's buffer arrive whole. */
+	for (i = 2; i <= 3; i++) {
+		if ((m = expect(a, i, "ok")) != NULL) {
+			(void)nvlist_get_nvlist_array(m, "items", &n);
+			ATF_CHECK_EQ(16, n);
+			ATF_CHECK(nvlist_size(m) > (size_t)size);
+			nvlist_destroy(m);
+		}
+	}
+	expect_done(a, 4, "ok");
+	close(a);
+	teardown();
+}
+
+/* Test 1: damaged, cut, oversized and random messages. */
+ATF_TC_WITHOUT_HEAD(damaged);
+ATF_TC_BODY(damaged, tc)
+{
+	nvlist_t *m, *r, *inner;
+	uint8_t junk[CLIENT_IN_MAX + 64], *buf;
+	size_t len, i, cut;
+	int a, b, j;
+
+	setup();
+	a = conn(0);
+	hello(a);
+	b = conn(0);
+	hello(b);
+	/* A message cut at every length. */
+	r = req(5, "devices");
+	nvlist_add_number(r, "from", 0);
+	ATF_REQUIRE((buf = nvlist_pack(r, &len)) != NULL);
+	nvlist_destroy(r);
+	for (cut = 1; cut < len; cut++) {
+		ATF_REQUIRE_EQ((ssize_t)cut, send(b, buf, cut, MSG_EOR));
+		turn();
+		while ((m = get(b)) != NULL) {
+			ATF_CHECK_STREQ("bad-request",
+			    nvlist_get_string(m, "error"));
+			nvlist_destroy(m);
+		}
+	}
+	/* Every byte changed. */
+	for (i = 0; i < len; i++) {
+		uint8_t save = buf[i];
+
+		buf[i] ^= 0xff;
+		ATF_REQUIRE_EQ((ssize_t)len, send(b, buf, len, MSG_EOR));
+		buf[i] = save;
+		turn();
+		while ((m = get(b)) != NULL)
+			nvlist_destroy(m);
+	}
+	free(buf);
+	/* Random messages. */
+	srandom(7);
+	for (j = 0; j < 2000; j++) {
+		len = 1 + (size_t)random() % 200;
+		for (i = 0; i < len; i++)
+			junk[i] = (uint8_t)random();
+		ATF_REQUIRE_EQ((ssize_t)len, send(b, junk, len, MSG_EOR));
+		if (j % 50 == 0) {
+			turn();
+			while ((m = get(b)) != NULL)
+				nvlist_destroy(m);
+		}
+	}
+	turn();
+	while ((m = get(b)) != NULL)
+		nvlist_destroy(m);
+	/* An nvlist inside, and a key with no id or op. */
+	r = req(6, "devices");
+	inner = nvlist_create(0);
+	nvlist_add_number(inner, "x", 1);
+	nvlist_move_nvlist(r, "from", inner);
+	put(b, r);
+	expect_done(b, 6, "bad-request");
+	r = nvlist_create(0);
+	nvlist_add_string(r, "op", "devices");
+	put(b, r);
+	expect_done(b, 0, "bad-request");
+	/* The other client noticed nothing. */
+	put(a, req(2, "devices"));
+	expect_done(a, 2, "ok");
+	nothing(a);
+	/* Too long: that client is closed, and the other goes on. */
+	memset(junk, 'x', sizeof(junk));
+	for (i = 0; i < sizeof(junk); i += 1024) {
+		(void)send(b, junk + i, 1024, MSG_DONTWAIT | MSG_NOSIGNAL);
+		turn();
+	}
+	turn();
+	while ((m = get(b)) != NULL)
+		nvlist_destroy(m);
+	ATF_CHECK_EQ(0, recv(b, junk, sizeof(junk), MSG_DONTWAIT));
+	put(a, req(3, "devices"));
+	expect_done(a, 3, "ok");
+	close(a);
+	close(b);
+	teardown();
+}
+
+/* Test 5: a client that never reads gets lost, and delays nobody. */
+ATF_TC_WITHOUT_HEAD(slow_client);
+ATF_TC_BODY(slow_client, tc)
+{
+	nvlist_t *m;
+	uint64_t lost;
+	int s, a, i, size, found, total;
+
+	setup();
+	s = conn(0);
+	size = 4096;
+	ATF_REQUIRE_EQ(0, setsockopt(s, SOL_SOCKET, SO_RCVBUF, &size,
+	    sizeof(size)));
+	hello(s);
+	a = conn(0);
+	hello(a);
+	put(s, req(2, "scan"));
+	turn();
+	ev_done(fake.scan_req, 0);
+	turn();
+	for (i = 0; i < 2000; i++) {
+		ev_found((uint8_t)i, "Thing", 5, 0);
+		now_++;
+		if (i % 100 == 0) {
+			turn();
+			put(a, req(10 + i, "devices"));
+			expect_done(a, 10 + i, "ok");
+		}
+	}
+	turn();
+	/* Now it reads: some found, then one lost with the count. */
+	found = 0;
+	lost = 0;
+	for (total = 0; total < 5000; total++) {
+		if ((m = get(s)) == NULL)
+			break;
+		if (strcmp(nvlist_get_string(m, "event"), "found") == 0)
+			found++;
+		else if (strcmp(nvlist_get_string(m, "event"), "lost") == 0)
+			lost += nvlist_get_number(m, "count");
+		nvlist_destroy(m);
+	}
+	ATF_CHECK(found > 0);
+	ATF_CHECK(lost > 0);
+	ATF_CHECK_EQ_MSG(2000, found + (int)lost, "%d found, %ju lost",
+	    found, (uintmax_t)lost);
+	close(s);
+	close(a);
+	teardown();
+}
+
+static int
+count_fds(void)
+{
+	int fd, n;
+
+	for (fd = n = 0; fd < 1024; fd++)
+		if (fcntl(fd, F_GETFD) != -1)
+			n++;
+	return (n);
+}
+
+/* Test 7: descriptors sent by a client do not build up. */
+ATF_TC_WITHOUT_HEAD(descriptors);
+ATF_TC_BODY(descriptors, tc)
+{
+	union {
+		struct cmsghdr	hdr;
+		char		buf[CMSG_SPACE(8 * sizeof(int))];
+	} cm;
+	struct msghdr mh;
+	struct iovec iov;
+	nvlist_t *r, *m;
+	uint8_t *buf;
+	size_t len;
+	int a, i, j, fds[8], before;
+
+	setup();
+	a = conn(0);
+	hello(a);
+	for (j = 0; j < 8; j++)
+		ATF_REQUIRE((fds[j] = open("/dev/null", O_RDONLY)) >= 0);
+	before = count_fds();
+	r = req(2, "devices");
+	ATF_REQUIRE((buf = nvlist_pack(r, &len)) != NULL);
+	nvlist_destroy(r);
+	for (i = 0; i < 50; i++) {
+		memset(&mh, 0, sizeof(mh));
+		memset(&cm, 0, sizeof(cm));
+		iov.iov_base = buf;
+		iov.iov_len = len;
+		mh.msg_iov = &iov;
+		mh.msg_iovlen = 1;
+		mh.msg_control = cm.buf;
+		mh.msg_controllen = sizeof(cm.buf);
+		cm.hdr.cmsg_len = CMSG_LEN(8 * sizeof(int));
+		cm.hdr.cmsg_level = SOL_SOCKET;
+		cm.hdr.cmsg_type = SCM_RIGHTS;
+		memcpy(CMSG_DATA(&cm.hdr), fds, sizeof(fds));
+		ATF_REQUIRE_EQ((ssize_t)len, sendmsg(a, &mh, MSG_EOR));
+		turn();
+		ATF_REQUIRE((m = get(a)) != NULL);
+		nvlist_destroy(m);
+	}
+	free(buf);
+	ATF_CHECK_EQ(before, count_fds());
+	for (j = 0; j < 8; j++)
+		close(fds[j]);
+	close(a);
+	teardown();
+}
+
+/* Test 9: names with control characters, bad UTF-8 and terminal codes. */
+static void
+clean(const char *in, size_t len, const char *want)
+{
+	char out[CLIENT_NAME_MAX + 1];
+
+	client_clean_name((const uint8_t *)in, len, out);
+	ATF_CHECK_MSG(strcmp(out, want) == 0, "\"%s\", not \"%s\"", out,
+	    want);
+}
+
+#define	R	"\xef\xbf\xbd"	/* U+FFFD */
+
+ATF_TC_WITHOUT_HEAD(names);
+ATF_TC_BODY(names, tc)
+{
+	char in[400], out[CLIENT_NAME_MAX + 1], want[CLIENT_NAME_MAX + 1];
+	nvlist_t *m;
+	size_t i;
+	int a;
+
+	clean("Mouse", 5, "Mouse");
+	clean("Souris \xc3\xa9", 9, "Souris \xc3\xa9");
+	clean("\x1b[31mred", 8, R "[31mred");		/* ESC */
+	clean("a\x00" "b", 3, "a" R "b");
+	clean("tab\there", 8, "tab" R "here");
+	clean("\x7f", 1, R);
+	clean("\xc2\x9b" "2J", 4, R "2J");		/* C1 CSI */
+	clean("\xc0\x80", 2, R R);			/* overlong */
+	clean("\xe0\x80\xaf", 3, R R R);		/* overlong */
+	clean("\xed\xa0\x80", 3, R R R);		/* surrogate */
+	clean("\xf4\x90\x80\x80", 4, R R R R);		/* above 10FFFF */
+	clean("\xf5", 1, R);
+	clean("\x80", 1, R);
+	clean("\xe2\x82", 2, R R);			/* cut short */
+	clean("\xf0\x9f\x96\xb1", 4, "\xf0\x9f\x96\xb1");	/* a mouse */
+	clean("", 0, "");
+	/* Cut whole at 248 bytes: 82 characters of 3 bytes are 246. */
+	for (i = 0; i < 100; i++)
+		memcpy(in + 3 * i, "\xe2\x82\xac", 3);
+	client_clean_name((const uint8_t *)in, 300, out);
+	ATF_CHECK_EQ(246, strlen(out));
+	memset(in, 'z', 300);
+	client_clean_name((const uint8_t *)in, 300, out);
+	ATF_CHECK_EQ(CLIENT_NAME_MAX, strlen(out));
+
+	/* As a client gets it. */
+	setup();
+	a = conn(0);
+	hello(a);
+	put(a, req(2, "scan"));
+	turn();
+	ev_done(fake.scan_req, 0);
+	ev_found(0x77, "\x1b]0;owned\x07", 10, 0);
+	turn();
+	if ((m = get(a)) != NULL) {
+		snprintf(want, sizeof(want), R "]0;owned" R);
+		ATF_CHECK_STREQ(want, nvlist_get_string(m, "name"));
+		nvlist_destroy(m);
+	} else
+		ATF_CHECK_MSG(false, "no found event");
+	close(a);
+	teardown();
+}
+
+ATF_TP_ADD_TCS(tp)
+{
+	ATF_TP_ADD_TC(tp, levels);
+	ATF_TP_ADD_TC(tp, devices);
+	ATF_TP_ADD_TC(tp, scanning);
+	ATF_TP_ADD_TC(tp, client_gone);
+	ATF_TP_ADD_TC(tp, questions);
+	ATF_TP_ADD_TC(tp, watching);
+	ATF_TP_ADD_TC(tp, pieces);
+	ATF_TP_ADD_TC(tp, damaged);
+	ATF_TP_ADD_TC(tp, slow_client);
+	ATF_TP_ADD_TC(tp, descriptors);
+	ATF_TP_ADD_TC(tp, names);
+	return (atf_no_error());
+}
