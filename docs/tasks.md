@@ -142,9 +142,9 @@ to be paired again, because the store does not import `fbsd-ble`'s keys
 back may need pairing it again with `fbsd-ble`'s tools; that is checked
 before C8 starts.
 
-### After the mouse: tracks D and E (draft; L1 and L2 agreed)
+### After the mouse: tracks D and E (draft; L1, L2 and D1 agreed)
 
-**Status: L1 and L2 agreed (D93); tracks D and E a draft** for the owner
+**Status: L1, L2 (D93) and D1 (D94) agreed; the rest a draft** for the owner
 to review. No code is written for a task until it is agreed. Task names and
 order may all change.
 

@@ -2856,6 +2856,36 @@ The first-milestone row now names both; `compare` and `enter-code`
 stay in Phase 2b. Checked by reading `engine.h`, whose only question is
 `ENGINE_Q_SHOW_CODE`, and `client.c`.
 
+#### K163. Task D1: the LE event mask constants corrected (2026-12-25, Tested; Read)
+The owner agreed to D1 (D94). S3 checked against its SHA-256 first.
+Core, Vol 4 Part E, §7.8.1 (pages 2334 to 2336) gives the LE event mask
+bits 0 to 66; K2 is confirmed: in `ng_hci.h` the fourteen constants from
+`NG_HCI_LEEVMSK_CONNLESS_IQ_REP` (bit 20) to `..._BIGINFO_ADV_REP`
+(bit 33) were four bits too low, and `NG_HCI_LEEVMSK_ALL` covered bits 0
+to 29. They now take the specification's bits, `ALL` is
+`0x00000003ffffffff`, the 34 bits named, and a comment cites the section
+and says that bits 34 to 58 and 64 to 66 are defined there but not named
+here. `DEFAULT`, bits 0 to 4, already matched ("the default is for just
+bits 0 to 4 to be set"). `READ_REM_FEAT_REQ` keeps its name, though the
+event is now called Read Remote Features Page 0 Complete; its bit is
+right.
+
+Checked mechanically: a scratch program, built against our header,
+tests each of the 34 constants, in the order of the specification's
+table, against `1 << bit`, and `ALL` against their OR; the table's
+event names, extracted from the PDF, were printed beside the constants
+and match row by row. All pass. Nothing in our tree or in the
+releng/15.1 clone uses an `NG_HCI_LEEVMSK_` constant, so no behaviour
+changes; the header is installed under `/usr/include`, so programs
+outside base could. `tools/build-modules.sh` with the change: all
+modules built, no warnings, every `.ko` byte-identical to the build
+before it. `bluetoothd` and its tests, built clean: no warnings,
+`kyua test` 177 of 177. `bluetoothd`'s SHA-256 changed, to
+`f33ac74b1f1f9b16`; it differs from the build of K157 in 4 bytes, the
+CRC in `.gnu_debuglink`, and with that section removed both are
+identical: the header's line numbers moved, which changes the separate
+debug file only. The running `bluetoothd` of K158 is unaffected.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -2958,6 +2988,7 @@ for, and are proposals until the owner or a test changes them.
 | D91 | `forget` also lets go of the device's link, through a new engine request, `le_disconnect`, as docs/engine.md's `disconnect`. Decided by the owner | 3.2 | K148 |
 | D92 | `le_disconnect` ends a link that is up with HCI_Disconnect, reason Remote User Terminated Connection, since the kernel ends by itself only links it made. Decided by the owner | 3.2 | K149 |
 | D93 | Of the draft tracks D and E in docs/tasks.md, tasks L1 (`bluetoothd`'s Makefile builds `tests/`) and L2 (client.md section 11 brought in line with what exists) are agreed; the rest stays a draft for review. Decided by the owner | 3.2 | K162 |
+| D94 | Task D1 of the draft track D (the LE event mask constants in `ng_hci.h`) is agreed; the rest of tracks D and E stays a draft. Decided by the owner | 3.1 | K2, K163 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
