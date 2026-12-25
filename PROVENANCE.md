@@ -2969,6 +2969,25 @@ reports. 231 lines added to the program, its header and both Makefiles,
 295 to the tests, against the 150 and 150 estimated. The new `bluetoothd`: SHA-256
 begins `ad8e7ff5b29f0705`. Not yet run on the laptop.
 
+#### K166. E1 on the laptop: the mouse and keyboard through bluetoothd.casper (2026-12-25, Tested)
+Under D96, with the owner's agreement. The `bluetoothd` of K158 was
+stopped with SIGTERM at 20:28 and logged `stopped`; both input devices
+were removed (`bthid0`, `bthid1` detached). 7 s later one link was
+still `OPEN`, the mouse's; the keyboard's had already ended. It was
+ended with `hccontrol disconnect`, reason 19, answer 0x16, and the list
+was then empty. The E1 build (`ad8e7ff5b29f0705`, from `96f15a3`) was
+started as root with `-d ubt0` at 20:28 and logged `started on ubt0`.
+`ps` showed two processes, both root: `bluetoothd -d ubt0` and
+`bluetoothd: bluetoothd.casper (bluetoothd)`, the second with `init` as
+its parent. After a click the mouse reconnected from its stored key
+(`bthid: created ... "KM BT5.0"`, `hms1`), and after a keypress the
+keyboard did too, at 20:29 (`... "Logi K580 Keyboard"`, `hidbus5`):
+the first time the keyboard came back from its saved key. The owner
+confirmed the pointer and typing. So the L2CAP sockets and `/dev/bthid`
+opened by the separate service work on the laptop. Not yet tried here:
+the service dying while the daemon runs, which the tests cover (K165).
+The day of use (K158, D96) continues on this build.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
