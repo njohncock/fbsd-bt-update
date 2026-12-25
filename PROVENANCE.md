@@ -3284,6 +3284,27 @@ To find why, `le.c` now logs the device's code and the phase HID setup
 ended in (`hogp_phase()`). Built clean, `bluetoothd` SHA-256 begins
 `9dc822d747c81ffe`; 189 of 190 passed.
 
+#### K180. Why the devices were lost after a crash restart (2026-12-25, Tested; Read)
+With the logging of K179, at 22:16:01 `service bth onerestart` (a
+graceful stop; the links stayed up) was followed by both devices taken
+over and working; at 22:16:15 a SIGKILL of `bluetoothd` was followed by a
+restart at 22:16:16 and both devices failing: `HID setup ended in
+services: error -3`. -3 is `ATT_ERR_CLOSED` (`att.h:102`), set when
+sending on the ATT channel fails (`att.c:178`): our own error, not the
+device's. This corrects K179, which took it for a code the mouse sent;
+`le.c`'s `hid_error()` turns every error but a few into `EIO`. Both links
+were ended by hand (0x16); a click and a key reconnected both through
+fresh connections, 22:16:58 and 22:17:05.
+
+The cause, read in `le.c`, not yet confirmed by the `errno`: `adopt()`
+asks for new SMP and ATT channels, which come back still connecting and
+are watched for writing (`channel_ready()`); the kernel lists the link as
+encrypted, so `linked()` calls `secured()` at once, and `hid_start()`
+sends the first ATT request on a socket that may not be connected yet. On
+a fresh link the encryption round trip delays HID setup past the
+channel's connection. A race: lost by the mouse at 22:12, by neither at
+22:16:01, by both at 22:16:16. Task L4 (D109).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -3401,6 +3422,7 @@ for, and are proposals until the owner or a test changes them.
 | D106 | E4a and E4b agreed as in docs/tasks.md; E4c added (base's `hcsecd` and `bthidd` on our kernel). The AX201 fix (S2 `71d5549`) is kept in this project as its own driver patch, task L3, since it belongs to neither stack; corrects docs/reuse.md's "drop". How E4b notices the adapter going is still being discussed. Decided by the owner | 3.7 | K46, K173, K174 |
 | D107 | E4b notices its adapter going and coming back by checking every 5 seconds (option A); listening to `devd` may be added later if the delay matters. Decided by the owner | 3.5 | K173, K176 |
 | D108 | E4b tells a rebuilt graph from the old one by Netgraph's node ID: `adapter_attach` also returns the ID of `ubtNhci`, and a new read-only service command, `adapter_id`, returns its current ID or `ENXIO`; compared every 5 seconds. Not chosen: reading back the auto-connect setting, ambiguous whenever it is meant to be off. Decided by the owner | 3.6 | K176, D107 |
+| D109 | Task L4: HID setup on a link waits until its ATT channel has connected, fixing the devices lost after a crash restart (K180); done before E4a's stop test. Decided by the owner | 3.10 | K180 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

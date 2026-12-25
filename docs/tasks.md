@@ -145,9 +145,10 @@ before C8 starts.
 ### After the mouse: tracks D and E (draft in part)
 
 **Status: L1, L2 (D93), D1 (D94), E1 (D97), E2a, E2b and E3 (D100), E4a,
-E4b, E4c and L3 (D106) agreed; D1 (D95), E1 (D98), E2a (D101), E2b and E3
-(D102) done; the rest a draft** for the owner to review. No code is written
-for a task until it is agreed. Task names and order may all change.
+E4b, E4c and L3 (D106), L4 (D109) agreed; D1 (D95), E1 (D98), E2a (D101),
+E2b and E3 (D102) done; the rest a draft** for the owner to review. No code
+is written for a task until it is agreed. Task names and order may all
+change.
 
 Two tracks again, as before. **Track D is the rest of the kernel work**
 (checklists.md, "Phase 1b"); each task needs a kernel test, so it suits days
@@ -189,6 +190,7 @@ The roadmap's order: **the sandbox first, before other features.**
 | E4b | **The graph comes and goes.** At start the graph may not be there yet (devd builds it, K173): `bluetoothd` waits for it. While running it asks `bluetoothd.casper` every 5 seconds for the ID of its adapter's node (`adapter_id`, D107, D108): missing means gone, a new ID means rebuilt, as after a resume (K176); when it is gone it closes the adapter's devices and links and waits, and when it is back it attaches again and sets up LE. Clients stay connected throughout. **Likely to be split** | Tests: with a simulated adapter that goes and returns, devices are released and come back, nothing leaks. On the laptop, each asked first: `service bluetooth restart ubt0`, and a USB reset of the adapter (`usbconfig`), each leaving both devices working without pairing again |
 | E4c | **Base still works on our kernel** (roadmap 3.7, point 4): base's `hcsecd` and `bthidd`, now the installed ones (K174), start on `kernel.btupdate` with `bluetoothd` stopped, and `bluetoothd` starts again after them are stopped, without a restart of the laptop | On the laptop, each step asked first: both start and log no error, `hccontrol` works, and the mouse and keyboard work again under `bluetoothd` afterwards |
 | L3 | **The AX201 fix** (S2 `71d5549`) kept as its own small driver patch to `ng_ubt_intel.c`, separate from either stack (D106): imported unchanged from `main`, then the fix, its facts confirmed at their original source, `iwmbtfw(8)`'s detection in FreeBSD's source (they came through `fbsd-ble`'s own K46, not this repository's) | It builds; `kernel.btupdate`'s `ng_ubt` built from it attaches the AX201 as `ubt0` |
+| L4 | **HID setup waits for its ATT channel** (roadmap 3.10, K180): on a link taken over after a crash the channel may still be connecting when `secured()` starts HID over GATT; `hid_start` waits until `channel_ready()` has seen the ATT channel connect, whichever comes first. A failed ATT send logs its `errno` | A test with the ATT channel still connecting at takeover fails without the fix. On the laptop: the SIGKILL crash test, several times, both devices coming back by themselves |
 | E5 | The client socket open to all (`0666`), with the level decided once from `LOCAL_PEERCRED` and the `bluetooth` group (client.md section 3), and the limits of section 9 | Tests 3 to 5 and 7 of client.md section 10 |
 | E6 | The rest of the requests client.md section 11 places in Phase 2a, and `btctl` for them. **Likely to be split**, once section 5 is read request by request | Tests 1, 2, 6 and 9 of client.md section 10, damaged messages among them |
 | E7 | Damaged radio data from the simulated device, at every step, never stops the daemon | Tests with damaged events, ATT and SMP packets and HID reports. A Phase 2a box |
