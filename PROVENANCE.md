@@ -3321,6 +3321,17 @@ and HID setup completes. Clean build, no warnings, `bluetoothd` SHA-256
 begins `7ea7b571c678ac57`; 190 of 191 passed, `drop` skipped; the same
 under ASan and UBSan. Not yet: the laptop.
 
+#### K182. L4 on the laptop: devices come back by themselves after a crash (2026-12-25, Tested)
+`service bth onerestart` at 22:22:16 onto K181's build (`7ea7b571`),
+then `bluetoothd` killed with SIGKILL three times, at 22:22:22, 22:22:30
+and 22:22:38, with both links open each time. Each time `daemon(8)`
+started a new `bluetoothd` within a second, both links were taken over,
+and both devices were set up again by themselves, one to three seconds
+after the start, with no click; no `HID setup ended` or `ATT send failed`
+line was logged. The owner confirmed the pointer and typing work after
+the last one. With K181, L4's "Done when" is met. It also shows E4a's
+restart on exit (K179).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
