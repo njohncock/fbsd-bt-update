@@ -2572,6 +2572,53 @@ no warnings. `kyua test`: 177 of 177 passed. Sanitizers not run. The
 new `bluetoothd`: SHA-256 begins `017cbec13c6fcd19`. Not yet tried on
 the laptop.
 
+#### K149. C8: a reconnected link outlives its channels; K147 and K148 corrected (2026-12-25, Tested; Read)
+With the owner's agreement, before trying K148's fix: the old
+`bluetoothd` was stopped (SIGTERM, `stopped` logged) and its sockets
+closed, but `hccontrol read_connection_list` still showed the LE link
+to the mouse after more than 6 s, with no daemon running. Read, in
+`ng_l2cap_misc.c` (`ng_l2cap_con_unref()`), the same in S1a: the
+auto-disconnect timer is set only for a link that L2CAP itself asked
+for (`NG_L2CAP_CON_OUTGOING`, set in `ng_l2cap_lp_con_req()`). A link
+the controller makes from its auto-connect list, as after the mouse's
+own sleep, comes to L2CAP as incoming and stays up until it is ended.
+
+This corrects two entries. K148 says the kernel ends the link 5 s
+after its channels close: true only of a link L2CAP made, such as the
+one `btctl pair` makes. K147 says the new `bluetoothd` reconnected to
+the mouse from the reconnect list with the saved key: the link there
+had come back after the sleep of K146, so it most likely never went
+down, and the new daemon took it over as an open link (`le.c` adopts
+the links it finds at start; `le_test:open_links`). The restart half
+of the milestone box "comes back after a restart" is therefore not yet
+shown, and is tested again. Cleaning links up before a restart (D11)
+is not built; until it is, a restart test ends the link first.
+
+The idle link was ended by hand as root, `hccontrol disconnect` with
+reason 0x13; the controller answered Connection Terminated by Local
+Host (0x16) and the list was empty.
+
+Looked up in S3 (Core v7.0): HCI_Disconnect, Vol 4 Part E, 7.1.6, OCF
+0x0006 in the Link Control group, OGF 0x01 (7.1), parameters
+Connection_Handle (2 octets) and Reason (1 octet), allowed reasons
+0x05, 0x13 to 0x15, 0x1A, 0x29, 0x3B; Command Status, then
+Disconnection Complete, whose Reason on the local host is 0x16. Vol 1
+Part F, 2.19: 0x13 is Remote User Terminated Connection. FreeBSD's
+`ng_hci.h` has the same values (`NG_HCI_OGF_LINK_CONTROL`,
+`NG_HCI_OCF_DISCON`, `ng_hci_discon_cp`).
+
+Fix (D92): `le_disconnect()` now sends HCI_Disconnect with reason 0x13
+for a link that has a handle, then closes the channels; a link still
+being made ends with its channels, as before. A Disconnect the
+controller refuses is only logged. If the kernel's own timer also ends
+a link L2CAP made, the second ending is refused and logged; harmless.
+`le_test:disconnect` now checks the command, handle and reason, and
+that none is sent while connecting. A deliberate break, no Disconnect
+sent, was caught. Built with `WARNS=6`, the tests and `bluetoothd`: no
+warnings. `kyua test`: 177 of 177 passed. Sanitizers not run. The new
+`bluetoothd`: SHA-256 begins `b8c99edd8ce74b43`. Not yet tried on the
+laptop.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -2672,6 +2719,7 @@ for, and are proposals until the owner or a test changes them.
 | D89 | Task C7 is done (K141): the tests of client.md section 10 that apply pass, damaged messages among them. Decided by the owner | 3.2 | K141 |
 | D90 | Fix FreeBSD's `ng_l2cap` so that a packet answered inside L2CAP (the opening of an LE fixed channel) starts the next queued command, instead of working round it in `bluetoothd` by opening SMP and ATT one after the other. Decided by the owner | 3.2 | K143 |
 | D91 | `forget` also lets go of the device's link, through a new engine request, `le_disconnect`, as docs/engine.md's `disconnect`. Decided by the owner | 3.2 | K148 |
+| D92 | `le_disconnect` ends a link that is up with HCI_Disconnect, reason Remote User Terminated Connection, since the kernel ends by itself only links it made. Decided by the owner | 3.2 | K149 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

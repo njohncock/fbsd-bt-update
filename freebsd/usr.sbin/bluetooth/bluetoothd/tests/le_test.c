@@ -68,6 +68,7 @@
 #define	OP_SCAN		LEOP(NG_HCI_OCF_LE_SET_SCAN_ENABLE)
 #define	OP_CLEAR	LEOP(NG_HCI_OCF_LE_CLEAR_WHITE_LIST)
 #define	OP_ADD		LEOP(NG_HCI_OCF_LE_ADD_DEVICE_TO_WHITE_LIST)
+#define	OP_DISCON	OP(NG_HCI_OGF_LINK_CONTROL, NG_HCI_OCF_DISCON)
 
 static const uint8_t local[6] = { 0x10, 0x20, 0x30, 0x40, 0x50, 0x60 };
 
@@ -1773,13 +1774,15 @@ ATF_TC_BODY(hid_drops, tc)
 }
 
 /*
- * Letting go of a link (K148): what waits ends with ECANCELED, the
- * channels close, and the link's later events are nobody's.
+ * Ending a link (K148, K149): what waits ends with ECANCELED, a link that
+ * is up gets an HCI_Disconnect (Vol 4 Part E, 7.1.6), the channels close,
+ * and the link's later events are nobody's.
  */
 ATF_TC_WITHOUT_HEAD(disconnect);
 ATF_TC_BODY(disconnect, tc)
 {
 	static const uint8_t move[3] = { 1, 2, 3 };
+	uint8_t p[16];
 	struct le *l;
 
 	/* No link, and a bad device. */
@@ -1798,6 +1801,7 @@ ATF_TC_BODY(disconnect, tc)
 	ev_done(4, ECANCELED);
 	ev_done(5, 0);
 	no_more_events();
+	cmd(0, NULL);			/* no handle yet: no Disconnect */
 	ATF_CHECK(!chan_open(&chans[0]) && !chan_open(&chans[1]));
 	/* The link that was coming is not adopted. */
 	le_conn(l, 0x40, 0, 1, mouse.addr, 0);
@@ -1817,11 +1821,17 @@ ATF_TC_BODY(disconnect, tc)
 	run(l);
 	ev_done(6, 0);
 	no_more_events();
+	/* Connection_Handle, then Reason: Remote User Terminated (0x13) */
+	ATF_REQUIRE_EQ(cmd(OP_DISCON, p), 3);
+	ATF_CHECK_EQ(le16dec(p), 0x40);
+	ATF_CHECK_EQ(p[2], 0x13);
+	status_ev(l, OP_DISCON, 0);
+	no_more_events();
 	ATF_CHECK(!chan_open(&chans[nchans - 2]) &&
 	    !chan_open(&chans[nchans - 1]));
 	/* The mouse's end finds the channel closed. */
 	ATF_CHECK(send(att_peer, move, sizeof(move), 0) < 0);
-	discon(l, 0x40, 0x08);
+	discon(l, 0x40, 0x16);		/* Connection Terminated by Local Host */
 	run(l);
 	no_more_events();
 	/* Connecting again works. */

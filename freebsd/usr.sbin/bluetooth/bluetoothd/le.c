@@ -95,6 +95,8 @@ int (*le_sockerror)(int) = sys_sockerror;
 #define	ERR_KEY_MISSING		0x06	/* PIN or Key Missing */
 #define	ERR_MIC_FAILURE		0x3d	/* Connection Terminated: MIC */
 #define	ERR_UNSPECIFIED		0x1f	/* Unspecified Error */
+#define	ERR_USER_ENDED		0x13	/* Remote User Terminated Connection,
+					   Vol 1 Part F, 2.19 */
 
 #define	KQ_WAKE			1	/* EVFILT_USER */
 #define	KQ_TIMER		2	/* EVFILT_TIMER */
@@ -136,7 +138,8 @@ struct conn {
 };
 
 /* What an hci_cmd() or hci_reconnect_set() callback needs to find. */
-enum ctx_kind { X_MASK, X_LE_MASK, X_SCAN_PARAMS, X_SCAN, X_ENC, X_LIST };
+enum ctx_kind { X_MASK, X_LE_MASK, X_SCAN_PARAMS, X_SCAN, X_ENC, X_LIST,
+    X_DISCON };
 
 struct ctx {
 	struct le	*l;
@@ -533,6 +536,7 @@ cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret __unused,
 		}
 		break;
 	case X_LIST:
+	case X_DISCON:
 		break;
 	}
 	free(x);
@@ -1718,8 +1722,25 @@ le_disconnect(struct le *l, uint32_t req, uint32_t dev)
 	if ((c = conn_by_dev(l, dev)) == NULL)
 		done(l, req, ENOTCONN);
 	else {
+		/*
+		 * The kernel ends only a link it made itself once its
+		 * channels close (ng_l2cap_con_unref()); one the controller
+		 * made from the auto-connect list stays up.  So a link with
+		 * a handle is ended here: HCI_Disconnect (Vol 4 Part E,
+		 * 7.1.6).  Its Disconnection Complete finds no connection.
+		 */
+		if (c->state != C_CONNECTING) {
+			ng_hci_discon_cp cp;
+
+			cp.con_handle = htole16(c->handle);
+			cp.reason = ERR_USER_ENDED;
+			if (command(l, X_DISCON, 0, 0, NG_HCI_OPCODE(
+			    NG_HCI_OGF_LINK_CONTROL, NG_HCI_OCF_DISCON), &cp,
+			    sizeof(cp)) != 0)
+				syslog(LOG_WARNING, "le: link not ended");
+		}
 		conn_fail(l, c, ECANCELED);
-		conn_free(c);	/* closing the channels ends the link */
+		conn_free(c);	/* closing the channels */
 		done(l, req, 0);
 	}
 	rearm(l);
