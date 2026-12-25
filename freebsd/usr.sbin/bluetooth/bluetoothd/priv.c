@@ -343,6 +343,15 @@ cmd_adapter_attach(const char *cmd, const nvlist_t *in, nvlist_t *out)
 			errno = ENXIO;
 		goto fail;
 	}
+	/*
+	 * Not until rc.d/bluetooth has finished: its last step, "hccontrol
+	 * initialize", sets INITED (ng_hci_main.c); before that it may still
+	 * reset the controller, undoing what bluetoothd sets up (K186).
+	 */
+	if ((st.state & NG_HCI_UNIT_READY) != NG_HCI_UNIT_READY) {
+		errno = ENXIO;
+		goto fail;
+	}
 	cap_rights_init(&rights, CAP_READ, CAP_WRITE, CAP_EVENT,
 	    CAP_GETSOCKOPT, CAP_SETSOCKOPT, CAP_IOCTL);
 	if ((error = give(s, &rights, hci_ioctls, nitems(hci_ioctls), out,

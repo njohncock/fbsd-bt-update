@@ -3413,6 +3413,31 @@ minute. Under K179 and K182 it restarted `bluetoothd` after SIGKILL each
 time. The difference here is an exit with status 1 within about a second
 of starting; not yet looked into.
 
+#### K186. E4b on the laptop, first try: attached before rc.d had finished (2026-12-25, Tested)
+`service bth onestart` on K185's build (`4d69ad19`) at 22:39:05: both
+devices came back by themselves. `service bluetooth restart ubt0` at
+22:39:20 (with the owner's agreement; it resets the controller, and
+printed `Reset failed, retrying.` once). At 22:39:25 `bluetoothd` logged
+`ubt0 was set up again; attaching again`, then `ubt0 is back`, then
+`reconnect list: Device not configured`: it had attached while
+`rc.d/bluetooth` was still setting the adapter up, and the auto-connect
+list was refused; the links were gone and the devices did not come back.
+
+The node's state tells the two apart (`hccontrol read_node_state`, 0x3
+once set up): `rc.d/bluetooth`'s last step, `hccontrol initialize`, sends
+`NGM_HCI_NODE_INIT`, which sets `NG_HCI_UNIT_INITED`
+(`sys/netgraph/bluetooth/hci/ng_hci_main.c`, lines 405 to 418;
+`NG_HCI_UNIT_READY` is CONNECTED and INITED, `ng_hci.h` lines 581 to
+583); before it, the script may still reset the controller. Fixed:
+`adapter_attach` answers `ENXIO` until the node is READY, so `bluetoothd`
+waits and tries again 5 seconds later. Clean build, no warnings,
+`bluetoothd` SHA-256 begins `22717e26da9db230`; 193 of 194 passed.
+
+Also seen: when the links went, the kernel detached both input devices
+(`bthid0`, `bthid1`) instead of keeping them: `hid_link_down()` closes an
+input device the kernel has not yet said READY for (`hid.c`, since C6).
+Not from E4b; not yet looked into.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
