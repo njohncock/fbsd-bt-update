@@ -2402,6 +2402,26 @@ test`: 176 of 176 passed. `client_test` clean under AddressSanitizer and
 UndefinedBehaviorSanitizer; leaks not checked. `btctl` is built only, as
 agreed. Nothing touched the adapter or `/var/run`.
 
+#### K142. Before task C8: the plan for the first working mouse (2026-12-25, Plan)
+Written before the test, as CLAUDE.md asks. Commit `0092e76`, whose
+programs are those of `e8bc4d1`. The laptop runs `/boot/kernel.btupdate`
+with the modules of task A9 (K121, K122), unchanged in code since (K123,
+K124); fbsd-ble's `hcsecd` and `bthidd` run. `bthid.ko` is
+`obj/modules/bthid.ko`, built from the source of task A7 (SHA-256 begins
+`ccae5f2f12576e0b`); `bluetoothd` and `btctl` are under `obj/prog`.
+
+Steps, each needing root and asked for at the time: load `bthid.ko`
+(stage 2, docs/testing.md); stop `bthidd` and `hcsecd` for this boot
+with `service ... onestop`, `rc.conf` untouched, so the Bluetooth mouse
+stops and Classic devices may not connect meanwhile; run
+`bluetoothd -d ubt0` as root, which makes `/var/db/bluetooth` and
+`/var/run/bluetoothd.sock`; with the mouse in pairing mode, `btctl scan`,
+the owner names the mouse, and `btctl pair`, which replaces its bond with
+fbsd-ble; then the boxes of the milestone in docs/checklists.md. A fault
+is fixed, committed and pushed before the next try. If the laptop
+crashes, it restarts on `/boot/kernel` by itself, and the dump is in
+`/var/crash` (docs/testing.md, section 3).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
