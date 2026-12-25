@@ -2989,6 +2989,7 @@ for, and are proposals until the owner or a test changes them.
 | D92 | `le_disconnect` ends a link that is up with HCI_Disconnect, reason Remote User Terminated Connection, since the kernel ends by itself only links it made. Decided by the owner | 3.2 | K149 |
 | D93 | Of the draft tracks D and E in docs/tasks.md, tasks L1 (`bluetoothd`'s Makefile builds `tests/`) and L2 (client.md section 11 brought in line with what exists) are agreed; the rest stays a draft for review. Decided by the owner | 3.2 | K162 |
 | D94 | Task D1 of the draft track D (the LE event mask constants in `ng_hci.h`) is agreed; the rest of tracks D and E stays a draft. Decided by the owner | 3.1 | K2, K163 |
+| D95 | Task D1 is done (K163): the LE event mask constants in `ng_hci.h` match Core, Vol 4 Part E, §7.8.1, checked constant by constant; nothing uses them, so nothing changes on the laptop. The Phase 1b box "the event constants match the specification" is ticked. Decided by the owner | 3.1 | K2, K163 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
