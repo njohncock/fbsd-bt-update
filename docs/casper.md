@@ -54,11 +54,12 @@ Requests and replies are nvlists. libcasper adds `cmd` and `error`.
 | --- | --- | --- |
 | `adapter_list` | Names | Finding adapters at startup |
 | `adapter_attach` | Raw HCI socket | Using an adapter |
+| `adapter_id` | The graph's node ID | Noticing the graph gone or rebuilt (E4b) |
 | `l2cap_connect` | Connecting socket | Reaching a device |
 | `l2cap_listen` | Listening socket | Classic devices that call us |
 | `bthid_open` | `/dev/bthid` | One per HID Service |
 
-A sixth, `sdpd_open`, arrives with the Classic engine (section 5).
+A seventh, `sdpd_open`, arrives with the Classic engine (section 5).
 
 ### Shared argument types
 
@@ -96,6 +97,7 @@ command `adapter_detach` take it down; that was dropped.
 | --- | --- | --- |
 | `hci` | descriptor | Rights: read, write, event, get and set socket options, and the ioctls below |
 | `created` | bool | Always false: the service builds no graph (D103) |
+| `id` | number | Netgraph's ID of `ubt0hci`, new for each graph (K176) |
 
 Allowed ioctls: `SIOC_HCI_RAW_NODE_` `INIT`, `GET_STATE`, `GET_BDADDR`,
 `GET_FEATURES`, `GET_BUFFER`, `GET_CON_LIST`, `GET_ROLE_SWITCH`,
@@ -114,6 +116,15 @@ address (K6), and an unbound raw socket receives from every adapter (K41).
 
 **When the adapter returns after being unplugged,** `bluetoothd` closes the
 old socket and calls this again.
+
+### `adapter_id`
+
+Takes `adapter`. Returns `id`, Netgraph's ID of `ubt0hci` (`NGM_NODEINFO`),
+or `ENXIO` if the node is missing. It only reads. `bluetoothd` asks every
+5 seconds (D107) and compares the answer with the `id` that
+`adapter_attach` returned: missing means the adapter is gone, a different
+ID means the graph was rebuilt, as after a resume, and the adapter must be
+set up again (D108).
 
 ### `l2cap_connect`
 

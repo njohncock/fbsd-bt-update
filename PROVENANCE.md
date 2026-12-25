@@ -3329,6 +3329,7 @@ for, and are proposals until the owner or a test changes them.
 | D105 | `hcsecd` does not run beside `bluetoothd`: Classic devices such as the speaker wait for Phase 3, when `bluetoothd` handles both. `bth` refuses while base's `hcsecd` or `bthidd` runs or is enabled (E4a). Decided by the owner | 3.7, O4 | D104 |
 | D106 | E4a and E4b agreed as in docs/tasks.md; E4c added (base's `hcsecd` and `bthidd` on our kernel). The AX201 fix (S2 `71d5549`) is kept in this project as its own driver patch, task L3, since it belongs to neither stack; corrects docs/reuse.md's "drop". How E4b notices the adapter going is still being discussed. Decided by the owner | 3.7 | K46, K173, K174 |
 | D107 | E4b notices its adapter going and coming back by checking every 5 seconds (option A); listening to `devd` may be added later if the delay matters. Decided by the owner | 3.5 | K173, K176 |
+| D108 | E4b tells a rebuilt graph from the old one by Netgraph's node ID: `adapter_attach` also returns the ID of `ubtNhci`, and a new read-only service command, `adapter_id`, returns its current ID or `ENXIO`; compared every 5 seconds. Not chosen: reading back the auto-connect setting, ambiguous whenever it is meant to be off. Decided by the owner | 3.6 | K176, D107 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
