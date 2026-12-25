@@ -52,6 +52,13 @@ struct fake {
 	bool			live;
 	uint8_t			addr[ENGINE_ADDR_SIZE];
 	uint32_t		start_req;
+	/* The adapter's graph (task E4b) */
+	int			nnew, nfree;
+	int			new_error;	/* le_new fails with it */
+	uint32_t		node_id;	/* given to le_new */
+	uint32_t		now_id;		/* le_adapter_id's answer */
+	int			id_error;	/* or this */
+	int			nid;		/* le_adapter_id calls */
 	char			name[ENGINE_NAME_MAX + 1];
 	/* le_reconnect_set: the calls and the last list */
 	int			nreconnect;

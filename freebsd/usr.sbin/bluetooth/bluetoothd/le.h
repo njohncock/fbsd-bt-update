@@ -69,6 +69,13 @@ void		 le_free(struct le *l);
 int		 le_fd(const struct le *l);
 /* The adapter's address, LSB first, read before le_new() returns. */
 void		 le_addr(const struct le *l, uint8_t addr[ENGINE_ADDR_SIZE]);
+/*
+ * The Netgraph ID of the adapter's HCI node when le_new() attached, and
+ * the ID it has now (0, or ENXIO if it is gone).  A different one means
+ * the graph was built again, as after a resume (D108).
+ */
+uint32_t	 le_node_id(const struct le *l);
+int		 le_adapter_id(const char *adapter, uint32_t *id);
 void		 le_run(struct le *l);
 
 int		 le_scan(struct le *l, uint32_t req, bool on);
@@ -136,7 +143,9 @@ int		 le_cancel(struct le *l, uint32_t req);
 int		 le_disconnect(struct le *l, uint32_t req, uint32_t dev);
 
 #ifdef LE_TESTING
-extern int	(*le_attach)(const char *adapter, int *hci, bool *created);
+extern int	(*le_attach)(const char *adapter, int *hci, bool *created,
+		    uint32_t *id);
+extern int	(*le_adapter_id_fn)(const char *adapter, uint32_t *id);
 extern int	(*le_l2cap)(const uint8_t source[6], const uint8_t peer[6],
 		    int peer_type, int channel, bool encrypted, int *sock);
 extern int	(*le_sockerror)(int fd);

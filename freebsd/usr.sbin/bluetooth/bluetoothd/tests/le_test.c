@@ -128,7 +128,7 @@ static int adapter = -1;		/* the test's end */
 static int attach_error;
 
 static int
-fake_attach(const char *name, int *hci, bool *created)
+fake_attach(const char *name, int *hci, bool *created, uint32_t *id)
 {
 	int sv[2];
 
@@ -141,6 +141,7 @@ fake_attach(const char *name, int *hci, bool *created)
 	adapter = sv[1];
 	*hci = sv[0];
 	*created = false;
+	*id = 7;
 	return (0);
 }
 

@@ -3348,6 +3348,48 @@ stand-in `hcsecd` process, not with the real `hcsecd` running); a
 restart after `bluetoothd` is killed, the devices coming back by
 themselves since L4.
 
+#### K184. Task E4b: bluetoothd follows the graph (2026-12-25, Tested; Compiled)
+`bluetoothd.casper`: `adapter_attach` also returns `id`, the Netgraph ID
+of `<adapter>hci`, read with `SIOC_HCI_RAW_NODE_LIST_NAMES` (the kernel
+copies each HCI node's `struct nodeinfo`, `ng_btsocket_hci_raw.c`;
+`id` is filled by `NGM_LISTNAMES`, `sys/netgraph/ng_base.c`; the field is
+`struct nodeinfo.id` in `ng_message.h`). The ID is read before the
+socket is bound, so a graph rebuilt in between shows as a changed ID at
+the next check rather than being hidden. New command `adapter_id`, the
+same `adapter` key and checks; `ENXIO` if there is no such node.
+
+`daemon.c`:
+- At start, no graph (`ENXIO`) is not an error: `bluetoothd` logs
+  `waiting for ubt0` and keeps going, with no devices until it attaches.
+- Every 5 seconds (`EVFILT_TIMER`, `daemon_check()`): the same ID, nothing
+  done; a different ID (`ubt0 was set up again`) or none (`ubt0 has
+  gone`): the engine is freed, its last events handled, a scan or a
+  pairing in progress answered `ENXIO`, every connected device told
+  disconnected and its input devices' link marked down, as when a device
+  sleeps (`hid_link_down`); then an attach is tried at once, and every 5
+  seconds after; `ubt0 is back` once it works. Each message is logged
+  once. A service error other than `ENXIO` changes nothing and is asked
+  again.
+- The input devices are kept across the gap, not closed, so a device that
+  comes back gets the same `hms`/`hkbd`; they are closed only if another
+  adapter, with another address, appears as `ubt0`, whose devices come
+  from its own directory in the store.
+- While there is no adapter, scan and pair answer `ENXIO`; forget works
+  on the store; the adapter's address is the last one's.
+- `bluetoothd` keeps its own copy of the store's descriptor for later
+  attaches (`dup()`; rights are kept).
+
+Tests: `daemon_test` `adapter_waits`, `adapter_gone` (with a descriptor
+count, unchanged after one gap and after 50 rebuilds), `adapter_rebuilt`
+(the same name, a new ID; then another adapter's address); `priv_test`
+argument checks for `adapter_id`. Two deliberate breaks (the ID not
+compared; a scan not answered when the adapter goes) were each caught;
+a first run of the second break used a stale build (two edits within
+one second), and was run again. Clean build, no warnings, `bluetoothd`
+SHA-256 begins `d214b40e21a4a1cd`; 193 of 194 passed, `drop` skipped;
+the same under ASan and UBSan. Not yet: the laptop, and `adapter_id` as
+root against a real graph.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

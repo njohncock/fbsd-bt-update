@@ -1002,6 +1002,187 @@ ATF_TC_BODY(hid_sleep, tc)
 	stop();
 }
 
+/*
+ * No graph yet, as at boot before devd has run (task E4b): bluetoothd
+ * starts, waits, and attaches once the graph is there.
+ */
+ATF_TC_WITHOUT_HEAD(adapter_waits);
+ATF_TC_BODY(adapter_waits, tc)
+{
+	struct device_store_device a;
+	struct daemon_device list[8];
+	uint8_t id[DAEMON_ID_SIZE];
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	nE = iE = 0;
+	now_ = 100;
+	daemon_clock = fclock;
+	hid_open = fb_open;
+	hid_ioctl = fb_ioctl;
+	fake_reset();
+	fake.new_error = ENXIO;
+	ATF_REQUIRE((storefd = open(".", O_RDONLY | O_DIRECTORY)) >= 0);
+	ATF_REQUIRE((D = daemon_new("ubt0", storefd, NULL, collect, NULL)) !=
+	    NULL);
+	close(storefd);			/* the daemon has its own */
+	ATF_CHECK(!fake.live);
+	ATF_CHECK_EQ(0, (int)daemon_devices(D, list, 8));
+	ATF_CHECK_EQ(ENXIO, daemon_scan(D, 1, true));
+	memset(id, 0xa1, sizeof(id));
+	ATF_CHECK_EQ(0, daemon_pair(D, 2, id, true, false));
+	run();
+	check_reply(2, ENXIO);
+	/* Still not there: tried again, nothing else. */
+	daemon_check(D);
+	ATF_CHECK_EQ(2, fake.nnew);
+	ATF_CHECK(!fake.live);
+	/* There: attached, the store read, the list set once started. */
+	fake.new_error = 0;
+	daemon_check(D);
+	ATF_CHECK_EQ(3, fake.nnew);
+	ATF_REQUIRE(fake.live);
+	ATF_CHECK_EQ(1, (int)daemon_devices(D, list, 8));
+	ev_done(fake.start_req, 0);
+	run();
+	ATF_REQUIRE_EQ(1, fake.nreconnect);
+	ATF_CHECK_EQ(0xa1, fake.list[0].addr[0]);
+	/* The same graph: nothing done. */
+	daemon_check(D);
+	ATF_CHECK_EQ(3, fake.nnew);
+	ATF_CHECK_EQ(0, fake.nfree);
+	no_more();
+	daemon_free(D);
+	D = NULL;
+}
+
+/* How many descriptors are open, to show nothing leaks. */
+static int
+open_fds(void)
+{
+	int fd, n;
+
+	for (fd = n = 0; fd < 1024; fd++)
+		if (fcntl(fd, F_GETFD) != -1)
+			n++;
+	return (n);
+}
+
+/*
+ * The adapter goes, as across a suspend (K176), and comes back: links let
+ * go, requests failed, the input device kept, everything set up again.
+ */
+ATF_TC_WITHOUT_HEAD(adapter_gone);
+ATF_TC_BODY(adapter_gone, tc)
+{
+	struct device_store_device a;
+	struct daemon_device list[8];
+	const struct daemon_event *e;
+	int fds, i;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	(void)mouse_ready(0xa1);
+	fb_record(&FB[0], BTHID_OP_READY, 0, 0, NULL, 0);
+	run();
+	fds = open_fds();
+	ATF_CHECK_EQ(0, daemon_scan(D, 5, true));
+	/* Gone. */
+	fake.id_error = ENXIO;
+	fake.new_error = ENXIO;
+	daemon_check(D);
+	ATF_CHECK_EQ(1, fake.nfree);
+	ATF_CHECK(!fake.live);
+	run();
+	check_reply(5, ENXIO);
+	if ((e = next(DAEMON_DEVICE)) != NULL)
+		ATF_CHECK(!e->device.connected);
+	ATF_REQUIRE_EQ(1, FB[0].nlink);
+	ATF_CHECK_EQ(0, FB[0].link[0]);
+	ATF_CHECK_EQ(1, daemon_inputs(D, a.id));	/* kept */
+	ATF_CHECK_EQ(1, (int)daemon_devices(D, list, 8));
+	ATF_CHECK_EQ(ENXIO, daemon_scan(D, 6, true));
+	/* Still gone: no second free. */
+	daemon_check(D);
+	ATF_CHECK_EQ(1, fake.nfree);
+	/* Back. */
+	fake.id_error = fake.new_error = 0;
+	fake.node_id = fake.now_id = 0x11;
+	daemon_check(D);
+	ATF_REQUIRE(fake.live);
+	ev_done(fake.start_req, 0);
+	run();
+	ATF_CHECK_EQ(2, fake.nreconnect);
+	(void)mouse_ready(0xa1);
+	ATF_CHECK_EQ(1, ncreate);		/* the same input device */
+	ATF_REQUIRE_EQ(2, FB[0].nlink);
+	ATF_CHECK_EQ(1, FB[0].link[1]);
+	ATF_CHECK_EQ(fds, open_fds());
+	/* Many times over, gone and rebuilt: still nothing left behind. */
+	for (i = 0; i < 50; i++) {
+		fake.node_id = fake.now_id = (uint32_t)(0x100 + i);
+		daemon_check(D);
+		ev_done(fake.start_req, 0);
+		run();
+	}
+	ATF_CHECK_EQ(54, fake.nnew);	/* 1 + 2 while gone + 1 + 50 */
+	ATF_CHECK_EQ(fds, open_fds());
+	iE = nE;
+	stop();
+}
+
+/*
+ * The graph built again between two checks (K176's nine seconds): the
+ * name is the same, the ID is not (D108).  Let go and attached again at
+ * once; a different adapter in its place brings its own devices.
+ */
+ATF_TC_WITHOUT_HEAD(adapter_rebuilt);
+ATF_TC_BODY(adapter_rebuilt, tc)
+{
+	struct device_store_device a;
+	struct daemon_device list[8];
+	uint8_t addr[ENGINE_ADDR_SIZE];
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	(void)mouse_ready(0xa1);
+	fake.now_id = 0x11;
+	fake.node_id = 0x11;
+	daemon_check(D);
+	ATF_CHECK_EQ(1, fake.nfree);
+	ATF_CHECK_EQ(2, fake.nnew);
+	ATF_REQUIRE(fake.live);
+	run();
+	(void)next(DAEMON_DEVICE);		/* let go */
+	ev_done(fake.start_req, 0);
+	run();
+	ATF_CHECK_EQ(2, fake.nreconnect);
+	ATF_CHECK_EQ(1, (int)fake.nlist);
+	/* The service could not tell: nothing let go, asked again later. */
+	fake.id_error = EIO;
+	daemon_check(D);
+	ATF_CHECK_EQ(1, fake.nfree);
+	fake.id_error = 0;
+	/* Another adapter as ubt0: none of the first one's devices. */
+	fake.addr[0] = 0xdd;
+	fake.now_id = fake.node_id = 0x12;
+	daemon_check(D);
+	ATF_REQUIRE(fake.live);
+	ATF_CHECK_EQ(0, (int)daemon_devices(D, list, 8));
+	ATF_CHECK_EQ(-1, daemon_inputs(D, a.id));	/* no such device */
+	ATF_CHECK(send(FB[0].peer, "x", 1, 0) < 0);	/* its input closed */
+	daemon_addr(D, addr);
+	ATF_CHECK_EQ(0xdd, addr[0]);
+	ATF_CHECK_EQ(0, faccessat(storefd, "001122aabbdd", F_OK, 0));
+	ev_done(fake.start_req, 0);
+	run();
+	ATF_CHECK_EQ(0, (int)fake.nlist);
+	iE = nE;
+	stop();
+}
+
 /* The kernel's requests and failures. */
 ATF_TC_WITHOUT_HEAD(hid_kernel);
 ATF_TC_BODY(hid_kernel, tc)
@@ -1335,6 +1516,9 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, forgetting);
 	ATF_TP_ADD_TC(tp, hid_mouse);
 	ATF_TP_ADD_TC(tp, hid_sleep);
+	ATF_TP_ADD_TC(tp, adapter_waits);
+	ATF_TP_ADD_TC(tp, adapter_gone);
+	ATF_TP_ADD_TC(tp, adapter_rebuilt);
 	ATF_TP_ADD_TC(tp, hid_kernel);
 	ATF_TP_ADD_TC(tp, hid_services);
 	ATF_TP_ADD_TC(tp, hid_refused);

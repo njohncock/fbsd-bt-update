@@ -56,6 +56,8 @@
 #define	EREQS_MAX	64
 #define	RECONNECT_MAX	32	/* the kernel's auto-connect list */
 #define	KQ_WAKE		1	/* EVFILT_USER */
+#define	KQ_CHECK	2	/* EVFILT_TIMER: is the adapter still there? */
+#define	CHECK_MS	5000	/* every 5 seconds (D107) */
 
 struct dev {
 	bool			used;
@@ -93,10 +95,18 @@ struct pairing {
 };
 
 struct daemon {
-	struct le		*le;
+	struct le		*le;		/* NULL while there is no adapter */
 	struct hid		*hid;
 	int			 kq;
-	int			 dirfd;
+	int			 dirfd;		/* -1 until the first attach */
+	int			 storefd;
+	char			 adapter[16];
+	bool			 named;
+	char			 name[ENGINE_NAME_MAX + 1];
+	bool			 have_addr;
+	uint8_t			 addr[ENGINE_ADDR_SIZE];
+	bool			 said_waiting;	/* logged once */
+	int			 attach_error;	/* last one logged */
 	daemon_event_fn		*fn;
 	void			*arg;
 	uint32_t		 next_num, next_ereq;
@@ -127,6 +137,8 @@ time_t	(*daemon_clock)(void) = real_clock;
 
 static engine_event_fn	on_engine;
 static hid_send_fn	hid_send;
+static void	handle(struct daemon *, const struct engine_event *);
+static void	pair_done(struct daemon *, int);
 
 /* Queues an event for the client, given by daemon_run(). */
 static void
@@ -329,6 +341,8 @@ reconnect(struct daemon *d)
 	size_t n;
 	int i, error;
 
+	if (d->le == NULL)
+		return;		/* set again when the adapter is back */
 	n = 0;
 	for (i = 0; i < DEVS_MAX; i++) {
 		struct dev *v = &d->devs[i];
@@ -378,12 +392,175 @@ store_log(void *arg, const char *file, const char *what)
 	log_msg(LOG_WARNING, "store: %s: %s", file, what);
 }
 
+/*
+ * The devices of the adapter at addr, from its directory in the store.
+ * A different adapter in the same place (another dongle as ubt0) has
+ * its own devices, so those of the last one are let go first.
+ */
+static int
+load_devices(struct daemon *d, const uint8_t addr[ENGINE_ADDR_SIZE])
+{
+	char dir[2 * ENGINE_ADDR_SIZE + 1];
+	int i, fd;
+
+	if (d->have_addr && memcmp(d->addr, addr, ENGINE_ADDR_SIZE) == 0)
+		return (0);
+	(void)snprintf(dir, sizeof(dir), "%02x%02x%02x%02x%02x%02x",
+	    addr[5], addr[4], addr[3], addr[2], addr[1], addr[0]);
+	if (mkdirat(d->storefd, dir, 0700) != 0 && errno != EEXIST)
+		return (-1);
+	if ((fd = openat(d->storefd, dir,
+	    O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0)
+		return (-1);
+	for (i = 0; i < DEVS_MAX; i++)
+		if (d->devs[i].used) {
+			hid_remove(d->hid, d->devs[i].num);
+			dev_free(&d->devs[i]);
+		}
+	if (d->dirfd >= 0)
+		close(d->dirfd);
+	d->dirfd = fd;
+	memcpy(d->addr, addr, ENGINE_ADDR_SIZE);
+	d->have_addr = true;
+	if (device_store_load(d->dirfd, geteuid(), store_found, store_log,
+	    d) < 0)
+		return (-1);
+	return (0);
+}
+
+/*
+ * Attaches to the adapter's graph, as /etc/rc.d/bluetooth built it
+ * (D103).  0, or an errno: ENXIO while there is no graph.
+ */
+static int
+attach(struct daemon *d)
+{
+	uint8_t addr[ENGINE_ADDR_SIZE];
+	struct kevent k;
+	struct ereq *r;
+	int error;
+
+	if ((r = ereq_new(d, E_START)) == NULL)
+		return (ENOMEM);
+	if ((d->le = le_new(d->adapter, r->num, on_engine, d)) == NULL) {
+		error = errno;
+		r->used = false;
+		return (error);
+	}
+	le_addr(d->le, addr);
+	if (load_devices(d, addr) != 0) {
+		error = errno;
+		log_msg(LOG_ERR, "%s: the store: %s", d->adapter,
+		    strerror(error));
+		goto fail;
+	}
+	if (d->named && (error = le_set_name(d->le, d->name)) != 0)
+		log_msg(LOG_WARNING, "name \"%s\" not used: %s", d->name,
+		    strerror(error));
+	EV_SET(&k, le_fd(d->le), EVFILT_READ, EV_ADD, 0, 0, NULL);
+	if (kevent(d->kq, &k, 1, NULL, 0, NULL) != 0) {
+		error = errno;
+		goto fail;
+	}
+	d->attach_error = 0;
+	return (0);
+fail:
+	le_free(d->le);
+	d->le = NULL;
+	d->neq = 0;	/* only the start, cancelled */
+	r->used = false;
+	return (error);
+}
+
+/*
+ * The adapter has gone, or its graph was built again: everything on it
+ * is let go as if each link had dropped, and what was asked of it fails.
+ * The devices and the clients stay.
+ */
+static void
+detach(struct daemon *d)
+{
+	size_t i;
+	int j;
+
+	le_free(d->le);		/* its last events, queued by on_engine */
+	d->le = NULL;
+	for (i = 0; i < d->neq; i++) {
+		handle(d, &d->eq[i]);
+		explicit_bzero(&d->eq[i], sizeof(d->eq[i]));
+	}
+	d->neq = 0;
+	for (j = 0; j < EREQS_MAX; j++) {
+		struct ereq *r = &d->ereqs[j], copy;
+
+		if (!r->used)
+			continue;
+		copy = *r;
+		r->used = false;
+		if (copy.kind == E_SCAN)
+			reply(d, copy.req, ENXIO);
+		else if (copy.kind == E_PAIR && d->p.active &&
+		    d->p.ereq == copy.num)
+			pair_done(d, ENXIO);
+	}
+	for (j = 0; j < DEVS_MAX; j++) {
+		struct dev *v = &d->devs[j];
+
+		if (!v->used || !v->connected)
+			continue;
+		v->connected = v->secured = false;
+		services_free(v);
+		hid_link_down(d->hid, v->num);
+		if (v->known)
+			tell_device(d, v, false, DAEMON_W_NONE);
+	}
+}
+
+void
+daemon_check(struct daemon *d)
+{
+	uint32_t id;
+	int error;
+
+	if (d->le != NULL) {
+		if ((error = le_adapter_id(d->adapter, &id)) == 0 &&
+		    id == le_node_id(d->le))
+			return;
+		if (error == 0)
+			log_msg(LOG_INFO, "%s was set up again; attaching "
+			    "again", d->adapter);
+		else if (error == ENXIO)
+			log_msg(LOG_INFO, "%s has gone; waiting for it",
+			    d->adapter);
+		else {
+			/* The service can't tell: try again next time. */
+			log_msg(LOG_WARNING, "%s: %s", d->adapter,
+			    strerror(error));
+			return;
+		}
+		detach(d);
+		d->said_waiting = true;
+	}
+	if ((error = attach(d)) == 0) {
+		if (d->said_waiting)
+			log_msg(LOG_INFO, "%s is back", d->adapter);
+		d->said_waiting = false;
+		return;
+	}
+	if (error == ENXIO) {
+		if (!d->said_waiting)
+			log_msg(LOG_INFO, "waiting for %s", d->adapter);
+		d->said_waiting = true;
+	} else if (error != d->attach_error)
+		log_msg(LOG_WARNING, "%s not attached: %s", d->adapter,
+		    strerror(error));
+	d->attach_error = error;
+}
+
 struct daemon *
 daemon_new(const char *adapter, int storefd, const char *name,
     daemon_event_fn *fn, void *arg)
 {
-	uint8_t addr[ENGINE_ADDR_SIZE];
-	char dir[2 * ENGINE_ADDR_SIZE + 1];
 	struct daemon *d;
 	struct kevent k[2];
 	int error;
@@ -392,33 +569,36 @@ daemon_new(const char *adapter, int storefd, const char *name,
 		return (NULL);
 	d->fn = fn;
 	d->arg = arg;
-	d->dirfd = -1;
+	d->dirfd = d->storefd = -1;
 	d->next_num = d->next_ereq = 1;
+	if (strlcpy(d->adapter, adapter, sizeof(d->adapter)) >=
+	    sizeof(d->adapter)) {
+		errno = EINVAL;
+		goto fail;
+	}
+	if (name != NULL) {
+		d->named = true;
+		(void)strlcpy(d->name, name, sizeof(d->name));
+	}
 	if ((d->kq = kqueue()) < 0)
 		goto fail;
-	if ((d->le = le_new(adapter, ereq_new(d, E_START)->num,
-	    on_engine, d)) == NULL)
+	/* Kept: an adapter that comes later, or another one (load_devices). */
+	if ((d->storefd = dup(storefd)) < 0)
 		goto fail;
-	le_addr(d->le, addr);
-	(void)snprintf(dir, sizeof(dir), "%02x%02x%02x%02x%02x%02x",
-	    addr[5], addr[4], addr[3], addr[2], addr[1], addr[0]);
-	if (mkdirat(storefd, dir, 0700) != 0 && errno != EEXIST)
-		goto fail;
-	if ((d->dirfd = openat(storefd, dir,
-	    O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0)
-		goto fail;
-	if (device_store_load(d->dirfd, geteuid(), store_found, store_log,
-	    d) < 0)
-		goto fail;
-	if (name != NULL && (error = le_set_name(d->le, name)) != 0)
-		log_msg(LOG_WARNING, "name \"%s\" not used: %s", name,
-		    strerror(error));
 	if ((d->hid = hid_new(d->kq, hid_send, d)) == NULL)
 		goto fail;
-	EV_SET(&k[0], le_fd(d->le), EVFILT_READ, EV_ADD, 0, 0, NULL);
+	EV_SET(&k[0], KQ_CHECK, EVFILT_TIMER, EV_ADD, 0, CHECK_MS, NULL);
 	EV_SET(&k[1], KQ_WAKE, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
 	if (kevent(d->kq, k, 2, NULL, 0, NULL) != 0)
 		goto fail;
+	/* No graph yet, as at boot before devd has run: wait for it. */
+	if ((error = attach(d)) == ENXIO) {
+		log_msg(LOG_INFO, "waiting for %s", d->adapter);
+		d->said_waiting = true;
+	} else if (error != 0) {
+		errno = error;
+		goto fail;
+	}
 	return (d);
 fail:
 	error = errno;
@@ -448,6 +628,8 @@ daemon_free(struct daemon *d)
 	explicit_bzero(&d->p, sizeof(d->p));
 	if (d->dirfd >= 0)
 		close(d->dirfd);
+	if (d->storefd >= 0)
+		close(d->storefd);
 	if (d->kq >= 0)
 		close(d->kq);
 	free(d);
@@ -495,7 +677,7 @@ hid_send(void *arg, uint32_t dev, int index, const uint8_t *report,
 	struct daemon *d = arg;
 	struct ereq *r;
 
-	if ((r = ereq_new(d, E_SEND)) == NULL)
+	if (d->le == NULL || (r = ereq_new(d, E_SEND)) == NULL)
 		return;
 	if (le_hid_send(d->le, r->num, dev, index, report, len) != 0)
 		r->used = false;
@@ -675,6 +857,8 @@ done(struct daemon *d, const struct engine_event *ev)
 	r->used = false;
 	switch (copy.kind) {
 	case E_START:
+		if (ev->error == ECANCELED)
+			break;		/* the adapter went first */
 		if (ev->error != 0)
 			log_msg(LOG_ERR, "adapter not started: %s",
 			    strerror(ev->error));
@@ -813,7 +997,8 @@ handle(struct daemon *d, const struct engine_event *ev)
 			break;
 		if (!d->p.agreed)
 			d->p.refused = true;
-		(void)le_answer(d->le, d->p.ereq, d->p.agreed);
+		if (d->le != NULL)
+			(void)le_answer(d->le, d->p.ereq, d->p.agreed);
 		break;
 	case ENGINE_QUESTION:
 		if (d->p.active && ev->req == d->p.ereq) {
@@ -867,7 +1052,12 @@ daemon_run(struct daemon *d)
 		for (j = 0; j < m; j++) {
 			if (k[j].filter == EVFILT_USER)
 				continue;
-			if ((int)k[j].ident == le_fd(d->le)) {
+			if (k[j].filter == EVFILT_TIMER) {
+				daemon_check(d);
+				continue;
+			}
+			if (d->le != NULL &&
+			    (int)k[j].ident == le_fd(d->le)) {
 				le_run(d->le);
 				for (i = 0; i < d->neq; i++) {
 					handle(d, &d->eq[i]);
@@ -900,6 +1090,8 @@ daemon_scan(struct daemon *d, uint32_t req, bool on)
 	struct ereq *r;
 	int error;
 
+	if (d->le == NULL)
+		return (ENXIO);
 	if ((r = ereq_new(d, E_SCAN)) == NULL)
 		return (ENOMEM);
 	r->req = req;
@@ -920,6 +1112,10 @@ daemon_pair(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE],
 	struct dev *v;
 	int error;
 
+	if (d->le == NULL) {
+		reply(d, req, ENXIO);
+		return (0);
+	}
 	if (d->p.active) {
 		reply(d, req, EBUSY);
 		return (0);
@@ -949,7 +1145,7 @@ daemon_pair(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE],
 int
 daemon_cancel(struct daemon *d, uint32_t req)
 {
-	if (!d->p.active || d->p.req != req)
+	if (!d->p.active || d->p.req != req || d->le == NULL)
 		return (ENOENT);
 	return (le_cancel(d->le, d->p.ereq));
 }
@@ -975,7 +1171,9 @@ daemon_forget(struct daemon *d, uint32_t req,
 	}
 	hid_remove(d->hid, v->num);
 	/* A forgotten device keeps no link (store.md, section 6). */
-	if ((r = ereq_new(d, E_DISCONNECT)) == NULL)
+	if (d->le == NULL)
+		;		/* no adapter, no link */
+	else if ((r = ereq_new(d, E_DISCONNECT)) == NULL)
 		log_msg(LOG_ERR, "link not let go: too many requests");
 	else if (le_disconnect(d->le, r->num, v->num) != 0)
 		r->used = false;
@@ -989,7 +1187,8 @@ daemon_forget(struct daemon *d, uint32_t req,
 void
 daemon_addr(const struct daemon *d, uint8_t addr[ENGINE_ADDR_SIZE])
 {
-	le_addr(d->le, addr);
+	/* The last adapter's while there is none; zero before the first. */
+	memcpy(addr, d->addr, ENGINE_ADDR_SIZE);
 }
 
 size_t

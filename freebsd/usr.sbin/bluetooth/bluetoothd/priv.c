@@ -194,31 +194,67 @@ give(int fd, const cap_rights_t *rights, const cap_ioctl_t *ioctls,
 	return (0);
 }
 
+/* The HCI nodes there are: their names and IDs; how many, or -errno. */
 static int
-cmd_adapter_list(const char *cmd, const nvlist_t *in, nvlist_t *out)
+hci_nodes(struct nodeinfo ni[PRIV_ADAPTERS_MAX])
 {
 	struct ng_btsocket_hci_raw_node_list_names rp;
-	struct nodeinfo ni[PRIV_ADAPTERS_MAX];
-	const char *names[PRIV_ADAPTERS_MAX];
-	size_t i, n, len;
 	int s, error;
 
-	if ((error = check_keys(cmd, in, NULL, 0)) != 0)
-		return (error);
 	s = socket(PF_BLUETOOTH, SOCK_RAW | SOCK_CLOEXEC, BLUETOOTH_PROTO_HCI);
 	if (s < 0)
-		return (errno);
-	memset(ni, 0, sizeof(ni));
+		return (-errno);
+	memset(ni, 0, PRIV_ADAPTERS_MAX * sizeof(ni[0]));
 	rp.num_names = PRIV_ADAPTERS_MAX;
 	rp.names = ni;
 	if (ioctl(s, SIOC_HCI_RAW_NODE_LIST_NAMES, &rp, sizeof(rp)) != 0) {
 		error = errno;
 		close(s);
-		return (error);
+		return (-error);
 	}
 	close(s);
+	return ((int)(rp.num_names < PRIV_ADAPTERS_MAX ? rp.num_names :
+	    PRIV_ADAPTERS_MAX));
+}
+
+/*
+ * The Netgraph ID of adapter's HCI node, which is new each time the graph
+ * is built (D108); ENXIO if there is none.
+ */
+static int
+node_id(const char *adapter, uint32_t *id)
+{
+	struct nodeinfo ni[PRIV_ADAPTERS_MAX];
+	char name[PRIV_ADAPTER_NAME_SIZE + 3];
+	int i, n;
+
+	if ((n = hci_nodes(ni)) < 0)
+		return (-n);
+	(void)snprintf(name, sizeof(name), "%shci", adapter);
+	for (i = 0; i < n; i++) {
+		ni[i].name[sizeof(ni[i].name) - 1] = '\0';
+		if (strcmp(ni[i].name, name) == 0) {
+			*id = ni[i].id;
+			return (0);
+		}
+	}
+	return (ENXIO);
+}
+
+static int
+cmd_adapter_list(const char *cmd, const nvlist_t *in, nvlist_t *out)
+{
+	struct nodeinfo ni[PRIV_ADAPTERS_MAX];
+	const char *names[PRIV_ADAPTERS_MAX];
+	size_t i, n, len;
+	int m, error;
+
+	if ((error = check_keys(cmd, in, NULL, 0)) != 0)
+		return (error);
+	if ((m = hci_nodes(ni)) < 0)
+		return (-m);
 	/* HCI nodes are named "ubtNhci" by /etc/rc.d/bluetooth (K40). */
-	for (i = n = 0; i < rp.num_names && i < PRIV_ADAPTERS_MAX; i++) {
+	for (i = n = 0; i < (size_t)m; i++) {
 		ni[i].name[sizeof(ni[i].name) - 1] = '\0';
 		len = strlen(ni[i].name);
 		if (len < 3 || strcmp(ni[i].name + len - 3, "hci") != 0 ||
@@ -252,6 +288,7 @@ cmd_adapter_attach(const char *cmd, const nvlist_t *in, nvlist_t *out)
 	struct sockaddr_hci sa;
 	cap_rights_t rights;
 	const char *adapter;
+	uint32_t id;
 	int s, error;
 
 	if ((error = check_keys(cmd, in, attach_keys, nitems(attach_keys))))
@@ -259,6 +296,13 @@ cmd_adapter_attach(const char *cmd, const nvlist_t *in, nvlist_t *out)
 	adapter = nvlist_get_string(in, "adapter");
 	if (!adapter_name_ok(adapter, strlen(adapter)))
 		return (refuse(EINVAL, cmd, "bad adapter name"));
+	/*
+	 * The ID first: if the graph is rebuilt between this and the bind,
+	 * the next adapter_id differs and bluetoothd attaches again, where
+	 * an ID read afterwards could hide that the socket has the old one.
+	 */
+	if ((error = node_id(adapter, &id)) != 0)
+		return (error);
 
 	memset(&sa, 0, sizeof(sa));
 	sa.hci_len = sizeof(sa);
@@ -289,11 +333,30 @@ cmd_adapter_attach(const char *cmd, const nvlist_t *in, nvlist_t *out)
 	    "hci")) != 0)
 		return (error);
 	nvlist_add_bool(out, "created", false);
+	nvlist_add_number(out, "id", id);
 	return (0);
 fail:
 	error = errno;
 	close(s);
 	return (error);
+}
+
+static int
+cmd_adapter_id(const char *cmd, const nvlist_t *in, nvlist_t *out)
+{
+	const char *adapter;
+	uint32_t id;
+	int error;
+
+	if ((error = check_keys(cmd, in, attach_keys, nitems(attach_keys))))
+		return (error);
+	adapter = nvlist_get_string(in, "adapter");
+	if (!adapter_name_ok(adapter, strlen(adapter)))
+		return (refuse(EINVAL, cmd, "bad adapter name"));
+	if ((error = node_id(adapter, &id)) != 0)
+		return (error);
+	nvlist_add_number(out, "id", id);
+	return (0);
 }
 
 static const struct key connect_keys[] = {
@@ -446,6 +509,8 @@ priv_command(const char *cmd, const nvlist_t *limits __unused, nvlist_t *in,
 		return (cmd_adapter_list(cmd, in, out));
 	if (strcmp(cmd, "adapter_attach") == 0)
 		return (cmd_adapter_attach(cmd, in, out));
+	if (strcmp(cmd, "adapter_id") == 0)
+		return (cmd_adapter_id(cmd, in, out));
 	if (strcmp(cmd, "l2cap_connect") == 0)
 		return (cmd_l2cap_connect(cmd, in, out));
 	if (strcmp(cmd, "l2cap_listen") == 0)
@@ -638,7 +703,8 @@ priv_adapter_list(char names[][PRIV_ADAPTER_NAME_SIZE], size_t max,
 }
 
 int
-priv_adapter_attach(const char *adapter, int *hci, bool *created)
+priv_adapter_attach(const char *adapter, int *hci, bool *created,
+    uint32_t *id)
 {
 	nvlist_t *in, *out;
 	int error;
@@ -649,12 +715,35 @@ priv_adapter_attach(const char *adapter, int *hci, bool *created)
 	if ((error = call("adapter_attach", in, &out)) != 0)
 		return (error);
 	if (!nvlist_exists_bool(out, "created") ||
+	    !nvlist_exists_number(out, "id") ||
+	    nvlist_get_number(out, "id") > UINT32_MAX ||
 	    !nvlist_exists_descriptor(out, "hci")) {
 		nvlist_destroy(out);
 		return (EPROTO);
 	}
 	*created = nvlist_get_bool(out, "created");
+	*id = (uint32_t)nvlist_get_number(out, "id");
 	*hci = nvlist_take_descriptor(out, "hci");
+	nvlist_destroy(out);
+	return (0);
+}
+
+int
+priv_adapter_id(const char *adapter, uint32_t *id)
+{
+	nvlist_t *in, *out;
+	int error;
+
+	if ((in = nvlist_create(0)) != NULL)
+		nvlist_add_string(in, "adapter", adapter);
+	if ((error = call("adapter_id", in, &out)) != 0)
+		return (error);
+	if (!nvlist_exists_number(out, "id") ||
+	    nvlist_get_number(out, "id") > UINT32_MAX) {
+		nvlist_destroy(out);
+		return (EPROTO);
+	}
+	*id = (uint32_t)nvlist_get_number(out, "id");
 	nvlist_destroy(out);
 	return (0);
 }

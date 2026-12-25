@@ -107,8 +107,10 @@ struct daemon;
 /*
  * Starts on adapter, such as "ubt0", with its devices in the directory
  * named by its address under storefd (/var/db/bluetooth), made if it is
- * missing.  name: the name the GATT server gives, or NULL for the
- * engine's own.  NULL, with errno, if it could not start.
+ * missing; storefd is copied, and the caller may close its own.  name:
+ * the name the GATT server gives, or NULL for the engine's own.  If the
+ * adapter's graph is not there yet, it waits for it.  NULL, with errno,
+ * if it could not start.
  */
 struct daemon	*daemon_new(const char *adapter, int storefd,
 		    const char *name, daemon_event_fn *fn, void *arg);
@@ -116,6 +118,13 @@ void		 daemon_free(struct daemon *d);
 /* Readable when daemon_run() has work. */
 int		 daemon_fd(const struct daemon *d);
 void		 daemon_run(struct daemon *d);
+/*
+ * Is the adapter still there, and is it the same graph?  If it has gone
+ * or was built again, everything on it is let go and it is attached
+ * again once it is back (task E4b, D107, D108).  daemon_run() calls it
+ * every 5 seconds; tests call it themselves.
+ */
+void		 daemon_check(struct daemon *d);
 
 int		 daemon_scan(struct daemon *d, uint32_t req, bool on);
 int		 daemon_pair(struct daemon *d, uint32_t req,

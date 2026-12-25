@@ -187,6 +187,10 @@ ATF_TC_BODY(bad_arguments, tc)
 	in = nvlist_create(0);
 	nvlist_add_binary(in, "adapter", "ubt0", 4);
 	expect("adapter as binary", "adapter_attach", in, EINVAL);
+	expect("id: adapter missing", "adapter_id", nvlist_create(0), EINVAL);
+	in = nvlist_create(0);
+	nvlist_add_number(in, "adapter", 0);
+	expect("id: adapter as number", "adapter_id", in, EINVAL);
 	in = nvlist_create(0);
 	nvlist_add_string(in, "channel", "att");
 	expect("listen without source", "l2cap_listen", in, EINVAL);
@@ -206,7 +210,7 @@ ATF_TC_BODY(not_allowed, tc)
 	static const char *off[] = { "sdp", "hid-control", "hid-interrupt",
 	    "avctp", "avdtp", "ATT", "att ", "", "rfcomm" };
 	static const char *cmds[] = { "adapter_list", "bthid_open",
-	    "adapter_attach", "l2cap_connect", "l2cap_listen" };
+	    "adapter_attach", "adapter_id", "l2cap_connect", "l2cap_listen" };
 	nvlist_t *in;
 	size_t i;
 
@@ -263,6 +267,9 @@ ATF_TC_BODY(adapter_names, tc)
 		in = nvlist_create(0);
 		nvlist_add_string(in, "adapter", bad[i]);
 		expect(bad[i], "adapter_attach", in, EINVAL);
+		in = nvlist_create(0);
+		nvlist_add_string(in, "adapter", bad[i]);
+		expect(bad[i], "adapter_id", in, EINVAL);
 	}
 	ATF_CHECK(strstr(last_log, "bad adapter name") != NULL);
 }
@@ -498,6 +505,9 @@ ATF_TC_BODY(service_survives, tc)
 		in = nvlist_create(0);
 		nvlist_add_string(in, "adapter", names[i]);
 		ATF_CHECK_EQ(through("adapter_attach", in), EINVAL);
+		in = nvlist_create(0);
+		nvlist_add_string(in, "adapter", names[i]);
+		ATF_CHECK_EQ(through("adapter_id", in), EINVAL);
 	}
 	/* libcasper's own commands: no limit function, so no limits. */
 	in = nvlist_create(0);

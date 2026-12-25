@@ -66,7 +66,9 @@ sys_sockerror(int fd)
 }
 
 #ifdef LE_TESTING
-int (*le_attach)(const char *, int *, bool *) = priv_adapter_attach;
+int (*le_attach)(const char *, int *, bool *, uint32_t *) =
+    priv_adapter_attach;
+int (*le_adapter_id_fn)(const char *, uint32_t *) = priv_adapter_id;
 int (*le_l2cap)(const uint8_t *, const uint8_t *, int, int, bool, int *) =
     priv_l2cap_connect;
 int (*le_sockerror)(int) = sys_sockerror;
@@ -75,11 +77,13 @@ ssize_t (*le_send)(int, const void *, size_t, int) = send;
 #define	L2CAP		le_l2cap
 #define	SOCKERROR	le_sockerror
 #define	SEND		le_send
+#define	ADAPTER_ID	le_adapter_id_fn
 #else
 #define	ATTACH		priv_adapter_attach
 #define	L2CAP		priv_l2cap_connect
 #define	SOCKERROR	sys_sockerror
 #define	SEND		send
+#define	ADAPTER_ID	priv_adapter_id
 #endif
 
 /* The default event mask (7.3.1, bits 0 to 44) and LE Meta, bit 61. */
@@ -165,6 +169,7 @@ struct le {
 	struct hci		*hci;
 	int			 kq;
 	uint8_t			 addr[ENGINE_ADDR_SIZE];
+	uint32_t		 node_id;	/* the graph's (D108) */
 	char			 name[ENGINE_NAME_MAX + 1];	/* GAP */
 	bool			 freeing;
 	uint32_t		 next_id;
@@ -1408,7 +1413,7 @@ le_new(const char *adapter, uint32_t req, engine_event_fn *fn, void *arg)
 	EV_SET(&k, KQ_WAKE, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
 	if (kevent(l->kq, &k, 1, NULL, 0, NULL) != 0)
 		goto fail;
-	if ((error = ATTACH(adapter, &fd, &created)) != 0) {
+	if ((error = ATTACH(adapter, &fd, &created, &l->node_id)) != 0) {
 		errno = error;
 		goto fail;
 	}
@@ -1453,6 +1458,18 @@ void
 le_addr(const struct le *l, uint8_t addr[ENGINE_ADDR_SIZE])
 {
 	memcpy(addr, l->addr, ENGINE_ADDR_SIZE);
+}
+
+uint32_t
+le_node_id(const struct le *l)
+{
+	return (l->node_id);
+}
+
+int
+le_adapter_id(const char *adapter, uint32_t *id)
+{
+	return (ADAPTER_ID(adapter, id));
 }
 
 void

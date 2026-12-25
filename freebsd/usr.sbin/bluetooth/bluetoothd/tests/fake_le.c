@@ -43,6 +43,7 @@ struct le {
 	int			 pipe[2];
 	struct engine_event	 q[QUEUE_MAX];
 	int			 nq;
+	uint32_t		 node_id;
 };
 
 struct fake	fake;
@@ -58,6 +59,7 @@ fake_reset(void)
 	fake.addr[3] = 0x22;
 	fake.addr[4] = 0x11;
 	fake.addr[5] = 0x00;
+	fake.node_id = fake.now_id = 0x10;
 }
 
 void
@@ -75,6 +77,11 @@ le_new(const char *adapter, uint32_t req, engine_event_fn *fn, void *arg)
 	struct le *l;
 
 	(void)adapter;
+	fake.nnew++;
+	if (fake.new_error != 0) {
+		errno = fake.new_error;
+		return (NULL);
+	}
 	if ((l = calloc(1, sizeof(*l))) == NULL)
 		return (NULL);
 	if (pipe2(l->pipe, O_NONBLOCK) != 0) {
@@ -83,6 +90,7 @@ le_new(const char *adapter, uint32_t req, engine_event_fn *fn, void *arg)
 	}
 	l->fn = fn;
 	l->arg = arg;
+	l->node_id = fake.node_id;
 	the = l;
 	fake.live = true;
 	fake.start_req = req;
@@ -97,6 +105,24 @@ le_free(struct le *l)
 	free(l);
 	the = NULL;
 	fake.live = false;
+	fake.nfree++;
+}
+
+uint32_t
+le_node_id(const struct le *l)
+{
+	return (l->node_id);
+}
+
+int
+le_adapter_id(const char *adapter, uint32_t *id)
+{
+	(void)adapter;
+	fake.nid++;
+	if (fake.id_error != 0)
+		return (fake.id_error);
+	*id = fake.now_id;
+	return (0);
 }
 
 int

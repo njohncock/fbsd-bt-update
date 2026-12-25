@@ -111,7 +111,11 @@ bool	priv_alive(void);
  */
 int	priv_adapter_list(char names[][PRIV_ADAPTER_NAME_SIZE], size_t max,
 	    size_t *count);
-int	priv_adapter_attach(const char *adapter, int *hci, bool *created);
+/* id: the adapter's HCI node; a new graph has a new one (D108). */
+int	priv_adapter_attach(const char *adapter, int *hci, bool *created,
+	    uint32_t *id);
+/* The node's ID now; ENXIO if the graph is not there. */
+int	priv_adapter_id(const char *adapter, uint32_t *id);
 int	priv_l2cap_connect(const uint8_t source[PRIV_ADDR_SIZE],
 	    const uint8_t peer[PRIV_ADDR_SIZE], int peer_type, int channel,
 	    bool encrypted, int *sock);
