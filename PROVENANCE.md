@@ -2660,6 +2660,23 @@ the owner clicked and moved the mouse, no link, socket or kernel line
 came. So D92 ends the link the kernel would have kept (K149). Milestone
 box met: `btctl` can forget the mouse, and it then no longer connects.
 
+#### K152. C8: back after restarting bluetoothd, the link ended first (2026-12-25, Tested)
+The test K149 asked for, with the owner's agreement at each step. With
+the mouse freshly in pairing mode, a new scan found it at a fifth
+address; `btctl pair -y` answered `paired`, the device file was written
+and `bthid0` attached. `bluetoothd` was stopped (SIGTERM, `stopped`
+logged); its link was still listed, since L2CAP's 5 s timer had not run
+out, and was ended as root with `hccontrol disconnect`, reason 0x13
+(answer 0x16); the connection list was then empty. `bluetoothd` was
+started again: no link, no sockets. After one click from the owner the
+controller reconnected the mouse from the auto-connect list the new
+daemon had set from the store, the link was encrypted with the saved
+key (HID setup starts only on a secured link, `le.c`), the daemon
+logged `bthid: created`, `hms1` attached, and the owner confirmed the
+pointer after about 2 seconds. Nothing was paired again. This shows the
+half of the milestone box "comes back after a restart" that K147 did
+not; the laptop restart is still to come.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
