@@ -2677,6 +2677,44 @@ pointer after about 2 seconds. Nothing was paired again. This shows the
 half of the milestone box "comes back after a restart" that K147 did
 not; the laptop restart is still to come.
 
+#### K153. C8: every privileged action through priv.c (2026-12-25, Read)
+The milestone box "every privileged action goes through the one
+internal interface", checked by reading `bluetoothd` at `d297bd8`. The
+privileged actions of docs/casper.md section 3 that the milestone uses
+are reached only through `priv.h`: `le.c` attaches the adapter with
+`priv_adapter_attach()` and opens SMP and ATT with
+`priv_l2cap_connect()` (its `ATTACH` and `L2CAP`, replaced only under
+`LE_TESTING`), and `hid.c` opens `/dev/bthid` with `priv_bthid_open()`.
+No other file calls `socket`, `open` or `ioctl` on Bluetooth or on
+`/dev/bthid`. The ioctls made on the descriptors those calls return are
+among those casper.md allows: on the HCI socket `GET_BDADDR`,
+`GET_CON_LIST`, `GET_LE_AUTOCONNECT` and `SET_LE_AUTOCONNECT`, plus
+socket options; on `/dev/bthid` `BTHID_GET_INFO`, `BTHID_CREATE`,
+`BTHID_SET_LINK` and `BTHID_ANSWER`, the four of docs/bthid.md. What
+`bluetoothd.c`, `daemon.c` and `device_store.c` open themselves, the
+control socket and the store directory and its files, is the daemon's
+own work in casper.md section 7, step 3. As D86 allows, `priv.c` runs
+in the same process for now, so the interface is kept by the code's
+structure, not yet enforced by a sandbox. Box met by reading.
+
+#### K154. Before the laptop restart: the plan (2026-12-25, Plan)
+Written before the test, as CLAUDE.md asks. Commit after this entry;
+`bluetoothd` and `btctl` are those of `dd47d62` (`bluetoothd` SHA-256
+begins `b8c99edd8ce74b43`), under `obj/prog/.../usr.sbin/bluetooth/`.
+`/boot/kernel.btupdate` holds the `ng_l2cap.ko` of K144 (`547a560c...`);
+`bthid.ko` is `obj/modules/bthid.ko`. The store holds the mouse's file
+from K152.
+
+Steps, each needing root and asked for at the time: the owner restarts
+the laptop and chooses `kernel.btupdate` in the boot menu; fbsd-ble's
+`hcsecd` and `bthidd` start from `rc.conf` as usual and are stopped
+with `service ... onestop`; `bthid.ko` is loaded; `bluetoothd -d ubt0`
+is started; the owner clicks the mouse, which should reconnect from the
+stored key and work without being paired again. If the laptop hangs or
+crashes, restarting without choosing starts `/boot/kernel`, which none
+of this touches. The restart ends the working session; a new one
+continues from here.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
