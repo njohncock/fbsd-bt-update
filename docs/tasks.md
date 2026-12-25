@@ -132,7 +132,7 @@ adapter and the mouse.
 
 **For the milestone only:** adapters are set up as today, by
 `service bluetooth start`; `bluetoothd` attaches to the graph that exists.
-Building the graph itself through `libnetgraph` stays in Phase 2a (roadmap).
+Building the graph itself through `libnetgraph` stays in Phase 2a (roadmap). *Dropped by D103: `rc.d/bluetooth` keeps building it.*
 
 **What C8 changes on the laptop, each step asked first:** `bthid.ko`
 loaded; `fbsd-ble`'s `hcsecd` and `bthidd` stopped, since two programs must
@@ -185,7 +185,7 @@ The roadmap's order: **the sandbox first, before other features.**
 | E2a | Logging through the `system.syslog` Casper service, as `rtsold` and `dhclient` do; plain `syslog()` without Casper support | The tests pass unchanged; on the laptop the log is as before, with `-d` too |
 | E2b | Starting in the order of casper.md section 7: `cap_init()` first, then the socket, store, settings files and log, OpenSSL and the time zone data, then the groups, user and group `_bluetooth`, and capability mode; each descriptor limited to its listed rights; settings, store and adapter only after | Tests 4 and 5 of casper.md, in capability mode as an ordinary user; on the laptop both devices work with `bluetoothd` running as `_bluetooth` |
 | E3 | The user and group `_bluetooth`, made with `pw(8)`, not by patching `master.passwd` (D99); numbers free in base, in the ports lists and on the laptop, recorded in casper.md section 7. The people's group `bluetooth` comes with E5 | Made on the laptop with `pw`, an `/etc` change asked first; `/var/db/bluetooth` given to `_bluetooth`, a `/var/db` change asked first, so that stored devices stay paired |
-| E4 | Adapters set up by `bluetoothd` itself through `libnetgraph` (`adapter_attach`, `adapter_detach`, `adapter_list`), no longer by `service bluetooth start` (D79); checking that no other stack runs. **Likely to be split** | Tests 8 and 9 of casper.md |
+| E4 | `rc.d/bluetooth` keeps building the graph (D103): `service bluetooth start` builds it, then starts `bluetoothd`; `bluetoothd` notices an adapter's graph appearing or going (hotplug, resume) and attaches again; it checks that no other stack runs. **Likely to be split** | Tests 8 and 9 of casper.md; on the laptop, unplugging and plugging the adapter back, and `service bluetooth restart`, leave both devices working |
 | E5 | The client socket open to all (`0666`), with the level decided once from `LOCAL_PEERCRED` and the `bluetooth` group (client.md section 3), and the limits of section 9 | Tests 3 to 5 and 7 of client.md section 10 |
 | E6 | The rest of the requests client.md section 11 places in Phase 2a, and `btctl` for them. **Likely to be split**, once section 5 is read request by request | Tests 1, 2, 6 and 9 of client.md section 10, damaged messages among them |
 | E7 | Damaged radio data from the simulated device, at every step, never stops the daemon | Tests with damaged events, ATT and SMP packets and HID reports. A Phase 2a box |

@@ -2,8 +2,9 @@
 
 **Status:** experimental, version 0. Built: `priv.c` holds the commands of
 the first working mouse (task C1) and, since task E1, runs them as
-`bluetoothd.casper`, a separate process (K165). Not yet built: the sandbox
-(E2), `adapter_detach` and building the graph (E4). Facts marked K are in
+`bluetoothd.casper`, a separate process (K165). Since E2b it runs as
+`_bluetooth` in capability mode (K172). `/etc/rc.d/bluetooth` builds the
+adapter's graph, and the service only opens it (D103). Facts marked K are in
 [PROVENANCE.md](../PROVENANCE.md); unmarked choices are this project's own.
 
 ## 1. The idea
@@ -52,13 +53,12 @@ Requests and replies are nvlists. libcasper adds `cmd` and `error`.
 | Command | Gives back | Used for |
 | --- | --- | --- |
 | `adapter_list` | Names | Finding adapters at startup |
-| `adapter_attach` | Raw HCI socket | Setting up an adapter |
-| `adapter_detach` | Nothing | Taking an adapter down |
+| `adapter_attach` | Raw HCI socket | Using an adapter |
 | `l2cap_connect` | Connecting socket | Reaching a device |
 | `l2cap_listen` | Listening socket | Classic devices that call us |
 | `bthid_open` | `/dev/bthid` | One per HID Service |
 
-A seventh, `sdpd_open`, arrives with the Classic engine (section 5).
+A sixth, `sdpd_open`, arrives with the Classic engine (section 5).
 
 ### Shared argument types
 
@@ -83,18 +83,19 @@ adapters are present. Later arrivals are announced by `devd`.*
 | --- | --- | --- |
 | `adapter` | string | Such as `ubt0` |
 
-1. If the graph for this adapter is complete, use it. If it is partial,
-   remove it and start again. Otherwise build it.
-2. Open a raw HCI socket, bind and connect it to `ubt0hci`.
-3. Limit it and return it.
+1. Open a raw HCI socket, bind and connect it to `ubt0hci`. If that node
+   is missing, the answer is `ENXIO`.
+2. Limit it and return it.
 
-The graph and its names are exactly those of `/etc/rc.d/bluetooth` (K40),
-because `hccontrol` and `l2control` look for them.
+The graph is built by `/etc/rc.d/bluetooth` (K40), as for `hcsecd` and
+`bthidd`, and is not built or taken down here (D103). An earlier version
+of this section had the service build it, remove a partial one, and a
+command `adapter_detach` take it down; that was dropped.
 
 | Returned | Type | Meaning |
 | --- | --- | --- |
 | `hci` | descriptor | Rights: read, write, event, get and set socket options, and the ioctls below |
-| `created` | bool | False if the graph was already there, as after a crash |
+| `created` | bool | Always false: the service builds no graph (D103) |
 
 Allowed ioctls: `SIOC_HCI_RAW_NODE_` `INIT`, `GET_STATE`, `GET_BDADDR`,
 `GET_FEATURES`, `GET_BUFFER`, `GET_CON_LIST`, `GET_ROLE_SWITCH`,
@@ -113,11 +114,6 @@ address (K6), and an unbound raw socket receives from every adapter (K41).
 
 **When the adapter returns after being unplugged,** `bluetoothd` closes the
 old socket and calls this again.
-
-### `adapter_detach`
-
-Takes `adapter`; shuts down `ubt0hci` and `ubt0l2cap`. A missing node is not
-an error, so it is safe to repeat.
 
 ### `l2cap_connect`
 
@@ -275,8 +271,8 @@ Bluetooth channels through the service, or become root by asking.
 | 5 | `bthid_open` works from inside the sandbox; a direct `open` does not | `bthid` |
 | 6 | Killing either process ends the other | Nothing |
 | 7 | No descriptors build up in the service after many calls, half of them failing | Modules |
-| 8 | Attach, attach again (`created` false), detach twice; a partial graph is rebuilt | Adapter |
-| 9 | `hccontrol` and `l2control` work on the graph | Adapter |
+| 8 | Attach to a graph `rc.d` built; attach again; a missing adapter is `ENXIO` | Adapter |
+| 9 | `hccontrol` and `l2control` still work while `bluetoothd` holds the adapter | Adapter |
 | 10 | Connecting to an absent device returns at once, and a connected mouse keeps moving | Adapter, mouse |
 | 11 | With two adapters, the connection uses `source` | Two adapters |
 

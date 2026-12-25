@@ -7,7 +7,7 @@ This is the project's one roadmap, updated in place. Section 5 lists the design 
 This document defines a unified, upstream-mergeable architecture to modernize FreeBSD's Bluetooth subsystem. Rather than relying on fragmented single-purpose daemons (`hcsecd`, `bthidd`, `sdpd`) or external desktop frameworks (such as D-Bus or GLib), this design combines three complementary components into a cohesive FreeBSD base-system solution:
 
 1. **Kernel Protocol Foundation (from `fbsd-ble`, plus new work):** Extends FreeBSD's existing Netgraph Bluetooth modules (`ng_hci`, `ng_l2cap`, `ng_btsocket`) and uses `ng_ubt` as it is. `fbsd-ble` supplies LE auto-connect and LE connection-parameter forwarding. LE flow control and full Secure Simple Pairing (SSP) event handling are not in `fbsd-ble` and are new work. SMP itself runs in userland.
-2. **Userland Coordinator Daemon (`bluetoothd`):** A lightweight, privilege-separated C daemon built strictly on FreeBSD base libraries (`libnv`, `kqueue`, `libnetgraph`, `libcrypto`, `libcasper`/Capsicum) that owns HCI state, Netgraph graph lifecycle, Classic/LE protocol engines, pairing key persistence, GATT/ATT multiplexing, and client IPC.
+2. **Userland Coordinator Daemon (`bluetoothd`):** A lightweight, privilege-separated C daemon built strictly on FreeBSD base libraries (`libnv`, `kqueue`, `libnetgraph`, `libcrypto`, `libcasper`/Capsicum) that owns HCI state on the graph that `rc.d/bluetooth` builds, Classic/LE protocol engines, pairing key persistence, GATT/ATT multiplexing, and client IPC.
 3. **Kernel HID Input Bridge (`bthid`, new code):** A cloning character device (`/dev/bthid`) that takes a HID descriptor and reports from `bluetoothd` and presents both Classic HID and BLE HID-over-GATT (HOGP) to FreeBSD's native `hidbus(4)` drivers (`hkbd`, `hms`, `hgame`) and `evdev`. Each device is `bthidN` under `root`, with `hidbus` below it, as FreeBSD's `nvmf` places devices made by an ioctl (PROVENANCE D54). `freebsd-bthid`'s `bthidbus` -> `bthid` -> `hidbus` layering was considered and not used.
 
 **Scope assumption.** The Bluetooth adapter is already recognised by FreeBSD and available through `ng_ubt(4)` as `ubtN`. Adapter drivers, firmware loading and support for new adapters are outside this project.
@@ -144,7 +144,7 @@ This is the final form, once the new stack has replaced the old. For the arrange
 
 * **Single Service Entry Point (`/etc/rc.d/bluetooth`):** `service bluetooth start` loads required kernel modules (`ng_ubt`, `ng_hci`, `ng_l2cap`, `ng_btsocket`, `bthid`), launches `bluetoothd`, and registers existing adapters.
 * **Early Boot (accepted limit):** Bluetooth input works only once `bluetoothd` runs, so not in the boot loader, at a disk encryption prompt or in single-user mode; the manual page says so. `bluetoothd` starts before the login prompt (`BEFORE: LOGIN`, as `bthidd` does today). Starting Bluetooth before the disk is unlocked was not chosen, because the pairing keys would have to be stored unencrypted.
-* **No Shell-Script Netgraph Races:** `bluetoothd` constructs and tears down `ubtXhci` / `ubtXl2cap` Netgraph graphs through `bluetoothd.casper`, which uses `libnetgraph`, and sends the HCI set-up commands itself.
+* **The Graph Stays With `rc.d/bluetooth` (D103):** as in stock FreeBSD, the script builds and takes down the `ubtXhci` / `ubtXl2cap` graph and sends its HCI set-up commands. `bluetoothd` opens the finished graph through `bluetoothd.casper`, notices when an adapter's graph appears or goes (hotplug, resume) and attaches again, and sends only its own LE set-up. An earlier plan had `bluetoothd` build the graph through `libnetgraph` to avoid shell-script races; no such race was ever seen, and it would have put more code in the root service.
 * **Hotplug & ACPI Suspend/Resume (`/etc/devd/bluetooth.conf`):**
   * `ubt[0-9]+` attach/detach events notify `bluetoothd` over its control socket. They do not start or stop the service.
   * `ACPI` `Suspend` resume notifications invoke `service bluetooth resume`, prompting `bluetoothd` to re-initialise the controller, reload its resolving and accept lists, and resume passive auto-connect scanning. LTKs stay in the host and are supplied when encryption starts.
@@ -408,7 +408,7 @@ The shortest path through the new design to a real device, before the full daemo
 ### Phase 2a: A Safe Daemon
 The same mouse as in the milestone, now served by the real `bluetoothd`.
 
-1. Turn the milestone's daemon into the full `bluetoothd`, starting with **the sandbox, before other features are added**: `bluetoothd.casper`, the user `_bluetooth`, `kqueue` loop, `libnetgraph` adapter bring-up, `/var/db/bluetooth` device store.
+1. Turn the milestone's daemon into the full `bluetoothd`, starting with **the sandbox, before other features are added**: `bluetoothd.casper`, the user `_bluetooth`, `kqueue` loop, `/var/db/bluetooth` device store, and starting from `service bluetooth start` on the graph it builds (D103).
 2. Complete the client protocol ([docs/client.md](docs/client.md)), except its Classic and generic GATT parts: `/var/run/bluetoothd.sock`, its permission levels, and `btctl`.
 
 ### Phase 2b: Complete LE Support

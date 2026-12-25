@@ -45,8 +45,9 @@
  * checks every key's presence and type before reading it, refuses unknown
  * keys, and limits every descriptor before giving it back.
  *
- * For the first working mouse (D79), adapter_attach uses only the graph
- * that /etc/rc.d/bluetooth built, and adapter_detach is left out.
+ * adapter_attach uses only the graph that /etc/rc.d/bluetooth built, and
+ * there is no adapter_detach: the script builds and takes down the graph
+ * (D79, D103).
  */
 
 #ifndef _PRIV_H_
