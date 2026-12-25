@@ -37,7 +37,9 @@
 #include <casper/cap_syslog.h>
 #endif
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <syslog.h>
 #include <unistd.h>
 
@@ -46,6 +48,7 @@
 #ifdef WITH_CASPER
 static cap_channel_t *log_chan;		/* to system.syslog, or NULL */
 #endif
+static bool log_opened;			/* by log_init(); until then, stderr */
 
 int
 log_init(struct cap_channel *casper, const char *ident, int opts,
@@ -84,12 +87,14 @@ log_init(struct cap_channel *casper, const char *ident, int opts,
 			opts &= ~LOG_PID;
 		}
 		cap_openlog(log_chan, ident, opts, facility);
+		log_opened = true;
 		return (0);
 	}
 #else
 	(void)casper;
 #endif
 	openlog(ident, opts, facility);
+	log_opened = true;
 	return (0);
 }
 
@@ -100,6 +105,14 @@ log_vmsg(int prio, const char *fmt, va_list ap)
 
 	/* Callers may still read errno after logging. */
 	saved = errno;
+	/* Tests, which never call log_init(): not the system's log. */
+	if (!log_opened) {
+		fprintf(stderr, "%s: ", getprogname());
+		vfprintf(stderr, fmt, ap);
+		fputc('\n', stderr);
+		errno = saved;
+		return;
+	}
 #ifdef WITH_CASPER
 	if (log_chan != NULL) {
 		cap_vsyslog(log_chan, prio, fmt, ap);

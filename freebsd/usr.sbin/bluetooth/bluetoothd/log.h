@@ -29,8 +29,8 @@
 /*
  * Where bluetoothd logs.  In the sandbox syslog(3) cannot reconnect, so
  * with Casper support messages go through the system.syslog service, as
- * rtsold and dhclient do it; otherwise, or before log_init(), straight to
- * syslog(3).  Functions are named after this file (roadmap, 3.13).
+ * rtsold and dhclient do it; otherwise straight to syslog(3); before
+ * log_init(), as in tests, to standard error.  Functions are named after this file (roadmap, 3.13).
  */
 
 #ifndef _LOG_H_

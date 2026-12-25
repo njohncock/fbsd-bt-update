@@ -239,7 +239,7 @@ main(int argc, char *argv[])
 	 * services inherit the name and LOG_PID, which bluetoothd.casper
 	 * uses when it logs itself.
 	 */
-	openlog("bluetoothd", opts, LOG_DAEMON);
+	(void)log_init(NULL, "bluetoothd", opts, LOG_DAEMON);	/* openlog() */
 	priv_set_log(priv_log);
 	start_casper(opts);
 	if (!priv_separate())

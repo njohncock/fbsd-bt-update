@@ -3536,6 +3536,20 @@ With the owner's agreement: `rmdir /var/db/bluetooth/000000000000`
 22:59:31), and the owner confirmed both work. Their input devices were
 made again, as a stop of `bluetoothd` closes them (roadmap, 3.10).
 
+#### K193. Tests no longer write to the system's log (2026-12-25, Tested; Compiled)
+The tests' messages went to syslog, as `daemon_test[…]`, `priv_test[…]`
+and `le_test[…]` lines in `/var/log/messages`. `log.c` now writes to
+standard error until `log_init()` has been called, and `bluetoothd.c`
+calls `log_init(NULL, …)` where it called `openlog()` (the same call
+inside), so `bluetoothd` itself, with or without Casper, logs as before.
+`priv.c`'s logger without `priv_set_log()` also writes to standard error;
+`bluetoothd` always sets one before `cap_init()`. A clean build, no
+warnings, `bluetoothd` SHA-256 begins `a2b006aaeb2fb0b0`; 193 of 194
+passed, `drop` skipped, and no test line was added to `/var/log/messages`
+or `daemon.log`; run directly, `daemon_test` prints `daemon_test: bthid:
+created …` on standard error. The same under ASan and UBSan. Not yet
+the running `bluetoothd`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

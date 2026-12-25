@@ -78,10 +78,11 @@ priv_set_log(void (*log)(int, const char *))
 static void
 say(int prio, const char *msg)
 {
+	/* bluetoothd always sets one; tests that do not get stderr. */
 	if (priv_log != NULL)
 		priv_log(prio, msg);
 	else
-		syslog(prio, "%s", msg);
+		fprintf(stderr, "%s: %s\n", getprogname(), msg);
 }
 
 /* Logs a refusal that means a bug or an attack, and returns error. */
