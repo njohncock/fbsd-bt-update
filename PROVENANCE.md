@@ -3438,6 +3438,19 @@ Also seen: when the links went, the kernel detached both input devices
 input device the kernel has not yet said READY for (`hid.c`, since C6).
 Not from E4b; not yet looked into.
 
+#### K187. E4b on the laptop: service bluetooth restart (2026-12-25, Tested)
+`service bth onerestart` onto K186's build (`22717e26`) at 22:42:41; a
+click and a key brought both devices back (22:43:02, 22:43:07), and the
+owner confirmed both work. Then `service bluetooth restart ubt0` at
+22:43:20 (with the owner's agreement; it resets the controller). At
+22:43:21 `bluetoothd` logged `ubt0 was set up again; attaching again`;
+the node was not yet READY, so it waited; at 22:43:26, `ubt0 is back`,
+with the node's state 0x3 and no `reconnect list` error. The reset had
+dropped both links. The owner clicked and typed: both came back without
+pairing again, and both work. No `bthid: created` line was logged for
+them and the kernel detached no input device: the same `hms` and `hkbd`
+were used, as K184 intends (both had been READY this time; compare K186).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
