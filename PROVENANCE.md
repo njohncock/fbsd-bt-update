@@ -3194,6 +3194,25 @@ K46 (S2), not this file's K46 (about `SOCK_SEQPACKET`). They came through
 `fbsd-ble`, so task L3 confirms them at their original source,
 `iwmbtfw(8)`'s detection in FreeBSD's source, before the patch is written.
 
+#### K176. The AX201 leaves and returns across a resume (2026-12-25, Observed; Read)
+This boot's kernel buffer and the previous one show no suspend; the lid
+is set to do nothing (`hw.acpi.lid_switch_state: NONE`, suspend state S3).
+The rotated system log (`messages.1.bz2`, `fbsd-ble` installed then)
+holds two suspends, 2026-12-19 and 12-20. On the 12-20 resume, at
+00:49:33, `ugen0.5` and `ubt0` were logged as disconnected and detached;
+at 00:49:35 they attached again; at 00:49:42 `hcsecd` set LE auto-connect
+on `ubt0hci` again, so the graph had been rebuilt by then; at 00:49:43 the
+mouse was working. So a resume is a detach and an attach, and the graph
+is gone and back within about 9 s.
+
+Consequence for E4b's check every few seconds: the graph can go and come
+back between two checks, and the new `ubt0hci` has the same name, so a
+socket bound by name and an ioctl by name would seem fine while the
+controller has lost what `bluetoothd` set up. Netgraph gives each new node
+a new ID (`ng_base.c:676`, `nd_ID = V_nextID++`), and `NGM_NODEINFO`
+returns it (`ng_message.h:125`), so comparing the node's ID tells a new
+graph from the old one. Read, not tried.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -3309,6 +3328,7 @@ for, and are proposals until the owner or a test changes them.
 | D104 | The goal is to switch between FreeBSD's base Bluetooth stack and this one as seamlessly as possible. `fbsd-ble` was a proof of concept and middle step: it is never installed at the same time as this stack, and nothing is designed for living beside it; the laptop's current `fbsd-ble` install is only the test bed's state. Corrects roadmap 3.7's `devd` row (no rule of our own, after D103). Decided by the owner | 3.7, O4 | D103 |
 | D105 | `hcsecd` does not run beside `bluetoothd`: Classic devices such as the speaker wait for Phase 3, when `bluetoothd` handles both. `bth` refuses while base's `hcsecd` or `bthidd` runs or is enabled (E4a). Decided by the owner | 3.7, O4 | D104 |
 | D106 | E4a and E4b agreed as in docs/tasks.md; E4c added (base's `hcsecd` and `bthidd` on our kernel). The AX201 fix (S2 `71d5549`) is kept in this project as its own driver patch, task L3, since it belongs to neither stack; corrects docs/reuse.md's "drop". How E4b notices the adapter going is still being discussed. Decided by the owner | 3.7 | K46, K173, K174 |
+| D107 | E4b notices its adapter going and coming back by checking every 5 seconds (option A); listening to `devd` may be added later if the delay matters. Decided by the owner | 3.5 | K173, K176 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
