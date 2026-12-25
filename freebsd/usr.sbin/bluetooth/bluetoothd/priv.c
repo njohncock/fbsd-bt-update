@@ -43,6 +43,10 @@
 #include <dev/hid/bthid.h>
 #include <errno.h>
 #include <fcntl.h>
+#ifdef WITH_CASPER
+#include <libcasper.h>
+#include <libcasper_service.h>
+#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -60,10 +64,24 @@ const char *priv_bthid_path = "/dev/bthid";
 
 static void (*priv_log)(int, const char *);
 
+#ifdef WITH_CASPER
+static cap_channel_t *priv_chan;	/* to bluetoothd.casper, or NULL */
+#endif
+static bool priv_lost;			/* the service has gone */
+
 void
 priv_set_log(void (*log)(int, const char *))
 {
 	priv_log = log;
+}
+
+static void
+say(int prio, const char *msg)
+{
+	if (priv_log != NULL)
+		priv_log(prio, msg);
+	else
+		syslog(prio, "%s", msg);
 }
 
 /* Logs a refusal that means a bug or an attack, and returns error. */
@@ -78,10 +96,7 @@ refuse(int error, const char *cmd, const char *fmt, ...)
 	va_end(ap);
 	snprintf(msg, sizeof(msg), "privileged command %s refused: %s",
 	    cmd, why);
-	if (priv_log != NULL)
-		priv_log(LOG_WARNING, msg);
-	else
-		syslog(LOG_WARNING, "%s", msg);
+	say(LOG_WARNING, msg);
 	return (error);
 }
 
@@ -437,32 +452,117 @@ priv_command(const char *cmd, const nvlist_t *limits __unused, nvlist_t *in,
 		return (cmd_l2cap_listen(cmd, in));
 	if (strcmp(cmd, "bthid_open") == 0)
 		return (cmd_bthid_open(cmd, in, out));
+#ifdef PRIV_TESTING
+	/* Tests find the service's process with this; never built in. */
+	if (strcmp(cmd, "test_pid") == 0) {
+		nvlist_add_number(out, "pid", (uint64_t)getpid());
+		return (0);
+	}
+#endif
 	return (refuse(EINVAL, "?", "unknown command"));
 }
 
+#ifdef WITH_CASPER
+/* No limit function: the narrow set is fixed (docs/casper.md, section 2). */
+CREATE_SERVICE("bluetoothd.casper", NULL, priv_command, 0);
+#endif
+
+int
+priv_init(void)
+{
+#ifdef WITH_CASPER
+	cap_channel_t *casper;
+	int on, error;
+
+	if (priv_chan != NULL)
+		return (EALREADY);
+	/*
+	 * cap_init() forks: the service inherits this process as it is now,
+	 * then libcasper closes everything but its channel and puts
+	 * /dev/null on stdio (lib/libcasper/libcasper/service.c).
+	 */
+	if ((casper = cap_init()) == NULL)
+		return (errno);
+	priv_chan = cap_service_open(casper, "bluetoothd.casper");
+	error = errno;
+	cap_close(casper);
+	if (priv_chan == NULL)
+		return (error);
+	/*
+	 * libnv sends with no flags (lib/libnv/msgio.c), so a send to a
+	 * service that has gone would raise SIGPIPE; it is to fail instead.
+	 */
+	on = 1;
+	if (setsockopt(cap_sock(priv_chan), SOL_SOCKET, SO_NOSIGPIPE, &on,
+	    sizeof(on)) != 0) {
+		error = errno;
+		cap_close(priv_chan);
+		priv_chan = NULL;
+		return (error);
+	}
+#endif
+	return (0);
+}
+
+bool
+priv_separate(void)
+{
+#ifdef WITH_CASPER
+	return (priv_chan != NULL);
+#else
+	return (false);
+#endif
+}
+
+bool
+priv_alive(void)
+{
+	return (!priv_lost);
+}
+
 /*
- * The calling side.  call() runs one command as libcasper would: "cmd" in
- * the request, the service's error as the result.
+ * Sends in, which already holds "cmd", and consumes it.  Through the
+ * service, its reply carries the error as libcasper's "error"; in the
+ * same process, priv_command() returns it.  On success *outp is the reply.
  */
 static int
-call(const char *cmd, nvlist_t *in, nvlist_t **outp)
+xfer(nvlist_t *in, nvlist_t **outp)
 {
 	nvlist_t *out;
 	int error;
 
 	*outp = NULL;
-	if (in == NULL)
-		return (ENOMEM);
-	nvlist_add_string(in, "cmd", cmd);
-	if ((error = nvlist_error(in)) != 0) {
+	if (priv_lost) {
 		nvlist_destroy(in);
-		return (error);
+		return (ENOTCONN);
 	}
+#ifdef WITH_CASPER
+	if (priv_chan != NULL) {
+		/* cap_xfer_nvlist() consumes in (nvlist_xfer()). */
+		if ((out = cap_xfer_nvlist(priv_chan, in)) == NULL) {
+			priv_lost = true;
+			say(LOG_ERR, "bluetoothd.casper has gone");
+			return (ENOTCONN);
+		}
+		if (!nvlist_exists_number(out, "error"))
+			error = EPROTO;
+		else
+			error = (int)nvlist_get_number(out, "error");
+		if (error == 0)
+			error = nvlist_error(out);
+		if (error != 0) {
+			nvlist_destroy(out);
+			return (error);
+		}
+		*outp = out;
+		return (0);
+	}
+#endif
 	if ((out = nvlist_create(0)) == NULL) {
 		nvlist_destroy(in);
 		return (ENOMEM);
 	}
-	error = priv_command(cmd, NULL, in, out);
+	error = priv_command(nvlist_get_string(in, "cmd"), NULL, in, out);
 	nvlist_destroy(in);
 	if (error == 0)
 		error = nvlist_error(out);
@@ -473,6 +573,48 @@ call(const char *cmd, nvlist_t *in, nvlist_t **outp)
 	*outp = out;
 	return (0);
 }
+
+/* The calling side: one command, its error as the result. */
+static int
+call(const char *cmd, nvlist_t *in, nvlist_t **outp)
+{
+	int error;
+
+	*outp = NULL;
+	if (in == NULL)
+		return (ENOMEM);
+	nvlist_add_string(in, "cmd", cmd);
+	if ((error = nvlist_error(in)) != 0) {
+		nvlist_destroy(in);
+		return (error);
+	}
+	return (xfer(in, outp));
+}
+
+#ifdef PRIV_TESTING
+int
+priv_test_xfer(nvlist_t *in, nvlist_t **outp)
+{
+	nvlist_t *out;
+	int error;
+
+	if (outp != NULL)
+		*outp = NULL;
+	if (in == NULL)
+		return (ENOMEM);
+	if (!nvlist_exists_string(in, "cmd")) {
+		/* As libcasper, which reads "cmd" unchecked, is never sent. */
+		nvlist_destroy(in);
+		return (EINVAL);
+	}
+	error = xfer(in, &out);
+	if (outp != NULL)
+		*outp = out;
+	else
+		nvlist_destroy(out);
+	return (error);
+}
+#endif
 
 int
 priv_adapter_list(char names[][PRIV_ADAPTER_NAME_SIZE], size_t max,
@@ -507,6 +649,11 @@ priv_adapter_attach(const char *adapter, int *hci, bool *created)
 		nvlist_add_string(in, "adapter", adapter);
 	if ((error = call("adapter_attach", in, &out)) != 0)
 		return (error);
+	if (!nvlist_exists_bool(out, "created") ||
+	    !nvlist_exists_descriptor(out, "hci")) {
+		nvlist_destroy(out);
+		return (EPROTO);
+	}
 	*created = nvlist_get_bool(out, "created");
 	*hci = nvlist_take_descriptor(out, "hci");
 	nvlist_destroy(out);
@@ -536,6 +683,10 @@ priv_l2cap_connect(const uint8_t source[PRIV_ADDR_SIZE],
 	}
 	if ((error = call("l2cap_connect", in, &out)) != 0)
 		return (error);
+	if (!nvlist_exists_descriptor(out, "socket")) {
+		nvlist_destroy(out);
+		return (EPROTO);
+	}
 	*sock = nvlist_take_descriptor(out, "socket");
 	nvlist_destroy(out);
 	return (0);
@@ -550,6 +701,10 @@ priv_bthid_open(int *fd)
 	*fd = -1;
 	if ((error = call("bthid_open", nvlist_create(0), &out)) != 0)
 		return (error);
+	if (!nvlist_exists_descriptor(out, "hid")) {
+		nvlist_destroy(out);
+		return (EPROTO);
+	}
 	*fd = nvlist_take_descriptor(out, "hid");
 	nvlist_destroy(out);
 	return (0);

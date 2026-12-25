@@ -14,9 +14,10 @@ CFLAGS.device_store.c+=	-DDEVICE_STORE_TESTING
 CFLAGS.device_store_test.c+=	-DDEVICE_STORE_TESTING
 ATF_TESTS_C+=	priv_test
 SRCS.priv_test=	priv_test.c priv.c
-CFLAGS.priv.c+=	-DPRIV_TESTING -I${SRCTOP}/sys
+# priv.c with its Casper service (task E1), in every program that uses it.
+CFLAGS.priv.c+=	-DPRIV_TESTING -DWITH_CASPER -I${SRCTOP}/sys
 CFLAGS.priv_test.c+=	-DPRIV_TESTING -I${SRCTOP}/sys
-LIBADD.priv_test+=	bluetooth nv
+LIBADD.priv_test+=	bluetooth nv casper util
 ATF_TESTS_C+=	hci_test
 SRCS.hci_test=	hci_test.c hci.c
 CFLAGS.hci.c+=	-DHCI_TESTING -I${SRCTOP}/sys
@@ -29,14 +30,14 @@ CFLAGS.daemon.c+=	-DDAEMON_TESTING -DHID_TESTING -I${SRCTOP}/sys
 CFLAGS.hid.c+=	-DHID_TESTING -I${SRCTOP}/sys
 CFLAGS.daemon_test.c+=	-DDAEMON_TESTING -DHID_TESTING -I${SRCTOP}/sys
 CFLAGS.fake_le.c+=	-I${SRCTOP}/sys
-LIBADD.daemon_test+=	bluetooth nv
+LIBADD.daemon_test+=	bluetooth nv casper
 # The client socket, with the real daemon and the fake engine.
 ATF_TESTS_C+=	client_test
 SRCS.client_test=	client_test.c fake_le.c client.c daemon.c hid.c \
 			device_store.c priv.c
 CFLAGS.client.c+=	-DCLIENT_TESTING -I${SRCTOP}/sys
 CFLAGS.client_test.c+=	-DCLIENT_TESTING -DDAEMON_TESTING -I${SRCTOP}/sys
-LIBADD.client_test+=	bluetooth nv
+LIBADD.client_test+=	bluetooth nv casper
 .if ${MK_OPENSSL} != "no"
 # The engine pairs through le_pairing.c, so it needs OpenSSL too.
 ATF_TESTS_C+=	le_test
@@ -48,7 +49,7 @@ CFLAGS.le_test.c+=	-DLE_TESTING -DHCI_TESTING -DLE_PAIRING_TESTING \
 		-DATT_TESTING -I${SRCTOP}/sys -DOPENSSL_API_COMPAT=0x30000000L
 CFLAGS.le_pairing.c+=	-DLE_PAIRING_TESTING
 CFLAGS.att.c+=	-DATT_TESTING
-LIBADD.le_test+=	bluetooth nv crypto
+LIBADD.le_test+=	bluetooth nv crypto casper
 ATF_TESTS_C+=	le_crypto_test
 SRCS.le_crypto_test=	le_crypto_test.c le_crypto.c
 ATF_TESTS_C+=	le_pairing_test

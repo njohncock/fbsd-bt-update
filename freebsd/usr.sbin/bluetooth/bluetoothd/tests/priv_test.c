@@ -32,19 +32,32 @@
  * adapter names refused), and the rights of a descriptor from bthid_open,
  * with a file standing in for /dev/bthid.  No Bluetooth socket is opened:
  * every request here is refused before one would be.
+ *
+ * Then the same through bluetoothd.casper, a separate process (task E1):
+ * the service survives every bad request, descriptors keep their rights
+ * on the way, either side ending ends the other (test 6), and many calls,
+ * half of them failing, leave no descriptors behind (test 7).
  */
 
 #include <sys/types.h>
 #include <sys/capsicum.h>
 #include <sys/nv.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/user.h>
+#include <sys/wait.h>
 
 #define	L2CAP_SOCKET_CHECKED
 #include <bluetooth.h>
 #include <dev/hid/bthid.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <libutil.h>
+#include <limits.h>
+#include <signal.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <atf-c.h>
@@ -317,6 +330,282 @@ ATF_TC_BODY(bthid_rights, tc)
 	ATF_CHECK_EQ(fd, -1);
 }
 
+/*
+ * The tests below go through bluetoothd.casper.  The service is forked by
+ * priv_init() and keeps what this process had then, so the path that
+ * stands in for /dev/bthid is set first, as an absolute one.
+ */
+static char bthid_file[PATH_MAX];
+
+static void
+start_service(void)
+{
+	char cwd[PATH_MAX];
+	int fd;
+
+	ATF_REQUIRE(getcwd(cwd, sizeof(cwd)) != NULL);
+	snprintf(bthid_file, sizeof(bthid_file), "%s/bthid", cwd);
+	fd = open(bthid_file, O_RDWR | O_CREAT, 0600);
+	ATF_REQUIRE(fd >= 0);
+	close(fd);
+	priv_bthid_path = bthid_file;
+	ATF_REQUIRE_EQ(priv_init(), 0);
+	ATF_REQUIRE(priv_separate());
+	ATF_REQUIRE(priv_alive());
+}
+
+/* The service's process ID, from its test-only command. */
+static pid_t
+service_pid(void)
+{
+	nvlist_t *in, *out;
+	pid_t pid;
+
+	in = nvlist_create(0);
+	nvlist_add_string(in, "cmd", "test_pid");
+	ATF_REQUIRE_EQ(priv_test_xfer(in, &out), 0);
+	ATF_REQUIRE(nvlist_exists_number(out, "pid"));
+	pid = (pid_t)nvlist_get_number(out, "pid");
+	nvlist_destroy(out);
+	return (pid);
+}
+
+/* Sends cmd with in through the service and returns its error. */
+static int
+through(const char *cmd, nvlist_t *in)
+{
+	nvlist_t *out;
+	int error;
+
+	nvlist_add_string(in, "cmd", cmd);
+	error = priv_test_xfer(in, &out);
+	if (out != NULL) {
+		ATF_CHECK_MSG(!nvlist_exists_descriptor(out, "socket") &&
+		    !nvlist_exists_descriptor(out, "hid") &&
+		    !nvlist_exists_descriptor(out, "hci"),
+		    "%s: a descriptor came back", cmd);
+		nvlist_destroy(out);
+	}
+	return (error);
+}
+
+/* Gone, or a zombie waiting for its parent: either way it has ended. */
+static bool
+ended(pid_t pid)
+{
+	struct kinfo_proc *kp;
+	bool gone;
+
+	if ((kp = kinfo_getproc(pid)) == NULL)
+		return (true);
+	gone = kp->ki_stat == SZOMB;
+	free(kp);
+	return (gone);
+}
+
+static bool
+ends_within(pid_t pid, int seconds)
+{
+	struct timespec ts = { 0, 50 * 1000 * 1000 };
+	int i;
+
+	for (i = 0; i < seconds * 20; i++) {
+		if (ended(pid))
+			return (true);
+		nanosleep(&ts, NULL);
+	}
+	return (false);
+}
+
+static int
+count_fds(pid_t pid)
+{
+	struct kinfo_file *kf;
+	int n;
+
+	kf = kinfo_getfile(pid, &n);
+	ATF_REQUIRE_MSG(kf != NULL, "kinfo_getfile(%d)", (int)pid);
+	free(kf);
+	return (n);
+}
+
+/* The calls go to another process, which keeps running. */
+ATF_TC_WITHOUT_HEAD(service_separate);
+ATF_TC_BODY(service_separate, tc)
+{
+	pid_t pid;
+
+	start_service();
+	pid = service_pid();
+	ATF_CHECK(pid != getpid());
+	ATF_CHECK(!ended(pid));
+	ATF_CHECK_EQ(priv_init(), EALREADY);
+	ATF_CHECK_EQ(service_pid(), pid);
+}
+
+/* Tests 1 to 3 through the service: every refusal, and it survives. */
+ATF_TC_WITHOUT_HEAD(service_survives);
+ATF_TC_BODY(service_survives, tc)
+{
+	static const char *names[] = { "ubt", "ubt0:hook", "../ubt0", "" };
+	nvlist_t *in;
+	pid_t pid;
+	size_t i;
+
+	start_service();
+	pid = service_pid();
+
+	in = good_connect();
+	nvlist_free(in, "source");
+	ATF_CHECK_EQ(through("l2cap_connect", in), EINVAL);
+	in = good_connect();
+	nvlist_free(in, "peer");
+	nvlist_add_binary(in, "peer", zero, 6);
+	ATF_CHECK_EQ(through("l2cap_connect", in), EINVAL);
+	in = good_connect();
+	nvlist_free(in, "encrypted");
+	nvlist_add_number(in, "encrypted", 1);
+	ATF_CHECK_EQ(through("l2cap_connect", in), EINVAL);
+	in = good_connect();
+	nvlist_move_nvlist(in, "nested", nvlist_create(0));
+	ATF_CHECK_EQ(through("l2cap_connect", in), EINVAL);
+	in = good_connect();
+	nvlist_free(in, "channel");
+	nvlist_add_string(in, "channel", "sdp");
+	ATF_CHECK_EQ(through("l2cap_connect", in), ENOTCAPABLE);
+	in = good_connect();
+	nvlist_free(in, "channel");
+	nvlist_add_string(in, "channel", "smp");
+	ATF_CHECK_EQ(through("l2cap_connect", in), ENOTCAPABLE);
+	in = nvlist_create(0);
+	nvlist_add_binary(in, "source", addr_a, 6);
+	nvlist_add_string(in, "channel", "hid-control");
+	ATF_CHECK_EQ(through("l2cap_listen", in), ENOTCAPABLE);
+	ATF_CHECK_EQ(through("adapter_detach", nvlist_create(0)), EINVAL);
+	ATF_CHECK_EQ(through("", nvlist_create(0)), EINVAL);
+	in = nvlist_create(0);
+	nvlist_add_string(in, "unknown", "x");
+	ATF_CHECK_EQ(through("bthid_open", in), EINVAL);
+	for (i = 0; i < nitems(names); i++) {
+		in = nvlist_create(0);
+		nvlist_add_string(in, "adapter", names[i]);
+		ATF_CHECK_EQ(through("adapter_attach", in), EINVAL);
+	}
+	/* libcasper's own commands: no limit function, so no limits. */
+	in = nvlist_create(0);
+	nvlist_move_nvlist(in, "limits", nvlist_create(0));
+	ATF_CHECK_EQ(through("limit_set", in), EOPNOTSUPP);
+
+	ATF_CHECK(priv_alive());
+	ATF_CHECK_EQ(service_pid(), pid);
+}
+
+/* bthid_open through the service: the rights survive the passing. */
+ATF_TC_WITHOUT_HEAD(service_bthid_rights);
+ATF_TC_BODY(service_bthid_rights, tc)
+{
+	cap_rights_t r, allowed;
+	int fd;
+
+	start_service();
+	ATF_REQUIRE_EQ(priv_bthid_open(&fd), 0);
+	ATF_REQUIRE(fd >= 0);
+	ATF_REQUIRE(cap_rights_get(fd, &r) == 0);
+	cap_rights_init(&allowed, CAP_READ, CAP_WRITE, CAP_EVENT, CAP_IOCTL);
+	ATF_CHECK(cap_rights_contains(&allowed, &r));
+	ATF_CHECK(cap_rights_contains(&r, &allowed));
+	ATF_CHECK_EQ(cap_ioctls_get(fd, NULL, 0), 4);
+	ATF_CHECK_EQ(lseek(fd, 0, SEEK_SET), -1);
+	ATF_CHECK_EQ(errno, ENOTCAPABLE);
+	close(fd);
+}
+
+/* Test 6, one way: the service is killed; every call then fails. */
+ATF_TC_WITHOUT_HEAD(service_killed);
+ATF_TC_BODY(service_killed, tc)
+{
+	pid_t pid;
+	int fd, before;
+
+	start_service();
+	priv_set_log(test_log);
+	pid = service_pid();
+	ATF_REQUIRE_EQ(kill(pid, SIGKILL), 0);
+	ATF_REQUIRE(ends_within(pid, 5));
+	before = logged;
+	ATF_CHECK_EQ(priv_bthid_open(&fd), ENOTCONN);
+	ATF_CHECK_EQ(fd, -1);
+	ATF_CHECK(!priv_alive());
+	ATF_CHECK_EQ(logged, before + 1);
+	ATF_CHECK(strstr(last_log, "has gone") != NULL);
+	/* Later calls fail at once, without trying again. */
+	ATF_CHECK_EQ(priv_bthid_open(&fd), ENOTCONN);
+	ATF_CHECK_EQ(logged, before + 1);
+}
+
+/* Test 6, the other way: bluetoothd ends, and the service ends too. */
+ATF_TC_WITHOUT_HEAD(client_gone);
+ATF_TC_BODY(client_gone, tc)
+{
+	pid_t child, pid;
+	int p[2], status;
+
+	ATF_REQUIRE(pipe(p) == 0);
+	child = fork();
+	ATF_REQUIRE(child >= 0);
+	if (child == 0) {
+		close(p[0]);
+		start_service();
+		pid = service_pid();
+		(void)write(p[1], &pid, sizeof(pid));
+		_exit(0);
+	}
+	close(p[1]);
+	ATF_REQUIRE_EQ(read(p[0], &pid, sizeof(pid)), (ssize_t)sizeof(pid));
+	ATF_REQUIRE(waitpid(child, &status, 0) == child);
+	ATF_REQUIRE(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	ATF_CHECK_MSG(ends_within(pid, 5), "service %d still running",
+	    (int)pid);
+}
+
+/* Test 7: many calls, half failing, leave no descriptors in either. */
+ATF_TC_WITHOUT_HEAD(no_buildup);
+ATF_TC_BODY(no_buildup, tc)
+{
+	nvlist_t *in;
+	pid_t pid;
+	int i, fd, mine, theirs;
+
+	start_service();
+	pid = service_pid();
+	/*
+	 * One call of each kind first, so that what is opened once is
+	 * counted: the first refusal opens syslog's socket in the service.
+	 */
+	ATF_REQUIRE_EQ(priv_bthid_open(&fd), 0);
+	close(fd);
+	in = good_connect();
+	nvlist_free(in, "channel");
+	nvlist_add_string(in, "channel", "avdtp");
+	ATF_REQUIRE_EQ(through("l2cap_connect", in), ENOTCAPABLE);
+	mine = count_fds(getpid());
+	theirs = count_fds(pid);
+	for (i = 0; i < 200; i++) {
+		if (i % 2 == 0) {
+			ATF_REQUIRE_EQ(priv_bthid_open(&fd), 0);
+			close(fd);
+		} else {
+			in = good_connect();
+			nvlist_free(in, "channel");
+			nvlist_add_string(in, "channel", "avdtp");
+			ATF_REQUIRE_EQ(through("l2cap_connect", in),
+			    ENOTCAPABLE);
+		}
+	}
+	ATF_CHECK_EQ(count_fds(getpid()), mine);
+	ATF_CHECK_EQ_MSG(count_fds(pid), theirs, "service: %d, was %d", count_fds(pid), theirs);
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, bad_arguments);
@@ -324,5 +613,11 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, adapter_names);
 	ATF_TP_ADD_TC(tp, calls_refuse);
 	ATF_TP_ADD_TC(tp, bthid_rights);
+	ATF_TP_ADD_TC(tp, service_separate);
+	ATF_TP_ADD_TC(tp, service_survives);
+	ATF_TP_ADD_TC(tp, service_bthid_rights);
+	ATF_TP_ADD_TC(tp, service_killed);
+	ATF_TP_ADD_TC(tp, client_gone);
+	ATF_TP_ADD_TC(tp, no_buildup);
 	return (atf_no_error());
 }

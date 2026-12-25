@@ -10,6 +10,12 @@ MAN=
 CFLAGS+=	-I${SRCTOP}/sys -DOPENSSL_API_COMPAT=0x30000000L
 LIBADD=		bluetooth nv crypto
 
+# The privileged part runs as bluetoothd.casper, as syslogd does it.
+.if ${MK_CASPER} != "no"
+CFLAGS+=	-DWITH_CASPER
+LIBADD+=	casper
+.endif
+
 WARNS?=		6
 
 HAS_TESTS=

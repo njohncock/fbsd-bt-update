@@ -30,7 +30,8 @@
  * bluetoothd for the first working mouse: one adapter, its devices kept
  * in /var/db/bluetooth, its HID devices given to /dev/bthid.  It uses the
  * adapter graph that /etc/rc.d/bluetooth built (D79), runs as root with
- * its privileged part in the same process, and stays in the foreground;
+ * its privileged part in bluetoothd.casper, a second process (priv.h),
+ * not yet in a sandbox, and stays in the foreground;
  * daemon(8) may run it.  Clients talk to it over CLIENT_PATH, open to
  * root only for now (docs/client.md, section 2).
  *
@@ -133,7 +134,7 @@ main(int argc, char *argv[])
 	struct daemon *d;
 	struct kevent k[4];
 	const char *adapter;
-	int ch, kq, n, storefd, i, opts, lfd;
+	int ch, kq, n, storefd, i, opts, lfd, status;
 	bool done;
 
 	opts = LOG_PID;
@@ -155,6 +156,12 @@ main(int argc, char *argv[])
 		errx(1, "%s: not an adapter name", adapter);
 	openlog("bluetoothd", opts, LOG_DAEMON);
 	priv_set_log(priv_log);
+	/* Before anything is opened: the service inherits it (casper.md, 7). */
+	if ((errno = priv_init()) != 0)
+		err(1, "bluetoothd.casper");
+	if (!priv_separate())
+		syslog(LOG_WARNING, "built without Casper: the privileged part "
+		    "runs in this process");
 
 	if (mkdir(STORE_DIR, 0700) != 0 && errno != EEXIST)
 		err(1, "%s", STORE_DIR);
@@ -183,6 +190,7 @@ main(int argc, char *argv[])
 		err(1, "kevent");
 	syslog(LOG_INFO, "started on %s", adapter);
 
+	status = 0;
 	for (done = false; !done; ) {
 		if ((n = kevent(kq, NULL, 0, k, 4, NULL)) < 0) {
 			if (errno == EINTR)
@@ -195,6 +203,12 @@ main(int argc, char *argv[])
 				done = true;
 		clients_run(cl);
 		daemon_run(d);
+		/* Both are restarted together (docs/casper.md, section 7). */
+		if (!priv_alive()) {
+			syslog(LOG_ERR, "bluetoothd.casper has gone; exiting");
+			status = 1;
+			break;
+		}
 	}
 	/* Closing the input devices removes them (roadmap, 3.10). */
 	clients_free(cl);
@@ -202,5 +216,5 @@ main(int argc, char *argv[])
 	close(lfd);
 	(void)unlink(CLIENT_PATH);
 	syslog(LOG_INFO, "stopped");
-	return (0);
+	return (status);
 }

@@ -34,10 +34,12 @@
  *
  * Two sides.  priv_command() is the service: it takes a request nvlist
  * and fills a reply, with the signature of libcasper's
- * service_command_func_t, so that the same function can later be
- * registered in bluetoothd.casper.  The priv_*() calls below are what the
- * rest of bluetoothd uses; for now they call priv_command() in the same
- * process (docs/casper.md, section 7, "Without Casper support").
+ * service_command_func_t, and is registered as bluetoothd.casper.  The
+ * priv_*() calls below are what the rest of bluetoothd uses.  After
+ * priv_init(), they send each request to the service, a separate process
+ * that keeps root; built without Casper support, or before priv_init(),
+ * they call priv_command() in the same process (docs/casper.md,
+ * section 7, "Without Casper support").
  *
  * The service trusts nothing in a request (docs/casper.md, section 2): it
  * checks every key's presence and type before reading it, refuses unknown
@@ -77,8 +79,28 @@ struct nvlist;
 int	priv_command(const char *cmd, const struct nvlist *limits,
 	    struct nvlist *in, struct nvlist *out);
 
-/* Where the service logs; syslog(3) if never set. */
+/*
+ * Where the service logs; syslog(3) if never set.  The service process
+ * is forked by priv_init(), so set this first.
+ */
 void	priv_set_log(void (*log)(int prio, const char *msg));
+
+/*
+ * Starts bluetoothd.casper and opens its channel.  Called before anything
+ * else is opened (docs/casper.md, section 7), since the service inherits
+ * the process as it is.  Returns 0 or an errno; without Casper support it
+ * does nothing and returns 0.
+ */
+int	priv_init(void);
+
+/* True when calls go to a separate process. */
+bool	priv_separate(void);
+
+/*
+ * False once the service has gone: every call then fails with ENOTCONN,
+ * and bluetoothd is to exit (docs/casper.md, section 7).
+ */
+bool	priv_alive(void);
 
 /*
  * The calls.  Each returns 0, with its results filled in, or an errno.
@@ -93,8 +115,14 @@ int	priv_l2cap_connect(const uint8_t source[PRIV_ADDR_SIZE],
 int	priv_bthid_open(int *fd);
 
 #ifdef PRIV_TESTING
-/* Tests open this instead of /dev/bthid. */
+/* Tests open this instead of /dev/bthid; set it before priv_init(). */
 extern const char *priv_bthid_path;
+/*
+ * Sends a request as it is, for tests of the service itself; in is
+ * consumed.  Returns the service's error, or ENOTCONN, with *out the
+ * whole reply when it is not NULL.
+ */
+int	priv_test_xfer(struct nvlist *in, struct nvlist **out);
 #endif
 
 #endif /* !_PRIV_H_ */

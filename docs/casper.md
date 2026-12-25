@@ -1,8 +1,10 @@
 # `bluetoothd.casper`: privileged commands
 
-**Status:** experimental, version 0. A design document: nothing here has been
-built or run. Facts marked K are in [PROVENANCE.md](../PROVENANCE.md);
-unmarked choices are this project's own.
+**Status:** experimental, version 0. Built: `priv.c` holds the commands of
+the first working mouse (task C1) and, since task E1, runs them as
+`bluetoothd.casper`, a separate process (K165). Not yet built: the sandbox
+(E2), `adapter_detach` and building the graph (E4). Facts marked K are in
+[PROVENANCE.md](../PROVENANCE.md); unmarked choices are this project's own.
 
 ## 1. The idea
 
@@ -229,6 +231,11 @@ the same checks and no sandbox, and it says so in the log at startup.
 - Read the pairing keys, which it needs for its work.
 - With `sdpd_open`: advertise false services. It cannot touch those of other
   programs, because `sdpd` ties each to its connection (K45).
+
+It can also use libcasper's own commands on its channel (K164): `clone`
+opens another connection to the same service, `limit_get` reads the empty
+limits, and `limit_set` without its argument stops the service, which only
+ends `bluetoothd` too.
 
 It cannot open other files, make network connections, run programs, use other
 Bluetooth channels through the service, or become root by asking.

@@ -2886,6 +2886,89 @@ CRC in `.gnu_debuglink`, and with that section removed both are
 identical: the header's line numbers moved, which changes the separate
 debug file only. The running `bluetoothd` of K158 is unaffected.
 
+#### K164. libcasper and libnv, for task E1 (2026-12-25, Read)
+From the releng/15.1 clone (S1a, `3eb35a58c777`):
+- `CREATE_SERVICE()` registers a service from a constructor
+  (`lib/libcasper/libcasper/libcasper_service.h:56`), so a program can
+  hold its own service; `syslogd` does (`usr.sbin/syslogd/syslogd_cap.c:60`,
+  `CREATE_SERVICE("syslogd.casper", NULL, ..., CASPER_SERVICE_STDIO)`),
+  calling `cap_init()`, `cap_service_open()` and then `cap_close()` on the
+  first channel (`syslogd.c:2554-2563`), with `-DWITH_CASPER` and
+  `LIBADD+= casper` when `MK_CASPER` is not `no` (its Makefile, line 16).
+- A service process starts with `service_start()` (`service.c`): it sets
+  the process title to the service's name and, with flags 0, puts
+  `/dev/null` on stdio, calls `setsid()` and closes every descriptor but
+  its channel and process descriptor (`service_clean()`, `stdnull()`).
+  It ends when it has no connections left.
+- `service_message()` reads `cmd` without checking it, answers
+  `limit_set`, `limit_get` and `clone` itself, and passes anything else
+  to the command function with `cmd` still in the request; the reply
+  always gets `error`, a number. With no limit function `limit_set`
+  answers `EOPNOTSUPP`, but takes `limits` first with
+  `nvlist_take_nvlist()`, which aborts the service if it is missing
+  (K36). `clone` opens another connection to the same service.
+- `cap_xfer_nvlist()` is `nvlist_xfer()` (`libcasper.c:298`), which
+  sends, destroys the request either way, and waits for the reply
+  (`sys/contrib/libnv/nvlist.c:1346`).
+- libnv sends with flags 0 (`lib/libnv/msgio.c:133`, `sendmsg`; `:433`,
+  `send`); neither library touches SIGPIPE, so a send to a service that
+  has gone raises it, unless the socket has `SO_NOSIGPIPE`.
+- `bmake` compares modification times to the second: a source changed in
+  the same second as its object was built is not rebuilt. Seen in K165.
+
+#### K165. Task E1: bluetoothd.casper (2026-12-25, Tested)
+The owner agreed to E1 as proposed (D97). `priv.c` registers
+`priv_command()` as `bluetoothd.casper` with `CREATE_SERVICE(..., NULL,
+..., 0)` when built `WITH_CASPER`. `priv_init()` calls `cap_init()` and
+`cap_service_open()`, closes the first channel, as `syslogd` does (K164),
+and sets `SO_NOSIGPIPE` on the channel. The `priv_*()` calls then send
+their requests with `cap_xfer_nvlist()`; without Casper support, or
+before `priv_init()`, they call `priv_command()` in the same process, as
+before. Replies are checked for their keys before they are read. When a
+transfer fails, `priv_alive()` turns false, the loss is logged once, and
+every later call fails at once with `ENOTCONN`. `bluetoothd.c` calls
+`priv_init()` right after `openlog()` and `priv_set_log()`, before
+anything is opened, exits if it fails, logs at startup when built
+without Casper, and leaves its loop with status 1 when the service has
+gone (docs/casper.md, section 7). A dead service is noticed at the next
+call, as section 7 says, not at once. The Makefile adds `-DWITH_CASPER`
+and `casper` as `syslogd`'s does. The startup order of section 7 beyond
+this, the groups, user and sandbox, is E2's.
+
+Tests: priv.c is now built `WITH_CASPER` in every test program that uses
+it. A command compiled only under `PRIV_TESTING`, `test_pid`, gives the
+service's process ID, and `priv_test_xfer()` sends a request as it is.
+Six new cases in `priv_test`: the calls go to another process
+(`service_separate`); tests 1 to 3 through the service, eleven kinds of
+bad request and four bad adapter names, plus libcasper's `limit_set`,
+each refused with the right error, and the same service process still
+answering after (`service_survives`); the `bthid_open` descriptor keeps
+exactly its rights after passing (`service_bthid_rights`); test 6 both
+ways: the service killed, so the next call fails with `ENOTCONN`, is
+logged once, and later calls fail without trying (`service_killed`), and
+a process that started the service exits, after which the service ends
+within 5 s (`client_gone`); test 7: 200 calls, half refused, leave the
+descriptor counts of both processes unchanged (`no_buildup`, with
+`kinfo_getfile()`). The first run of `no_buildup` found one more
+descriptor in the service: syslog's socket, opened at the first logged
+refusal; one refusal before counting makes the counts equal. That the
+service's own refusals are logged is not checked through the channel,
+since they are logged in the other process.
+
+Two deliberate breaks in `priv.c`: the service leaking a descriptor on
+each `bthid_open` makes `no_buildup` fail; leaving out `SO_NOSIGPIPE`
+makes `service_killed` end with SIGPIPE (exit 141; `kyua`: broken), and
+`ktrace` showed the send failing with `EPIPE` and SIGPIPE delivered. A
+first try of the second break reported a pass: `priv.c` had not been
+rebuilt (K164), so the leaking build ran. `priv.c` was restored and
+compared with its saved copy.
+
+Built clean: no warnings; `kyua test` 183 of 183 passed. Under
+AddressSanitizer and UndefinedBehaviorSanitizer, as K161: 183 of 183, no
+reports. 231 lines added to the program, its header and both Makefiles,
+295 to the tests, against the 150 and 150 estimated. The new `bluetoothd`: SHA-256
+begins `ad8e7ff5b29f0705`. Not yet run on the laptop.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -2991,6 +3074,7 @@ for, and are proposals until the owner or a test changes them.
 | D94 | Task D1 of the draft track D (the LE event mask constants in `ng_hci.h`) is agreed; the rest of tracks D and E stays a draft. Decided by the owner | 3.1 | K2, K163 |
 | D95 | Task D1 is done (K163): the LE event mask constants in `ng_hci.h` match Core, Vol 4 Part E, §7.8.1, checked constant by constant; nothing uses them, so nothing changes on the laptop. The Phase 1b box "the event constants match the specification" is ticked. Decided by the owner | 3.1 | K2, K163 |
 | D96 | The day of use of K158 goes on across restarts of `bluetoothd`, including newer builds, while other work continues: what is judged is how the mouse and keyboard behave in use. Each restart, with the build's SHA-256 and the time, is recorded, and each stop or start is still asked first. A kernel restart is not part of this. Decided by the owner | 3.2 | K158 |
+| D97 | Task E1 of the draft track E is agreed as proposed: `priv.c` registered as `bluetoothd.casper`, the calls going over its channel, the in-process path kept for builds without Casper, a lost service making `bluetoothd` exit; tests 1 to 3, 6 and 7 of casper.md section 9, and a laptop check through D96. The rest of tracks D and E stays a draft. Decided by the owner | 3.6 | K164, K165 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
