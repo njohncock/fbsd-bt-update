@@ -111,6 +111,7 @@ struct hogp {
 	const struct hogp_ops	*ops;
 	void			*arg;
 	enum phase		 phase;
+	enum phase		 ended_in;	/* where setup ended */
 	int			 pending;
 	int			 error;
 
@@ -167,6 +168,19 @@ hogp_info(const struct hogp *h)
 	return (&h->info);
 }
 
+const char *
+hogp_phase(const struct hogp *h)
+{
+	static const char *const names[] = {
+		[PH_IDLE] = "start", [PH_SERVICES] = "services",
+		[PH_CHARACTERISTICS] = "characteristics",
+		[PH_DESCRIPTORS] = "descriptors", [PH_READS] = "reads",
+		[PH_NOTIFICATIONS] = "notifications", [PH_DONE] = "done",
+	};
+
+	return (names[h->ended_in]);
+}
+
 const struct hogp_service *
 hogp_service(const struct hogp *h, int index)
 {
@@ -180,6 +194,7 @@ static void
 finish(struct hogp *h, int error)
 {
 
+	h->ended_in = h->phase;
 	h->phase = PH_DONE;
 	h->ops->ready(h->arg, error);
 }

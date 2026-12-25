@@ -121,6 +121,8 @@ const struct hogp_info *hogp_info(const struct hogp *h);
 
 /* Service index, or NULL if there is none with that index. */
 const struct hogp_service *hogp_service(const struct hogp *h, int index);
+/* The phase setup ended in, for the log: "services", "reads" and so on. */
+const char	*hogp_phase(const struct hogp *h);
 
 /* An output report to service index: [Report ID,] data.  0 or -1. */
 int		 hogp_output(struct hogp *h, int index, const uint8_t *report,

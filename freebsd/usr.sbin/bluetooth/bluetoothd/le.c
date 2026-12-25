@@ -1161,6 +1161,12 @@ h_ready(void *arg, int error)
 	struct engine_event e;
 	int i;
 
+	/* The device's own code, which the errno below loses. */
+	if (error != 0)
+		log_msg(LOG_WARNING, "le: device %u: HID setup ended in %s: "
+		    "%s %d (0x%02x)", c->d.dev, hogp_phase(c->hp),
+		    error > 0 ? "ATT error" : "error", error,
+		    (unsigned)(error & 0xff));
 	if (error == 0) {
 		info = hogp_info(c->hp);
 		for (i = 0; i < info->nservices; i++) {

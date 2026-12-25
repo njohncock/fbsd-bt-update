@@ -3258,6 +3258,32 @@ bthidd)"); `bluetoothd` refused while a copy of `sleep` named `hcsecd`
 ran. Not yet: the laptop (installing `bth`, `rc.conf`, a start, a restart
 by `daemon(8)`, auto-connect off after a stop).
 
+#### K179. E4a on the laptop, and a mouse lost after a crash restart (2026-12-25, Tested)
+With the owner's agreement: `bth` installed as `/usr/local/etc/rc.d/bth`;
+`rc.conf`: `hcsecd_enable` and `bthidd_enable` from YES to NO,
+`bth_bluetoothd` set to the build folder's `bluetoothd` (K178's build),
+`bth_enable` left unset. The hand-started `bluetoothd` of K172 was stopped
+at 22:11, its two links ended, and `service bth onestart` started
+`daemon(8)` (root) with `bluetoothd` as `_bluetooth` and its two
+services; both devices reconnected and the owner confirmed both work.
+
+Restart: at 22:12:14 `bluetoothd` was killed with SIGKILL; `daemon(8)`
+started a new one at 22:12:15 with new services. Both links had survived
+(a crash leaves auto-connect on and links up) and both were taken over
+(`adopt`, `le.c`). The keyboard's HID setup worked; the mouse's ended with
+`HID setup failed: Input/output error`, an error the mouse itself sent
+(`le.c:1150` turns an ATT code into `EIO`, and `daemon.c` logs only the
+errno). The mouse stayed dead on its open link until that link was ended
+by hand (handle 2048, 0x16) at 22:15; one click reconnected it through a
+fresh connection and the owner confirmed the pointer works. So the
+takeover of an open link, never shown for the mouse (K138), fails for it
+at least sometimes; D11 (cleaning links up before a restart) is not
+built. Not caused by E4a.
+
+To find why, `le.c` now logs the device's code and the phase HID setup
+ended in (`hogp_phase()`). Built clean, `bluetoothd` SHA-256 begins
+`9dc822d747c81ffe`; 189 of 190 passed.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
