@@ -2773,6 +2773,18 @@ click, the mouse is used for a day, for the milestone box "used for a
 while without a fault". At the end, the `bluetoothd` log and `dmesg`
 are read for faults and the owner says whether anything went wrong.
 
+#### K158. C8: the day of use begins (2026-12-25, Tested)
+The steps of K157, with the owner's agreement at each one. The
+`bluetoothd` of K155 logged `stopped` after SIGTERM; 7 s later its link
+was still `OPEN`, as in K152, and was ended as root with `hccontrol
+disconnect`, reason 19 (0x13; `hccontrol` takes the reason in decimal,
+not `0x13` as K152 writes it), answer 0x16. The connection list was
+then empty. The clean build (`48384d61959cbe0b`) was started as root
+with `-d ubt0` at 19:45 and logged `started on ubt0`. After one click
+the mouse reconnected from the stored key, the daemon logged `bthid:
+created ... "KM BT5.0"`, `hms1` attached, and the owner confirmed the
+pointer. The day of use starts at 19:46 and is to end on 2026-12-26.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
