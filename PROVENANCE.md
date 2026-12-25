@@ -2483,6 +2483,30 @@ hangs, restarting without choosing starts `/boot/kernel`, which this
 does not touch; the way back for `kernel.btupdate` is copying
 `obj/ng_l2cap.ko.a9` back.
 
+#### K145. C8 after the L2CAP fix: the mouse paired and working (2026-12-25, Tested)
+The steps of K144, with the owner's agreement at each one. The laptop
+restarted on `/boot/kernel.btupdate` with the new `ng_l2cap.ko` (SHA-256
+begins `547a560c8d6b43e6`; `kldstat -v` showed it loaded from there),
+with nothing unusual in the log. fbsd-ble's `bthidd` and `hcsecd` were
+stopped with `onestop`, `bthid.ko` was loaded (`/dev/bthid`,
+`crw------- root wheel`), and `bluetoothd -d ubt0` was started as root,
+logging `started on ubt0`. The programs are under the build tree in
+`obj/prog/.../usr.sbin/bluetooth/`, not directly under `obj/prog` as
+K142 says. `btctl` was run as root through `doas`, since the socket is
+for root only (`srw------- root wheel`).
+
+`btctl pair ... -y`, run beside a 60 s scan, answered `paired` at once.
+Both fixed-channel sockets were `OPEN` with empty send queues
+(`btsockstat`). The kernel attached `bthid0: <KM BT5.0>`, vendor 0x1235,
+product 0xaa22, then `hidbus4` with `hms1` (8 buttons, XYWH), `hkbd2`,
+`hcons1` and `hsctrl0`, all from the mouse's own report descriptor. The
+owner confirmed that the pointer moves and that both buttons and the
+wheel work. So the D90 fix lets SMP and ATT open together, and pairing,
+HOGP and `/dev/bthid` work on the laptop. `bluetoothd` logged nothing
+more. Milestone boxes met: found and paired with `btctl`; moves the
+pointer with buttons and wheel through `/dev/bthid`; control socket for
+root only. Next: the mouse's own sleep, as the owner times it.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
