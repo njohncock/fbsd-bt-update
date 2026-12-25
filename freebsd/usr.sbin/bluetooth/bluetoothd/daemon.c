@@ -135,6 +135,7 @@ time_t	(*daemon_clock)(void) = real_clock;
 #define	NOW()	real_clock()
 #endif
 
+static const uint8_t	zero_addr[ENGINE_ADDR_SIZE];
 static engine_event_fn	on_engine;
 static hid_send_fn	hid_send;
 static void	handle(struct daemon *, const struct engine_event *);
@@ -448,6 +449,15 @@ attach(struct daemon *d)
 		return (error);
 	}
 	le_addr(d->le, addr);
+	/*
+	 * No address yet: not set up, whatever the node says.  Taken as an
+	 * adapter it would look like another one, and its devices would be
+	 * let go for an empty directory "000000000000" (K191).
+	 */
+	if (memcmp(addr, zero_addr, ENGINE_ADDR_SIZE) == 0) {
+		error = ENXIO;
+		goto fail;
+	}
 	if (load_devices(d, addr) != 0) {
 		error = errno;
 		log_msg(LOG_ERR, "%s: the store: %s", d->adapter,

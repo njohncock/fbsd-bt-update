@@ -1160,10 +1160,33 @@ ATF_TC_BODY(adapter_rebuilt, tc)
 	run();
 	ATF_CHECK_EQ(2, fake.nreconnect);
 	ATF_CHECK_EQ(1, (int)fake.nlist);
+	/*
+	 * Rebuilt, but no address yet (K191): not taken for another
+	 * adapter; the devices stay, and it is attached once there is one.
+	 */
+	memset(fake.addr, 0, sizeof(fake.addr));
+	fake.now_id = fake.node_id = 0x13;
+	daemon_check(D);
+	ATF_CHECK(!fake.live);
+	ATF_CHECK_EQ(1, (int)daemon_devices(D, list, 8));
+	ATF_CHECK_EQ(-1, faccessat(storefd, "000000000000", F_OK, 0));
+	run();
+	iE = nE;
+	fake.addr[0] = 0xcc;	/* back to fake_le.c's adapter */
+	fake.addr[1] = 0xbb;
+	fake.addr[2] = 0xaa;
+	fake.addr[3] = 0x22;
+	fake.addr[4] = 0x11;
+	daemon_check(D);
+	ATF_REQUIRE(fake.live);
+	ATF_CHECK_EQ(1, (int)daemon_devices(D, list, 8));
+	ev_done(fake.start_req, 0);
+	run();
+	ATF_CHECK_EQ(1, (int)fake.nlist);
 	/* The service could not tell: nothing let go, asked again later. */
 	fake.id_error = EIO;
 	daemon_check(D);
-	ATF_CHECK_EQ(1, fake.nfree);
+	ATF_CHECK_EQ(3, fake.nfree);	/* rebuilt, 0x13, the zero-address try */
 	fake.id_error = 0;
 	/* Another adapter as ubt0: none of the first one's devices. */
 	fake.addr[0] = 0xdd;

@@ -3506,6 +3506,28 @@ the owner confirmed both work. `daemon(8)` replaces its argument list
 with its title, so `ps` does not show the new options; that they are in
 use rests on the installed script.
 
+#### K191. Why K186 lost the input devices: a zero address (2026-12-25, Tested; corrects K186)
+K186 put the closing of both input devices down to `hid_link_down()`
+closing one not yet READY. That was wrong: the kernel queues READY right
+after the drivers attach (`sys/dev/hid/bthid.c`, lines 757 to 766), and
+both had been made 20 seconds before. The store shows the cause: a
+directory `/var/db/bluetooth/000000000000`, made at 22:39, empty. Having
+attached before `rc.d/bluetooth` had finished, `bluetoothd` read the
+adapter's address as zero; `load_devices()` took that for another
+adapter, let go of every device (closing their input devices) and opened
+an empty directory for it, so the auto-connect list was empty as well.
+
+K186's fix already keeps this from happening: the node is READY only
+once it has an address, since `NGM_HCI_NODE_INIT` is refused with
+`ENXIO` while it is zero (`ng_hci_main.c`, lines 406 to 409). As a guard,
+`attach()` now takes a zero address as no adapter yet (`ENXIO`; tried
+again 5 seconds later). Test: `daemon_test:adapter_rebuilt` rebuilds the
+graph with no address: the devices stay, no `000000000000` is made, and
+it attaches once there is an address; with the guard removed, it failed.
+Clean build, no warnings, `bluetoothd` SHA-256 begins `b131607501acf30d`;
+193 of 194 passed, `drop` skipped; the same under ASan and UBSan. The
+empty directory is still in the store; not on the laptop yet.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
