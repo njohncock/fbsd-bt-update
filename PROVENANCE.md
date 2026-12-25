@@ -2817,6 +2817,25 @@ by `btctl`, and two HID devices through one `bluetoothd` and
 keyboard has no indicator lights; media keys were not tried. The
 mouse's day of use (K158) continues with both devices.
 
+#### K161. The keyboard's media keys; the tests under sanitizers (2026-12-25, Tested)
+Adds to K160: the owner then tried the keyboard's media keys, and they
+work (`hcons2`).
+
+The 177 tests of K156, at `b7a3a6a` (source unchanged since
+`dd47d62`), built as an ordinary user into a separate tree,
+`MAKEOBJDIRPREFIX` `obj/san`, otherwise as in K156, with `CFLAGS` and
+`LDFLAGS` from the environment: `-O1 -g -fsanitize=address,undefined
+-fno-sanitize-recover=undefined -fno-omit-frame-pointer` (FreeBSD clang
+19.1.7). All 29 compile commands carried the flags and all ten
+programs link both runtimes; no warnings. `kyua test`: 177 of 177
+passed, and no AddressSanitizer or UndefinedBehaviorSanitizer report
+in the results. A scratch program built with the same flags showed
+that both catch what they should here: a heap buffer overflow and a
+signed integer overflow each stop it with a report. Leaks cannot be
+checked on this system: `detect_leaks=1` gives "detect_leaks is not
+supported on this platform", which is why earlier entries leave them
+out. `bluetoothd` itself was not run under sanitizers.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
