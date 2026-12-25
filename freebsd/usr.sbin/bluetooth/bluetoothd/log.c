@@ -37,7 +37,9 @@
 #include <casper/cap_syslog.h>
 #endif
 #include <stdarg.h>
+#include <stdio.h>
 #include <syslog.h>
+#include <unistd.h>
 
 #include "log.h"
 
@@ -50,6 +52,7 @@ log_init(struct cap_channel *casper, const char *ident, int opts,
     int facility)
 {
 #ifdef WITH_CASPER
+	char tag[64];
 	int on, error;
 
 	if (casper != NULL) {
@@ -68,6 +71,17 @@ log_init(struct cap_channel *casper, const char *ident, int opts,
 			cap_close(log_chan);
 			log_chan = NULL;
 			return (error);
+		}
+		/*
+		 * LOG_PID would give the service's own pid.  A name that ends
+		 * in "[digits]", without LOG_PID, gives those digits instead
+		 * (parse_tag(), lib/libc/gen/syslog.c): this process's pid.
+		 */
+		if (opts & LOG_PID) {
+			(void)snprintf(tag, sizeof(tag), "%s[%d]", ident,
+			    (int)getpid());
+			ident = tag;
+			opts &= ~LOG_PID;
 		}
 		cap_openlog(log_chan, ident, opts, facility);
 		return (0);
