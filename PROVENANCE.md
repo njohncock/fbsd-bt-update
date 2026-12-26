@@ -4142,6 +4142,14 @@ devices`, about every second or two:
 No warning was seen; addresses not recorded. The laptop stays on this
 `bluetoothd`; the earlier one is kept in `obj/prog-before-e6a/`.
 
+#### K218. K216 and K217: `bluetoothd`'s log read (2026-12-26, Tested; corrects K216)
+K217's "no warning was seen" was written before the log was read; read
+since, in `/var/log/daemon.log`, where `bluetoothd`'s lines go: from
+20:24 to the end of K217 only `stopped`, `started on ubt0` and `bthid:
+created` for each device at each restart, no warning or error;
+`/var/log/messages` had only the kernel's `bthid` lines. The first
+restart of K216 was at 20:24:11, not 20:25; the second at 20:30:11.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
