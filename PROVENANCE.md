@@ -4788,6 +4788,13 @@ The `ng_hci` debug lines at the top of `dmesg` are from earlier boots,
 before the first `---<<BOOT>>---` in the buffer, not from this one.
 Read only; nothing changed. No addresses recorded.
 
+#### K245. A wrong phrase in K244 (2026-12-27)
+K244's "after a day of `fbsd-ble`" is wrong: `fbsd-ble` was uninstalled
+on 2026-12-25 (K174). The boot before was `kernel.btupdate`, whose
+`ng_ubt.ko` is `fbsd-ble`'s build with the AX201 fix (`f2d8852b7c7598a2`,
+K174, K195), and our stack ran on it. The rest of K244 stands. Step 4 of
+K239 is done, as the owner judged.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
