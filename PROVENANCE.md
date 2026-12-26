@@ -4795,6 +4795,61 @@ on 2026-12-25 (K174). The boot before was `kernel.btupdate`, whose
 K174, K195), and our stack ran on it. The rest of K244 stands. Step 4 of
 K239 is done, as the owner judged.
 
+#### K246. F2, part 1: the readings (2026-12-27, Read)
+Read in FreeBSD's source, `main` (`eda7715`) unless said, and in this
+tree. No fault found, so no code before the laptop test (D137).
+
+(1) ACPI suspend reaches `bthid`. `acpi.c` calls `stop_all_proc()`
+(line 3768), then `DEVICE_SUSPEND(root_bus)` (3806); on waking
+`DEVICE_RESUME(root_bus)` (3865), then `resume_all_proc()` (3900), as K31.
+`root`'s `device_suspend` is `bus_generic_suspend` (`subr_bus.c:5189`),
+which suspends each child in reverse order through `BUS_SUSPEND_CHILD`,
+by default `bus_generic_suspend_child` (`bus_if.m:840`), which calls
+`DEVICE_SUSPEND(child)` (`subr_bus.c:3593`); `root_resume` calls
+`bus_generic_resume` (5125). The same in `releng/15.1` (lines differ in
+`acpi.c`). Each `bthid` is a child of `root` (`bthid.c:745`), so
+`bthid_suspend()` runs: it marks the instance suspended, wakes waiting
+questions and suspends its `hidbus` (`bthid.c:650`); `bthid_resume()`
+resumes it first, then clears the mark (671). As `devctl` did in K84.
+
+(2) The clock. Every deadline in `bluetoothd` is relative and read from
+`CLOCK_MONOTONIC`: `att.c:62`, `hci.c:64`, `le_pairing.c:139`,
+`daemon.c:138`; the timers are `kqueue` `EVFILT_TIMER`s (`daemon.c:709`,
+the 5-second check; `le.c:319`, the next deadline, one-shot). Whether
+`CLOCK_MONOTONIC` counts the time asleep is not settled by reading:
+`clock_gettime(2)` lists it with `CLOCK_BOOTTIME`, "Increments in SI
+seconds, even while the system is suspended", and `_clock_id.h:85`
+defines `CLOCK_BOOTTIME` as `CLOCK_MONOTONIC`; but `kern_clock_gettime()`
+answers `CLOCK_MONOTONIC` with `nanouptime()`, as `CLOCK_UPTIME`, which the
+same page says increments "while the machine is running", and on waking
+`acpi_resync_clock()` calls `inittodr()` (`acpi.c:3928`), whose
+`tc_setclock()` steps the time of day by moving the boot time
+(`kern_tc.c:1298`), not the uptime. Nothing read adds the time asleep to
+the uptime; whether the hardware counter runs through S3 was not read.
+The laptop test can tell: `kern.boottime` moving forward by the time
+asleep means the uptime did not count it. Either way is safe: if the
+clock jumps, waiting pairings, ATT requests and HCI commands time out on
+waking (`hci_timer()` ends the command with `ETIMEDOUT`, a failed
+request, not an exit), on links and an adapter already gone; if not, the
+5-second check runs within 5 seconds of waking.
+
+(3) Waking to find the adapter gone. Programs stay stopped until
+devices have resumed, so `ubt0` may well have gone and come back before
+`bluetoothd` runs again; then its next check finds the same name with a
+new node ID, "set up again; attaching again" (`daemon_check()`,
+`daemon.c:636`), the path of K187 and K188. Otherwise, "has gone;
+waiting for it", then "is back". `detach()` (592) ends scans and
+connects with `ENXIO`, ends a pairing, marks each device not connected,
+tells `bthid` the link is down and tells clients; the devices, their
+input devices and the clients stay. The sockets meanwhile: the raw HCI
+socket is attached to `ng_btsocket_hci_raw`'s own node, not to
+`ubt0hci`, and only the program disconnects it
+(`ng_btsocket_hci_raw_disconnect()`), so when the adapter goes it falls
+quiet rather than reading an error again and again, and `le_run()`
+cannot spin on it; the SMP and ATT sockets are taken off the `kqueue` at
+their first error or end (`le.c:1108`, `le.c:1343`). Read in this
+tree's `ng_btsocket_hci_raw.c`, which is the one running.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
