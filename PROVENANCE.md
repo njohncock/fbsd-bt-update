@@ -4274,10 +4274,8 @@ port's power is cut; `devctl(8)` `disable` detaches the driver and
 `ubt0` is `ugen0.5`, Intel 8087:0026, on internal USB port 14. Vendor
 ACPI drivers in `/boot/kernel` (`acpi_asus`, `acpi_hp`, `acpi_ibm`,
 `acpi_sony`, `acpi_toshiba`, `acpi_fujitsu`, `acpi_panasonic`): by
-their names none is for this Lenovo, not read. The laptop's airplane
-key is handled by `acpi_hotkeys_radio` from `/boot/modules/acpi_hotkeys.ko`,
-which is neither base nor a package: its source and licence are not
-known, so it was not read. How other systems' airplane modes work was
+their names none is for this Lenovo, not read. How other systems'
+airplane modes work was
 answered from general knowledge only, not looked up.
 
 Renamed: the request key and the adapter's field `powered` became `on`;
