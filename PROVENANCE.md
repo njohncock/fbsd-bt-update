@@ -4414,6 +4414,66 @@ before it. Root commands, each asked for: `procstat`, `hccontrol` and
 `nobody`. If pairing again fails, the mouse is paired again before
 going on; the keyboard is not forgotten. No addresses recorded.
 
+#### K228. E8 on the laptop: the results (2026-12-26, Tested)
+As K227. Step 0: the build of K224 (`66dc5aae`) kept in
+`obj/prog-before-e7/`; `74e0549` built into `obj/prog`, `bluetoothd`
+`b1346b1a5e154c25`, `btctl` `b8de4f8578604165`, as K225; `service bth
+onerestart` at 21:57:54 (pid 76878 to 3408); both devices back from
+their keys, the owner confirmed both working. (1) `procstat -s`:
+`bluetoothd` real, effective and saved uid and gid 27, groups 27 only,
+flag C; `bluetoothd.casper` uid 0; its `system.syslog` service root.
+(2) casper.md test 4, `procstat -C -f`: the adapter's socket read,
+write, event, get and set socket options, ioctl; the four channels
+read, write, event, get socket options, get socket and peer name;
+both `/dev/bthid` descriptors read, write, event, ioctl (recv and send
+shown too, the same rights by other names): as casper.md section 3
+lists them. The store, the client socket (accept, read, write, get
+socket options, event) and standard input, output and error narrowed
+as `sandbox.c` does. Seen, not a fault: the four kqueues and the two
+sockets to the Casper services keep every right; casper.md does not
+list them, a kqueue only watches descriptors held already, and
+libcasper's channels are left so, as in `dhclient`. The ioctl lists
+are not shown by `procstat` (`priv_test` checks them, K165). (3)
+casper.md test 9: `hccontrol read_bd_addr`, `read_connection_list`,
+`read_local_version_information` and `l2control read_channel_list`
+(the four ATT and SMP channels) answered while `bluetoothd` held the
+adapter. (4) casper.md test 10: the keyboard switched off, its link
+gone at 22:00:54; `btctl connect` to it from 22:01:00 waited; five
+`btctl devices` during 15 s answered in under 0.01 s each and the owner
+saw the mouse move smoothly; the keyboard switched on, the connect
+answered `connected` at 22:01:32, with no new input device. (5a)
+`btctl` as `nobody` (`chroot -u nobody -g nobody -G nobody /`, since
+`doas` here runs commands as root only; a first try without `-G` kept
+root's groups wheel and operator and is not counted): `devices`
+listed both, `forget` answered `not-permitted`, nothing changed.
+(5b) `btctl forget` the mouse at 22:04:11: gone from the list, its link
+and `bthid0` gone within 3 s; moved and clicked for 15 s, nothing came
+back. (5c) `btctl scan 20`, then `btctl pair <id> -y`: `no-device`, as
+found devices end with their scan (`scan_ended()`, client.md section
+4; K150 paired beside a second scan). With the mouse in pairing mode
+again, `btctl scan 30` in the background found it within a second and
+`btctl pair -y` answered `paired` at 22:08:33; `bthid0` with `hms1`, 8
+buttons and wheel; the owner confirmed pointer, buttons, wheel and
+keyboard. The owner noted that a device's pairing mode lasts longer
+than a short scan and its address changes only when pairing mode is
+started again, so a scan's ID is usually still good after the scan:
+planned as E9. (5d) Left alone from 22:16; 3 minutes chosen first was
+too short (K151 saw about 10 minutes, not read beforehand); up to 10
+more: the link dropped at 22:25:51; one click, back on a new link in
+about 2 s as the owner felt, still `bthid0` and `hms1`, the only
+`created` for the mouse that of 22:08:34. (5e) `service bth onerestart`
+at 22:31:09 (pid 3408 to 12270): both links kept and taken over, both
+input devices made again, nothing paired again, the new process uid
+27 in capability mode; the owner confirmed both working.
+(5f) The owner used the laptop with both devices for 30 minutes, a
+length chosen then, from 22:32:19 to 23:02:19: `daemon.log` has nothing
+from `bluetoothd` after the restart's four lines, the kernel log
+nothing after the two input devices attached, the same process
+(12270) still served both, and the owner saw no fault. The milestone's
+other boxes: every privileged action goes through `bluetoothd.casper`,
+as capability mode leaves no other way (1); the adapted tests pass
+(K225). No addresses recorded. The laptop stays on this `bluetoothd`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -4550,6 +4610,7 @@ for, and are proposals until the owner or a test changes them.
 | D125 | Task E7 as planned: damaged radio data at every step, in `le_test` through the whole engine (`le.c`, `hci.c`, `gatt.c`, `hogp.c`, `le_pairing.c`) with the simulated device: (1) each ATT response of a full HID setup cut to each shorter length, each byte flipped, random, oversized, an error, or missing (the ATT timeout); (2) each SMP PDU from the device, Just Works and passkey, cut, flipped, random, oversized, the wrong code, sent twice; (3) the HCI events of connecting and encrypting cut, flipped, random; (4) HID notifications of length 0, 1, the largest, one over, unknown handles, before ready, and in `daemon_test` reports of every length to the fake `/dev/bthid`; (5) seeded random rounds at each step, a few seconds in all. Each case: no crash under ASan and UBSan, every request ends exactly once, keys only from a pairing that succeeded, no descriptor left, and the same engine then sets up an undamaged device fully. No new policy for damaged data: where the code ends the link now it still does; a request that never ends is fixed by ending that link with an error; each fix with a K entry and a test that fails without it. Kernel parsing (`ng_hci`, `ng_l2cap`, `bthid`) is out, a later task of its own. Done when all pass in a clean build and under ASan and UBSan, and deliberate breaks are caught; no laptop step. Written all at once, as the owner asked. Decided by the owner | engine.md 4 (rule 5), 8; client.md 10 | D120 |
 | D126 | Task E7 is done (K225, K226): damaged ATT, SMP and HCI data at every step and HID reports of every shape, through the whole engine, with the simulated device; the rules include that what waits ends by itself; one hang found and fixed, Encryption Change now waited for 45 s; a gap in `gatt_test` closed; eleven deliberate breaks caught, four of them only by older unit tests, as K225 says. The Phase 2a box on damaged radio data is ticked. Kernel parsing stays a later task (D125). The fix is not yet on the laptop: E8 brings it. Decided by the owner | engine.md 2 (rule 3), 8 | K225, K226, D125 |
 | D127 | Task E8 as planned, on the laptop, each root step asked first: (0) E7's build (`74e0549`) into `obj/prog`, the running one kept in `obj/prog-before-e7/`, `bth` restarted; (1) `procstat`: `bluetoothd` uid and gid 27, that group only, capability mode, the root service and syslog service root; (2) casper.md test 4 whole: `procstat -C` rights of each descriptor against casper.md's list; (3) test 9: `hccontrol read_bd_addr` and `read_connection_list`, `l2control read_channel_list`, reading only; (4) test 10: the keyboard off, `btctl connect` to it waits while the mouse keeps moving and `btctl devices` answers at once, the keyboard on ends the connect; (5) the milestone again: `nobody` may list but not forget; the mouse forgotten stays away; paired again with `btctl scan` and `pair -y`, pointer, buttons, wheel and keyboard checked; after its sleep a click brings it back with the same input device; back after a restart without pairing; a time of use chosen by the owner, the log without warnings. Privileged actions through one interface follow from capability mode; the adapted tests are E7's run. Risk: a failed pairing leaves the mouse forgotten until one succeeds. Done when 1 to 5 pass; then the three open Phase 2a boxes. No addresses recorded. Decided by the owner | casper.md 9; checklists, milestone and Phase 2a | K172, K187, D126 |
+| D128 | Task E8 is done (K227, K228): on the laptop, `bluetoothd` as `_bluetooth` in capability mode with the descriptor rights of casper.md, base's tools beside it, a connect to an absent device not holding anything up, `nobody` refused, the mouse forgotten, paired again, back from its sleep with the same input device and after a restart, and 30 minutes of use without a fault. The three open Phase 2a boxes are ticked (casper.md test 11 waits for a second adapter): Phase 2a is complete. Seen, not faults: the kqueues and Casper channels keep every right; found devices end with their scan, which E9 changes. Decided by the owner | casper.md 9; checklists, Phase 2a | K227, K228, D127 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

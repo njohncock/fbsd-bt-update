@@ -416,7 +416,7 @@ The shortest path through the new design to a real device, before the full daemo
 * **For testing only:** this version parses radio data without a sandbox, so it is not for daily use.
 
 ### Phase 2a: A Safe Daemon
-The same mouse as in the milestone, now served by the real `bluetoothd`.
+The same mouse as in the milestone, now served by the real `bluetoothd`. **Done (D128).**
 
 1. Turn the milestone's daemon into the full `bluetoothd`, starting with **the sandbox, before other features are added**: `bluetoothd.casper`, the user `_bluetooth`, `kqueue` loop, `/var/db/bluetooth` device store, and starting from `service bluetooth start` on the graph it builds (D103).
 2. Complete the client protocol ([docs/client.md](docs/client.md)), except its Classic and generic GATT parts: `/var/run/bluetoothd.sock`, its permission levels (done, D119), and `btctl`; connecting, disconnecting and device settings are done (E6a, D122), and the adapter requests (E6b, D124).

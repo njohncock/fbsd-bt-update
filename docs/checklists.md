@@ -89,11 +89,11 @@ This may be done before or after the mouse, but before Phase 2b ends.
 
 ## Phase 2a: a safe daemon
 
-- [ ] `bluetoothd` runs as `_bluetooth`, inside the sandbox.
-- [ ] Every box of the first milestone still holds, except that the control
-      socket is now open to all, with permissions checked.
-- [ ] Tests 1 to 10 in [casper.md](casper.md) pass; test 11 waits for a
-      second adapter.
+- [x] `bluetoothd` runs as `_bluetooth`, inside the sandbox (K172, K228).
+- [x] Every box of the first milestone still holds, except that the control
+      socket is now open to all, with permissions checked (K228).
+- [x] Tests 1 to 10 in [casper.md](casper.md) pass; test 11 waits for a
+      second adapter (K165, K171, K187, K228). Phase 2a is done (D128).
 - [x] Tests 1 to 7 and 9 in [client.md](client.md) pass. *For the requests
   that section 11 gives Phase 2a; later phases' requests are tested with
   them (D124).*
