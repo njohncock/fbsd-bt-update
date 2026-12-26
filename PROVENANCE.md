@@ -3833,6 +3833,25 @@ no warnings; `ng_hci.ko` `121857363f834d8a`, `ng_l2cap.ko`
 `a9b848c4548d018c` differ from those installed, the rest do not.
 Checked by reading, as the task says: no HID packet reaches the cut.
 
+#### K207. D2a and D2b on the laptop: the plan (2026-12-26, Plan)
+Agreed with the owner, written before the restart. As root: the
+installed `ng_hci.ko` and `ng_l2cap.ko` are kept in
+`/boot/kernel.btupdate` as `.before-d2` copies; those of K206
+(`121857363f834d8a`, `a9b848c4548d018c`, from `a9ade89`) are installed
+in their place; the laptop restarts and the owner chooses
+`kernel.btupdate`. After it: `kern.bootfile` is checked, `bthid.ko` is
+loaded from `obj/modules`, `ngctl msg ubt0hci: get_le_buffer` is read
+(expected all 0), `service bth onestart` runs K205's `bluetoothd`
+(`f10b8cb4ba66dcb4`), and `get_le_buffer` is read again (expected size
+251, 6 packets, 6 free). The owner brings both devices back and uses
+them while `get_le_buffer` and `get_buff_info` are sampled, for a length
+chosen then: LE free between 0 and 6 and back to 6, ACL free staying at
+4, both devices working, nothing new about buffers in `dmesg`. The
+stronger test discussed (exact idle counts, sleep and wake with
+`get_stat`, restarting `bth` with links open) was offered and not
+wanted; the bounds alone cannot fail, by construction. Way back: the
+default kernel, then the `.before-d2` copies put back.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
