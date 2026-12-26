@@ -4308,6 +4308,21 @@ owner sees both devices stop, a length chosen then; `btctl adapter on`:
 both back by themselves; `daemon.log` shows "ubt0 turned off" and
 "turned on". No addresses recorded.
 
+#### K224. E6b renamed, on the laptop: the results (2026-12-26, Tested)
+As K223. `d7aee98` built into `obj/prog`: `bluetoothd`
+`66dc5aaed757f4c5`, `btctl` `b8de4f8578604165`, as K222. `service bth
+onerestart` at 21:26:41 (pid 63201 to 76878); both devices connected,
+the owner confirmed both working. `btctl adapters`: `ubt0  on`, the
+engine's name. 10 s chosen by the owner: `btctl adapter off` at
+21:27:12 printed the new warning; by the first reading, 2 s later, no
+link was left, both devices shown not connected, the adapter `off`, so
+to the end; the owner: both stopped. 10 s: `btctl adapter on` at
+21:27:40; one device connected again by 21:27:41 (2048), the other by
+21:27:44 (2049), by themselves, and stayed so. `daemon.log`: `stopped`,
+`started on ubt0`, `bthid: created` for each device, `ubt0 turned off`,
+`ubt0 turned on`, nothing else. Addresses not recorded. The laptop
+stays on this `bluetoothd`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
