@@ -1565,7 +1565,7 @@ ATF_TC_BODY(hid_refused, tc)
 	stop();
 }
 
-/* Names for /dev/bthid: printable, cut whole, never empty. */
+/* Names for /dev/bthid: printable ASCII (D131), cut, never empty. */
 ATF_TC_WITHOUT_HEAD(hid_names);
 ATF_TC_BODY(hid_names, tc)
 {
@@ -1573,7 +1573,7 @@ ATF_TC_BODY(hid_names, tc)
 	uint8_t long_name[200];
 	size_t i;
 
-	/* 78 ASCII bytes, then a 2-byte character that would not fit. */
+	/* 78 ASCII bytes, then a 2-byte character: one '?' fits. */
 	memset(long_name, 'm', 78);
 	long_name[78] = 0xc3;
 	long_name[79] = 0xa9;
@@ -1586,7 +1586,17 @@ ATF_TC_BODY(hid_names, tc)
 	start();
 	(void)mouse_ready(0xa1);
 	ATF_REQUIRE_EQ(1, ncreate);
-	ATF_CHECK_EQ(78, (int)strlen(FB[0].name));
+	ATF_CHECK_EQ(79, (int)strlen(FB[0].name));
+	ATF_CHECK_EQ('?', FB[0].name[78]);
+	stop();
+
+	/* C0, ESC, DEL, C1 in UTF-8, bad UTF-8, an accent: each byte '?'. */
+	mkrec(&a, 0xa1, true, true,
+	    "A\x1b" "[31mB\x07\x7f\xc2\x9b\xff\xc3\xa9" "C");
+	preload(&a);
+	start();
+	(void)mouse_ready(0xa1);
+	ATF_CHECK_STREQ("A?[31mB???????C", FB[0].name);
 	stop();
 
 	mkrec(&a, 0xa1, true, true, "\x01\tbad");

@@ -350,7 +350,8 @@ bthid_attach(device_t dev)
 	sc->bi = bi;
 	mtx_init(&sc->intr_mtx, "bthid intr", NULL, MTX_DEF);
 
-	strlcpy(sc->hw.name, bi->name, sizeof(sc->hw.name));
+	/* The drivers below and evdev show it: printable too (D131). */
+	bthid_printable(sc->hw.name, bi->name, sizeof(sc->hw.name));
 	strlcpy(sc->hw.serial, bi->device_id, sizeof(sc->hw.serial));
 	sc->hw.idBus = BUS_BLUETOOTH;
 	sc->hw.idVendor = bi->vendor;

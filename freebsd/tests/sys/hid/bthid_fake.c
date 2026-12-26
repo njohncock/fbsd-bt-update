@@ -1445,6 +1445,51 @@ find_evdev_prefix(const char *prefix)
  * pointing right; the release report keeps the stick, sets the buttons
  * to 0 and the hat to 8, outside its range (docs/bthid.md, 6).
  */
+/*
+ * A name with escape codes, DEL, C1 in UTF-8, a bad byte and an accent,
+ * sent straight to /dev/bthid as a taken-over bluetoothd could: bthid,
+ * the driver below and evdev show it as printable ASCII (D131).
+ */
+#define	BAD_NAME	"Bad\x1b" "[31m\x07\x7f\xc2\x9b\xff\xc3\xa9" "!"
+#define	BAD_CLEAN	"Bad?[31m???????" "!"	/* no trigraph */
+
+static void
+test_names(void)
+{
+	struct bthid_record rec;
+	char id[64], parent[32], oid[64], desc[128];
+	const char *p;
+	int fd, unit, hidbus, hms, ok;
+
+	snprintf(id, sizeof(id), "bthid-fake-%d-names", (int)getpid());
+	fd = open_bthid();
+	check_errno(create(fd, device_nvlist(BAD_NAME, id, mouse_desc,
+	    sizeof(mouse_desc))), 0, "CREATE, a name with escape codes");
+	check(read(fd, &rec, sizeof(rec)) == (ssize_t)sizeof(rec) &&
+	    rec.operation == BTHID_OP_READY && rec.value == 0,
+	    "names: READY with 0");
+	/* bthid's description, hidbus, hms, and evdev by the clean name. */
+	(void)check_tree(BAD_CLEAN, "hms");
+	unit = find_bthid(BAD_CLEAN);
+	snprintf(parent, sizeof(parent), "bthid%d", unit);
+	hidbus = unit == -1 ? -1 : find_child("hidbus", parent);
+	snprintf(parent, sizeof(parent), "hidbus%d", hidbus);
+	hms = hidbus == -1 ? -1 : find_child("hms", parent);
+	ok = 0;
+	if (hms != -1) {
+		snprintf(oid, sizeof(oid), "dev.hms.%d.%%desc", hms);
+		if (sysctl_string(oid, desc, sizeof(desc)) == 0) {
+			ok = strncmp(desc, BAD_CLEAN, strlen(BAD_CLEAN)) == 0;
+			for (p = desc; *p != '\0'; p++)
+				if (*p < 0x20 || *p >= 0x7f)
+					ok = 0;
+		}
+	}
+	check(ok, "names: hms's description is the clean name, all printable");
+	close(fd);
+	check(find_bthid(BAD_CLEAN) == -1, "names: gone");
+}
+
 static void
 test_gamepad(void)
 {
@@ -1559,6 +1604,8 @@ main(int argc, char **argv)
 	test_touchpad();
 
 	test_gamepad();
+
+	test_names();
 
 	printf("%s: %d check%s failed\n", failures == 0 ? "PASS" : "FAIL",
 	    failures, failures == 1 ? "" : "s");

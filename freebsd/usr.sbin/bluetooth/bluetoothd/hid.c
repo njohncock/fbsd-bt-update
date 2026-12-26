@@ -156,7 +156,10 @@ set_link(struct inst *in, bool up)
 	return (0);
 }
 
-/* A name for people: no control characters, cut whole at UTF-8 bounds. */
+/*
+ * A name for the kernel and the log: printable ASCII, anything else '?',
+ * as the kernel itself makes it (bthid_printable(), D131).
+ */
 static void
 make_name(const uint8_t *name, size_t len, char out[BTHID_MAX_NAME + 1])
 {
@@ -164,15 +167,8 @@ make_name(const uint8_t *name, size_t len, char out[BTHID_MAX_NAME + 1])
 
 	n = 0;
 	for (i = 0; i < len && n < BTHID_MAX_NAME; i++)
-		out[n++] = name[i] < 0x20 || name[i] == 0x7f ? '?' :
-		    (char)name[i];
-	/* Do not end inside a character: drop continuation bytes. */
-	if (i < len && n > 0 && (name[i] & 0xc0) == 0x80) {
-		while (n > 0 && ((uint8_t)out[n - 1] & 0xc0) == 0x80)
-			n--;
-		if (n > 0 && ((uint8_t)out[n - 1] & 0xc0) == 0xc0)
-			n--;
-	}
+		out[n++] = name[i] >= 0x20 && name[i] < 0x7f ?
+		    (char)name[i] : '?';
 	if (n == 0) {
 		(void)strlcpy(out, "Bluetooth device", BTHID_MAX_NAME + 1);
 		return;

@@ -141,7 +141,7 @@ Keys in the nvlist:
 
 | Key | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `name` | string | Yes | Shown to the user and to HID drivers |
+| `name` | string | Yes | Shown to the user and to HID drivers, as printable ASCII: every other byte becomes `?` (D131) |
 | `device-id` | string | Yes | Stable ID, unique among live instances |
 | `descriptor` | binary | Yes | The HID report descriptor, unchanged |
 | `vendor`, `product`, `version` | number, up to 65535 | No, default 0 | From the peripheral's PnP ID, if its vendor number is a USB one (below) |
@@ -412,7 +412,9 @@ A Bluetooth keyboard cannot work there.
 - **Every length and number from the program is checked**, as if
   `bluetoothd` had been taken over.
 - **Each new device is logged** with its name and device ID, unprintable
-  characters replaced.
+  characters replaced. The name the drivers below and evdev see
+  (`hw.name`) is cleaned the same way, so a taken-over `bluetoothd` cannot
+  put control codes into kernel messages (D131).
 - A compromised `bluetoothd` can still type. This interface limits the number
   of devices it can create, not what they send (ROADMAP 3.6).
 

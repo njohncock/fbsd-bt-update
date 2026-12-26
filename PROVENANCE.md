@@ -4555,6 +4555,29 @@ the drivers below `bthid` and evdev use; only the `bthid` description
 goes through `bthid_printable()`. `dmesg` shows kernel messages through
 `strvisx()` (`/usr/src/sbin/dmesg/dmesg.c`); the console does not.
 
+#### K233. E10 written (2026-12-27, Tested without the kernel; the module compiled only)
+As D131. `bthid.c`, `bthid_attach()`: `hw.name` now comes through
+`bthid_printable()` (0x20 to 0x7e, anything else `?`), as the `bthid`
+description already did. `hid.c`, `make_name()`: the same rule, in place
+of replacing only C0 and DEL; the step that kept UTF-8 characters whole at
+the cut is gone, as no byte above 0x7e is kept. `daemon_test`
+`hid_names`: the 80-byte name now gives 79 bytes ending in `?`, and a new
+name with ESC, BEL, DEL, C1 in UTF-8, the byte 0xff and an accent gives a
+`?` for each byte. `bthid_fake`: new `test_names()` sends such a name
+straight to `/dev/bthid` and checks the `bthid` description, the tree down
+to `hms`, the evdev name, and that `hms`'s description begins with the
+clean name and is all printable. bthid.md: the `name` key and section
+7's logging. Two slips of mine, fixed before the build passed: `??!` in
+the expected string is a C trigraph (a warning from `build-modules.sh`),
+and `\xa9C` read as one hex escape (an error); both split. Userland
+built with no warnings: 214 of 215, `drop` skipped; the same under ASan
+and UBSan, no reports. One break, the old rule back in `make_name()`,
+caught by both new checks. `tools/build-modules.sh` at this commit's
+source: no warnings; of the modules only `bthid.ko` differs from
+`obj/modules-before-e10` (the loaded `ccae5f2f`, saved there); the
+kernel change and `test_names()` are compiled only, for the laptop.
+`bthid.ko` `861e3fc912348188`, `bthid_fake` `b111aff9991ebb31`, `bluetoothd` `c839022355c830c0`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
