@@ -426,7 +426,7 @@ Something that can be used day to day for LE devices.
 
 1. Complete the LE engine, adapting the `fbsd-ble` code and its tests: GAP scanning, SMP pairing/bonding (LTK + IRK), pairing with a code, RPA resolution, ATT queue, GATT cache, Battery Service (`0x180F`).
 2. Extend the milestone's HOGP path to several devices at once: BLE mice and keyboards that survive sleep and laptop suspend.
-3. Implement the `rc.d` script and `devd` rule in their side-by-side form (3.7). Run `bluetoothd` under `daemon(8)`, with the clean start of 3.10.
+3. Implement the `rc.d` script and `devd` rule in their side-by-side form (3.7). Run `bluetoothd` under `daemon(8)`, with the clean start of 3.10. Done (D136): `bth` starts `bluetoothd` at boot on `kernel.btupdate` and loads `bthid` itself; no `devd` rule of our own (D134).
 4. Read a non-HID BLE device through `btctl`, using only the generic GATT interface, to prove that the engine does not depend on HID.
 
 ### Phase 3: Classic Engine, Audio & Hardening

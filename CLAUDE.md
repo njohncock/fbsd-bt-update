@@ -51,7 +51,10 @@ the document for the task at hand.
 - `fbsd-ble` was uninstalled on 2026-12-25 (K174): `/boot/kernel`, the
   Bluetooth programs and `/etc/rc.d` are stock again. `/usr/src` still has
   `fbsd-ble`'s AX201 fix and is not a clean copy. Only `kernel.btupdate`'s
-  `ng_ubt` has that fix, so the normal kernel shows no `ubt0`.
+  `ng_ubt` has that fix. The normal kernel's stock `ng_ubt` still attached
+  `ubt0` after a warm restart from `kernel.btupdate`, probably because the
+  adapter kept its firmware (K244). After a start from power off it may
+  not; that is unchecked.
 - Device addresses and keys do not belong in the repository.
 
 ## Reference material, outside git
