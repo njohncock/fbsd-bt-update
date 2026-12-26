@@ -4231,6 +4231,35 @@ back by themselves; (e) `refresh`: "refresh (adapters)" in
 `daemon.log`, nothing else. No addresses recorded. Way back: the saved
 `bluetoothd` copied back, and `bth` restarted.
 
+#### K221. E6b on the laptop: the results (2026-12-26, Tested)
+As K220. The running `bluetoothd` (`4871307a`) and `btctl` saved in
+`obj/prog-before-e6b/`; `7ebd55c` built into `obj/prog`, `bluetoothd`
+`cff8ba0f4094907a` and `btctl` `479cf3652e6e2a11`, as K219. `service
+bth onerestart` at 21:10:36 (pid 41471 to 63201): both devices stayed
+connected, both input devices made again; the owner confirmed both
+working. `btctl` from `obj/prog`, as the owner's user:
+- (a) `adapters`: `ubt0`, powered on, "loq-nathan (ubt0)", the engine's
+  own name, there being no `local_name`.
+- (b) `adapter name "Test laptop"`: shown by `adapters`; the file
+  `adapter` held `bluetooth-adapter 0`, `name Test%20laptop`, `end`,
+  owner `_bluetooth`, mode 0600. `adapter name ""`: the engine's name
+  again, the file without a name line. Both links stayed.
+- (c) 10 s chosen by the owner: `adapter powered off` at 21:13:39
+  printed its warning; by the first reading, 2 s later, no link was
+  left (2048 and 2050 gone), both devices shown not connected, the
+  adapter powered off, so to the end. The owner: both stopped.
+- (d) 15 s: `adapter powered on` at 21:14:05; one device connected again
+  by 21:14:06 (2048), the other by 21:14:09 (2049), both by
+  themselves, and stayed so. The owner: both work.
+- (e) `refresh` at 21:14:35: `ok`; links and adapter unchanged.
+`daemon.log` since the restart: `stopped`, `started on ubt0`, `bthid:
+created` for each device, `ubt0 powered off`, `ubt0 powered on`,
+`refresh (adapters)`, and nothing else; `/var/log/messages` only the
+kernel's `bthid` lines at the restart. Not shown: which device's link
+was which, a name seen by a device, and the adapter going and coming
+back (E4b's tests). Addresses not recorded. The laptop stays on this
+`bluetoothd`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
