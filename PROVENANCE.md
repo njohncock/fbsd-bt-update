@@ -4066,6 +4066,22 @@ programs), no report. `bluetoothd` SHA-256 begins `06e984e14adec698`,
 name no device has was refused before any request was sent. Not yet run
 on the laptop.
 
+#### K215. E6a on the laptop: the plan (2026-12-26, Plan)
+Agreed with the owner, written before it runs. Only `bluetoothd`
+restarts; no module changes. As the owner's user: the running
+`bluetoothd` (`f10b8cb4`) is copied to `obj/prog-before-e6a/`; the
+committed source (`32ba191`) is built into `obj/prog`, where
+`bth_bluetoothd` in `/etc/rc.conf` points, and compared with K214's
+`06e984e1`. As root: `service bth onerestart`. Then, `btctl` from
+`obj/prog` run as the owner's user, the owner typing on the K580 and
+watching the KM BT5.0 mouse: (a) `disconnect`: the mouse stops and stays
+away when moved, for a length chosen then; (b) `connect`: `connected`,
+and it works; (c) `set ... reconnect off`: it keeps working, `devices`
+shows "(reconnect off)"; (d) switched off and on, it does not come back;
+(e) `set ... reconnect on`: it comes back by itself and works; (f)
+optionally an alias set, listed and removed. No addresses recorded. Way
+back: the saved `bluetoothd` copied back, and `bth` restarted.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
