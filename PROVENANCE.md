@@ -4705,6 +4705,22 @@ and `system.syslog` as root; both devices reconnected by themselves
 `bth_enable=YES` and a reboot into `kernel.btupdate`. No addresses
 recorded.
 
+#### K241. F1 on the laptop, step 3: the results (2026-12-27, Tested)
+As K239. `bth_enable=YES` (with `hcsecd` and `bthidd` off), a reboot,
+`kernel.btupdate` chosen in the boot menu: `kern.bootfile` is
+`/boot/kernel.btupdate/kernel`. `bth` started by itself: `daemon(8)` at
+09:56:54 runs `/usr/local/sbin/bluetoothd ubt0` as `_bluetooth`, "started
+on ubt0" in `daemon.log`, and `/var/run/bth.pid` exists. `bthid.ko` was
+loaded from `/boot/kernel.btupdate`; neither `loader.conf` nor `rc.conf`
+names it, so `required_modules` loaded it. Both devices came back by
+themselves: the keyboard at 09:57:06 (`hkbd2: <Logi K580 Keyboard>`),
+the mouse at 09:57:33 (`hms1: <KM BT5.0 Mouse>`). The owner reports the
+keyboard connected at the text login prompt during boot and the mouse
+working at the graphical login. No warnings from `bluetoothd`; the
+kernel's other warnings in the log are the laptop's ACPI ones, as before.
+Not yet done: settings.md followed word for word, and the optional step 4
+(the normal kernel). No addresses recorded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
