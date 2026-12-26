@@ -177,9 +177,21 @@ btctl refresh
 
 Only one Bluetooth stack runs at a time: this one, or the base system's
 `hcsecd` and `bthidd`. Both use the adapter set up by the base system's
-`/etc/rc.d/bluetooth`, so `bluetooth_enable="YES"` stays either way.
+`/etc/rc.d/bluetooth`, which `devd(8)` runs when the adapter appears. It
+has no switch of its own in `rc.conf`.
 
-**To install it,** from a built copy of this repository, as root:
+**To build it,** as an ordinary user, in this repository, with the
+FreeBSD source beside it as `../freebsd-src-15.1`:
+
+```sh
+tools/build-modules.sh    # the kernel modules, see docs/testing.md
+for d in bluetoothd btctl; do
+	env MAKEOBJDIRPREFIX=$PWD/obj/prog make -m ../freebsd-src-15.1/share/mk \
+	    SRCTOP=$PWD/freebsd -C freebsd/usr.sbin/bluetooth/$d obj all
+done
+```
+
+**To install it,** from there, as root:
 
 ```sh
 tools/install-bth.sh -n    # shows what it would do
@@ -225,9 +237,10 @@ A restart into the normal kernel then leaves nothing of this stack running.
 rm /usr/local/sbin/bluetoothd /usr/local/bin/btctl /usr/local/etc/rc.d/bth
 rm /boot/kernel.btupdate/bthid.ko
 kldxref /boot/kernel.btupdate
-sysrc -x bth_enable
+sysrc -x bth_enable bth_bluetoothd bth_btctl
 ```
 
+The copies of replaced files in `/var/backups/bth` can be deleted as well.
 Saved devices stay in `/var/db/bluetooth` until it is deleted too.
 
 **Noticing an adapter at once (optional).** `bluetoothd` notices within 5

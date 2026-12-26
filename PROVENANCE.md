@@ -4721,6 +4721,31 @@ kernel's other warnings in the log are the laptop's ACPI ones, as before.
 Not yet done: settings.md followed word for word, and the optional step 4
 (the normal kernel). No addresses recorded.
 
+#### K242. F1: the keyboard typed; settings.md "Starting at boot" checked (2026-12-27, Tested)
+Adds to K241: the owner typed with the Bluetooth keyboard at a text
+console's login prompt after the boot. settings.md's "Starting at boot"
+was read against `rc.d/bth`, `tools/install-bth.sh` and the 15.1 files.
+Corrected: (1) it said `bluetooth_enable="YES"` stays either way, but
+nothing reads it: `/etc/rc.d/bluetooth` (S1a,
+`libexec/rc/rc.d/bluetooth`) has `rcvar=` empty and the keyword
+`nostart`, `devd` runs it for each adapter (`/etc/devd/bluetooth.conf`),
+and `/etc/defaults/rc.conf` has no such variable. (2) It said "from a
+built copy" without saying how to build: it now gives
+`tools/build-modules.sh` and a `make` for `bluetoothd` and `btctl` with
+`MAKEOBJDIRPREFIX` under `obj/prog`. That command, run as the user into
+a scratch folder, built both byte-identical to those installed
+(`c839022355c830c0`, `9cffef5e7429167c`); it prints the old message
+about `newvers.sh`, which is harmless. (3) Removing now also clears
+`bth_bluetoothd` and `bth_btctl` and mentions `/var/backups/bth`.
+"To use this one" was run word for word as root at 10:05: `sysrc`
+changed nothing (NO, NO, YES already), `service hcsecd onestop` and
+`service bthidd onestop` answered "not running?", `service bth start`
+answered "already running? (pid=5615)", and `bluetoothd` kept running.
+The rest is read only: the message on the normal kernel is rc.subr's
+"Unable to load kernel module bthid" (`/etc/rc.subr:2450`), still to be
+seen in step 4; "To go back", removing, and the optional `devd` rule are
+not run. No addresses recorded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
