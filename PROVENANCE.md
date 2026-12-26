@@ -4746,6 +4746,19 @@ The rest is read only: the message on the normal kernel is rc.subr's
 seen in step 4; "To go back", removing, and the optional `devd` rule are
 not run. No addresses recorded.
 
+#### K243. F1 on the laptop, step 4: the plan (2026-12-27, Planned)
+As K239 (4), chosen by the owner. Written down before the reboot,
+everything committed and pushed. `bth_enable=YES` stays. The owner
+restarts and lets the normal kernel start by itself (docs/testing.md).
+`bthid.ko` is in neither `/boot/kernel` nor `/boot/modules`. Expected:
+`kern.bootfile` is `/boot/kernel/kernel`; `bth` does not start, and
+`/var/log/messages` holds rc.subr's `warn()` line "Unable to load kernel
+module bthid", sent through `logger` (`/etc/rc.subr`); no `bluetoothd`;
+the rest of the boot is normal. No `ubt0` either, since only
+`kernel.btupdate`'s `ng_ubt` has the AX201 fix, so no Bluetooth devices.
+The way back is another restart with `kernel.btupdate` chosen in the boot
+menu. Nothing is changed in `/boot` or `/etc`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
