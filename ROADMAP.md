@@ -419,7 +419,7 @@ The shortest path through the new design to a real device, before the full daemo
 The same mouse as in the milestone, now served by the real `bluetoothd`.
 
 1. Turn the milestone's daemon into the full `bluetoothd`, starting with **the sandbox, before other features are added**: `bluetoothd.casper`, the user `_bluetooth`, `kqueue` loop, `/var/db/bluetooth` device store, and starting from `service bluetooth start` on the graph it builds (D103).
-2. Complete the client protocol ([docs/client.md](docs/client.md)), except its Classic and generic GATT parts: `/var/run/bluetoothd.sock`, its permission levels, and `btctl`.
+2. Complete the client protocol ([docs/client.md](docs/client.md)), except its Classic and generic GATT parts: `/var/run/bluetoothd.sock`, its permission levels (done, D119), and `btctl`.
 
 ### Phase 2b: Complete LE Support
 Something that can be used day to day for LE devices.

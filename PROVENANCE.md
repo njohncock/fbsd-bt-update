@@ -3963,6 +3963,28 @@ test waits for a program that can, as the task says. The
 comparison. The D3 code is in the running `ng_hci.ko`
 (`121857363f834d8a`) through K208 and K210, with no SSP event sent.
 
+#### K212. Task E5 read against its Done when; K197 corrected (2026-12-26, Read)
+client.md sections 3, 5, 9 and 10 against `client.c` and
+`tests/client_test.c`. Test 3: the request table in `client.c` has the
+eight requests written so far, at section 5's levels (`hello`,
+`devices`, `watch` View; `scan`, `pair`, `answer`, `forget`, `cancel`
+Control); `levels` tries all eight as a View client and as root,
+`group_control` every Control request as a member of the group and two
+as another user; the rest of section 5 answers `unknown-op` and is E6's.
+Test 4: `many_groups`. Tests 5 and 7: `slow_client` and `descriptors`.
+Section 9: 64 clients with 16 kept, `kept_for_control`; 16 unfinished
+requests and 256 waiting events per client (`CLIENT_REQUESTS_MAX`,
+`CLIENT_EVENTS_MAX`) were there before E5. The running `bluetoothd`
+(`f10b8cb4ba66dcb4`, K205: 197 of 198, `drop` skipped) includes E5; after
+the restart of K207 the owner's login has the group, and the socket is
+still `srw-rw-rw-`. Corrects K197: the log lines for a cut-off group
+list and for the kept places were not shown by the tests, which check
+only the level and the refusal; they are read, not tested. Noted, not
+changed: a View client is refused once 48 places are taken by anyone,
+the stricter of the two readings of D113; and a user in exactly 16
+groups, none of them `bluetooth`, gets the `newgrp` log line too, as
+section 3 accepts without the group database.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -4090,6 +4112,7 @@ for, and are proposals until the owner or a test changes them.
 | D116 | Task D4 is done (K201 to K203): connecting to ATT or SMP needs `PRIV_NETBLUETOOTH_RAW`, and the `sysctl` `net.bluetooth.l2cap.sockets.seq.le_fixed_privileged` at 0 turns the check off; on the laptop an ordinary user got `EPERM`, root and the user with the `sysctl` at 0 got past the check, and both devices still work under `bluetoothd`, confirmed by the owner. The Phase 1b box is ticked in docs/checklists.md. Decided by the owner | 3.1, checklists.md Phase 1b | K201, K202, K203 |
 | D117 | Task D2 (D2a and D2b) is done (K205 to K210): `ng_hci` counts LE links against the LE buffer that LE Read Buffer Size reports, `bluetoothd` sends the command at start, and L2CAP cuts LE packets to the LE size (checked by reading). On the laptop the counts started at 251 × 6, went from 6 to 0 and back under use, came back to 6 with nothing pending at rest, left the ACL count at 4, and stayed right through a restart of `bth` with links open and a keyboard switched off and on; both devices worked, confirmed by the owner. Packets moved or given back while in flight were not shown (K210). The Phase 1b box is ticked in docs/checklists.md. Decided by the owner | 3.1, checklists.md Phase 1b | K205, K206, K207, K208, K209, K210 |
 | D118 | Task D3 is done for Phase 1b, by reading (K204, K211): `ng_hci` accepts all eight SSP events of Core §7.7.40 to §7.7.49 quietly. Showing it on hardware waits for Phase 3, as the task says, with a phone (and a Classic keyboard for the passkey notifications) and `ng_ubt`'s input error count as the measure; a box for it is added to Phase 3 in docs/checklists.md. With D116 and D117, every Phase 1b box is ticked. Decided by the owner | 3.1, checklists.md Phase 1b and 3 | K204, K211 |
+| D119 | Task E5 is done (K196, K197, K212): the client socket is open to all, Control for root and members of the group `bluetooth`, View otherwise, decided once from `LOCAL_PEERCRED`; 16 of the 64 places kept for Control; tests 3, 4, 5 and 7 of client.md section 10 pass, and on the laptop a member got Control and others View. No Phase 2a box is ticked by it alone: the client tests box needs tests 1 to 7 and 9, the milestone box waits for E8. Decided by the owner | client.md 3, 9, 10 | K196, K197, K212 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
