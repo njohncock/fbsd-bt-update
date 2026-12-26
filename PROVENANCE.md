@@ -3985,6 +3985,26 @@ the stricter of the two readings of D113; and a user in exactly 16
 groups, none of them `bluetooth`, gets the `newgrp` log line too, as
 section 3 accepts without the group database.
 
+#### K213. What task E6 still has to do (2026-12-26, Read)
+client.md section 11 puts in Phase 2a all that is not the first mouse's
+or Phase 2b's or 3's. Already in `client.c`: `hello`, `devices`,
+`watch`, `scan`, `pair` with `agreed` and `needs-confirmation`, `answer`,
+`forget`, `cancel`; the events `found`, `question` (`show-code`),
+`device` with `key-refused`, and `lost`; the errors `busy` and
+`timed-out`. E6's Done when, client.md tests 1, 2, 6 and 9, are already
+`damaged`, `pieces`, `client_gone` and `names` in `client_test.c`, from
+the milestone. Missing: `connect`, `disconnect`, `device-set`, and
+`alias` in device lists; `adapters`, `adapter-set`, `refresh`, and the
+`adapter` event; `abilities` and the warnings `keyboard-without-code` and
+`abilities-changed`. The engine has `le_connect()`, `le_disconnect()`
+and `le_reconnect_set()`; the device store has `alias` and `reconnect`;
+pairing again keeps a known record, `reconnect` with it, and a new one
+starts with `reconnect` 1 (`save_paired()`). No HID report descriptor is
+read anywhere in `bluetoothd` (D86). `btctl` has `devices`, `scan`,
+`pair`, `forget` and `watch`, and takes a device by ID only. The
+adapter's name comes from `local_name` in the configuration files
+(`daemon_conf_name()`).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -4113,6 +4133,7 @@ for, and are proposals until the owner or a test changes them.
 | D117 | Task D2 (D2a and D2b) is done (K205 to K210): `ng_hci` counts LE links against the LE buffer that LE Read Buffer Size reports, `bluetoothd` sends the command at start, and L2CAP cuts LE packets to the LE size (checked by reading). On the laptop the counts started at 251 × 6, went from 6 to 0 and back under use, came back to 6 with nothing pending at rest, left the ACL count at 4, and stayed right through a restart of `bth` with links open and a keyboard switched off and on; both devices worked, confirmed by the owner. Packets moved or given back while in flight were not shown (K210). The Phase 1b box is ticked in docs/checklists.md. Decided by the owner | 3.1, checklists.md Phase 1b | K205, K206, K207, K208, K209, K210 |
 | D118 | Task D3 is done for Phase 1b, by reading (K204, K211): `ng_hci` accepts all eight SSP events of Core §7.7.40 to §7.7.49 quietly. Showing it on hardware waits for Phase 3, as the task says, with a phone (and a Classic keyboard for the passkey notifications) and `ng_ubt`'s input error count as the measure; a box for it is added to Phase 3 in docs/checklists.md. With D116 and D117, every Phase 1b box is ticked. Decided by the owner | 3.1, checklists.md Phase 1b and 3 | K204, K211 |
 | D119 | Task E5 is done (K196, K197, K212): the client socket is open to all, Control for root and members of the group `bluetooth`, View otherwise, decided once from `LOCAL_PEERCRED`; 16 of the 64 places kept for Control; tests 3, 4, 5 and 7 of client.md section 10 pass, and on the laptop a member got Control and others View. No Phase 2a box is ticked by it alone: the client tests box needs tests 1 to 7 and 9, the milestone box waits for E8. Decided by the owner | client.md 3, 9, 10 | K196, K197, K212 |
+| D120 | Task E6 split, after reading client.md sections 5 to 8 and 11 against `client.c`, `daemon.h`, `engine.h` and `btctl.c` (K213): E6a devices (`connect`, `disconnect`, `device-set`, `alias`, and `btctl` for them); E6b adapters (`adapters`, `adapter` events, `refresh`, `adapter-set`, and `btctl`), its four open questions decided before it is planned; E6c abilities and their two warnings, out of Phase 2a, since they need a HID descriptor parser, planned with D86's release of held keys. E6's old Done when, tests 1, 2, 6 and 9, already passes from the milestone, so each part has its own. E6a is planned first. Agreed by the owner | client.md 5 to 8, 10, 11; settings.md | K213, D86 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

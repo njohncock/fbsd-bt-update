@@ -145,7 +145,8 @@ before C8 starts.
 ### After the mouse: tracks D and E (draft in part)
 
 **Status: L1, L2 (D93), D1 (D94), E1 (D97), E2a, E2b and E3 (D100), E4a,
-E4b, E4c and L3 (D106), L4 (D109), E5 (D113), D2 to D4 (D115) agreed;
+E4b, E4c and L3 (D106), L4 (D109), E5 (D113), D2 to D4 (D115), the split of E6
+(D120) agreed;
 D1 (D95), E1 (D98), E2a (D101), E2b and E3 (D102), E4a and L4 (D110), E4b
 (D111), E4c and L3 (D112), D4 (D116), D2 (D117), D3 (D118), E5 (D119) done;
 the rest a draft** for the
@@ -194,7 +195,9 @@ The roadmap's order: **the sandbox first, before other features.**
 | L3 | **The AX201 fix** (S2 `71d5549`) kept as its own small driver patch to `ng_ubt_intel.c`, separate from either stack (D106): imported unchanged from `main`, then the fix, its facts confirmed at their original source, `iwmbtfw(8)`'s detection in FreeBSD's source (they came through `fbsd-ble`'s own K46, not this repository's) | It builds; `kernel.btupdate`'s `ng_ubt` built from it attaches the AX201 as `ubt0` |
 | L4 | **HID setup waits for its ATT channel** (roadmap 3.10, K180): on a link taken over after a crash the channel may still be connecting when `secured()` starts HID over GATT; `hid_start` waits until `channel_ready()` has seen the ATT channel connect, whichever comes first. A failed ATT send logs its `errno` | A test with the ATT channel still connecting at takeover fails without the fix. On the laptop: the SIGKILL crash test, several times, both devices coming back by themselves |
 | E5 | The client socket open to all (`0666`), with the level decided once from `LOCAL_PEERCRED` and the `bluetooth` group (client.md section 3), and the limits of section 9 | Tests 3 to 5 and 7 of client.md section 10 |
-| E6 | The rest of the requests client.md section 11 places in Phase 2a, and `btctl` for them. **Likely to be split**, once section 5 is read request by request | Tests 1, 2, 6 and 9 of client.md section 10, damaged messages among them |
+| E6a | **Devices (D120).** `connect`, `disconnect` and `device-set` (`alias`, `reconnect`), `alias` in device lists, and `btctl connect`, `disconnect` and `set`, as settings.md describes | Test 3 of client.md section 10 covers the three requests at both levels; tests with the simulated device for settings.md's rules (the setting lasts across restarts, stays when paired again, goes with `forget`; off does not end a link; `disconnect` keeps a device away until `connect` or a restart; `btctl` refuses a name two devices share); test 1 with damaged versions of the new requests. On the laptop: the mouse disconnected stays away and comes back on `connect`; reconnect off and on |
+| E6b | **Adapters (D120).** `adapters`, `adapter` events (the adapter going and coming back, as E4b sees it), `refresh` (the check at once instead of within 5 seconds), `adapter-set`, and `btctl adapters` and `refresh`. To decide before it is planned: what `powered` off means for LE, and whether it lasts; whether `adapter-set name` outlasts a restart, beside `local_name` in the configuration file; `default` taking only the one adapter until Phase 3; the `devd` rule kept in the repository, installed only with the owner's agreement | As E6a: test 3 extended, a test for each rule, test 1 extended, and a laptop check. With E6a, client.md tests 1 to 7 and 9 pass: the Phase 2a box |
+| E6c | **Abilities (D120), not in Phase 2a.** `abilities` in the `pair` reply and the device lists, and the warnings `keyboard-without-code` and `abilities-changed` (client.md section 6). They need the HID report descriptor read, which `bluetoothd` does not do yet; planned with the release of held keys that D86 left for a descriptor parser (bthid.md section 6) | To be written when it is planned |
 | E7 | Damaged radio data from the simulated device, at every step, never stops the daemon | Tests with damaged events, ATT and SMP packets and HID reports. A Phase 2a box |
 | E8 | On the laptop: the mouse and keyboard served by the sandboxed daemon | Every box of the milestone again, the socket now open to all with permissions checked; casper.md test 10. The Phase 2a boxes |
 
