@@ -3717,6 +3717,20 @@ only because `bluetoothd` holds the channels; while a device reconnects,
 before `bluetoothd` has its channels, the user could take them, and
 `bluetoothd` would then get `EADDRINUSE` itself.
 
+#### K202. D4 on the laptop: the plan (2026-12-26, Plan)
+Agreed with the owner, written before the restart. As root: the
+installed `ng_btsocket.ko` is kept as
+`/boot/kernel.btupdate/ng_btsocket.ko.k174`; K201's
+(`97f4680ce08dba86`, from `0f96034`) is installed in its place; the
+laptop restarts and the owner chooses `kernel.btupdate`. After it:
+`kern.bootfile` is checked, `bthid.ko` is loaded from the build
+directory (source unchanged since `7f7501f`), `service bth onestart`,
+and the owner brings both devices back. Then the scratchpad program of
+K201 against the connected mouse: as the owner's user `EPERM`; as root
+`EADDRINUSE`; with `le_fixed_privileged=0` the user `EADDRINUSE`; the
+`sysctl` set back to 1. Way back: the default kernel, then the `.k174`
+copy put back.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
