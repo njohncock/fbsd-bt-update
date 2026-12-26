@@ -4850,6 +4850,45 @@ cannot spin on it; the SMP and ATT sockets are taken off the `kqueue` at
 their first error or end (`le.c:1108`, `le.c:1343`). Read in this
 tree's `ng_btsocket_hci_raw.c`, which is the one running.
 
+#### K247. F2 on the laptop: the plan (2026-12-27, Planned)
+As D137, part 3; K246 found nothing to fix first. Written down,
+committed and pushed before anything starts; the owner is at the
+laptop. Each root step is asked first. Nothing in `/boot` or `/etc`
+changes. No addresses recorded.
+
+(0) The laptop is on the normal kernel since K244. The owner restarts and
+chooses `kernel.btupdate` in the boot menu (D50); this ends the session.
+Checked afterwards: `kern.bootfile`, `bluetoothd` running under `bth`,
+both devices working.
+
+Before each suspend, read as the user: `date`, `kern.boottime`,
+`bluetoothd`'s pid, the input devices under each `bthid` (`devinfo`),
+the end of `daemon.log`. The suspend: `acpiconf -s 3` as root; the owner
+wakes it with the power button and says whether the keyboard types and
+the mouse moves. After it, the same readings, and from
+`/var/log/messages` and `daemon.log` since the suspend: rc.resume's
+"resumed at" line, `ubt0` leaving and returning (with `iwmbtfw` if the
+firmware had to be loaded again, `/etc/devd/iwmbtfw.conf`), what
+`bluetoothd` logged, and when each device came back.
+
+Expected (K176, K246): `ubt0` leaves and returns; `bluetoothd` keeps its
+pid and logs either "set up again; attaching again" or "has gone",
+then "is back"; both devices come back without pairing again; the
+same `hkbd` and `hms` units under the same `bthid` (O2); no warnings
+from `bluetoothd`. `kern.boottime` moving forward by about the time asleep
+means `CLOCK_MONOTONIC` did not count it (K246 (2)); unmoved, it did.
+
+(1) Both devices connected; one suspend. (2) The owner switches the
+mouse off before the suspend: after waking the keyboard returns and the
+mouse shows not connected; switched on, it comes back with the same
+`hms` unit. (3) Several suspends in a row, the number chosen just
+before, the owner checking both devices after each. The results are
+written down after each step; anything unexpected stops the test there.
+
+If it does not wake: hold the power button. The next boot is the normal
+kernel, where `bth` stops harmlessly (K244); `kernel.btupdate` is chosen
+again from the boot menu.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
