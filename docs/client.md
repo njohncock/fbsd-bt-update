@@ -143,15 +143,31 @@ lists, then apply events.
 | `op` | Level | Keys | Effect |
 | --- | --- | --- | --- |
 | `scan` | Control | [`adapter`] | Sends `found` events until cancelled |
-| `connect` | Control | `device` | Replies when connected or failed |
-| `disconnect` | Control | `device` | Also stops reconnecting until asked, or until restart |
-| `device-set` | Control | `device`, [`alias`, `reconnect`] | Changes its settings ([settings.md](settings.md)) |
+| `connect` | Control | `device` | Replies once the link is encrypted, or with why not |
+| `disconnect` | Control | `device` | Ends the link, and keeps the device away until `connect` or a restart; replies at once |
+| `device-set` | Control | `device`, [`alias`, `reconnect`] | Changes its settings ([settings.md](settings.md)); at least one key |
 | `forget` | Control | `device` | Removes keys, record and input device |
 | `cancel` | Control | `request` | Ends one of this client's own requests, which replies `cancelled` |
 
 - **Scans are shared.** The adapter scans while at least one client wants it.
 - **`connect` works without pairing,** which many sensors never need. It makes
-  a record without keys.
+  a record without keys. *From Phase 2b, with the `gatt-` requests (D121);
+  until then `connect` takes known devices only, and a device only found by
+  a scan gets `no-device`.*
+- **`connect`** uses the saved key, and its reply comes once the link is
+  encrypted: `ok`, also if it already was; `unreachable` if the device did
+  not answer within the kernel's connect timeout (60 seconds by default);
+  `rejected` if it refused the key; `busy` while it is being paired. If the
+  key had been refused before, a link it accepts again lets the device
+  reconnect again.
+- **`disconnect`** takes the device off the reconnect list, and ends its
+  link once the adapter has the new list, so that it cannot come straight
+  back. It replies `ok` at once, even if no link was open: the device is
+  kept away either way. A restart of `bluetoothd` forgets this.
+- **`alias`** is cleaned as names are (section 4) before it is saved, and an
+  empty one removes it. Devices then carry it beside their own `name`.
+  `reconnect` takes effect at once, and turning it off leaves an open link
+  as it is.
 - **When a client goes away,** its scans, pairings and unfinished requests are
   cancelled. Connections stay.
 

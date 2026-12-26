@@ -167,8 +167,15 @@ le_scan(struct le *l, uint32_t req, bool on)
 int
 le_connect(struct le *l, uint32_t req, const struct engine_device *d)
 {
-	(void)l; (void)req; (void)d;
-	return (ENOTSUP);
+	(void)l;
+	if (d == NULL || d->dev == 0)
+		return (EINVAL);
+	if (fake.connect_error != 0)
+		return (fake.connect_error);
+	fake.nconnect++;
+	fake.connect_req = req;
+	fake.connect_dev = *d;
+	return (0);
 }
 
 int

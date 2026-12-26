@@ -67,6 +67,8 @@ struct dev {
 	bool			connected;
 	bool			secured;
 	bool			key_refused;	/* until the daemon restarts */
+	bool			held;		/* disconnect: off the list */
+	bool			drop;		/* its link ends once it is */
 	bool			has_appearance;
 	uint16_t		appearance;
 	int8_t			rssi;
@@ -75,13 +77,15 @@ struct dev {
 	struct engine_hid_service *svc[SERVICES_MAX];
 };
 
-enum ekind { E_START, E_SCAN, E_RECONNECT, E_PAIR, E_SEND, E_DISCONNECT };
+enum ekind { E_START, E_SCAN, E_RECONNECT, E_PAIR, E_SEND, E_DISCONNECT,
+    E_CONNECT };
 
 struct ereq {
 	bool		used;
 	uint32_t	num;
 	enum ekind	kind;
-	uint32_t	req;		/* the client's, for scan */
+	uint32_t	req;		/* the client's, for scan and connect */
+	uint32_t	dev;		/* connect: the device's number */
 	bool		on;
 };
 
@@ -182,13 +186,10 @@ info(const struct dev *v, struct daemon_device *o)
 	memcpy(o->id, v->rec.id, sizeof(o->id));
 	o->addr_type = v->rec.addr_type;
 	memcpy(o->addr, v->rec.addr, sizeof(o->addr));
-	if (v->rec.alias_len > 0) {
-		memcpy(o->name, v->rec.alias, v->rec.alias_len);
-		o->name_len = v->rec.alias_len;
-	} else {
-		memcpy(o->name, v->rec.name, v->rec.name_len);
-		o->name_len = v->rec.name_len;
-	}
+	memcpy(o->name, v->rec.name, v->rec.name_len);
+	o->name_len = v->rec.name_len;
+	memcpy(o->alias, v->rec.alias, v->rec.alias_len);
+	o->alias_len = v->rec.alias_len;
 	o->paired = v->known && v->rec.ltk.have;
 	o->connected = v->connected;
 	o->reconnect = v->known && v->rec.reconnect;
@@ -331,8 +332,34 @@ to_engine(const struct dev *v, struct engine_device *e)
 }
 
 /*
+ * The links of devices that disconnect kept away are ended, now that
+ * the reconnect list without them is set, or could not be: ended
+ * before, the adapter could take them back from the old list.
+ */
+static void
+drop_held(struct daemon *d)
+{
+	struct ereq *r;
+	int i;
+
+	for (i = 0; i < DEVS_MAX; i++) {
+		struct dev *v = &d->devs[i];
+
+		if (!v->used || !v->drop)
+			continue;
+		v->drop = false;
+		if (d->le == NULL)
+			continue;	/* no adapter, no link */
+		if ((r = ereq_new(d, E_DISCONNECT)) == NULL)
+			log_msg(LOG_ERR, "link not let go: too many requests");
+		else if (le_disconnect(d->le, r->num, v->num) != 0)
+			r->used = false;
+	}
+}
+
+/*
  * The whole reconnect list: known LE devices with a key, set to
- * reconnect, whose key was not refused.
+ * reconnect, whose key was not refused, and not kept away by disconnect.
  */
 static void
 reconnect(struct daemon *d)
@@ -342,14 +369,16 @@ reconnect(struct daemon *d)
 	size_t n;
 	int i, error;
 
-	if (d->le == NULL)
+	if (d->le == NULL) {
+		drop_held(d);
 		return;		/* set again when the adapter is back */
+	}
 	n = 0;
 	for (i = 0; i < DEVS_MAX; i++) {
 		struct dev *v = &d->devs[i];
 
 		if (!v->used || !v->known || !v->rec.reconnect ||
-		    !v->rec.ltk.have || v->key_refused ||
+		    !v->rec.ltk.have || v->key_refused || v->held ||
 		    (v->rec.transport & DEVICE_STORE_LE) == 0)
 			continue;
 		if (n == RECONNECT_MAX) {
@@ -362,12 +391,14 @@ reconnect(struct daemon *d)
 	if ((r = ereq_new(d, E_RECONNECT)) == NULL) {
 		log_msg(LOG_ERR, "reconnect list not set: too many requests");
 		explicit_bzero(list, sizeof(list));
+		drop_held(d);
 		return;
 	}
 	if ((error = le_reconnect_set(d->le, r->num, list, n)) != 0) {
 		log_msg(LOG_ERR, "reconnect list not set: %s",
 		    strerror(error));
 		r->used = false;
+		drop_held(d);
 	}
 	explicit_bzero(list, sizeof(list));
 }
@@ -507,7 +538,7 @@ detach(struct daemon *d)
 			continue;
 		copy = *r;
 		r->used = false;
-		if (copy.kind == E_SCAN)
+		if (copy.kind == E_SCAN || copy.kind == E_CONNECT)
 			reply(d, copy.req, ENXIO);
 		else if (copy.kind == E_PAIR && d->p.active &&
 		    d->p.ereq == copy.num)
@@ -516,6 +547,8 @@ detach(struct daemon *d)
 	for (j = 0; j < DEVS_MAX; j++) {
 		struct dev *v = &d->devs[j];
 
+		if (v->used)
+			v->drop = false;	/* its link has gone too */
 		if (!v->used || !v->connected)
 			continue;
 		v->connected = v->secured = false;
@@ -856,6 +889,44 @@ pair_done(struct daemon *d, int error)
 	}
 }
 
+/*
+ * A connect's end, as client.md, section 8 words it: what the engine
+ * gives for a device that never answered (the channel's own error, or
+ * ENOTCONN if the link dropped) is unreachable.
+ */
+static void
+connect_done(struct daemon *d, const struct ereq *r, int error)
+{
+	struct dev *v;
+
+	if (d->le == NULL)
+		error = ENXIO;		/* the adapter went */
+	switch (error) {
+	case 0:
+	case EALREADY:
+		error = 0;
+		/* The saved key worked again: it may reconnect again. */
+		if ((v = by_num(d, r->dev)) != NULL && v->known &&
+		    v->key_refused) {
+			v->key_refused = false;
+			reconnect(d);
+			tell_device(d, v, false, DAEMON_W_NONE);
+		}
+		break;
+	case EAUTH:
+	case ECANCELED:
+	case ENXIO:
+	case EIO:
+	case ENOMEM:
+	case ENOBUFS:
+		break;
+	default:
+		error = ENOTCONN;
+		break;
+	}
+	reply(d, r->req, error);
+}
+
 static void
 done(struct daemon *d, const struct engine_event *ev)
 {
@@ -884,6 +955,12 @@ done(struct daemon *d, const struct engine_event *ev)
 		if (ev->error != 0 && ev->error != ECANCELED)
 			log_msg(LOG_WARNING, "reconnect list: %s",
 			    strerror(ev->error));
+		/* Replaced by a newer list: that one's end drops them. */
+		if (ev->error != ECANCELED)
+			drop_held(d);
+		break;
+	case E_CONNECT:
+		connect_done(d, &copy, ev->error);
 		break;
 	case E_PAIR:
 		if (d->p.active && d->p.ereq == copy.num)
@@ -1155,9 +1232,17 @@ daemon_pair(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE],
 int
 daemon_cancel(struct daemon *d, uint32_t req)
 {
-	if (!d->p.active || d->p.req != req || d->le == NULL)
+	int i;
+
+	if (d->le == NULL)
 		return (ENOENT);
-	return (le_cancel(d->le, d->p.ereq));
+	if (d->p.active && d->p.req == req)
+		return (le_cancel(d->le, d->p.ereq));
+	for (i = 0; i < EREQS_MAX; i++)
+		if (d->ereqs[i].used && d->ereqs[i].kind == E_CONNECT &&
+		    d->ereqs[i].req == req)
+			return (le_cancel(d->le, d->ereqs[i].num));
+	return (ENOENT);
 }
 
 int
@@ -1190,6 +1275,115 @@ daemon_forget(struct daemon *d, uint32_t req,
 	tell_device(d, v, true, DAEMON_W_NONE);
 	dev_free(v);
 	reconnect(d);
+	reply(d, req, 0);
+	return (0);
+}
+
+int
+daemon_connect(struct daemon *d, uint32_t req,
+    const uint8_t id[DAEMON_ID_SIZE])
+{
+	struct engine_device e;
+	struct ereq *r;
+	struct dev *v;
+	int error;
+
+	/* Only known devices until Phase 2b (D121). */
+	if ((v = by_id(d, id)) == NULL || !v->known) {
+		reply(d, req, ENOENT);
+		return (0);
+	}
+	if (v->held) {
+		v->held = v->drop = false;
+		reconnect(d);
+	}
+	if (d->le == NULL) {
+		reply(d, req, ENXIO);
+		return (0);
+	}
+	if (d->p.active && d->p.num == v->num) {
+		reply(d, req, EBUSY);
+		return (0);
+	}
+	if (v->connected && v->secured) {
+		reply(d, req, 0);
+		return (0);
+	}
+	if ((r = ereq_new(d, E_CONNECT)) == NULL)
+		return (ENOMEM);
+	r->req = req;
+	r->dev = v->num;
+	to_engine(v, &e);
+	error = le_connect(d->le, r->num, &e);
+	explicit_bzero(&e, sizeof(e));
+	if (error != 0) {
+		r->used = false;
+		return (error);
+	}
+	return (0);
+}
+
+int
+daemon_disconnect(struct daemon *d, uint32_t req,
+    const uint8_t id[DAEMON_ID_SIZE])
+{
+	struct dev *v;
+	int i;
+
+	if ((v = by_id(d, id)) == NULL || !v->known) {
+		reply(d, req, ENOENT);
+		return (0);
+	}
+	/* A connect still waiting ends first, cancelled. */
+	for (i = 0; i < EREQS_MAX && d->le != NULL; i++)
+		if (d->ereqs[i].used && d->ereqs[i].kind == E_CONNECT &&
+		    d->ereqs[i].dev == v->num)
+			(void)le_cancel(d->le, d->ereqs[i].num);
+	v->held = true;
+	v->drop = true;
+	reconnect(d);		/* the link ends once the list is set */
+	reply(d, req, 0);
+	return (0);
+}
+
+int
+daemon_device_set(struct daemon *d, uint32_t req,
+    const uint8_t id[DAEMON_ID_SIZE], const uint8_t *alias, size_t alias_len,
+    int reconnect_on)
+{
+	struct device_store_device r;
+	struct dev *v;
+	bool changed;
+	int error;
+
+	if ((alias != NULL && alias_len > DEVICE_STORE_NAME_MAX) ||
+	    reconnect_on < -1 || reconnect_on > 1)
+		return (EINVAL);
+	if ((v = by_id(d, id)) == NULL || !v->known) {
+		reply(d, req, ENOENT);
+		return (0);
+	}
+	r = v->rec;
+	if (alias != NULL) {
+		memset(r.alias, 0, sizeof(r.alias));
+		memcpy(r.alias, alias, alias_len);
+		r.alias_len = alias_len;
+	}
+	changed = reconnect_on != -1 && r.reconnect != (uint8_t)reconnect_on;
+	if (reconnect_on != -1)
+		r.reconnect = (uint8_t)reconnect_on;
+	if (device_store_save(d->dirfd, &r) != 0) {
+		error = errno;
+		log_msg(LOG_ERR, "settings not saved: %s", strerror(error));
+		explicit_bzero(&r, sizeof(r));
+		reply(d, req, error);
+		return (0);
+	}
+	v->rec = r;
+	explicit_bzero(&r, sizeof(r));
+	if (changed)
+		reconnect(d);	/* an open link stays (settings.md) */
+	tell_device(d, v, false, DAEMON_W_NONE);
 	reply(d, req, 0);
 	return (0);
 }

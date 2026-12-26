@@ -54,7 +54,7 @@
 #define	READS_MAX	64	/* messages from one client in one turn */
 
 enum level { VIEW, CONTROL };
-enum rkind { R_SCAN, R_PAIR, R_FORGET };
+enum rkind { R_SCAN, R_PAIR, R_FORGET, R_CONNECT, R_DISCONNECT, R_SET };
 
 struct msg {
 	STAILQ_ENTRY(msg)	next;
@@ -440,6 +440,10 @@ device_nvl(struct clients *c, const struct daemon_device *v, bool found)
 	nvlist_add_string(nvl, "adapter", addr);
 	client_clean_name(v->name, v->name_len, text);
 	nvlist_add_string(nvl, "name", text);
+	if (v->alias_len > 0) {
+		client_clean_name(v->alias, v->alias_len, text);
+		nvlist_add_string(nvl, "alias", text);
+	}
 	addr_text(v->addr, addr);
 	nvlist_add_string(nvl, "address", addr);
 	nvlist_add_string(nvl, "kind", kind_word(v));
@@ -485,6 +489,11 @@ static const struct op ops[] = {
 	    { "code", NV_TYPE_STRING, false } } },
 	{ "forget", CONTROL, { { "device", NV_TYPE_STRING, true } } },
 	{ "cancel", CONTROL, { { "request", NV_TYPE_NUMBER, true } } },
+	{ "connect", CONTROL, { { "device", NV_TYPE_STRING, true } } },
+	{ "disconnect", CONTROL, { { "device", NV_TYPE_STRING, true } } },
+	{ "device-set", CONTROL, { { "device", NV_TYPE_STRING, true },
+	    { "alias", NV_TYPE_STRING, false },
+	    { "reconnect", NV_TYPE_BOOL, false } } },
 };
 
 /* Every key known and of its type, every required one there. */
@@ -632,7 +641,7 @@ op_hello(struct clients *c, struct client *cl, uint64_t id,
     const nvlist_t *nvl)
 {
 	static const char *features[] = { "devices", "watch", "scan", "pair",
-	    "forget" };
+	    "forget", "connect", "disconnect", "device-set" };
 	nvlist_t *r;
 
 	if (nvlist_get_number(nvl, "version") != CLIENT_VERSION) {
@@ -707,22 +716,54 @@ op_pair(struct clients *c, struct client *cl, uint64_t id,
 	}
 }
 
+/* forget, connect, disconnect and device-set: one known device. */
 static void
-op_forget(struct clients *c, struct client *cl, uint64_t id,
-    const nvlist_t *nvl)
+op_device(struct clients *c, struct client *cl, uint64_t id,
+    const nvlist_t *nvl, enum rkind kind)
 {
+	char alias[CLIENT_NAME_MAX + 1];
 	uint8_t dev[DAEMON_ID_SIZE];
+	const char *a;
 	struct req *r;
+	int error, on;
 
 	if (id_parse(nvlist_get_string(nvl, "device"), dev) != 0) {
 		reply(c, cl, id, "bad-request");
 		return;
 	}
-	if ((r = req_new(c, cl, id, R_FORGET)) == NULL) {
+	a = nvlist_exists_string(nvl, "alias") ?
+	    nvlist_get_string(nvl, "alias") : NULL;
+	on = nvlist_exists_bool(nvl, "reconnect") ?
+	    nvlist_get_bool(nvl, "reconnect") : -1;
+	if (kind == R_SET && a == NULL && on == -1) {
+		reply(c, cl, id, "bad-request");	/* nothing to set */
+		return;
+	}
+	if ((r = req_new(c, cl, id, kind)) == NULL) {
 		reply(c, cl, id, "limit");
 		return;
 	}
-	if (daemon_forget(c->d, r->num, dev) != 0) {
+	switch (kind) {
+	case R_CONNECT:
+		error = daemon_connect(c->d, r->num, dev);
+		break;
+	case R_DISCONNECT:
+		error = daemon_disconnect(c->d, r->num, dev);
+		break;
+	case R_SET:
+		/* Cleaned as names are, before it is saved (D121). */
+		if (a != NULL)
+			client_clean_name((const uint8_t *)a, strlen(a),
+			    alias);
+		error = daemon_device_set(c->d, r->num, dev,
+		    a != NULL ? (const uint8_t *)alias : NULL,
+		    a != NULL ? strlen(alias) : 0, on);
+		break;
+	default:
+		error = daemon_forget(c->d, r->num, dev);
+		break;
+	}
+	if (error != 0) {
 		r->used = false;
 		reply(c, cl, id, "failed");
 	}
@@ -743,10 +784,11 @@ op_cancel(struct clients *c, struct client *cl, uint64_t id,
 			scan_sync(c);
 			break;
 		case R_PAIR:
+		case R_CONNECT:
 			(void)daemon_cancel(c->d, r->num);
 			break;
-		case R_FORGET:
-			break;
+		default:
+			break;	/* replied to at once */
 		}
 	}
 	reply(c, cl, id, "ok");
@@ -819,7 +861,13 @@ request(struct clients *c, struct client *cl, const uint8_t *buf, size_t len)
 	else if (strcmp(op->name, "answer") == 0)
 		reply(c, cl, id, "bad-request");  /* no question waits */
 	else if (strcmp(op->name, "forget") == 0)
-		op_forget(c, cl, id, nvl);
+		op_device(c, cl, id, nvl, R_FORGET);
+	else if (strcmp(op->name, "connect") == 0)
+		op_device(c, cl, id, nvl, R_CONNECT);
+	else if (strcmp(op->name, "disconnect") == 0)
+		op_device(c, cl, id, nvl, R_DISCONNECT);
+	else if (strcmp(op->name, "device-set") == 0)
+		op_device(c, cl, id, nvl, R_SET);
 	else
 		op_cancel(c, cl, id, nvl);
 out:
@@ -867,7 +915,10 @@ clients_fd(const struct clients *c)
 	return (c->kq);
 }
 
-/* Its scans and pairings end; its other requests are let finish. */
+/*
+ * Its scans, pairings and connects end (client.md, section 5); its other
+ * requests are let finish.
+ */
 static void
 client_close(struct clients *c, struct client *cl)
 {
@@ -875,8 +926,8 @@ client_close(struct clients *c, struct client *cl)
 	int i;
 
 	for (i = 0; i < CLIENT_REQUESTS_MAX; i++)
-		if (cl->reqs[i].used && cl->reqs[i].kind == R_PAIR &&
-		    c->d != NULL)
+		if (cl->reqs[i].used && (cl->reqs[i].kind == R_PAIR ||
+		    cl->reqs[i].kind == R_CONNECT) && c->d != NULL)
 			(void)daemon_cancel(c->d, cl->reqs[i].num);
 	while ((m = STAILQ_FIRST(&cl->out)) != NULL) {
 		STAILQ_REMOVE_HEAD(&cl->out, next);

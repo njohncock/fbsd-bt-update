@@ -61,6 +61,8 @@ struct daemon_device {
 	uint8_t		addr[ENGINE_ADDR_SIZE];	/* LSB first */
 	uint8_t		name[DEVICE_STORE_NAME_MAX];	/* not checked */
 	size_t		name_len;
+	uint8_t		alias[DEVICE_STORE_NAME_MAX];	/* the user's name */
+	size_t		alias_len;			/* 0: none */
 	bool		paired;			/* has a record */
 	bool		connected;
 	bool		reconnect;
@@ -89,7 +91,8 @@ struct daemon_event {
 	/*
 	 * A reply's error: 0, or an errno.  For pair, ENEEDAUTH is
 	 * client.md's needs-confirmation; EBUSY is busy, ETIMEDOUT
-	 * timed-out, ECANCELED cancelled, ENOENT an ID not known.
+	 * timed-out, ECANCELED cancelled, ENOENT an ID not known.  For
+	 * connect, ENOTCONN is unreachable and EAUTH rejected (task E6a).
 	 */
 	int			error;
 	struct daemon_device	device;
@@ -130,9 +133,27 @@ int		 daemon_scan(struct daemon *d, uint32_t req, bool on);
 int		 daemon_pair(struct daemon *d, uint32_t req,
 		    const uint8_t id[DAEMON_ID_SIZE], bool can_show,
 		    bool agreed);
+/* Ends a pairing or a connect not yet replied to; ENOENT if none. */
 int		 daemon_cancel(struct daemon *d, uint32_t req);
 int		 daemon_forget(struct daemon *d, uint32_t req,
 		    const uint8_t id[DAEMON_ID_SIZE]);
+/*
+ * Task E6a (client.md, section 5).  connect: a known device, with its
+ * key; the reply comes once the link is encrypted.  It also ends what
+ * disconnect began.  disconnect: the device is kept off the reconnect
+ * list until connect, or until the daemon starts again, and its link is
+ * ended once the list without it is set; the reply comes at once.
+ * device_set: alias, if not NULL, replaces the alias (alias_len 0
+ * removes it); reconnect, if not -1, sets the saved setting to 0 or 1.
+ * Both are saved; an open link is left as it is.
+ */
+int		 daemon_connect(struct daemon *d, uint32_t req,
+		    const uint8_t id[DAEMON_ID_SIZE]);
+int		 daemon_disconnect(struct daemon *d, uint32_t req,
+		    const uint8_t id[DAEMON_ID_SIZE]);
+int		 daemon_device_set(struct daemon *d, uint32_t req,
+		    const uint8_t id[DAEMON_ID_SIZE], const uint8_t *alias,
+		    size_t alias_len, int reconnect);
 /* The adapter's address, LSB first. */
 void		 daemon_addr(const struct daemon *d,
 		    uint8_t addr[ENGINE_ADDR_SIZE]);

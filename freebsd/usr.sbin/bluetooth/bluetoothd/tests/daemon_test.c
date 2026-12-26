@@ -609,6 +609,35 @@ ev_keys(uint32_t req, uint32_t dev, uint8_t fill)
 	fake_event(e);
 }
 
+/* A known device's record, as saved. */
+static void
+read_rec(const uint8_t *id, struct device_store_device *r)
+{
+	char name[DEVICE_STORE_NAME_SIZE];
+	uint8_t buf[DEVICE_STORE_FILE_MAX];
+	ssize_t len;
+	int fd;
+
+	file_of(id, name);
+	ATF_REQUIRE((fd = openat(dirfd_, name, O_RDONLY)) >= 0);
+	ATF_REQUIRE((len = read(fd, buf, sizeof(buf))) > 0);
+	close(fd);
+	ATF_REQUIRE_EQ(0, device_store_parse((char *)buf, (size_t)len, r,
+	    NULL));
+}
+
+/* Is the device with address byte b in the reconnect list? */
+static bool
+listed(uint8_t b)
+{
+	size_t i;
+
+	for (i = 0; i < fake.nlist; i++)
+		if (fake.list[i].addr[0] == b)
+			return (true);
+	return (false);
+}
+
 /* Pairing: agreement given, keys saved before success is told. */
 ATF_TC_WITHOUT_HEAD(pairing);
 ATF_TC_BODY(pairing, tc)
@@ -1527,6 +1556,298 @@ ATF_TC_BODY(conf_name, tc)
 	ATF_CHECK_EQ(-1, conf("local_name=\"abcdef\"\n", name, 4));
 }
 
+/*
+ * Task E6a: connect, with the saved key; the reply once the link is
+ * secured; what the engine's errors become; cancel; and a key that was
+ * refused, accepted again.
+ */
+ATF_TC_WITHOUT_HEAD(connecting);
+ATF_TC_BODY(connecting, tc)
+{
+	struct device_store_device a, b;
+	const struct daemon_event *e;
+	uint8_t id[DAEMON_ID_SIZE];
+	uint32_t n, nb;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	mkrec(&b, 0xb2, true, false, "Sensor");	/* not reconnected */
+	preload(&b);
+	start();
+	n = num_of(0xa1);
+	ev(ENGINE_KEY_REFUSED, n);
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL)
+		ATF_CHECK(e->device.key_refused);
+	ATF_CHECK(!listed(0xa1));
+	/* The engine is asked, with the key; no reply before it is done. */
+	ATF_CHECK_EQ(0, daemon_connect(D, 40, a.id));
+	ATF_REQUIRE_EQ(1, fake.nconnect);
+	ATF_CHECK_EQ(n, fake.connect_dev.dev);
+	ATF_CHECK_EQ(0xa1, fake.connect_dev.addr[0]);
+	ATF_CHECK(fake.connect_dev.key.present);
+	ATF_CHECK_EQ(0x40 + 0xa1, fake.connect_dev.key.ltk[0]);
+	run();
+	no_more();
+	ev(ENGINE_CONNECTED, n);
+	ev(ENGINE_SECURED, n);
+	ev_done(fake.connect_req, 0);
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL)		/* connected */
+		ATF_CHECK(e->device.connected);
+	/* The key worked: it is no longer refused, and reconnects. */
+	if ((e = next(DAEMON_DEVICE)) != NULL)
+		ATF_CHECK(!e->device.key_refused);
+	check_reply(40, 0);
+	ATF_CHECK(listed(0xa1));
+	no_more();
+	/* Already connected and secured: at once, the engine not asked. */
+	ATF_CHECK_EQ(0, daemon_connect(D, 41, a.id));
+	run();
+	check_reply(41, 0);
+	ATF_CHECK_EQ(1, fake.nconnect);
+	/* A device that never answers is unreachable. */
+	ATF_CHECK_EQ(0, daemon_connect(D, 42, b.id));
+	ATF_REQUIRE_EQ(2, fake.nconnect);
+	nb = fake.connect_dev.dev;
+	ATF_CHECK(nb != n);
+	ev_done(fake.connect_req, ETIMEDOUT);
+	run();
+	check_reply(42, ENOTCONN);
+	ATF_CHECK_EQ(0, daemon_connect(D, 43, b.id));
+	ev_done(fake.connect_req, EHOSTDOWN);
+	run();
+	check_reply(43, ENOTCONN);
+	/* Its key refused: rejected. */
+	ATF_CHECK_EQ(0, daemon_connect(D, 44, b.id));
+	ev_done(fake.connect_req, EAUTH);
+	run();
+	check_reply(44, EAUTH);
+	/* Cancelled: the engine's request ends, and the reply says so. */
+	ATF_CHECK_EQ(0, daemon_connect(D, 45, b.id));
+	ATF_CHECK_EQ(0, daemon_cancel(D, 45));
+	ATF_CHECK_EQ(1, fake.ncancel);
+	ATF_CHECK_EQ(fake.connect_req, fake.cancel_req);
+	ev_done(fake.connect_req, ECANCELED);
+	run();
+	check_reply(45, ECANCELED);
+	ATF_CHECK_EQ(ENOENT, daemon_cancel(D, 45));
+	ATF_CHECK_EQ(5, fake.nconnect);
+	/* Unknown, or only found by a scan (D121): no-device. */
+	memset(id, 0x99, sizeof(id));
+	ATF_CHECK_EQ(0, daemon_connect(D, 46, id));
+	run();
+	check_reply(46, ENOENT);
+	find_new(0x66, id);
+	ATF_CHECK_EQ(0, daemon_connect(D, 47, id));
+	run();
+	check_reply(47, ENOENT);
+	ATF_CHECK_EQ(5, fake.nconnect);
+	no_more();
+	stop();
+}
+
+/*
+ * disconnect: off the reconnect list first, the link ended only once
+ * that list is set; kept away until connect, or until a restart.
+ */
+ATF_TC_WITHOUT_HEAD(disconnecting);
+ATF_TC_BODY(disconnecting, tc)
+{
+	struct device_store_device a, b;
+	const struct daemon_event *e;
+	uint32_t n, first;
+	int r0;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	mkrec(&b, 0xb2, true, false, "Keyboard");
+	preload(&b);
+	start();
+	n = mouse_ready(0xa1);
+	r0 = fake.nreconnect;
+	ATF_CHECK_EQ(0, daemon_disconnect(D, 50, a.id));
+	run();
+	check_reply(50, 0);
+	ATF_CHECK_EQ(r0 + 1, fake.nreconnect);
+	ATF_CHECK(!listed(0xa1));
+	ATF_CHECK_EQ(0, fake.ndisconnect);	/* not before the list is set */
+	ev_done(fake.reconnect_req, 0);
+	run();
+	ATF_CHECK_EQ(1, fake.ndisconnect);
+	ATF_CHECK_EQ(n, fake.disconnect_dev);
+	ev_done(fake.disconnect_req, 0);
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL)
+		ATF_CHECK(!e->device.connected);
+	no_more();
+	/* Another list, for another device, still leaves it out. */
+	ATF_CHECK_EQ(0, daemon_device_set(D, 51, b.id, NULL, 0, 1));
+	run();
+	(void)next(DAEMON_DEVICE);
+	check_reply(51, 0);
+	ATF_CHECK(listed(0xb2));
+	ATF_CHECK(!listed(0xa1));
+	ev_done(fake.reconnect_req, 0);
+	run();
+	ATF_CHECK_EQ(1, fake.ndisconnect);	/* nothing more to end */
+	/* connect: back on the list, and asked for. */
+	ATF_CHECK_EQ(0, daemon_connect(D, 52, a.id));
+	ATF_CHECK(listed(0xa1));
+	ATF_CHECK_EQ(1, fake.nconnect);
+	ev(ENGINE_CONNECTED, n);
+	ev(ENGINE_SECURED, n);
+	ev_done(fake.connect_req, 0);
+	run();
+	(void)next(DAEMON_DEVICE);
+	check_reply(52, 0);
+	no_more();
+	/*
+	 * A list replaced before it was set: the one it was replaced by
+	 * ends the link, when that one is set.
+	 */
+	ATF_CHECK_EQ(0, daemon_disconnect(D, 53, a.id));
+	first = fake.reconnect_req;
+	ATF_CHECK_EQ(0, daemon_device_set(D, 54, b.id, NULL, 0, 0));
+	ATF_CHECK(first != fake.reconnect_req);
+	ATF_CHECK_EQ(0, (int)fake.nlist);
+	ev_done(first, ECANCELED);
+	run();
+	check_reply(53, 0);
+	(void)next(DAEMON_DEVICE);
+	check_reply(54, 0);
+	ATF_CHECK_EQ(1, fake.ndisconnect);
+	ev_done(fake.reconnect_req, 0);
+	run();
+	ATF_CHECK_EQ(2, fake.ndisconnect);
+	ATF_CHECK_EQ(n, fake.disconnect_dev);
+	/* Disconnect waits for no link; unknown: no-device. */
+	ATF_CHECK_EQ(0, daemon_disconnect(D, 55, b.id));
+	run();
+	check_reply(55, 0);
+	{
+		uint8_t id[DAEMON_ID_SIZE];
+
+		memset(id, 0x99, sizeof(id));
+		ATF_CHECK_EQ(0, daemon_disconnect(D, 56, id));
+		run();
+		check_reply(56, ENOENT);
+	}
+	no_more();
+	/* A restart forgets that it was kept away. */
+	stop();
+	start();
+	ATF_CHECK(listed(0xa1));
+	stop();
+}
+
+/*
+ * device-set: reconnect and alias saved; an open link left as it is;
+ * both last across a restart and a pairing again; an empty alias
+ * removes it; forget takes the record with them.
+ */
+ATF_TC_WITHOUT_HEAD(device_settings);
+ATF_TC_BODY(device_settings, tc)
+{
+	struct device_store_device a, r;
+	struct daemon_device list[4];
+	const struct daemon_event *e;
+	char name[DEVICE_STORE_NAME_SIZE];
+	uint8_t id[DAEMON_ID_SIZE];
+	uint32_t n;
+	int r0;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	(void)mouse_ready(0xa1);
+	r0 = fake.nreconnect;
+	/* Off: saved, off the list, the link left open. */
+	ATF_CHECK_EQ(0, daemon_device_set(D, 60, a.id, NULL, 0, 0));
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL) {
+		ATF_CHECK(!e->device.reconnect);
+		ATF_CHECK(e->device.connected);
+	}
+	check_reply(60, 0);
+	ATF_CHECK_EQ(r0 + 1, fake.nreconnect);
+	ATF_CHECK(!listed(0xa1));
+	ATF_CHECK_EQ(0, fake.ndisconnect);
+	read_rec(a.id, &r);
+	ATF_CHECK_EQ(0, r.reconnect);
+	ATF_CHECK(r.ltk.have);
+	/* The same again: the list is not set again. */
+	ATF_CHECK_EQ(0, daemon_device_set(D, 61, a.id, NULL, 0, 0));
+	run();
+	(void)next(DAEMON_DEVICE);
+	check_reply(61, 0);
+	ATF_CHECK_EQ(r0 + 1, fake.nreconnect);
+	/* An alias: saved and listed; the device's own name is kept. */
+	ATF_CHECK_EQ(0, daemon_device_set(D, 62, a.id,
+	    (const uint8_t *)"Desk", 4, -1));
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL) {
+		ATF_CHECK_EQ(4, (int)e->device.alias_len);
+		ATF_CHECK(memcmp(e->device.alias, "Desk", 4) == 0);
+		ATF_CHECK_EQ(5, (int)e->device.name_len);
+		ATF_CHECK(memcmp(e->device.name, "Mouse", 5) == 0);
+		ATF_CHECK(!e->device.reconnect);
+	}
+	check_reply(62, 0);
+	read_rec(a.id, &r);
+	ATF_CHECK_EQ(4, (int)r.alias_len);
+	ATF_CHECK_EQ(0, r.reconnect);
+	no_more();
+	/* Both last across a restart. */
+	stop();
+	start();
+	ATF_CHECK(!listed(0xa1));
+	ATF_REQUIRE_EQ(1, (int)daemon_devices(D, list, 4));
+	ATF_CHECK_EQ(4, (int)list[0].alias_len);
+	ATF_CHECK(!list[0].reconnect);
+	/* Pairing again keeps them, with the new key. */
+	ATF_CHECK_EQ(0, daemon_pair(D, 63, a.id, true, true));
+	n = fake.pair_dev.dev;
+	ev(ENGINE_CONNECTED, n);
+	ev_keys(fake.pair_req, n, 0x55);
+	ev(ENGINE_SECURED, n);
+	ev_done(fake.pair_req, 0);
+	run();
+	iE = nE;
+	read_rec(a.id, &r);
+	ATF_CHECK_EQ(0x55, r.ltk.key[0]);
+	ATF_CHECK_EQ(0, r.reconnect);
+	ATF_CHECK_EQ(4, (int)r.alias_len);
+	ATF_CHECK(!listed(0xa1));
+	/* An empty alias removes it. */
+	ATF_CHECK_EQ(0, daemon_device_set(D, 64, a.id,
+	    (const uint8_t *)"", 0, -1));
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL)
+		ATF_CHECK_EQ(0, (int)e->device.alias_len);
+	check_reply(64, 0);
+	read_rec(a.id, &r);
+	ATF_CHECK_EQ(0, (int)r.alias_len);
+	/* Unknown: no-device; a setting that is not 0 or 1: refused. */
+	memset(id, 0x99, sizeof(id));
+	ATF_CHECK_EQ(0, daemon_device_set(D, 65, id, NULL, 0, 1));
+	run();
+	check_reply(65, ENOENT);
+	ATF_CHECK_EQ(EINVAL, daemon_device_set(D, 66, a.id, NULL, 0, 2));
+	ATF_CHECK_EQ(EINVAL, daemon_device_set(D, 67, a.id,
+	    (const uint8_t *)"x", DEVICE_STORE_NAME_MAX + 1, -1));
+	/* forget: the record goes, and its settings with it. */
+	ATF_CHECK_EQ(0, daemon_forget(D, 68, a.id));
+	run();
+	(void)next(DAEMON_DEVICE);
+	check_reply(68, 0);
+	file_of(a.id, name);
+	ATF_CHECK(faccessat(dirfd_, name, F_OK, 0) != 0);
+	no_more();
+	stop();
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, starting);
@@ -1548,5 +1869,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, hid_names);
 	ATF_TP_ADD_TC(tp, any_order);
 	ATF_TP_ADD_TC(tp, conf_name);
+	ATF_TP_ADD_TC(tp, connecting);
+	ATF_TP_ADD_TC(tp, disconnecting);
+	ATF_TP_ADD_TC(tp, device_settings);
 	return (atf_no_error());
 }

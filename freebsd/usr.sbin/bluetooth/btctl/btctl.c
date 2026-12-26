@@ -28,15 +28,22 @@
 
 /*
  * btctl: tells bluetoothd what to do, over its client socket
- * (docs/client.md).  For the first working mouse:
+ * (docs/client.md).  For the first working mouse, and task E6a:
  *
  *	btctl devices
  *	btctl scan [seconds]
  *	btctl pair device [-y]
  *	btctl forget device
  *	btctl watch
+ *	btctl connect device
+ *	btctl disconnect device
+ *	btctl set device reconnect on|off
+ *	btctl set device alias text
  *
- * It is a client like any other, and may wait: one request at a time.
+ * A known device is named by its ID, or by its name or alias if no other
+ * known device has it (docs/settings.md); pair takes the ID that scan
+ * shows.  It is a client like any other, and may wait: one request at a
+ * time.
  */
 
 #include <sys/types.h>
@@ -44,6 +51,7 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 
+#include <ctype.h>
 #include <err.h>
 #include <errno.h>
 #include <poll.h>
@@ -51,9 +59,12 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "match.h"
 
 #define	PATH		"/var/run/bluetoothd.sock"	/* client.md, 2 */
 #define	VERSION		0
@@ -70,7 +81,11 @@ usage(void)
 	    "       btctl scan [seconds]\n"
 	    "       btctl pair device [-y]\n"
 	    "       btctl forget device\n"
-	    "       btctl watch\n");
+	    "       btctl watch\n"
+	    "       btctl connect device\n"
+	    "       btctl disconnect device\n"
+	    "       btctl set device reconnect on|off\n"
+	    "       btctl set device alias text\n");
 	exit(2);
 }
 
@@ -168,13 +183,19 @@ str(const nvlist_t *nvl, const char *key)
 static void
 print_device(const nvlist_t *d)
 {
-	printf("%s  %s  %-8s %s%s  %s\n", str(d, "device"), str(d, "address"),
+	printf("%s  %s  %-8s %s%s  %s", str(d, "device"), str(d, "address"),
 	    str(d, "kind"),
 	    nvlist_exists_bool(d, "paired") && nvlist_get_bool(d, "paired") ?
 	    "paired" : "-",
 	    nvlist_exists_bool(d, "connected") &&
 	    nvlist_get_bool(d, "connected") ? ", connected" : "",
 	    str(d, "name"));
+	if (nvlist_exists_string(d, "alias"))
+		printf("  (alias \"%s\")", nvlist_get_string(d, "alias"));
+	if (nvlist_exists_bool(d, "reconnect") &&
+	    !nvlist_get_bool(d, "reconnect"))
+		printf("  (reconnect off)");
+	printf("\n");
 }
 
 /* Events are shown as they come; the reply to id is returned. */
@@ -245,8 +266,12 @@ check(char *word, const char *what)
 	free(word);
 }
 
+/*
+ * Every known device, in parts (client.md, section 4); fn is called for
+ * each.
+ */
 static void
-cmd_devices(void)
+each_device(void (*fn)(const nvlist_t *, void *), void *arg)
 {
 	const nvlist_t * const *items;
 	nvlist_t *req, *r;
@@ -260,7 +285,7 @@ cmd_devices(void)
 		if (nvlist_exists_nvlist_array(r, "items")) {
 			items = nvlist_get_nvlist_array(r, "items", &n);
 			for (i = 0; i < n; i++)
-				print_device(items[i]);
+				fn(items[i], arg);
 		}
 		if (!nvlist_exists_number(r, "next")) {
 			nvlist_destroy(r);
@@ -269,6 +294,100 @@ cmd_devices(void)
 		from = nvlist_get_number(r, "next");
 		nvlist_destroy(r);
 	}
+}
+
+struct known {
+	struct match_dev	*d;
+	size_t			 n, cap;
+};
+
+static char *
+dup_or_null(const nvlist_t *d, const char *key)
+{
+	char *s;
+
+	if (!nvlist_exists_string(d, key))
+		return (NULL);
+	if ((s = strdup(nvlist_get_string(d, key))) == NULL)
+		err(1, "strdup");
+	return (s);
+}
+
+static void
+add_known(const nvlist_t *d, void *arg)
+{
+	struct known *k = arg;
+	struct match_dev *m;
+	char *name;
+
+	if (k->n == k->cap) {
+		k->cap = k->cap == 0 ? 16 : 2 * k->cap;
+		if ((m = reallocarray(k->d, k->cap, sizeof(*m))) == NULL)
+			err(1, "reallocarray");
+		k->d = m;
+	}
+	m = &k->d[k->n++];
+	m->id = dup_or_null(d, "device");
+	m->alias = dup_or_null(d, "alias");
+	if ((name = dup_or_null(d, "name")) == NULL &&
+	    (name = strdup("")) == NULL)
+		err(1, "strdup");
+	m->name = name;
+	if (m->id == NULL)
+		errx(1, "a device without an ID");
+}
+
+/*
+ * The ID of the device that arg names, into id: arg itself if it is an
+ * ID, otherwise the one known device with that name or alias.
+ */
+static void
+resolve(const char *arg, char id[MATCH_ID_LEN + 1])
+{
+	struct known k;
+	size_t i;
+	int found;
+
+	if (match_is_id(arg)) {
+		for (i = 0; i < MATCH_ID_LEN; i++)
+			id[i] = (char)tolower((unsigned char)arg[i]);
+		id[MATCH_ID_LEN] = '\0';
+		return;
+	}
+	memset(&k, 0, sizeof(k));
+	each_device(add_known, &k);
+	found = match_device(arg, k.d, k.n);
+	if (found == MATCH_SEVERAL) {
+		fprintf(stderr, "btctl: more than one device is called "
+		    "\"%s\"; give one of their IDs:\n", arg);
+		for (i = 0; i < k.n; i++)
+			if (match_device(arg, &k.d[i], 1) == 0)
+				fprintf(stderr, "  %s  %s\n", k.d[i].id,
+				    k.d[i].name);
+		exit(1);
+	}
+	if (found == MATCH_NONE)
+		errx(1, "no known device is called \"%s\"", arg);
+	(void)strlcpy(id, k.d[found].id, MATCH_ID_LEN + 1);
+	for (i = 0; i < k.n; i++) {
+		free((char *)(uintptr_t)k.d[i].id);
+		free((char *)(uintptr_t)k.d[i].name);
+		free((char *)(uintptr_t)k.d[i].alias);
+	}
+	free(k.d);
+}
+
+static void
+print_one(const nvlist_t *d, void *arg)
+{
+	(void)arg;
+	print_device(d);
+}
+
+static void
+cmd_devices(void)
+{
+	each_device(print_one, NULL);
 }
 
 static void
@@ -329,11 +448,72 @@ cmd_pair(const char *dev, bool yes)
 static void
 cmd_forget(const char *dev)
 {
+	char id[MATCH_ID_LEN + 1];
 	nvlist_t *req;
 
+	resolve(dev, id);
 	req = request("forget");
-	nvlist_add_string(req, "device", dev);
+	nvlist_add_string(req, "device", id);
 	check(call(req, NULL), "forget");
+}
+
+/*
+ * connect waits for the link, up to the kernel's connect timeout; ^C
+ * ends btctl, and with it the request (client.md, section 5).
+ */
+static void
+cmd_connect(const char *dev)
+{
+	char id[MATCH_ID_LEN + 1];
+	nvlist_t *req, *m;
+	uint64_t n;
+
+	resolve(dev, id);
+	req = request("connect");
+	nvlist_add_string(req, "device", id);
+	n = nvlist_get_number(req, "id");
+	put(req);
+	while ((m = wait_reply(n, 500)) == NULL)
+		if (stop)
+			errx(1, "connect: interrupted");
+	check(strdup(nvlist_get_string(m, "error")), "connect");
+	nvlist_destroy(m);
+	printf("connected\n");
+}
+
+static void
+cmd_disconnect(const char *dev)
+{
+	char id[MATCH_ID_LEN + 1];
+	nvlist_t *req;
+
+	resolve(dev, id);
+	req = request("disconnect");
+	nvlist_add_string(req, "device", id);
+	check(call(req, NULL), "disconnect");
+	printf("disconnected; it stays away until \"btctl connect\" or "
+	    "until bluetoothd restarts\n");
+}
+
+static void
+cmd_set(const char *dev, const char *what, const char *value)
+{
+	char id[MATCH_ID_LEN + 1];
+	nvlist_t *req;
+
+	if (strcmp(what, "reconnect") == 0 && strcmp(value, "on") != 0 &&
+	    strcmp(value, "off") != 0)
+		usage();
+	else if (strcmp(what, "reconnect") != 0 && strcmp(what, "alias") != 0)
+		usage();
+	resolve(dev, id);
+	req = request("device-set");
+	nvlist_add_string(req, "device", id);
+	if (strcmp(what, "reconnect") == 0)
+		nvlist_add_bool(req, "reconnect", strcmp(value, "on") == 0);
+	else
+		nvlist_add_string(req, "alias", value);
+	check(call(req, NULL), "set");
 }
 
 static void
@@ -389,6 +569,12 @@ main(int argc, char *argv[])
 		cmd_forget(argv[2]);
 	else if (strcmp(argv[1], "watch") == 0 && argc == 2)
 		cmd_watch();
+	else if (strcmp(argv[1], "connect") == 0 && argc == 3)
+		cmd_connect(argv[2]);
+	else if (strcmp(argv[1], "disconnect") == 0 && argc == 3)
+		cmd_disconnect(argv[2]);
+	else if (strcmp(argv[1], "set") == 0 && argc == 5)
+		cmd_set(argv[2], argv[3], argv[4]);
 	else
 		usage();
 	close(fd);

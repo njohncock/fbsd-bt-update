@@ -4005,6 +4005,67 @@ read anywhere in `bluetoothd` (D86). `btctl` has `devices`, `scan`,
 adapter's name comes from `local_name` in the configuration files
 (`daemon_conf_name()`).
 
+#### K214. Task E6a: devices, the code (2026-12-26, Compiled; Tested without a radio)
+As D121. `daemon.c`: a known device gains `held` (kept away, in memory
+only) and `drop` (its link to end); `reconnect()` leaves held devices
+out, and `drop_held()` ends their links only once `le_reconnect_set()`
+has finished, failed or could not start; a list replaced before it was
+set (`ECANCELED`) leaves that to the newer one. Updating the list takes
+several commands, so an earlier `HCI_Disconnect` could let the adapter
+take the device straight back from the old list. `daemon_connect()`:
+known devices only, otherwise `ENOENT`; clears `held`; `ok` at once if
+connected and secured; `EBUSY` while that device is being paired;
+otherwise `le_connect()` with the saved key, whose request ends once the
+link is encrypted (`linked()`, `on_encryption()` in `le.c`). Its end:
+0 or `EALREADY` is `ok`; `EAUTH` rejected; `ECANCELED`, `ENXIO`, `EIO`
+and the memory errors as they are; anything else, such as the channel's
+error after the kernel's connect timeout
+(`bluetooth_hci_connect_timeout_value`, 60 s, `ng_bluetooth.c`), is
+`ENOTCONN`, unreachable. A device whose key had been refused and that
+accepts it again is cleared and listed again. `daemon_disconnect()`
+cancels a waiting connect to that device, marks it, rebuilds the list,
+and replies at once. `daemon_device_set()` saves `alias` and
+`reconnect` through `device_store_save()` and rebuilds the list only if
+`reconnect` changed. `daemon_cancel()` also finds a connect. The device
+given to clients now carries `alias` beside its own `name`, which until
+now the alias replaced (`info()`); input devices are still named by the
+alias, and an input device that stays across sleep keeps the name it was
+made with (`hid_attach()`), so a new alias reaches it when `bluetoothd`
+next starts; settings.md says so. The kernel lets a direct connection go
+before the background one (`ng_hci_le_initiate()`, `ng_hci_ulpi.c`).
+
+`client.c`: `connect`, `disconnect` and `device-set` in the request
+table at Control, with their keys; `device-set` with neither key is
+`bad-request`; the alias is cleaned with `client_clean_name()` before it
+is saved; `alias` in device lists and events when set; the three in
+`features`; `cancel` and a client going away also end a connect.
+`btctl`: `connect` (waits, `^C` ends it), `disconnect`, `set DEVICE
+reconnect on|off`, `set DEVICE alias TEXT`; `forget` and these take an
+ID, or a name or alias that only one known device has (`match.c`), and
+list the IDs otherwise; `devices` shows the alias and "(reconnect
+off)". `pair` still takes the ID a scan shows. client.md section 5 and
+settings.md brought in line.
+
+Tests: `daemon_test` `connecting`, `disconnecting`, `device_settings`;
+`client_test` `device_requests`, and the new requests in `levels`,
+`group_control` and `damaged`; `btctl/tests/match_test`, 3 cases.
+`fake_le.c` records `le_connect()`. Nine breaks, each made alone and
+undone: the held device listed, the link ended before the list is set,
+the connect errors not mapped, a connect not cancelled when its client
+goes, the alias saved uncleaned, a changed `reconnect` not listed, a
+refused key not cleared, a replaced list ending the link early, and
+connect not kept to known devices; each failed at least one of the new
+tests. One more in `match.c`, two matches taken as one, failed two of
+its three. Clean build from an empty object tree (`obj/e6a`, built as in
+K156 with `btctl` and both test directories), no warnings: 201 of 202
+passed, `drop` skipped as before, and 3 of 3; the same under ASan and
+UBSan (`obj/e6a-san`, flags as K161, both runtimes linked in all five
+programs), no report. `bluetoothd` SHA-256 begins `06e984e14adec698`,
+`btctl` `e6937085a3e7b4cc`. The new `btctl` against the running
+`bluetoothd` (`f10b8cb4`), read-only: `devices` listed both devices; a
+name no device has was refused before any request was sent. Not yet run
+on the laptop.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

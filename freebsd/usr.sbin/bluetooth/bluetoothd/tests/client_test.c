@@ -342,7 +342,7 @@ ATF_TC_WITHOUT_HEAD(levels);
 ATF_TC_BODY(levels, tc)
 {
 	static const char *control[] = { "scan", "pair", "answer", "forget",
-	    "cancel" };
+	    "cancel", "connect", "disconnect", "device-set" };
 	nvlist_t *r, *m;
 	size_t i;
 	int v, a;
@@ -382,10 +382,16 @@ ATF_TC_BODY(levels, tc)
 			    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
 			nvlist_add_bool(r, "can-show", true);
 			nvlist_add_bool(r, "can-enter", true);
-		} else if (strcmp(control[i], "forget") == 0)
+		} else if (strcmp(control[i], "forget") == 0 ||
+		    strcmp(control[i], "connect") == 0 ||
+		    strcmp(control[i], "disconnect") == 0)
 			nvlist_add_string(r, "device",
 			    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
-		else if (strcmp(control[i], "answer") == 0 ||
+		else if (strcmp(control[i], "device-set") == 0) {
+			nvlist_add_string(r, "device",
+			    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+			nvlist_add_bool(r, "reconnect", false);
+		} else if (strcmp(control[i], "answer") == 0 ||
 		    strcmp(control[i], "cancel") == 0)
 			nvlist_add_number(r, "request", 1);
 		put(v, r);
@@ -393,6 +399,7 @@ ATF_TC_BODY(levels, tc)
 	}
 	ATF_CHECK_EQ(0, fake.nscan);
 	ATF_CHECK_EQ(0, fake.npair);
+	ATF_CHECK_EQ(0, fake.nconnect);
 	put(v, req(20, "gatt-list"));
 	expect_done(v, 20, "unknown-op");
 
@@ -422,6 +429,19 @@ ATF_TC_BODY(levels, tc)
 	nvlist_add_bool(r, "can-enter", true);
 	put(a, r);
 	expect_done(a, 8, "no-device");
+	r = req(13, "connect");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(a, r);
+	expect_done(a, 13, "no-device");
+	r = req(14, "disconnect");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(a, r);
+	expect_done(a, 14, "no-device");
+	r = req(15, "device-set");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_string(r, "alias", "Desk");
+	put(a, r);
+	expect_done(a, 15, "no-device");
 	/* An id in use, keys unknown, missing or of the wrong type. */
 	r = req(5, "devices");
 	put(a, r);
@@ -531,6 +551,151 @@ ATF_TC_BODY(devices, tc)
 		ATF_CHECK(!nvlist_exists(m, "items"));
 		nvlist_destroy(m);
 	}
+	close(a);
+	teardown();
+}
+
+/* An event of this kind, or NULL. */
+static nvlist_t *
+expect_event(int fd, const char *kind)
+{
+	nvlist_t *m;
+
+	turn();
+	if ((m = get(fd)) == NULL) {
+		ATF_CHECK_MSG(false, "no %s event", kind);
+		return (NULL);
+	}
+	if (!nvlist_exists_string(m, "event") ||
+	    strcmp(nvlist_get_string(m, "event"), kind) != 0) {
+		ATF_CHECK_MSG(false, "not a %s event", kind);
+		nvlist_destroy(m);
+		return (NULL);
+	}
+	return (m);
+}
+
+/*
+ * Task E6a through the socket: device-set and the alias in events and
+ * lists, cleaned; connect and its cancel, also by a client going away;
+ * disconnect.  The rules themselves are daemon_test's.
+ */
+ATF_TC_WITHOUT_HEAD(device_requests);
+ATF_TC_BODY(device_requests, tc)
+{
+	struct device_store_device d;
+	const nvlist_t * const *items;
+	const char * const *f;
+	nvlist_t *r, *m;
+	size_t n, i;
+	bool seen;
+	int a, b;
+
+	mkrec(&d, 0xa1, "Mouse");
+	preload(&d);
+	setup();
+	a = conn(0);
+	r = req(1, "hello");
+	nvlist_add_number(r, "version", CLIENT_VERSION);
+	put(a, r);
+	if ((m = expect(a, 1, "ok")) != NULL) {
+		f = nvlist_get_string_array(m, "features", &n);
+		for (i = 0, seen = false; i < n; i++)
+			seen |= strcmp(f[i], "device-set") == 0;
+		ATF_CHECK(seen);
+		nvlist_destroy(m);
+	}
+	r = req(2, "watch");
+	nvlist_add_bool(r, "on", true);
+	put(a, r);
+	expect_done(a, 2, "ok");
+	/* An alias with a control character: cleaned, then saved. */
+	r = req(3, "device-set");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_string(r, "alias", "Desk\x01mouse");
+	put(a, r);
+	if ((m = expect_event(a, "device")) != NULL) {
+		ATF_CHECK_STREQ("Desk\xef\xbf\xbdmouse",
+		    nvlist_get_string(m, "alias"));
+		ATF_CHECK_STREQ("Mouse", nvlist_get_string(m, "name"));
+		nvlist_destroy(m);
+	}
+	expect_done(a, 3, "ok");
+	put(a, req(4, "devices"));
+	if ((m = expect(a, 4, "ok")) != NULL) {
+		items = nvlist_get_nvlist_array(m, "items", &n);
+		ATF_REQUIRE_EQ(1, n);
+		ATF_CHECK_STREQ("Desk\xef\xbf\xbdmouse",
+		    nvlist_get_string(items[0], "alias"));
+		nvlist_destroy(m);
+	}
+	{
+		/* Saved already cleaned (D121). */
+		struct device_store_device s;
+		char file[DEVICE_STORE_NAME_SIZE], path[128];
+		char buf[DEVICE_STORE_FILE_MAX];
+		ssize_t len;
+		int fd;
+
+		device_store_file(d.id, ".device", file);
+		snprintf(path, sizeof(path), "%s/%s", DIR_NAME, file);
+		ATF_REQUIRE((fd = open(path, O_RDONLY)) >= 0);
+		ATF_REQUIRE((len = read(fd, buf, sizeof(buf))) > 0);
+		close(fd);
+		ATF_REQUIRE_EQ(0, device_store_parse(buf, (size_t)len, &s,
+		    NULL));
+		ATF_CHECK_EQ(12, (int)s.alias_len);
+		ATF_CHECK(memcmp(s.alias, "Desk\xef\xbf\xbdmouse", 12) == 0);
+		explicit_bzero(&s, sizeof(s));
+	}
+	/* Empty: no alias any more; reconnect off. */
+	r = req(5, "device-set");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_string(r, "alias", "");
+	nvlist_add_bool(r, "reconnect", false);
+	put(a, r);
+	if ((m = expect_event(a, "device")) != NULL) {
+		ATF_CHECK(!nvlist_exists(m, "alias"));
+		ATF_CHECK(!nvlist_get_bool(m, "reconnect"));
+		nvlist_destroy(m);
+	}
+	expect_done(a, 5, "ok");
+	/* connect, then cancel: the engine's request is cancelled. */
+	r = req(6, "connect");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(a, r);
+	turn();
+	ATF_CHECK_EQ(1, fake.nconnect);
+	nothing(a);
+	r = req(7, "cancel");
+	nvlist_add_number(r, "request", 6);
+	put(a, r);
+	turn();
+	ATF_CHECK_EQ(1, fake.ncancel);
+	ATF_CHECK_EQ(fake.connect_req, fake.cancel_req);
+	ev_done(fake.connect_req, ECANCELED);
+	expect_done(a, 7, "ok");
+	expect_done(a, 6, "cancelled");
+	/* connect, then the client goes: cancelled too. */
+	b = conn(0);
+	hello(b);
+	r = req(2, "connect");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(b, r);
+	turn();
+	ATF_CHECK_EQ(2, fake.nconnect);
+	close(b);
+	turn();
+	ATF_CHECK_EQ(2, fake.ncancel);
+	ATF_CHECK_EQ(fake.connect_req, fake.cancel_req);
+	ev_done(fake.connect_req, ECANCELED);
+	turn();
+	/* disconnect: at once. */
+	r = req(8, "disconnect");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(a, r);
+	expect_done(a, 8, "ok");
+	nothing(a);
 	close(a);
 	teardown();
 }
@@ -938,6 +1103,47 @@ ATF_TC_BODY(damaged, tc)
 	nvlist_add_string(r, "op", "devices");
 	put(b, r);
 	expect_done(b, 0, "bad-request");
+	/* The requests of task E6a, broken. */
+	r = req(7, "connect");				/* no device */
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	r = req(7, "disconnect");			/* not a string */
+	nvlist_add_number(r, "device", 1);
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	r = req(7, "connect");				/* not an ID */
+	nvlist_add_string(r, "device", "a1a1");
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	r = req(7, "device-set");			/* nothing to set */
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	r = req(7, "device-set");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_number(r, "alias", 3);
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	r = req(7, "device-set");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_string(r, "reconnect", "yes");
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	r = req(7, "device-set");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_bool(r, "reconnect", true);
+	nvlist_add_bool(r, "colour", true);
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	r = req(7, "device-set");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	inner = nvlist_create(0);
+	nvlist_add_number(inner, "x", 1);
+	nvlist_move_nvlist(r, "alias", inner);
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	ATF_CHECK_EQ(0, fake.nconnect);
+	ATF_CHECK_EQ(0, fake.ndisconnect);
 	/* The other client noticed nothing. */
 	put(a, req(2, "devices"));
 	expect_done(a, 2, "ok");
@@ -1187,6 +1393,19 @@ ATF_TC_BODY(group_control, tc)
 	put(g, r);
 	expect_done(g, 5, "cancelled");		/* the scan's own reply */
 	expect_done(g, 9, "ok");
+	r = req(10, "connect");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(g, r);
+	expect_done(g, 10, "no-device");
+	r = req(11, "disconnect");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(g, r);
+	expect_done(g, 11, "no-device");
+	r = req(12, "device-set");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_bool(r, "reconnect", true);
+	put(g, r);
+	expect_done(g, 12, "no-device");
 	/* The other, in other groups: refused. */
 	put(o, req(5, "scan"));
 	expect_done(o, 5, "not-permitted");
@@ -1194,6 +1413,11 @@ ATF_TC_BODY(group_control, tc)
 	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
 	put(o, r);
 	expect_done(o, 7, "not-permitted");
+	r = req(8, "device-set");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_bool(r, "reconnect", true);
+	put(o, r);
+	expect_done(o, 8, "not-permitted");
 	ATF_CHECK_EQ(1, fake.nscan);
 	close(g);
 	close(o);
@@ -1290,6 +1514,7 @@ ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, levels);
 	ATF_TP_ADD_TC(tp, devices);
+	ATF_TP_ADD_TC(tp, device_requests);
 	ATF_TP_ADD_TC(tp, scanning);
 	ATF_TP_ADD_TC(tp, client_gone);
 	ATF_TP_ADD_TC(tp, questions);

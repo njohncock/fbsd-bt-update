@@ -81,6 +81,11 @@ struct fake {
 	bool			answer_yes;
 	int			ncancel;
 	uint32_t		cancel_req;
+	/* le_connect (task E6a) */
+	int			nconnect;
+	uint32_t		connect_req;
+	struct engine_device	connect_dev;
+	int			connect_error;	/* returned by le_connect */
 	/* le_disconnect */
 	int			ndisconnect;
 	uint32_t		disconnect_req, disconnect_dev;
