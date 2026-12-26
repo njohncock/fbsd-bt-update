@@ -4692,6 +4692,19 @@ login prompt. (4) Optional: the normal kernel, where `bth` stops at
 `bth_bluetoothd` set to `obj/prog-before-f1/bluetoothd`. No addresses
 recorded.
 
+#### K240. F1 on the laptop, steps 1 and 2: the results (2026-12-27, Tested)
+As K239. (1) At 09:54:29 `tools/install-bth.sh` as root installed the
+four files as its dry run said; the old script is in
+`/var/backups/bth/bth`; `sysrc -x bth_bluetoothd` left no `bth_` line but
+none needed. (2) `service bth onerestart` at 09:54:34: `daemon(8)` runs
+`/usr/local/sbin/bluetoothd` as `_bluetooth`, with `bluetoothd.casper`
+and `system.syslog` as root; both devices reconnected by themselves
+(09:54:35, 09:54:37), the keyboard this time without a key press.
+`service bth onerefresh` answered and `daemon.log` shows `refresh
+(adapters)` at 09:54:43. The owner confirmed both working. Next: step 3,
+`bth_enable=YES` and a reboot into `kernel.btupdate`. No addresses
+recorded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
