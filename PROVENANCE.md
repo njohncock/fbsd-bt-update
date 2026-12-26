@@ -4296,6 +4296,18 @@ the renamed code, each caught; sources compared whole afterwards.
 `b8de4f8578604165`. The laptop still runs K221's build; the renamed
 commands are not yet run there.
 
+#### K223. E6b renamed, on the laptop: the plan (2026-12-26, Plan)
+Agreed with the owner, written before it runs. Only `bluetoothd`
+restarts. As the owner's user: `d7aee98` built into `obj/prog` and
+compared with K222's `66dc5aae`; K221's build stays in
+`obj/prog-before-e6b/` as the way back (`4871307a`, E6a), and K221's
+own (`cff8ba0f`) can be built again from `7ebd55c`. As root: `service
+bth onerestart`; the owner checks both devices. Then: `btctl adapters`
+shows "on"; `btctl adapter off`: its warning, both links gone, the
+owner sees both devices stop, a length chosen then; `btctl adapter on`:
+both back by themselves; `daemon.log` shows "ubt0 turned off" and
+"turned on". No addresses recorded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
