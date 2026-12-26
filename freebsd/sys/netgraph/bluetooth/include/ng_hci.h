@@ -719,6 +719,17 @@ typedef u_int16_t	ng_hci_node_role_switch_ep;
 #define NGM_HCI_NODE_SET_LE_AUTOCONNECT		121 /* User -> HCI */
 typedef u_int16_t	ng_hci_node_le_autoconnect_ep;
 
+/*
+ * The LE buffer (Vol 4 Part E, 7.8.2), set when LE Read Buffer Size
+ * completes. le_pkts 0: none, and LE data is counted in the ACL buffer.
+ */
+#define NGM_HCI_NODE_GET_LE_BUFFER		122 /* HCI -> User */
+typedef struct {
+	u_int16_t	le_size; /* max. size of LE packet */
+	u_int16_t	le_pkts; /* number of LE packets */
+	u_int16_t	le_free; /* number of free LE packets */
+} ng_hci_node_le_buffer_ep;
+
 #define	NGM_HCI_NODE_LIST_NAMES			200 /* HCI -> User */
 
 /**************************************************************************

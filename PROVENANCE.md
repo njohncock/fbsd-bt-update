@@ -3770,6 +3770,48 @@ needs its event mask bit, which the host sets (`ng_hci` does not).
 modules only `ng_hci.ko` differs (`21ffee35ed683963`; `ubtbcmfw.ko`
 always differs, K201). Not run: no program sends SSP yet (K200).
 
+#### K205. Task D2a: the LE buffer, the code (2026-12-26, Read; Compiled; Tested without a radio)
+Core v7.0 Vol 4 Part E §7.8.2 (S3), read again: v1, OCF 0x0002, returns
+Status (1), LE_ACL_Data_Packet_Length (2) and
+Total_Num_LE_ACL_Data_Packets (1); a length of 0 or a count of 0 means
+no LE buffer, the Read Buffer Size buffers being shared; lengths 0x0001
+to 0x001A are reserved; the host divides the buffers between handles,
+and issues the command before sending LE data. `ng_hci.h`'s
+`ng_hci_le_read_buffer_size_rp` matches.
+
+`ng_hci`: the buffer record (`ng_hci_var.h`) gains `le_size`, `le_pkts`
+and `le_free`, with macros like the ACL ones; `le_pkts` 0 means none,
+which is how a node starts. `ng_hci_con_buff()` (`ng_hci_misc.c`) names
+the buffer a link's data goes to: SCO, the LE buffer for an LE link when
+there is one, otherwise ACL. Sending (`ng_hci_send_data()`, now an ACL,
+an LE and a SCO pass, `send_data_packets()` choosing links by buffer),
+Number Of Completed Packets and freeing a link all go through it. When
+LE Read Buffer Size completes with status 0 (`process_le_params()`; it
+was accepted and dropped, K1), `ng_hci_buff_le_set()` takes the values
+whenever they come, unlike Read Buffer Size, which is ignored once the
+node is up: a reserved length or a count of 0 is taken as no LE buffer,
+with a warning unless both are 0. LE links already open have their
+in-flight packets given back to the buffer they were counted in and
+taken from the new one, never below 0; then waiting data is sent. Reset
+and `ng_hci_unit_clean()` free the LE buffer as they do the others. A
+new node message `get_le_buffer` (`NGM_HCI_NODE_GET_LE_BUFFER`, 122,
+free in `main` at `eda7715`, whose numbers end at 119) answers
+`le_size`, `le_pkts` and `le_free`, with a parse type for `ngctl`.
+Packet size checks still use the ACL size: that is D2b.
+
+`bluetoothd` (`le.c`): after the LE event mask, a new start step
+`X_LE_BUFFER` sends LE Read Buffer Size; the kernel reads the answer.
+A refusal is logged and the start still succeeds, LE data then sharing
+the ACL buffer as before. `le_test`'s `start_masks` checks the command,
+its empty parameters, and a refused one; the shared start helper sends
+it too.
+
+`tools/build-modules.sh`: no warnings; of the installed modules only
+`ng_hci.ko` differs (`e146c03668cf43e0`). `bluetoothd` and its tests
+built as in K156: no warnings; `kyua test` 197 of 198, `drop` skipped
+as in K197. `bluetoothd` SHA-256 begins `f10b8cb4ba66dcb4`. Not yet run
+on the laptop.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

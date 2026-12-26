@@ -672,6 +672,9 @@ process_hc_baseband_params(ng_hci_unit_p unit, u_int16_t ocf,
 		NG_HCI_BUFF_SCO_TOTAL(unit->buffer, size);
 		NG_HCI_BUFF_SCO_FREE(unit->buffer, size);
 
+		NG_HCI_BUFF_LE_TOTAL(unit->buffer, size);
+		NG_HCI_BUFF_LE_FREE(unit->buffer, size);
+
 		unit->state &= ~NG_HCI_UNIT_INITED;
 		ng_hci_le_reset(unit);
 		} break;
@@ -839,8 +842,30 @@ process_le_params(ng_hci_unit_p unit, u_int16_t ocf,
 	int	error = 0;
 
 	switch (ocf){
+	case NG_HCI_OCF_LE_READ_BUFFER_SIZE: {
+		ng_hci_le_read_buffer_size_rp	*rp = NULL;
+
+		/*
+		 * Taken whenever it comes, unlike Read Buffer Size: the host
+		 * sends it after the node is up (Vol 4 Part E, 7.8.2).
+		 */
+		NG_HCI_M_PULLUP(mrp, sizeof(*rp));
+		if (mrp == NULL) {
+			error = ENOBUFS;
+			break;
+		}
+		rp = mtod(mrp, ng_hci_le_read_buffer_size_rp *);
+		if (rp->status != 0)
+			break;
+
+		ng_hci_buff_le_set(unit, le16toh(rp->hc_le_data_packet_length),
+			rp->hc_total_num_le_data_packets);
+
+		/* Data may be waiting for the new buffer */
+		ng_hci_send_data(unit);
+		} break;
+
 	case NG_HCI_OCF_LE_SET_EVENT_MASK:
-	case NG_HCI_OCF_LE_READ_BUFFER_SIZE:
 	case NG_HCI_OCF_LE_READ_LOCAL_SUPPORTED_FEATURES:
 	case NG_HCI_OCF_LE_SET_RANDOM_ADDRESS:
 	case NG_HCI_OCF_LE_SET_ADVERTISING_PARAMETERS:

@@ -164,6 +164,9 @@ ng_hci_unit_clean(ng_hci_unit_p unit, int reason)
 	NG_HCI_BUFF_SCO_TOTAL(unit->buffer, size);
 	NG_HCI_BUFF_SCO_FREE(unit->buffer, size);
 
+	NG_HCI_BUFF_LE_TOTAL(unit->buffer, size);
+	NG_HCI_BUFF_LE_FREE(unit->buffer, size);
+
 	/* Clean up neighbors list */
 	ng_hci_flush_neighbor_cache(unit);
 
@@ -317,16 +320,99 @@ ng_hci_free_con(ng_hci_unit_con_p con)
 	 * flushed these packets and we can free them too
 	 */
 
-	if (con->link_type != NG_HCI_LINK_SCO)
-		NG_HCI_BUFF_ACL_FREE(con->unit->buffer, con->pending);
-	else
-		NG_HCI_BUFF_SCO_FREE(con->unit->buffer, con->pending);
+	ng_hci_buff_free(con->unit, ng_hci_con_buff(con->unit, con),
+		con->pending);
 
 	NG_BT_ITEMQ_DESTROY(&con->conq);
 
 	bzero(con, sizeof(*con));
 	free(con, M_NETGRAPH_HCI);
 } /* ng_hci_free_con */
+
+/*
+ * The controller buffer that a connection's data goes to: SCO, ACL, or for
+ * an LE link the LE buffer, if the controller has one. Without one, LE data
+ * shares the ACL buffer (Vol 4 Part E, 7.8.2).
+ */
+
+int
+ng_hci_con_buff(ng_hci_unit_p unit, ng_hci_unit_con_p con)
+{
+	if (con->link_type == NG_HCI_LINK_SCO)
+		return (NG_HCI_BUFF_SCO);
+	if ((con->link_type == NG_HCI_LINK_LE_PUBLIC ||
+	     con->link_type == NG_HCI_LINK_LE_RANDOM) &&
+	    unit->buffer.le_pkts > 0)
+		return (NG_HCI_BUFF_LE);
+
+	return (NG_HCI_BUFF_ACL);
+} /* ng_hci_con_buff */
+
+/*
+ * Give back n packets to one of the controller buffers
+ */
+
+void
+ng_hci_buff_free(ng_hci_unit_p unit, int buff, int n)
+{
+	switch (buff) {
+	case NG_HCI_BUFF_SCO:
+		NG_HCI_BUFF_SCO_FREE(unit->buffer, n);
+		break;
+	case NG_HCI_BUFF_LE:
+		NG_HCI_BUFF_LE_FREE(unit->buffer, n);
+		break;
+	default:
+		NG_HCI_BUFF_ACL_FREE(unit->buffer, n);
+		break;
+	}
+} /* ng_hci_buff_free */
+
+/*
+ * Set the LE buffer from the return parameters of LE Read Buffer Size
+ * (Vol 4 Part E, 7.8.2). A length of 0 or a count of 0 means that the
+ * controller has no LE buffer, and LE data shares the ACL buffer; lengths
+ * 0x0001 to 0x001A are reserved, and are taken the same way. The command
+ * may come at any time, with LE links open: the packets they have in the
+ * controller are moved from the buffer they were counted in to the new one.
+ */
+
+void
+ng_hci_buff_le_set(ng_hci_unit_p unit, int size, int pkts)
+{
+	ng_hci_unit_con_p	con = NULL;
+	int			pending = 0, avail;
+
+	LIST_FOREACH(con, &unit->con_list, next) {
+		if (con->link_type != NG_HCI_LINK_LE_PUBLIC &&
+		    con->link_type != NG_HCI_LINK_LE_RANDOM)
+			continue;
+
+		ng_hci_buff_free(unit, ng_hci_con_buff(unit, con),
+			con->pending);
+		pending += con->pending;
+	}
+
+	if (size < 0x001b || pkts == 0) {
+		if (size != 0 || pkts != 0)
+			NG_HCI_WARN(
+"%s: %s - no usable LE buffer, size=%d, pkts=%d; sharing the ACL buffer\n",
+				__func__, NG_NODE_NAME(unit->node), size, pkts);
+
+		NG_HCI_BUFF_LE_SET(unit->buffer, 0, 0, 0);
+
+		NG_HCI_BUFF_ACL_AVAIL(unit->buffer, avail);
+		NG_HCI_BUFF_ACL_USE(unit->buffer, min(avail, pending));
+	} else {
+		avail = (pkts > pending)? pkts - pending : 0;
+		NG_HCI_BUFF_LE_SET(unit->buffer, pkts, size, avail);
+	}
+
+	NG_HCI_INFO(
+"%s: %s - LE buffer size=%d, pkts=%d, free=%d, LE pending=%d\n",
+		__func__, NG_NODE_NAME(unit->node), unit->buffer.le_size,
+		unit->buffer.le_pkts, unit->buffer.le_free, pending);
+} /* ng_hci_buff_le_set */
 
 /*
  * Lookup connection for given unit and connection handle.

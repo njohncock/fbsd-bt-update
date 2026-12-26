@@ -184,6 +184,7 @@ ng_hci_constructor(node_p node)
 	NG_HCI_BUFF_CMD_SET(unit->buffer, 1);
 	NG_HCI_BUFF_ACL_SET(unit->buffer, 1, 17, 1);  
 	NG_HCI_BUFF_SCO_SET(unit->buffer, 1, 10, 1);
+	NG_HCI_BUFF_LE_SET(unit->buffer, 0, 0, 0);	/* none until told */
 
 	/* Init command queue & command timeout handler */
 	ng_callout_init(&unit->cmd_timo);
@@ -460,6 +461,23 @@ ng_hci_default_rcvmsg(node_p node, item_p item, hook_p lasthook)
 			NG_HCI_BUFF_SCO_AVAIL(unit->buffer, ep->sco_free);
 			NG_HCI_BUFF_SCO_TOTAL(unit->buffer, ep->sco_pkts);
 			NG_HCI_BUFF_SCO_SIZE(unit->buffer, ep->sco_size);
+			} break;
+
+		/* Get LE buffer info */
+		case NGM_HCI_NODE_GET_LE_BUFFER: {
+			ng_hci_node_le_buffer_ep	*ep = NULL;
+
+			NG_MKRESPONSE(rsp, msg, sizeof(*ep), M_NOWAIT);
+			if (rsp == NULL) {
+				error = ENOMEM;
+				break;
+			}
+
+			ep = (ng_hci_node_le_buffer_ep *)(rsp->data);
+
+			NG_HCI_BUFF_LE_AVAIL(unit->buffer, ep->le_free);
+			NG_HCI_BUFF_LE_TOTAL(unit->buffer, ep->le_pkts);
+			NG_HCI_BUFF_LE_SIZE(unit->buffer, ep->le_size);
 			} break;
 
 		/* Get BDADDR */

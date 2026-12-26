@@ -78,6 +78,19 @@ static const struct ng_parse_type		ng_hci_buffer_type = {
 	&ng_hci_buffer_type_fields
 };
 
+/* LE buffer info */
+static const struct ng_parse_struct_field	ng_hci_le_buffer_type_fields[] =
+{
+	{ "le_size",	&ng_parse_uint16_type, },
+	{ "le_pkts",	&ng_parse_uint16_type, },
+	{ "le_free",	&ng_parse_uint16_type, },
+	{ NULL, }
+};
+static const struct ng_parse_type		ng_hci_le_buffer_type = {
+	&ng_parse_struct_type,
+	&ng_hci_le_buffer_type_fields
+};
+
 /* Stat info */
 static const struct ng_parse_struct_field	ng_hci_stat_type_fields[] =
 {
@@ -135,6 +148,13 @@ static const struct ng_cmdlist	ng_hci_cmdlist[] = {
 		"get_buff_info",
 		NULL,
 		&ng_hci_buffer_type
+	},
+	{
+		NGM_HCI_COOKIE,
+		NGM_HCI_NODE_GET_LE_BUFFER,
+		"get_le_buffer",
+		NULL,
+		&ng_hci_le_buffer_type
 	},
 	{
 		NGM_HCI_COOKIE,

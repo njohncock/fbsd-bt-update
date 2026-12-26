@@ -233,9 +233,22 @@ ng_hci_send_data(ng_hci_unit_p unit)
 		__func__, NG_NODE_NAME(unit->node), count);
 
 	if (count > 0) {
-		count = send_data_packets(unit, NG_HCI_LINK_ACL, count);
+		count = send_data_packets(unit, NG_HCI_BUFF_ACL, count);
 		NG_HCI_STAT_ACL_SENT(unit->stat, count);
 		NG_HCI_BUFF_ACL_USE(unit->buffer, count);
+	}
+
+	/* Send LE data, if the controller has a buffer of its own for it */
+	NG_HCI_BUFF_LE_AVAIL(unit->buffer, count);
+
+	NG_HCI_INFO(
+"%s: %s - sending LE data packets, count=%d\n",
+		__func__, NG_NODE_NAME(unit->node), count);
+
+	if (count > 0) {
+		count = send_data_packets(unit, NG_HCI_BUFF_LE, count);
+		NG_HCI_STAT_ACL_SENT(unit->stat, count);
+		NG_HCI_BUFF_LE_USE(unit->buffer, count);
 	}
 
 	/* Send SCO data */
@@ -246,7 +259,7 @@ ng_hci_send_data(ng_hci_unit_p unit)
 		__func__, NG_NODE_NAME(unit->node), count);
 
 	if (count > 0) {
-		count = send_data_packets(unit, NG_HCI_LINK_SCO, count);
+		count = send_data_packets(unit, NG_HCI_BUFF_SCO, count);
 		NG_HCI_STAT_SCO_SENT(unit->stat, count);
 		NG_HCI_BUFF_SCO_USE(unit->buffer, count);
 	}
@@ -257,10 +270,9 @@ ng_hci_send_data(ng_hci_unit_p unit)
  */
 
 static int
-send_data_packets(ng_hci_unit_p unit, int link_type, int limit)
+send_data_packets(ng_hci_unit_p unit, int buff, int limit)
 {
 	ng_hci_unit_con_p	con = NULL, winner = NULL;
-	int			reallink_type;
 	item_p			item = NULL;
 	int			min_pending, total_sent, sent, error, v;
 
@@ -274,11 +286,8 @@ send_data_packets(ng_hci_unit_p unit, int link_type, int limit)
 		 */
 
 		LIST_FOREACH(con, &unit->con_list, next) {
-			reallink_type = (con->link_type == NG_HCI_LINK_SCO)?
-				NG_HCI_LINK_SCO: NG_HCI_LINK_ACL;
-			if (reallink_type != link_type){
+			if (ng_hci_con_buff(unit, con) != buff)
 				continue;
-			}
 			if (NG_BT_ITEMQ_LEN(&con->conq) == 0)
 				continue;
         
@@ -1234,10 +1243,7 @@ num_compl_pkts(ng_hci_unit_p unit, struct mbuf *event)
 			}
 
 			/* Update buffer descriptor */
-			if (con->link_type != NG_HCI_LINK_SCO)
-				NG_HCI_BUFF_ACL_FREE(unit->buffer, p);
-			else 
-				NG_HCI_BUFF_SCO_FREE(unit->buffer, p);
+			ng_hci_buff_free(unit, ng_hci_con_buff(unit, con), p);
 		} else
 			NG_HCI_ALERT(
 "%s: %s - invalid connection handle=%d\n",

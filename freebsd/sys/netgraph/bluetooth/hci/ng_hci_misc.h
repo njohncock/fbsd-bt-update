@@ -47,6 +47,9 @@ int               ng_hci_neighbor_stale         (ng_hci_neighbor_p);
 
 ng_hci_unit_con_p ng_hci_new_con                (ng_hci_unit_p, int);
 void              ng_hci_free_con               (ng_hci_unit_con_p);
+int               ng_hci_con_buff               (ng_hci_unit_p, ng_hci_unit_con_p);
+void              ng_hci_buff_free              (ng_hci_unit_p, int, int);
+void              ng_hci_buff_le_set            (ng_hci_unit_p, int, int);
 ng_hci_unit_con_p ng_hci_con_by_handle          (ng_hci_unit_p, int);
 ng_hci_unit_con_p ng_hci_con_by_bdaddr          (ng_hci_unit_p, bdaddr_p, int);
 

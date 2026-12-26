@@ -70,7 +70,20 @@ typedef struct ng_hci_unit_buff {
 	u_int16_t			acl_size; /* max. size of one packet */
 	u_int16_t			acl_pkts; /* size of buffer (packets) */
 	u_int16_t			acl_free; /* space available (packets)*/
+
+	/*
+	 * The LE buffer, from LE Read Buffer Size (Vol 4 Part E, 7.8.2).
+	 * le_pkts 0: the controller has none, and LE data uses the ACL one.
+	 */
+	u_int16_t			le_size;  /* max. size of one packet */
+	u_int16_t			le_pkts;  /* size of buffer (packets) */
+	u_int16_t			le_free;  /* space available (packets)*/
 } ng_hci_unit_buff_t;
+
+/* The buffer a connection's data goes to (ng_hci_con_buff()) */
+#define NG_HCI_BUFF_ACL			0
+#define NG_HCI_BUFF_SCO			1
+#define NG_HCI_BUFF_LE			2
 
 /* 
  * These macro's must be used everywhere in the code. So if extra locking 
@@ -113,6 +126,23 @@ typedef struct ng_hci_unit_buff {
 		(b).sco_free = (f); 			\
 		(b).sco_size = (s); 			\
 		(b).sco_pkts = (n); 			\
+	} while (0)
+
+#define NG_HCI_BUFF_LE_USE(b, v)	(b).le_free -= (v)
+#define NG_HCI_BUFF_LE_FREE(b, v) 			\
+	do { 						\
+		(b).le_free += (v); 			\
+		if ((b).le_free > (b).le_pkts) 		\
+			(b).le_free = (b).le_pkts; 	\
+	} while (0)
+#define NG_HCI_BUFF_LE_AVAIL(b, v)	(v) = (b).le_free
+#define NG_HCI_BUFF_LE_TOTAL(b, v)	(v) = (b).le_pkts
+#define NG_HCI_BUFF_LE_SIZE(b, v)	(v) = (b).le_size
+#define NG_HCI_BUFF_LE_SET(b, n, s, f) 			\
+	do { 						\
+		(b).le_free = (f); 			\
+		(b).le_size = (s); 			\
+		(b).le_pkts = (n); 			\
 	} while (0)
 
 /* 

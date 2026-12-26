@@ -63,6 +63,7 @@
 #define	LEOP(c)		OP(NG_HCI_OGF_LE, (c))
 #define	OP_MASK		OP(NG_HCI_OGF_HC_BASEBAND, NG_HCI_OCF_SET_EVENT_MASK)
 #define	OP_LE_MASK	LEOP(NG_HCI_OCF_LE_SET_EVENT_MASK)
+#define	OP_LE_BUFFER	LEOP(NG_HCI_OCF_LE_READ_BUFFER_SIZE)
 #define	OP_ENC		LEOP(NG_HCI_OCF_LE_START_ENCRYPTION)
 #define	OP_SCAN_PARAMS	LEOP(NG_HCI_OCF_LE_SET_SCAN_PARAMETERS)
 #define	OP_SCAN		LEOP(NG_HCI_OCF_LE_SET_SCAN_ENABLE)
@@ -421,6 +422,8 @@ start(void)
 	complete(l, OP_MASK, 0);
 	cmd(OP_LE_MASK, NULL);
 	complete(l, OP_LE_MASK, 0);
+	cmd(OP_LE_BUFFER, NULL);
+	complete(l, OP_LE_BUFFER, 0);
 	ev_done(1, 0);
 	no_more_events();
 	return (l);
@@ -457,9 +460,27 @@ ATF_TC_BODY(start_masks, tc)
 	ATF_CHECK_EQ(le64dec(p), 0x1fULL);
 	ATF_CHECK_EQ(nevs, 0);
 	complete(l, OP_LE_MASK, 0);
+	/* 7.8.2: then LE Read Buffer Size, no parameters. */
+	ATF_REQUIRE_EQ(cmd(OP_LE_BUFFER, p), 0);
+	ATF_CHECK_EQ(nevs, 0);
+	complete(l, OP_LE_BUFFER, 0);
 	ev_done(9, 0);
 	no_more_events();
 	le_free(l);
+
+	/* A refused LE Read Buffer Size still starts: the kernel shares. */
+	nevs = ev_next = 0;
+	CALL(l = le_new("ubt0", 9, on_event, NULL));
+	cmd(OP_MASK, NULL);
+	complete(l, OP_MASK, 0);
+	cmd(OP_LE_MASK, NULL);
+	complete(l, OP_LE_MASK, 0);
+	cmd(OP_LE_BUFFER, NULL);
+	complete(l, OP_LE_BUFFER, 0x01);
+	ev_done(9, 0);
+	cmd(0, NULL);
+	le_free(l);
+	no_more_events();
 
 	/* A refused mask ends the start with EIO. */
 	nevs = ev_next = 0;

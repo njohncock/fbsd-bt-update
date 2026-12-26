@@ -152,8 +152,8 @@ struct conn {
 };
 
 /* What an hci_cmd() or hci_reconnect_set() callback needs to find. */
-enum ctx_kind { X_MASK, X_LE_MASK, X_SCAN_PARAMS, X_SCAN, X_ENC, X_LIST,
-    X_DISCON };
+enum ctx_kind { X_MASK, X_LE_MASK, X_LE_BUFFER, X_SCAN_PARAMS, X_SCAN,
+    X_ENC, X_LIST, X_DISCON };
 
 struct ctx {
 	struct le	*l;
@@ -516,8 +516,26 @@ cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret __unused,
 		}
 		break;
 	case X_LE_MASK:
+		/*
+		 * 7.8.2: the host reads the LE buffer before sending LE data;
+		 * ng_hci keeps the result. Its answer is the kernel's: a
+		 * failure leaves LE data in the ACL buffer, as before.
+		 */
+		if (error == 0)
+			error = command(l, X_LE_BUFFER, x->req, 0,
+			    NG_HCI_OPCODE(NG_HCI_OGF_LE,
+			    NG_HCI_OCF_LE_READ_BUFFER_SIZE), NULL, 0);
+		if (error != 0) {
+			l->starting = false;
+			done(l, x->req, error);
+		}
+		break;
+	case X_LE_BUFFER:
+		if (error != 0)
+			log_msg(LOG_WARNING, "le: LE Read Buffer Size failed " \
+			    "(%d); LE data shares the ACL buffer", error);
 		l->starting = false;
-		done(l, x->req, error);
+		done(l, x->req, 0);
 		break;
 	case X_SCAN_PARAMS:
 		if (error == 0) {
