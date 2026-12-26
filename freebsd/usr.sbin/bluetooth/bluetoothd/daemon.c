@@ -85,7 +85,7 @@ struct ereq {
 	uint32_t	num;
 	enum ekind	kind;
 	uint32_t	req;		/* the client's, for scan and connect */
-	uint32_t	dev;		/* connect: the device's number */
+	uint32_t	dev;		/* connect, disconnect: the device */
 	bool		on;
 };
 
@@ -352,8 +352,11 @@ drop_held(struct daemon *d)
 			continue;	/* no adapter, no link */
 		if ((r = ereq_new(d, E_DISCONNECT)) == NULL)
 			log_msg(LOG_ERR, "link not let go: too many requests");
-		else if (le_disconnect(d->le, r->num, v->num) != 0)
-			r->used = false;
+		else {
+			r->dev = v->num;
+			if (le_disconnect(d->le, r->num, v->num) != 0)
+				r->used = false;
+		}
 	}
 }
 
@@ -889,6 +892,17 @@ pair_done(struct daemon *d, int error)
 	}
 }
 
+/* A device's link is down: told to its input devices and to clients. */
+static void
+link_down(struct daemon *d, struct dev *v)
+{
+	v->connected = v->secured = false;
+	services_free(v);
+	hid_link_down(d->hid, v->num);
+	if (v->known)
+		tell_device(d, v, false, DAEMON_W_NONE);
+}
+
 /*
  * A connect's end, as client.md, section 8 words it: what the engine
  * gives for a device that never answered (the channel's own error, or
@@ -931,6 +945,7 @@ static void
 done(struct daemon *d, const struct engine_event *ev)
 {
 	struct ereq *r, copy;
+	struct dev *v;
 
 	if ((r = ereq_find(d, ev->req)) == NULL)
 		return;
@@ -972,6 +987,14 @@ done(struct daemon *d, const struct engine_event *ev)
 		if (ev->error != 0 && ev->error != ENOTCONN)
 			log_msg(LOG_WARNING, "link not let go: %s",
 			    strerror(ev->error));
+		/*
+		 * The engine ends a link it was asked to end without an
+		 * ENGINE_DISCONNECTED: its Disconnection Complete finds
+		 * no connection (le_disconnect()).  So the link is down
+		 * now, as it is when the engine had none (K216).
+		 */
+		else if ((v = by_num(d, copy.dev)) != NULL && v->connected)
+			link_down(d, v);
 		break;
 	}
 }
@@ -1073,11 +1096,7 @@ handle(struct daemon *d, const struct engine_event *ev)
 		tell_device(d, v, false, DAEMON_W_KEY_REFUSED);
 		break;
 	case ENGINE_DISCONNECTED:
-		v->connected = v->secured = false;
-		services_free(v);
-		hid_link_down(d->hid, v->num);
-		if (v->known)
-			tell_device(d, v, false, DAEMON_W_NONE);
+		link_down(d, v);
 		break;
 	case ENGINE_NEEDS_AGREEMENT:
 		if (!d->p.active || ev->req != d->p.ereq)

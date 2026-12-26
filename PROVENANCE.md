@@ -4082,6 +4082,33 @@ shows "(reconnect off)"; (d) switched off and on, it does not come back;
 optionally an alias set, listed and removed. No addresses recorded. Way
 back: the saved `bluetoothd` copied back, and `bth` restarted.
 
+#### K216. E6a on the laptop: `disconnect` left the device shown connected; fixed (2026-12-26, Tested; Compiled)
+As K215. `32ba191` was built into `obj/prog`: `bluetoothd`
+`06e984e14adec698` and `btctl` `e6937085a3e7b4cc`, as K214; the
+running ones were saved in `obj/prog-before-e6a/` (`f10b8cb4`). `service
+bth onerestart` at 20:25 (`bluetoothd` pid 15493 to 37086); both devices
+stayed connected, both input devices attached again, and the owner
+confirmed both working. Step (a), 15 s chosen by the owner: `btctl
+disconnect "KM BT5.0"` at 20:26:40 answered as it should, and
+`hccontrol read_connection_list` then held only the K580's link (2050;
+the mouse's, 2049, had gone), but `btctl devices` showed the mouse
+"connected" every 3 s throughout. Cause: `le_disconnect()` ends the
+request with `ENGINE_DONE` and frees the connection itself, so its
+Disconnection Complete finds none and no `ENGINE_DISCONNECTED` follows
+(its own comment says so). Until E6a only `forget` used it, and there
+the device is freed anyway. `daemon_test` had sent an
+`ENGINE_DISCONNECTED` that `le.c` never sends, so it could not see this.
+Left so, `connect` would have answered `ok` at once without connecting,
+and the input device would have kept its link up. Fix: `done()` takes a
+disconnect that ends with 0 or `ENOTCONN` as the link down
+(`link_down()`, shared with `ENGINE_DISCONNECTED`): the input device's
+link set down, clients told; the disconnect request now carries the
+device's number. `disconnecting` corrected to do as `le.c` does, with
+the input device made ready first so that its link change is seen, and
+now also checks that `connect` asks the engine again. With the fix taken
+out, `disconnecting` fails. Build, no warnings: 201 of 202, `drop`
+skipped; the same under ASan and UBSan, no report.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

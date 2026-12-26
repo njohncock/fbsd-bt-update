@@ -1665,6 +1665,8 @@ ATF_TC_BODY(disconnecting, tc)
 	preload(&b);
 	start();
 	n = mouse_ready(0xa1);
+	fb_record(&FB[0], BTHID_OP_READY, 0, 0, NULL, 0);
+	run();
 	r0 = fake.nreconnect;
 	ATF_CHECK_EQ(0, daemon_disconnect(D, 50, a.id));
 	run();
@@ -1676,11 +1678,16 @@ ATF_TC_BODY(disconnecting, tc)
 	run();
 	ATF_CHECK_EQ(1, fake.ndisconnect);
 	ATF_CHECK_EQ(n, fake.disconnect_dev);
+	/*
+	 * As le.c does: the request ends, and no ENGINE_DISCONNECTED
+	 * follows.  The link is down all the same (K216).
+	 */
 	ev_done(fake.disconnect_req, 0);
-	ev(ENGINE_DISCONNECTED, n);
 	run();
 	if ((e = next(DAEMON_DEVICE)) != NULL)
 		ATF_CHECK(!e->device.connected);
+	ATF_REQUIRE(FB[0].nlink > 0);
+	ATF_CHECK_EQ(0, FB[0].link[FB[0].nlink - 1]);
 	no_more();
 	/* Another list, for another device, still leaves it out. */
 	ATF_CHECK_EQ(0, daemon_device_set(D, 51, b.id, NULL, 0, 1));
@@ -1722,6 +1729,16 @@ ATF_TC_BODY(disconnecting, tc)
 	run();
 	ATF_CHECK_EQ(2, fake.ndisconnect);
 	ATF_CHECK_EQ(n, fake.disconnect_dev);
+	ev_done(fake.disconnect_req, 0);
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL)
+		ATF_CHECK(!e->device.connected);
+	/* Connected no more: connect asks the engine again. */
+	ATF_CHECK_EQ(0, daemon_connect(D, 57, a.id));
+	ATF_CHECK_EQ(2, fake.nconnect);
+	ev_done(fake.connect_req, ECANCELED);
+	run();
+	check_reply(57, ECANCELED);
 	/* Disconnect waits for no link; unknown: no-device. */
 	ATF_CHECK_EQ(0, daemon_disconnect(D, 55, b.id));
 	run();
