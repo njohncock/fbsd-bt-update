@@ -4614,6 +4614,27 @@ the log holds no warnings. The running `bluetoothd` is still E9's build:
 E10's `hid.c` change is tested in `daemon_test` only. No addresses
 recorded.
 
+#### K236. Phase 2b audited against what exists (2026-12-27, Read)
+Each box of docs/checklists.md's Phase 2b read against PROVENANCE.md and
+the code; nothing run. Shown on the laptop: a keyboard paired with a
+6-digit code (K160, which also answers D70's passkey bit order); a mouse
+and a keyboard at once, each sleeping and waking on its own (K151, K160,
+K210, K228). In part: reconnecting by kind and `btctl set reconnect`
+(D40, E6a; shown only with input devices, never across a restart); one
+device slow beside the mouse (K228 step 4; reading by a program needs the
+`gatt-` requests); `bth` exists (D103) but only ever ran with `onestart`;
+the IRK is received and saved but unused (K141: no resolving list);
+`hogp.c` notices a Battery Service but never reads it; settings.md exists,
+no manual pages (`MAN=` empty). Not built or not shown: releasing held
+keys (D86), suspend and resume (K176: a resume is a USB detach and
+attach, which E4b handles; never tried), the GATT cache (planned in
+store.md, nothing writes it), a non-HID device through `btctl`, the
+keyboard at the login prompt, a USB adapter pulled out (needs a second
+one), client.md tests 8, 10 and 11. The kernel changes were also read for
+compatibility with the base stack (roadmap 3.7, item 4): none removes or
+changes an interface base uses; on hardware it was last shown in K94,
+before A9; the check stays with Phase 3 step 4, by the owner's choice.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -4755,6 +4776,7 @@ for, and are proposals until the owner or a test changes them.
 | D130 | Task E9 is done (K229, K231): found devices kept 60 s after their scan, and `btctl pair NAME`, both shown on the laptop, with the tests passing and ten breaks caught. Pairing a known device again by its name is left to `btctl forget` first, as settings.md says. Decided by the owner | client.md 4; settings.md | K229, K230, K231, D129 |
 | D131 | Task E10, from K232: names given to the kernel are printable ASCII. `bthid.c` passes `hw.name` through `bthid_printable()` (0x20 to 0x7e, anything else `?`), as the description already is, so the kernel holds to bthid.md's rule even against a taken-over `bluetoothd`; `hid.c`'s `make_name()` uses the same rule, so the log line and the kernel agree. Names sent to clients keep their UTF-8, cleaned as before. ASCII chosen by the owner over keeping valid UTF-8 in the kernel: simpler, accents shown as `?`. Tests: `hid_test` names with C0, DEL, C1 in UTF-8, invalid UTF-8 and accented letters; the `bthid` test program sends a name with escape codes and checks the `%desc` of `bthid` and the driver below it. bthid.md updated. On the laptop, with its own plan: `bth` stopped, `bthid.ko` reloaded, the test run, `bth` started, both devices checked. Decided by the owner | bthid.md; client.md 4 | K232 |
 | D132 | Task E10 done, by the owner's decision: the kernel and `bluetoothd` both give the kernel printable ASCII names, the tests catch the old behaviour, and the laptop check passed (K233, K235). E10's `bluetoothd` goes onto the laptop at the next `bth` restart. |
+| D133 | Phase 2b as track F, in the order of K236: F1 starting at boot, F2 suspend and resume, F3 a HID descriptor parser (held keys, E6c), F4 the GATT cache, F5 private address resolution, F6 GATT reads (battery, a non-HID device), F7 manual pages, F8 the remaining client tests. F1 as planned: the switch stays `bth_enable` with `hcsecd` and `bthidd` off and the refusal; `bth` loads `bthid` through `required_modules`, `bthid.ko` in `/boot/kernel.btupdate`; `service bth refresh`; a `devd` rule in `/usr/local/etc/devd/bth.conf` (D123's), checked against devd.conf(5) first; the start after a restart confirmed by reading; settings.md "Starting at boot"; roadmap 3.7's "No `devd` rule of our own" corrected. `kernel.btupdate` stays a boot-menu choice. Laptop steps each asked first. The base-stack compatibility check stays in Phase 3. Decided by the owner | 3.7, 3.10 | K236, D123 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

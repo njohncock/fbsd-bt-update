@@ -149,7 +149,7 @@ E4b, E4c and L3 (D106), L4 (D109), E5 (D113), D2 to D4 (D115), the split of E6
 (D120), E6a (D121) agreed;
 D1 (D95), E1 (D98), E2a (D101), E2b and E3 (D102), E4a and L4 (D110), E4b
 (D111), E4c and L3 (D112), D4 (D116), D2 (D117), D3 (D118), E5 (D119), E6a (D122), E6b (D124),
-E7 (D126), E8 (D128) done, so Phase 2a is complete; E9 (D130) done; E10 (D132) done;
+E7 (D126), E8 (D128) done, so Phase 2a is complete; E9 (D130) done; E10 (D132) done; track F's order and F1 (D133) agreed;
 the rest a draft** for the
 owner to review. No code is written for a task until it is agreed. Task
 names and order may all change.
@@ -212,6 +212,22 @@ on hardware (K160: the keyboard has no lights).
 **Suggested order:** L1 and L2; D1, which is small and needs no restart;
 then E1 and E2, the sandbox; D2 to D4 on days when the laptop can be
 restarted; then E3 to E8.
+
+### Track F: Phase 2b, complete LE support (order agreed, D133)
+
+From the audit in K236. Each task is planned in full and agreed before
+its code.
+
+| Task | What | Done when |
+| --- | --- | --- |
+| F1 | **Starting at boot (D133, agreed).** `bth` loads `bthid` itself (`required_modules`), `bthid.ko` in `/boot/kernel.btupdate`; `service bth refresh` runs `btctl refresh`; a `devd` rule, `/usr/local/etc/devd/bth.conf`, runs it when a `ubt` attaches or detaches; the start after a restart (roadmap 3.10) confirmed by reading; settings.md "Starting at boot"; roadmap 3.7 corrected to D123. The switch stays `bth_enable` with `hcsecd` and `bthidd` off. `kernel.btupdate` is still chosen in the boot menu | On the laptop: installed and restarted, a USB reset refreshed at once, a reboot into `kernel.btupdate` started `bth` by itself with both devices and the keyboard at a text login prompt; settings.md followed word for word works |
+| F2 | Suspend and resume, mostly a laptop test | Draft |
+| F3 | A HID descriptor parser: held keys released when a device drops out, and E6c's abilities | Draft |
+| F4 | The GATT cache | Draft |
+| F5 | Private address resolution, with the saved IRK | Draft |
+| F6 | GATT reads through `btctl`: the battery level, and a non-HID device | Draft |
+| F7 | Manual pages for `btctl(1)` and `bluetoothd(8)`; settings.md followed word for word | Draft |
+| F8 | client.md tests 8, 10 and 11; the reconnect box in full. The second-adapter box waits for hardware | Draft |
 
 ## 6. Suggested start
 
