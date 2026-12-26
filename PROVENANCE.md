@@ -3852,6 +3852,28 @@ stronger test discussed (exact idle counts, sleep and wake with
 wanted; the bounds alone cannot fail, by construction. Way back: the
 default kernel, then the `.before-d2` copies put back.
 
+#### K208. D2a and D2b on the laptop: the results (2026-12-26, Tested)
+As K207. `kern.bootfile` was `/boot/kernel.btupdate/kernel`; the
+installed `ng_hci.ko` and `ng_l2cap.ko` were `121857363f834d8a` and
+`a9b848c4548d018c`, the `.before-d2` copies beside them. `bthid.ko`
+from `obj/modules` (`ccae5f2f12576e0b`) was loaded, and `ngctl msg
+ubt0hci: get_le_buffer` answered `{}` (all fields 0). `service bth
+onestart` started `bluetoothd` from `obj/prog` (`f10b8cb4ba66dcb4`) on
+`ubt0`; `get_le_buffer` then read `le_size=251 le_pkts=6 le_free=6`, and
+`get_buff_info` `acl_size=1021 acl_pkts=4 acl_free=4`. Sampling, as
+root, both messages about every half second for 2 minutes, chosen by
+the owner: 229 readings, none failed; the sizes and totals never
+changed; LE free was 6 in 227 readings and 5 in 2, both in the first
+10 seconds, and 6 at the end; ACL free was 4 throughout. The owner
+connected both devices just after the sampling began, not before as
+planned: `dmesg` shows `bthid0` (Logi K580) and `bthid1` (KM BT5.0)
+attaching during it, so the two dips belong to the connections being
+set up (the counts are of packets sent to the adapter, which input
+reports never use). Both devices worked, confirmed by the owner, and
+`dmesg` had nothing new about buffers, only the attachments and, from
+the boot, "newer than the linker.hints file" for the copied modules.
+No second run, with the links already open, was wanted.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
