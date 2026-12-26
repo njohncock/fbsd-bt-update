@@ -3746,6 +3746,30 @@ new from Bluetooth. (`service bth onestatus` as the owner's user says
 "not running", because `/var/run/bth.pid` is root's; `pgrep` showed
 `bluetoothd`.)
 
+#### K204. Task D3: the remaining SSP events, the code (2026-12-26, Read; Compiled)
+Core v7.0 (S3, checksum checked), Vol 4 Part E §7.7.40 to §7.7.49: the
+Secure Simple Pairing events are IO Capability Request 0x31, IO
+Capability Response 0x32 (BD_ADDR 6, IO_Capability 1, OOB_Data_Present
+1, Authentication_Requirements 1 octets), User Confirmation Request
+0x33, User Passkey Request 0x34 (BD_ADDR 6), Remote OOB Data Request
+0x35 (BD_ADDR 6), Simple Pairing Complete 0x36, User Passkey
+Notification 0x3B (BD_ADDR 6, Passkey 4) and Keypress Notification 0x3C
+(BD_ADDR 6, Notification_Type 1). `ng_hci.h` already had 0x31, 0x33 and
+0x36, and their structures match the specification; `ng_hci_evnt.c`
+accepted only 0x31 and 0x36, so 0x33 was dropped with `EINVAL` (K3).
+`main` at `eda7715` and `releng/15.1` are the same. The change: the
+five missing constants and their parameter structures in `ng_hci.h`, in
+the existing style, and all six events added to the list in
+`ng_hci_process_event()` that is freed without further processing. Raw
+sockets still get them first (K37). Not included, and left as they are:
+Encryption Key Refresh Complete (0x30, §7.7.39; constant there, not
+accepted) and Remote Host Supported Features Notification (0x3D,
+§7.7.50), which are not SSP events in §7.7's sense. Every SSP event
+needs its event mask bit, which the host sets (`ng_hci` does not).
+`tools/build-modules.sh`: all built, no warnings; of the installed
+modules only `ng_hci.ko` differs (`21ffee35ed683963`; `ubtbcmfw.ko`
+always differs, K201). Not run: no program sends SSP yet (K200).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

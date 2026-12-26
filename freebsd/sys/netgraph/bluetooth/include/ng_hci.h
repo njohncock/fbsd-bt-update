@@ -2132,17 +2132,47 @@ typedef struct {
 	bdaddr_t	bdaddr;
 } __attribute__ ((packed)) ng_hci_io_capability_request_ep;
 
+#define	NG_HCI_EVENT_IO_CAPABILITY_RESPONSE	0x32
+typedef struct {
+	bdaddr_t	bdaddr;
+	u_int8_t	io_capability;
+	u_int8_t	oob_data_present;
+	u_int8_t	authentication_requirements;
+} __attribute__ ((packed)) ng_hci_io_capability_response_ep;
+
 #define	NG_HCI_EVENT_USER_CONFIRMATION_REQUEST	0x33
 typedef struct {
 	bdaddr_t	bdaddr;
 	u_int32_t	numeric_value;
 } __attribute__ ((packed)) ng_hci_user_confirmation_request_ep;
 
+#define	NG_HCI_EVENT_USER_PASSKEY_REQUEST	0x34
+typedef struct {
+	bdaddr_t	bdaddr;
+} __attribute__ ((packed)) ng_hci_user_passkey_request_ep;
+
+#define	NG_HCI_EVENT_REMOTE_OOB_DATA_REQUEST	0x35
+typedef struct {
+	bdaddr_t	bdaddr;
+} __attribute__ ((packed)) ng_hci_remote_oob_data_request_ep;
+
 #define	NG_HCI_EVENT_SIMPLE_PAIRING_COMPLETE	0x36
 typedef struct {
 	u_int8_t	status;
 	bdaddr_t	bdaddr;
 } __attribute__ ((packed)) ng_hci_simple_pairing_complete_ep;
+
+#define	NG_HCI_EVENT_USER_PASSKEY_NOTIFICATION	0x3b
+typedef struct {
+	bdaddr_t	bdaddr;
+	u_int32_t	passkey;
+} __attribute__ ((packed)) ng_hci_user_passkey_notification_ep;
+
+#define	NG_HCI_EVENT_KEYPRESS_NOTIFICATION	0x3c
+typedef struct {
+	bdaddr_t	bdaddr;
+	u_int8_t	notification_type;
+} __attribute__ ((packed)) ng_hci_keypress_notification_ep;
 
 #define NG_HCI_EVENT_LE				0x3e
 typedef struct {
