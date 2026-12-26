@@ -149,7 +149,7 @@ E4b, E4c and L3 (D106), L4 (D109), E5 (D113), D2 to D4 (D115), the split of E6
 (D120), E6a (D121) agreed;
 D1 (D95), E1 (D98), E2a (D101), E2b and E3 (D102), E4a and L4 (D110), E4b
 (D111), E4c and L3 (D112), D4 (D116), D2 (D117), D3 (D118), E5 (D119), E6a (D122), E6b (D124),
-E7 (D126), E8 (D128) done, so Phase 2a is complete; E9 (D130) done; E10 (D132) done; track F's order and F1 (D133) agreed;
+E7 (D126), E8 (D128) done, so Phase 2a is complete; E9 (D130) done; E10 (D132) done; track F's order and F1 (D133, D134) agreed;
 the rest a draft** for the
 owner to review. No code is written for a task until it is agreed. Task
 names and order may all change.
@@ -220,7 +220,7 @@ its code.
 
 | Task | What | Done when |
 | --- | --- | --- |
-| F1 | **Starting at boot (D133, agreed).** `bth` loads `bthid` itself (`required_modules`), `bthid.ko` in `/boot/kernel.btupdate`; `service bth refresh` runs `btctl refresh`; a `devd` rule, `/usr/local/etc/devd/bth.conf`, runs it when a `ubt` attaches or detaches; the start after a restart (roadmap 3.10) confirmed by reading; settings.md "Starting at boot"; roadmap 3.7 corrected to D123. The switch stays `bth_enable` with `hcsecd` and `bthidd` off. `kernel.btupdate` is still chosen in the boot menu | On the laptop: installed and restarted, a USB reset refreshed at once, a reboot into `kernel.btupdate` started `bth` by itself with both devices and the keyboard at a text login prompt; settings.md followed word for word works |
+| F1 | **Starting at boot (D133, D134, agreed).** `bth` loads `bthid` itself (`required_modules`), `bthid.ko` in `/boot/kernel.btupdate`; `service bth refresh` runs `btctl refresh`; no `devd` rule of our own: `bluetoothd`'s 5-second check, and settings.md shows an optional rule (D134); the start after a restart (roadmap 3.10) confirmed by reading; settings.md "Starting at boot". The switch stays `bth_enable` with `hcsecd` and `bthidd` off. `kernel.btupdate` is still chosen in the boot menu | On the laptop: installed and restarted, `service bth refresh` answered, a reboot into `kernel.btupdate` started `bth` by itself with both devices and the keyboard at a text login prompt; settings.md followed word for word works |
 | F2 | Suspend and resume, mostly a laptop test | Draft |
 | F3 | A HID descriptor parser: held keys released when a device drops out, and E6c's abilities | Draft |
 | F4 | The GATT cache | Draft |

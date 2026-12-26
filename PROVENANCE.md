@@ -4635,6 +4635,30 @@ compatibility with the base stack (roadmap 3.7, item 4): none removes or
 changes an interface base uses; on hardware it was last shown in K94,
 before A9; the check stays with Phase 3 step 4, by the owner's choice.
 
+#### K237. F1 written (2026-12-27, Read; the script checked with `sh -n` only)
+Looked up: devd.conf(5): "If two statements match the same event, only
+the action of the statement with highest priority will be executed", so a
+second rule for `ubt` attach cannot run after base's
+(`/etc/devd/bluetooth.conf`, priority 100); it would replace it or never
+run (D134). `rc.subr` (15.1, `/etc/rc.subr`): `required_modules` loads
+each module after `start_precmd` with `load_kld`, which checks
+`kldstat -q -m` first and stops the start if `kldload` fails
+(`check_required_after()`, lines 2660-2683); `kldstat -m bthid` finds the
+module, from `MODULE_VERSION(bthid, 1)`. The `quiet` prefix leaves a
+disabled service's command silent and successful (lines 1331-1343).
+Read, for roadmap 3.10's start after a restart: `le_reconnect_set()`
+replaces the kernel's list in one step and takes over open links to
+listed devices (`adopt()`), encrypting them; it does not turn
+auto-connect off first, and leaves an unknown device's link alone (as
+K141). No restart so far (K210, K228) showed a fault from this, so no code
+changes. Written: `rc.d/bth` gains `required_modules="bthid"`, the
+command `refresh` (runs `${bth_btctl} refresh` when `bth` runs, else
+nothing) and `bth_btctl` (`/usr/local/bin/btctl` by default);
+settings.md gains "Starting at boot": the switch both ways, the kernel to
+choose, the paths, and the optional `devd` rule with its cost. Tried as
+the user: `sh -n` passes; `onerefresh` does nothing, since the pid file is
+root's. Not yet run as root or on the laptop.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -4777,6 +4801,7 @@ for, and are proposals until the owner or a test changes them.
 | D131 | Task E10, from K232: names given to the kernel are printable ASCII. `bthid.c` passes `hw.name` through `bthid_printable()` (0x20 to 0x7e, anything else `?`), as the description already is, so the kernel holds to bthid.md's rule even against a taken-over `bluetoothd`; `hid.c`'s `make_name()` uses the same rule, so the log line and the kernel agree. Names sent to clients keep their UTF-8, cleaned as before. ASCII chosen by the owner over keeping valid UTF-8 in the kernel: simpler, accents shown as `?`. Tests: `hid_test` names with C0, DEL, C1 in UTF-8, invalid UTF-8 and accented letters; the `bthid` test program sends a name with escape codes and checks the `%desc` of `bthid` and the driver below it. bthid.md updated. On the laptop, with its own plan: `bth` stopped, `bthid.ko` reloaded, the test run, `bth` started, both devices checked. Decided by the owner | bthid.md; client.md 4 | K232 |
 | D132 | Task E10 done, by the owner's decision: the kernel and `bluetoothd` both give the kernel printable ASCII names, the tests catch the old behaviour, and the laptop check passed (K233, K235). E10's `bluetoothd` goes onto the laptop at the next `bth` restart. |
 | D133 | Phase 2b as track F, in the order of K236: F1 starting at boot, F2 suspend and resume, F3 a HID descriptor parser (held keys, E6c), F4 the GATT cache, F5 private address resolution, F6 GATT reads (battery, a non-HID device), F7 manual pages, F8 the remaining client tests. F1 as planned: the switch stays `bth_enable` with `hcsecd` and `bthidd` off and the refusal; `bth` loads `bthid` through `required_modules`, `bthid.ko` in `/boot/kernel.btupdate`; `service bth refresh`; a `devd` rule in `/usr/local/etc/devd/bth.conf` (D123's), checked against devd.conf(5) first; the start after a restart confirmed by reading; settings.md "Starting at boot"; roadmap 3.7's "No `devd` rule of our own" corrected. `kernel.btupdate` stays a boot-menu choice. Laptop steps each asked first. The base-stack compatibility check stays in Phase 3. Decided by the owner | 3.7, 3.10 | K236, D123 |
+| D134 | F1 has no `devd` rule of its own, since `devd` runs only the highest-priority matching rule (K237) and ours would replace base's: `bluetoothd`'s 5-second check stays, and settings.md shows sysadmins an optional rule that repeats base's actions and adds `service bth quietrefresh`, with its cost. Roadmap 3.7's "No `devd` rule of our own is needed" stands. Decided by the owner | 3.7 | K237, D123, D133 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

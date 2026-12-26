@@ -1,6 +1,7 @@
 # Changing a device's settings
 
-**Status: works since tasks E6a, E6b and E9,** for the commands shown here. The manual page
+**Status: works since tasks E6a, E6b and E9,** for the commands shown here;
+starting at boot is task F1, not yet shown on the laptop. The manual page
 `btctl(1)` will carry these instructions too, once there is one.
 
 You need to be root or a member of the `bluetooth` group.
@@ -171,3 +172,64 @@ seconds, for instance after plugging one in:
 ```sh
 btctl refresh
 ```
+
+## Starting at boot
+
+Only one Bluetooth stack runs at a time: this one, or the base system's
+`hcsecd` and `bthidd`. Both use the adapter set up by the base system's
+`/etc/rc.d/bluetooth`, so `bluetooth_enable="YES"` stays either way.
+
+**To use this one,** as root:
+
+```sh
+sysrc hcsecd_enable=NO bthidd_enable=NO bth_enable=YES
+service hcsecd onestop
+service bthidd onestop
+service bth start
+```
+
+- `service bth start` refuses while `hcsecd` or `bthidd` is enabled, and
+  says which.
+- It loads the `bthid` module itself. That module is only where this
+  project's kernel modules are, `/boot/kernel.btupdate`: choose that kernel
+  in the boot menu, under the kernel option, at each start. On the normal
+  kernel `bth` does not start, and says that `bthid` could not be loaded.
+- If `bluetoothd` and `btctl` are not in `/usr/local`, give their paths:
+  `sysrc bth_bluetoothd=/path/to/bluetoothd bth_btctl=/path/to/btctl`.
+
+**To go back to the base system's stack:**
+
+```sh
+service bth stop
+sysrc bth_enable=NO hcsecd_enable=YES bthidd_enable=YES
+service hcsecd start
+service bthidd start
+```
+
+A restart into the normal kernel then leaves nothing of this stack running.
+
+**Noticing an adapter at once (optional).** `bluetoothd` notices within 5
+seconds when its adapter appears or goes, as after a resume or plugging one
+in; nothing more is needed. To have it notice at once instead, a rule for
+`devd(8)` can run `service bth quietrefresh` after the adapter is set up.
+`devd` runs only the highest-priority rule that matches an event
+(`devd.conf(5)`), so this rule takes the place of the base system's
+`/etc/devd/bluetooth.conf` and must repeat its actions. Create
+`/usr/local/etc/devd/bth.conf`, as root:
+
+```
+attach 110 {
+	device-name "ubt[0-9]+";
+	action "service bluetooth quietstart $device-name; service bth quietrefresh";
+};
+detach 110 {
+	device-name "ubt[0-9]+";
+	action "service bluetooth quietstop $device-name; service bth quietrefresh";
+};
+```
+
+then run `service devd restart`. While the file is there, a change to the
+base system's rule does not take effect: compare the two after each upgrade.
+Deleting the file and restarting `devd` goes back to the base system's
+rule. `service bth quietrefresh` does nothing while `bth` is not enabled or
+not running, so the rule is harmless with the base system's stack.

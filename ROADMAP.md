@@ -192,7 +192,7 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 | `bthid` | A separate new module. It registers `hidbus` on `bthid` itself, so the `hidbus` in the standard kernel needs no change. |
 | Netgraph modules | Same names as the base ones, so only one set can be loaded. Ours go in a second kernel directory (such as `/boot/kernel.btupdate`), chosen once in the boot menu; the next reboot returns to the normal kernel. It is rebuilt after each kernel update. |
 | Startup script | `bth`, enabled with `bth_enable`. Base already has a script called `bluetooth`. |
-| Adapter startup | Stock `devd` runs `service bluetooth quietstart` for every `ubt`, and the stock `rc.d/bluetooth` builds the graph, for either stack (D103). No `devd` rule of our own is needed. |
+| Adapter startup | Stock `devd` runs `service bluetooth quietstart` for every `ubt`, and the stock `rc.d/bluetooth` builds the graph, for either stack (D103). No `devd` rule of our own is needed: `bluetoothd` notices the adapter within 5 seconds, and [docs/settings.md](docs/settings.md) shows an optional rule for noticing it at once (D134). |
 | User and group | The install adds the user `_bluetooth` and the group `bluetooth`, and creates `/var/db/bluetooth`. Removing the new stack removes them. |
 | `sdpd` | Shared. It checks who registers a service, so `bluetoothd.casper` opens that connection. |
 

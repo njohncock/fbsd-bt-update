@@ -35,6 +35,14 @@
 # bth_adapter		The adapter, ubt0 by default.
 # bth_bluetoothd	Where bluetoothd is (not bth_program, which would
 #			replace daemon(8) as the command).
+# bth_btctl		Where btctl is, for "service bth refresh".
+#
+# bthid is loaded before bluetoothd starts (required_modules).  It is
+# found only where the fixed Netgraph modules are, /boot/kernel.btupdate,
+# so on the normal kernel the start stops there (D133).
+#
+# "service bth refresh" asks bluetoothd to look at its adapter now rather
+# than within 5 seconds (D123); it does nothing when bth is not running.
 
 # PROVIDE: bth
 # REQUIRE: DAEMON
@@ -47,12 +55,16 @@ name="bth"
 desc="Bluetooth daemon of fbsd-bt-update"
 rcvar="bth_enable"
 start_precmd="bth_prestart"
+required_modules="bthid"
+extra_commands="refresh"
+refresh_cmd="bth_refresh"
 
 load_rc_config $name
 
 : ${bth_enable:="NO"}
 : ${bth_adapter:="ubt0"}
 : ${bth_bluetoothd:="/usr/local/sbin/bluetoothd"}
+: ${bth_btctl:="/usr/local/bin/btctl"}
 
 # daemon(8) restarts bluetoothd 5 seconds after it ends (-R 5), and on
 # SIGTERM passes the signal on and ends with it.  bluetoothd logs through
@@ -81,6 +93,14 @@ bth_prestart()
 	if [ ! -x "${bth_bluetoothd}" ]; then
 		err 1 "${bth_bluetoothd} is not there; set bth_bluetoothd."
 	fi
+}
+
+bth_refresh()
+{
+	if [ -z "$(check_pidfile ${pidfile} ${procname})" ]; then
+		return 0
+	fi
+	${bth_btctl} refresh
 }
 
 run_rc_command "$1"
