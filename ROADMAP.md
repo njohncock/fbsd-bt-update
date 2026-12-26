@@ -402,7 +402,7 @@ The first tasks, in small steps, are in [docs/tasks.md](docs/tasks.md).
 2. Stop the kernel from using a link that no longer exists when an Encryption Change arrives (K57). Fix the LE event mask constants, let the kernel accept the remaining SSP events quietly (raw HCI sockets already receive them), and add LE flow control.
 3. Write `bthid`: cloning device, `BTHID_CREATE`, asynchronous attach, framed requests, bounded queue, link state, teardown on close.
 4. Test the bridge with a small userland program that plays a fake keyboard and mouse, so it can be proven without any Bluetooth hardware. Cover requests during attach, late answers, and closing the device mid-request: this path is new, since `freebsd-bthid` handled input only.
-5. As its own patch, require privilege to connect to ATT and SMP (O6), with tests for root, an ordinary user, and the `sysctl` turned off.
+5. Done (D116): as its own patch, require privilege to connect to ATT and SMP (O6), with tests for root, an ordinary user, and the `sysctl` turned off.
 
 ### Milestone: One Working Mouse
 The shortest path through the new design to a real device, before the full daemon is built. **Done** (2026-12-26, D114): the test mouse, and a BLE keyboard beside it, used for a day through `bluetoothd`.

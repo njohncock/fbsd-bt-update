@@ -80,8 +80,8 @@ scripts. If one of these creeps in, it is moved to Phase 2a or 2b.
 - [x] The event constants match the specification (D95).
 - [ ] LE data never exceeds the buffers that the adapter reports.
 - [ ] The remaining SSP events no longer cause errors in the kernel.
-- [ ] Root can open ATT and SMP, an ordinary user cannot, and turning the
-      `sysctl` off allows it again.
+- [x] Root can open ATT and SMP, an ordinary user cannot, and turning the
+      `sysctl` off allows it again (K203); done (D116).
 
 This may be done before or after the mouse, but before Phase 2b ends.
 
