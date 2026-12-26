@@ -4215,6 +4215,22 @@ the running E6a `bluetoothd`, read-only: `adapters` was answered
 `unknown-op`, `devices` listed both devices. `btctl`'s new commands are
 otherwise compiled only. Not yet run on the laptop.
 
+#### K220. E6b on the laptop: the plan (2026-12-26, Plan)
+Agreed with the owner, written before it runs. Only `bluetoothd`
+restarts; no module changes. As the owner's user: the running
+`bluetoothd` (`4871307a`) and `btctl` copied to `obj/prog-before-e6b/`;
+`7ebd55c` built into `obj/prog` and compared with K219's `cff8ba0f`. As
+root: `service bth onerestart`; the owner checks both devices. Then,
+`btctl` from `obj/prog` as the owner's user: (a) `adapters`: address,
+`ubt0`, powered on, the name; (b) `adapter name "Test laptop"`, seen in
+`adapters` and in the adapter file (read as root), then `adapter name
+""`, the file without a name line; (c) `adapter powered off`: both
+devices stop and their links leave `hccontrol read_connection_list`,
+watched for a length chosen then; (d) `adapter powered on`: both come
+back by themselves; (e) `refresh`: "refresh (adapters)" in
+`daemon.log`, nothing else. No addresses recorded. Way back: the saved
+`bluetoothd` copied back, and `bth` restarted.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
