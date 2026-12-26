@@ -3874,6 +3874,34 @@ reports never use). Both devices worked, confirmed by the owner, and
 the boot, "newer than the linker.hints file" for the copied modules.
 No second run, with the links already open, was wanted.
 
+#### K209. D2a and D2b on the laptop: a deeper test, the plan (2026-12-26, Plan)
+Asked for by the owner after K208, and agreed, written before it runs.
+K208 could not fail by construction: `NG_HCI_BUFF_LE_FREE` caps the
+free count at the total. What can fail is a packet never given back
+(LE free below 6 at rest), the move of in-flight packets when LE Read
+Buffer Size completes with LE links open (`ng_hci_buff_le_set()`), and
+the second `NODE_UP` after it. `bluetoothd` sends the command at every
+start, and a link the adapter made from its auto-connect list stays up
+when `bluetoothd` ends (comment in `le.c`), so restarting `bth` reaches
+that code. Same kernel, modules and `bluetoothd` as K208; as root:
+1. At rest: `get_le_buffer`, `get_buff_info`, `get_stat` and `hccontrol
+   read_connection_list` (per-link Pending; `ngctl` has no parse type for
+   `get_con_list`). Expected LE free 6, Pending 0, ACL free 4.
+2. The owner toggles Caps Lock and Num Lock quickly, each toggle an output
+   report to the keyboard, while the counts are sampled every 0.2 s.
+   Expected LE free dipping and back to exactly 6, Pending 0, ACL free 4,
+   `acl_sent` rising by about one per toggle.
+3. `ngctl msg ubt0hci: set_debug 4` (from 3), so `dmesg` shows
+   `ng_hci_buff_le_set()`'s "LE pending=" line; `service bth onerestart`
+   with both links open; debug set back to 3. Expected size 251, 6
+   packets, 6 free, no warning; whether the links stayed or dropped is
+   recorded. Both devices checked by the owner, and step 2 repeated.
+4. The owner switches the keyboard off: its link gone, LE free 6, ACL
+   free 4; on again: it reconnects and works.
+Lengths chosen just before each step. Sleep and wake is a separate
+question, after these. Device addresses from `hccontrol` are not
+recorded. Way back as K207.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
