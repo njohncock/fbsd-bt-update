@@ -4109,6 +4109,39 @@ now also checks that `connect` asks the engine again. With the fix taken
 out, `disconnecting` fails. Build, no warnings: 201 of 202, `drop`
 skipped; the same under ASan and UBSan, no report.
 
+#### K217. E6a on the laptop: the results (2026-12-26, Tested)
+K216's fix (`27114f6`) built into `obj/prog`: `bluetoothd`
+`4871307a7abe92ed`, as in the test build. The owner confirmed that in
+K216's step (a) the mouse stopped and stayed stopped. `service bth
+onerestart` at 20:30 (pid 37086 to 41471): the K580 stayed connected;
+the mouse, kept away until then, came back after a click, and the owner
+confirmed it working. `btctl` from `obj/prog`, as the owner's user;
+links read with `hccontrol read_connection_list`, devices with `btctl
+devices`, about every second or two:
+- (a) 10 s: `disconnect "KM BT5.0"` at 20:31:02; the mouse's link (2048)
+  gone by the first reading, the mouse shown not connected throughout,
+  the K580's link (2050) untouched; the owner: the mouse stopped.
+- (b) `connect "KM BT5.0"` at 20:31:35 answered `connected` within the
+  second; link 2048 back; the owner: it works.
+- (c) `set "KM BT5.0" reconnect off` at 20:32:07: `ok`, the link stayed,
+  `devices` showed "(reconnect off)", the saved records `reconnect no`
+  and `reconnect yes`.
+- (d) A first try, 8 s, saw the link stay up throughout, the mouse not
+  switched off in time or its loss not yet noticed by the adapter. Again:
+  the owner switched it off; at 20:33:50 its link had gone and it was
+  shown not connected; switched on and clicked, 10 s chosen by the owner:
+  no link but 2050, shown not connected throughout.
+- (e) 15 s: `set "KM BT5.0" reconnect on` at 20:34:45; within a second the
+  mouse was connected again by itself (link 2049) and stayed so; both
+  records `reconnect yes`; the owner: it works.
+- (f) `set "KM BT5.0" alias "Test mouse"`: `devices` showed it beside the
+  name; `set "Test mouse" reconnect on` found the device by its alias;
+  `set "Test mouse" alias ""` removed it, after which that name was
+  refused ("no known device is called"); both links stayed up, and no
+  record holds an alias.
+No warning was seen; addresses not recorded. The laptop stays on this
+`bluetoothd`; the earlier one is kept in `obj/prog-before-e6a/`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
