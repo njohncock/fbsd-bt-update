@@ -4510,6 +4510,19 @@ from stale binaries, the source and the last build falling in the same
 second; rerun a second apart. `btctl pair NAME`'s scan and the choice in
 it are compiled only, for the laptop. `bluetoothd` `9c41576b644b950c`, `btctl` `9cffef5e7429167c`.
 
+#### K230. E9 on the laptop: the plan (2026-12-26, Plan)
+As D129, on the laptop. Only `bluetoothd` restarts; no kernel module
+changes. (0) As the user: the running build (`b1346b1a`) saved to
+`obj/prog-before-e9`, `71c0369` built into `obj/prog`, its hash checked
+against K229's. As root: `service bth onerestart`; the owner checks both
+devices. (a) The mouse forgotten; the owner puts it in pairing mode;
+`btctl scan` for a length chosen then; after the scan has ended, within
+the minute, `btctl pair <id> -y`; the owner checks the mouse. (b) The
+mouse forgotten again; pairing mode; `btctl pair "KM BT5.0" -y`; the
+owner checks the mouse. Risk: between a forget and its pairing the mouse
+does not work; the keyboard is not touched. Way back: the saved build
+copied back and `bth` restarted. No addresses recorded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
