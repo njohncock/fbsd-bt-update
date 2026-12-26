@@ -419,7 +419,7 @@ The shortest path through the new design to a real device, before the full daemo
 The same mouse as in the milestone, now served by the real `bluetoothd`.
 
 1. Turn the milestone's daemon into the full `bluetoothd`, starting with **the sandbox, before other features are added**: `bluetoothd.casper`, the user `_bluetooth`, `kqueue` loop, `/var/db/bluetooth` device store, and starting from `service bluetooth start` on the graph it builds (D103).
-2. Complete the client protocol ([docs/client.md](docs/client.md)), except its Classic and generic GATT parts: `/var/run/bluetoothd.sock`, its permission levels (done, D119), and `btctl`; connecting, disconnecting and device settings are done (E6a, D122).
+2. Complete the client protocol ([docs/client.md](docs/client.md)), except its Classic and generic GATT parts: `/var/run/bluetoothd.sock`, its permission levels (done, D119), and `btctl`; connecting, disconnecting and device settings are done (E6a, D122), and the adapter requests (E6b, D124).
 
 ### Phase 2b: Complete LE Support
 Something that can be used day to day for LE devices.
@@ -451,6 +451,7 @@ The project began with a list of six places where an earlier sketch of this desi
 | 6. Audio reconnecting and switching profiles | `bluetoothd` keeps the control channel and passes on the music channel (3.4). Microphones are out of scope, so switching to them does not arise yet | Phase 3 |
 
 ### Revisit Later
+* **Really powering the Bluetooth adapter down** (D124). `btctl adapter off` only leaves the adapter unused: HCI has no command to take its power away. Below HCI there are ways: turning the USB device off (`usbconfig power_off`, which may or may not cut an internal port's power), or the laptop's firmware through a vendor ACPI driver, which this Lenovo has none of in base. A later task: `bluetoothd`'s root service turns the USB device off and on, and the laptop's airplane key could ask for it. First try `usbconfig power_off` on the laptop once, to see whether the adapter goes and comes back cleanly.
 * **Direct LE scanning by ordinary users** (3.2). Left open for now, so that existing tools keep working. Requiring privilege would be a small kernel change, like O6. Look again once `bluetoothd` scans, and it is clear how much another scan disturbs it.
 * **Falling back to the system speaker,** once sound is working. Idea so far: a small helper outside the sandbox hears from `bluetoothd` that the device is gone, waits about 5 seconds, and changes the output with `virtual_oss_cmd -P`, then changes it back on reconnect. It would be a per-device setting, because headphones that fall back can play private sound out loud. It affects only programs that play through `virtual_oss`.
 

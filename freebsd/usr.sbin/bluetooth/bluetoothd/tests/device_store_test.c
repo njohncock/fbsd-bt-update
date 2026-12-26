@@ -1310,7 +1310,7 @@ ATF_TC_BODY(adapter_text, tc)
 		"bluetooth-adapter 00\nend\n",
 		"bluetooth-adapter 0\nname\nend\n",		/* empty */
 		"bluetooth-adapter 0\nname a\nname b\nend\n",
-		"bluetooth-adapter 0\npowered no\nend\n",	/* not saved */
+		"bluetooth-adapter 0\non no\nend\n",	/* not saved */
 		"bluetooth-adapter 0\ndefault yes\nend\n",
 		"bluetooth-adapter 0\nname %41\nend\n",	/* A is plain */
 		"bluetooth-adapter 0\nname a b\nend\n",

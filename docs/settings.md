@@ -122,14 +122,15 @@ btctl adapter name "Desk laptop"
 **To turn Bluetooth off for now:**
 
 ```sh
-btctl adapter powered off
-btctl adapter powered on
+btctl adapter off
+btctl adapter on
 ```
 
 - Off, the laptop connects to no device and ends every link: **Bluetooth
   keyboards and mice stop working.** Have another keyboard to hand.
-- It lasts until `btctl adapter powered on`, or until `bluetoothd` starts
-  again, as after a reboot.
+- The adapter itself keeps its power; it is only left unused.
+- It lasts until `btctl adapter on`, or until `bluetoothd` starts again,
+  as after a reboot.
 - **To keep Bluetooth off,** disable it in `/etc/rc.conf` instead, as root;
   then `bluetoothd` does not run at all.
 

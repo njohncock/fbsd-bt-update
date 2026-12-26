@@ -4260,6 +4260,42 @@ was which, a name seen by a device, and the adapter going and coming
 back (E4b's tests). Addresses not recorded. The laptop stays on this
 `bluetoothd`.
 
+#### K222. E6b: `powered` renamed `on`, as the adapter keeps its power (2026-12-26, Compiled; Tested without a radio)
+The owner asked whether "powered off" is right if the LE radio cannot be
+powered down. Core v7.0's list of HCI commands (`refs/`, the contents of
+Vol 4 Part E, section 7) has commands about transmit power levels only
+(7.3.35, 7.3.61, 7.3.62, 7.3.74, 7.8.6, 7.8.74, 7.8.117, 7.8.118,
+7.8.121), none that takes the controller's power away: so E6b's off
+leaves the adapter powered and unused, and "powered" said more than
+happens. Below HCI, read only: `usbconfig(8)` has `power_off`, "Turn
+the device off", and `power_on`, without saying whether an internal
+port's power is cut; `devctl(8)` `disable` detaches the driver and
+`suspend` "may include placing the device in a reduced power state";
+`ubt0` is `ugen0.5`, Intel 8087:0026, on internal USB port 14. Vendor
+ACPI drivers in `/boot/kernel` (`acpi_asus`, `acpi_hp`, `acpi_ibm`,
+`acpi_sony`, `acpi_toshiba`, `acpi_fujitsu`, `acpi_panasonic`): by
+their names none is for this Lenovo, not read. The laptop's airplane
+key is handled by `acpi_hotkeys_radio` from `/boot/modules/acpi_hotkeys.ko`,
+which is neither base nor a package: its source and licence are not
+known, so it was not read. How other systems' airplane modes work was
+answered from general knowledge only, not looked up.
+
+Renamed: the request key and the adapter's field `powered` became `on`;
+the error word `powered-off` became `adapter-off`; in the daemon
+`powered` became `on` and `power_off()` `turn_off()`, logged "ubt0
+turned off" and "turned on"; `btctl adapter powered on|off` became
+`btctl adapter on|off`, `adapters` shows "on" or "off", and its warning
+says that no device is connected. Behaviour unchanged. client.md,
+settings.md and store.md say that the adapter keeps its power; the
+roadmap's "Revisit later" gains really powering it down. Tests renamed
+with it (`daemon_test` `powered` is now `adapter_off`). Clean build, no
+warnings: 207 of 208, `drop` skipped, and `btctl`'s 3 of 3; the same
+under ASan and UBSan, no report; K219's seventeen breaks, made again on
+the renamed code, each caught; sources compared whole afterwards.
+`bluetoothd` SHA-256 begins `66dc5aaed757f4c5`, `btctl`
+`b8de4f8578604165`. The laptop still runs K221's build; the renamed
+commands are not yet run there.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -4392,6 +4428,7 @@ for, and are proposals until the owner or a test changes them.
 | D121 | Task E6a as planned: `connect` for known devices with `le_connect()` and the saved key, replying once the link is encrypted (`ok` if already connected, `unreachable`, `rejected`, `no-device`); `disconnect` marks the device kept away in memory, rebuilds the reconnect list without it, then ends the link, and always replies `ok`; a restart clears the mark; `device-set` needs `alias` or `reconnect`, saves `reconnect` and rebuilds the list without ending a link, cleans the alias as names are and saves it, an empty one removing it; `alias` in device lists and events; `connect`, `disconnect`, `device-set` in `features`. `btctl connect`, `disconnect`, `set DEVICE reconnect on|off`, `set DEVICE alias TEXT`, a device named by ID, name or alias (also for `forget`), two matches refused with their IDs, `btctl devices` showing the alias. settings.md and client.md section 5 brought in line. Tests: `levels`, key checks and `damaged` in `client_test`; `daemon_test` for each rule of settings.md; a small test of `btctl`'s name matching; clean build, ASan and UBSan. On the laptop, after commit, push and a written plan, and with the owner's agreement to restart `bth`: disconnect, connect, reconnect off and on, no addresses recorded. `connect` without pairing, for a device only found, moves to Phase 2b with the GATT requests (client.md section 11): it is of no use before them; in E6a such a device gets `no-device`. The kernel already lets a direct connection go ahead of the background one (`ng_hci_le_initiate()`). Agreed by the owner | client.md 5, 11; settings.md | K213, D120 |
 | D122 | Task E6a is done (K214 to K218): `connect`, `disconnect` and `device-set` with `alias` and `reconnect`, and `btctl connect`, `disconnect` and `set`, a device named by ID, name or alias. Tests: client.md test 3 covers the three requests at both levels, `daemon_test` each rule of settings.md, test 1 damaged versions of them, `match_test` btctl's naming; ten deliberate breaks caught. On the laptop, disconnect, connect, reconnect off and on, and an alias all as planned, after the fix of K216 for a disconnect shown as still connected. No Phase 2a box is ticked by it alone: the client tests box waits for E6b. Decided by the owner | client.md 5; settings.md | K214, K215, K216, K217, K218 |
 | D123 | Task E6b as planned, with the owner's answers to D120's questions. `powered` off lasts until `bluetoothd` restarts, kept in memory; a permanent off is `bth_enable` (later `bluetooth_enable`) in `rc.conf`, which needs root, and stops the daemon. `adapter-set name` is saved in `/var/db/bluetooth/<address>/adapter`, as store.md section 1 planned, and wins over `local_name`; cleared, `local_name`, then "host (ubt0)". `adapter-set` takes no `default` until Phase 3; listings keep `default`, true for the one adapter. `refresh` and `btctl refresh` only: a `devd` rule, or the rc.d `resume` keyword as `/etc/rc.d/ntpd` uses through `/etc/rc.resume`, is chosen in Phase 2b with the rc.d work; nothing in `/etc` changes. Plan: `adapters` (View; none while the adapter is missing); `adapter` events when it appears, goes (address and `removed`) and its name or `powered` changes; `refresh` (Control) runs the adapter check at once, at most once a second, the reason only logged; `adapter-set` (Control): another address or no adapter `no-adapter`, `default` or no key `bad-request`; the name cleaned as an alias, at most 248 bytes, used by new links' GATT servers, open links and the Classic name set by `rc.d/bluetooth` unchanged; `powered` false: scans and waiting connects and pairings end `powered-off`, the reconnect list emptied, every link ended, new `scan`, `connect` and `pair` refused `powered-off`, and off stays off when the adapter returns; true sets the list again. The adapter file: `bluetooth-adapter 0`, `name`, format and safe writing as device files, a damaged one ignored and logged. `btctl adapters`, `adapter powered on|off` (warning that Bluetooth keyboards and mice stop), `adapter name TEXT`, `refresh [resume]`; `watch` shows adapter events. Documents: client.md 5 and 11, settings.md, store.md. Tests: client.md tests 3 and 1 for the new requests, `daemon_test` for each rule, the store's tests for the adapter file, breaks, clean build, ASan and UBSan. On the laptop, with its own plan: `adapters`, a name set and cleared, powered off and on, `refresh`; the adapter going and returning stays with E4b's tests. Decided by the owner | client.md 5, 11; settings.md; store.md 1 | D120, D103, D104, D107 |
+| D124 | Task E6b is done (K219 to K222): `adapters`, `adapter` events, `adapter-set` with `name` and `on`, `refresh`, and `btctl adapters`, `adapter on|off`, `adapter name`, `refresh`. Off is named for what it does: the adapter keeps its power, which HCI cannot take away, and is left unused; `powered` became `on` and `powered-off` `adapter-off`, corrected from D123. Really powering it down is in the roadmap's "Revisit later", to be planned, after a first try of `usbconfig power_off` on the laptop. With E6a, client.md tests 1 to 7 and 9 pass for the requests section 11 gives Phase 2a: that Phase 2a box is ticked. The renamed commands were tested without a radio; the behaviour, before the rename, on the laptop (K221). Decided by the owner | client.md 5, 8; settings.md; store.md 2 | K219, K220, K221, K222, D123 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

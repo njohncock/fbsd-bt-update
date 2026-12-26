@@ -135,12 +135,14 @@ lists, then apply events.
 
 | `op` | Level | Keys | Effect |
 | --- | --- | --- | --- |
-| `adapter-set` | Control | [`adapter`, `powered`, `default`, `name`] | Changes what is given; at least one key |
+| `adapter-set` | Control | [`adapter`, `on`, `default`, `name`] | Changes what is given; at least one key |
 | `refresh` | Control | `reason`: `adapters` or `resume` | Checks the adapter at once; for `devd` rules through `btctl` |
 
-- **`powered`** off lasts until `bluetoothd` restarts; a permanent off is
-  `rc.conf` (D123). While off, scans end and new ones, `connect` and `pair`
-  get `powered-off`; the adapter connects to no device and every link is
+- **`on`** false turns the adapter off until `bluetoothd` restarts; a
+  permanent off is `rc.conf` (D123). Off is not a power state: HCI has no
+  command for one, and the adapter keeps its power, left unused (D124).
+  While off, scans end and new ones, `connect` and `pair` get
+  `adapter-off`; the adapter connects to no device and every link is
   ended, so Bluetooth keyboards and mice stop. On sets the reconnect list
   again. Off stays off when the adapter goes and comes back.
 - **`name`** is the name devices that connect are given (D84). It is cleaned
@@ -281,7 +283,7 @@ the user has to start; it must never do that by itself.
 | `gatt-changed` | GATT watchers | `device`; list again |
 | `lost` | A slow client | `count` |
 
-An **adapter** is `address`, `unit` (such as `ubt0`), `name`, `powered`,
+An **adapter** is `address`, `unit` (such as `ubt0`), `name`, `on`,
 `default`. A **device** is `device`, `adapter`, `name`, [`alias`], `address`,
 `kind`, `paired`, `connected`, `reconnect`, `abilities`, [`battery`].
 
@@ -311,7 +313,7 @@ delay another, or a mouse.
 | `not-permitted` | Needs Control |
 | `not-allowed` | Refused for everyone, such as the HID Service |
 | `no-adapter`, `no-device` | It does not exist, or no longer |
-| `powered-off` | The adapter is off |
+| `adapter-off` | The adapter is turned off (`adapter-set`) |
 | `not-connected` | Needs a connection |
 | `unreachable` | The device did not respond |
 | `busy` | Another pairing is running |

@@ -1080,7 +1080,7 @@ ATF_TC_BODY(adapter_waits, tc)
 	/* Clients are told it is there (task E6b). */
 	if ((e = next(DAEMON_ADAPTER)) != NULL) {
 		ATF_CHECK(!e->removed);
-		ATF_CHECK(e->adapter.powered);
+		ATF_CHECK(e->adapter.on);
 		ATF_CHECK_STREQ("ubt0", e->adapter.unit);
 		ATF_CHECK_STREQ("host (ubt0)", e->adapter.name);
 		ATF_CHECK_EQ(0xcc, e->adapter.addr[0]);
@@ -1903,7 +1903,7 @@ get_file(const char *name, char *buf, size_t size)
 }
 
 static void
-check_adapter_event(bool removed, bool powered, const char *name)
+check_adapter_event(bool removed, bool on, const char *name)
 {
 	const struct daemon_event *e;
 
@@ -1913,7 +1913,7 @@ check_adapter_event(bool removed, bool powered, const char *name)
 	ATF_CHECK_EQ(0xcc, e->adapter.addr[0]);
 	if (removed)
 		return;
-	ATF_CHECK_EQ(powered, e->adapter.powered);
+	ATF_CHECK_EQ(on, e->adapter.on);
 	if (name != NULL)
 		ATF_CHECK_STREQ(name, e->adapter.name);
 }
@@ -1934,7 +1934,7 @@ ATF_TC_BODY(adapter_name, tc)
 	ATF_REQUIRE(daemon_adapter(D, &ad));
 	ATF_CHECK_STREQ("Conf name", ad.name);
 	ATF_CHECK_STREQ("ubt0", ad.unit);
-	ATF_CHECK(ad.powered);
+	ATF_CHECK(ad.on);
 	ev_done(fake.start_req, 0);
 	run();
 	ATF_CHECK_EQ(0, daemon_adapter_set(D, 10,
@@ -2026,12 +2026,12 @@ ATF_TC_BODY(adapter_name, tc)
 }
 
 /*
- * Task E6b: powered off until restart (D123).  What waits ends, the list
+ * Task E6b: the adapter off until restart (D123).  What waits ends, the list
  * is emptied before links are ended, radio requests are refused, and it
  * stays off when the adapter comes back; on sets the list again.
  */
-ATF_TC_WITHOUT_HEAD(powered);
-ATF_TC_BODY(powered, tc)
+ATF_TC_WITHOUT_HEAD(adapter_off);
+ATF_TC_BODY(adapter_off, tc)
 {
 	struct device_store_device a, b, c;
 	struct daemon_adapter ad;
@@ -2118,7 +2118,7 @@ ATF_TC_BODY(powered, tc)
 	check_adapter_event(false, false, NULL);
 	ATF_CHECK_EQ(0, (int)fake.nlist);
 	ATF_REQUIRE(daemon_adapter(D, &ad));
-	ATF_CHECK(!ad.powered);
+	ATF_CHECK(!ad.on);
 	no_more();
 
 	/* On: the list again, with both. */
@@ -2141,7 +2141,7 @@ ATF_TC_BODY(powered, tc)
 	stop();
 	start();
 	ATF_REQUIRE(daemon_adapter(D, &ad));
-	ATF_CHECK(ad.powered);
+	ATF_CHECK(ad.on);
 	ATF_CHECK_EQ(2, (int)fake.nlist);
 	stop();
 }
@@ -2208,7 +2208,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, disconnecting);
 	ATF_TP_ADD_TC(tp, device_settings);
 	ATF_TP_ADD_TC(tp, adapter_name);
-	ATF_TP_ADD_TC(tp, powered);
+	ATF_TP_ADD_TC(tp, adapter_off);
 	ATF_TP_ADD_TC(tp, refreshing);
 	return (atf_no_error());
 }

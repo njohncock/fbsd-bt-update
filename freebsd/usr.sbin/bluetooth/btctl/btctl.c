@@ -40,7 +40,7 @@
  *	btctl set device reconnect on|off
  *	btctl set device alias text
  *	btctl adapters
- *	btctl adapter powered on|off
+ *	btctl adapter on|off
  *	btctl adapter name text
  *	btctl refresh [resume]
  *
@@ -91,7 +91,7 @@ usage(void)
 	    "       btctl set device reconnect on|off\n"
 	    "       btctl set device alias text\n"
 	    "       btctl adapters\n"
-	    "       btctl adapter powered on|off\n"
+	    "       btctl adapter on|off\n"
 	    "       btctl adapter name text\n"
 	    "       btctl refresh [resume]\n");
 	exit(2);
@@ -210,8 +210,8 @@ static void
 print_adapter(const nvlist_t *a)
 {
 	printf("%s  %s  %s  %s\n", str(a, "address"), str(a, "unit"),
-	    nvlist_exists_bool(a, "powered") &&
-	    !nvlist_get_bool(a, "powered") ? "powered off" : "powered on",
+	    nvlist_exists_bool(a, "on") && !nvlist_get_bool(a, "on") ?
+	    "off" : "on",
 	    str(a, "name"));
 }
 
@@ -559,28 +559,33 @@ cmd_adapters(void)
 	nvlist_destroy(m);
 }
 
-/* Powered off lasts until bluetoothd restarts (D123). */
+/*
+ * Off lasts until bluetoothd restarts (D123).  It is not a power state:
+ * the adapter keeps its power and is left unused.
+ */
 static void
-cmd_adapter(const char *what, const char *value)
+cmd_adapter_on(bool on)
 {
 	nvlist_t *req;
 
 	req = request("adapter-set");
-	if (strcmp(what, "powered") == 0 && (strcmp(value, "on") == 0 ||
-	    strcmp(value, "off") == 0))
-		nvlist_add_bool(req, "powered", strcmp(value, "on") == 0);
-	else if (strcmp(what, "name") == 0)
-		nvlist_add_string(req, "name", value);
-	else {
-		nvlist_destroy(req);
-		usage();
-	}
+	nvlist_add_bool(req, "on", on);
 	check(call(req, NULL), "adapter");
-	if (strcmp(what, "powered") == 0 && strcmp(value, "off") == 0)
-		printf("powered off: Bluetooth keyboards and mice stop "
-		    "working until \"btctl adapter powered on\"\n"
-		    "or until bluetoothd restarts.  To keep Bluetooth off, "
-		    "disable it in rc.conf.\n");
+	if (!on)
+		printf("Bluetooth is off: no device is connected, so Bluetooth "
+		    "keyboards and mice\nstop working until \"btctl adapter "
+		    "on\" or until bluetoothd restarts.\nTo keep Bluetooth "
+		    "off, disable it in rc.conf.\n");
+}
+
+static void
+cmd_adapter_name(const char *name)
+{
+	nvlist_t *req;
+
+	req = request("adapter-set");
+	nvlist_add_string(req, "name", name);
+	check(call(req, NULL), "adapter");
 }
 
 static void
@@ -654,8 +659,12 @@ main(int argc, char *argv[])
 		cmd_set(argv[2], argv[3], argv[4]);
 	else if (strcmp(argv[1], "adapters") == 0 && argc == 2)
 		cmd_adapters();
-	else if (strcmp(argv[1], "adapter") == 0 && argc == 4)
-		cmd_adapter(argv[2], argv[3]);
+	else if (strcmp(argv[1], "adapter") == 0 && argc == 3 &&
+	    (strcmp(argv[2], "on") == 0 || strcmp(argv[2], "off") == 0))
+		cmd_adapter_on(strcmp(argv[2], "on") == 0);
+	else if (strcmp(argv[1], "adapter") == 0 && argc == 4 &&
+	    strcmp(argv[2], "name") == 0)
+		cmd_adapter_name(argv[3]);
 	else if (strcmp(argv[1], "refresh") == 0 && (argc == 2 ||
 	    (argc == 3 && strcmp(argv[2], "resume") == 0)))
 		cmd_refresh(argc == 3 ? "resume" : "adapters");

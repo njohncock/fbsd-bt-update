@@ -82,7 +82,8 @@ end
 | `name` | Optional: the name set with `btctl adapter name`, written as a device's |
 | `end` | Last line |
 
-`powered` is not saved: off lasts until `bluetoothd` restarts.
+Whether the adapter is on is not saved: off lasts until `bluetoothd`
+restarts.
 
 - **No keys at all is normal:** many sensors never pair.
 - **Strength is always stated** for `ltk` and `link`. A missing word is an

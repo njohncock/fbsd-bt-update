@@ -110,7 +110,7 @@ struct daemon {
 	char			 default_name[ENGINE_NAME_MAX + 1];
 	struct device_store_adapter saved;	/* the adapter file */
 	bool			 saved_newer;	/* a newer one: kept */
-	bool			 powered;	/* until restart (D123) */
+	bool			 on;		/* off until restart (D123) */
 	bool			 refreshed;	/* last_refresh is set */
 	time_t			 last_refresh;
 	bool			 have_addr;
@@ -244,7 +244,7 @@ adapter_info(const struct daemon *d, struct daemon_adapter *o)
 	memcpy(o->addr, d->addr, sizeof(o->addr));
 	(void)strlcpy(o->unit, d->adapter, sizeof(o->unit));
 	name_now(d, o->name);
-	o->powered = d->powered;
+	o->on = d->on;
 }
 
 static void
@@ -407,7 +407,7 @@ drop_held(struct daemon *d)
 /*
  * The whole reconnect list: known LE devices with a key, set to
  * reconnect, whose key was not refused, and not kept away by disconnect;
- * none while powered off.
+ * none while the adapter is off.
  */
 static void
 reconnect(struct daemon *d)
@@ -422,8 +422,8 @@ reconnect(struct daemon *d)
 		return;		/* set again when the adapter is back */
 	}
 	n = 0;
-	/* Powered off: an empty list (D123). */
-	for (i = 0; d->powered && i < DEVS_MAX; i++) {
+	/* Off: an empty list (D123). */
+	for (i = 0; d->on && i < DEVS_MAX; i++) {
 		struct dev *v = &d->devs[i];
 
 		if (!v->used || !v->known || !v->rec.reconnect ||
@@ -674,7 +674,7 @@ daemon_new(const char *adapter, int storefd, const char *name,
 	d->arg = arg;
 	d->dirfd = d->storefd = -1;
 	d->next_num = d->next_ereq = 1;
-	d->powered = true;
+	d->on = true;
 	if (strlcpy(d->adapter, adapter, sizeof(d->adapter)) >=
 	    sizeof(d->adapter)) {
 		errno = EINVAL;
@@ -935,8 +935,8 @@ pair_done(struct daemon *d, int error)
 
 	if (error == EPERM && d->p.refused)
 		error = ENEEDAUTH;	/* client.md: needs-confirmation */
-	if (error == ECANCELED && !d->powered)
-		error = ENETDOWN;	/* ended by powering off */
+	if (error == ECANCELED && !d->on)
+		error = ENETDOWN;	/* ended by turning it off */
 	v = by_num(d, d->p.num);
 	if (error == 0 && (v == NULL || !d->p.have_keys))
 		error = EPROTO;
@@ -975,8 +975,8 @@ connect_done(struct daemon *d, const struct ereq *r, int error)
 
 	if (d->le == NULL)
 		error = ENXIO;		/* the adapter went */
-	else if (error == ECANCELED && !d->powered)
-		error = ENETDOWN;	/* ended by powering off */
+	else if (error == ECANCELED && !d->on)
+		error = ENETDOWN;	/* ended by turning it off */
 	switch (error) {
 	case 0:
 	case EALREADY:
@@ -1261,7 +1261,7 @@ daemon_scan(struct daemon *d, uint32_t req, bool on)
 
 	if (d->le == NULL)
 		return (ENXIO);
-	if (on && !d->powered)
+	if (on && !d->on)
 		return (ENETDOWN);
 	if ((r = ereq_new(d, E_SCAN)) == NULL)
 		return (ENOMEM);
@@ -1287,7 +1287,7 @@ daemon_pair(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE],
 		reply(d, req, ENXIO);
 		return (0);
 	}
-	if (!d->powered) {
+	if (!d->on) {
 		reply(d, req, ENETDOWN);
 		return (0);
 	}
@@ -1381,7 +1381,7 @@ daemon_connect(struct daemon *d, uint32_t req,
 		reply(d, req, ENOENT);
 		return (0);
 	}
-	if (!d->powered) {
+	if (!d->on) {
 		reply(d, req, ENETDOWN);
 		return (0);
 	}
@@ -1481,15 +1481,16 @@ daemon_device_set(struct daemon *d, uint32_t req,
 }
 
 /*
- * Powered off (D123): what waits ends, the list is emptied, and every
- * link is ended once the empty list is set, as disconnect does.
+ * Off (D123): what waits ends, the list is emptied, and every link is
+ * ended once the empty list is set, as disconnect does.  The adapter
+ * keeps its power: HCI has no command to take it away.
  */
 static void
-power_off(struct daemon *d)
+turn_off(struct daemon *d)
 {
 	int i;
 
-	d->powered = false;
+	d->on = false;
 	if (d->p.active)
 		(void)le_cancel(d->le, d->p.ereq);
 	for (i = 0; i < EREQS_MAX; i++)
@@ -1503,7 +1504,7 @@ power_off(struct daemon *d)
 
 int
 daemon_adapter_set(struct daemon *d, uint32_t req, const uint8_t *name,
-    size_t name_len, int powered)
+    size_t name_len, int on)
 {
 	struct device_store_adapter a;
 	bool changed = false;
@@ -1511,7 +1512,7 @@ daemon_adapter_set(struct daemon *d, uint32_t req, const uint8_t *name,
 
 	if (name_len > DEVICE_STORE_NAME_MAX ||
 	    (name != NULL && memchr(name, '\0', name_len) != NULL) ||
-	    powered < -1 || powered > 1)
+	    on < -1 || on > 1)
 		return (EINVAL);
 	if (d->le == NULL) {
 		reply(d, req, ENXIO);
@@ -1543,14 +1544,14 @@ daemon_adapter_set(struct daemon *d, uint32_t req, const uint8_t *name,
 			    now, strerror(error));
 		changed = true;
 	}
-	if (powered != -1 && (powered == 1) != d->powered) {
-		if (powered == 1) {
-			d->powered = true;
+	if (on != -1 && (on == 1) != d->on) {
+		if (on == 1) {
+			d->on = true;
 			reconnect(d);
 		} else
-			power_off(d);
-		log_msg(LOG_INFO, "%s powered %s", d->adapter,
-		    powered ? "on" : "off");
+			turn_off(d);
+		log_msg(LOG_INFO, "%s turned %s", d->adapter,
+		    on ? "on" : "off");
 		changed = true;
 	}
 	if (changed)

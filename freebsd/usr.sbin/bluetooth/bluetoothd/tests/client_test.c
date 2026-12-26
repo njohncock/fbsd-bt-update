@@ -393,7 +393,7 @@ ATF_TC_BODY(levels, tc)
 			    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
 			nvlist_add_bool(r, "reconnect", false);
 		} else if (strcmp(control[i], "adapter-set") == 0)
-			nvlist_add_bool(r, "powered", false);
+			nvlist_add_bool(r, "on", false);
 		else if (strcmp(control[i], "refresh") == 0)
 			nvlist_add_string(r, "reason", "adapters");
 		else if (strcmp(control[i], "answer") == 0 ||
@@ -457,7 +457,7 @@ ATF_TC_BODY(levels, tc)
 	put(a, r);
 	expect_done(a, 17, "ok");
 	r = req(18, "adapter-set");
-	nvlist_add_bool(r, "powered", true);	/* already */
+	nvlist_add_bool(r, "on", true);	/* already */
 	put(a, r);
 	expect_done(a, 18, "ok");
 	/* An id in use, keys unknown, missing or of the wrong type. */
@@ -720,7 +720,7 @@ ATF_TC_BODY(device_requests, tc)
 
 /* An adapter event: present with this name and power, or removed. */
 static void
-expect_adapter(int fd, bool removed, bool powered, const char *name)
+expect_adapter(int fd, bool removed, bool on, const char *name)
 {
 	nvlist_t *m;
 
@@ -729,7 +729,7 @@ expect_adapter(int fd, bool removed, bool powered, const char *name)
 	ATF_CHECK_STREQ("00:11:22:aa:bb:cc", nvlist_get_string(m, "address"));
 	ATF_CHECK_EQ(removed, nvlist_exists_bool(m, "removed"));
 	if (!removed) {
-		ATF_CHECK_EQ(powered, nvlist_get_bool(m, "powered"));
+		ATF_CHECK_EQ(on, nvlist_get_bool(m, "on"));
 		ATF_CHECK(nvlist_get_bool(m, "default"));
 		ATF_CHECK_STREQ("ubt0", nvlist_get_string(m, "unit"));
 		if (name != NULL)
@@ -740,7 +740,7 @@ expect_adapter(int fd, bool removed, bool powered, const char *name)
 
 /*
  * Task E6b through the socket: adapters, the name cleaned and saved,
- * no default, powered off ending scans and refusing radio requests,
+ * no default, off ending scans and refusing radio requests,
  * refresh, and the adapter going and coming (D123).  The rules
  * themselves are daemon_test's.
  */
@@ -786,7 +786,7 @@ ATF_TC_BODY(adapter_requests, tc)
 		ATF_CHECK_STREQ("ubt0", nvlist_get_string(items[0], "unit"));
 		ATF_CHECK_STREQ("host (ubt0)",
 		    nvlist_get_string(items[0], "name"));
-		ATF_CHECK(nvlist_get_bool(items[0], "powered"));
+		ATF_CHECK(nvlist_get_bool(items[0], "on"));
 		ATF_CHECK(nvlist_get_bool(items[0], "default"));
 		ATF_CHECK(!nvlist_exists(m, "next"));
 		nvlist_destroy(m);
@@ -826,7 +826,7 @@ ATF_TC_BODY(adapter_requests, tc)
 	expect_done(a, 7, "bad-request");
 	r = req(8, "adapter-set");
 	nvlist_add_string(r, "adapter", "00:11:22:aa:bb:cd");
-	nvlist_add_bool(r, "powered", false);
+	nvlist_add_bool(r, "on", false);
 	put(a, r);
 	expect_done(a, 8, "no-adapter");
 	r = req(9, "refresh");
@@ -835,16 +835,16 @@ ATF_TC_BODY(adapter_requests, tc)
 	expect_done(a, 9, "bad-request");
 	put(a, req(9, "refresh"));
 	expect_done(a, 9, "bad-request");
-	/* Powered off while scanning: the scan ends, the adapter stops. */
+	/* Off while scanning: the scan ends, the adapter stops scanning. */
 	put(a, req(10, "scan"));
 	turn();
 	ATF_CHECK_EQ(1, fake.nscan);
 	ev_done(fake.scan_req, 0);
 	turn();
 	r = req(11, "adapter-set");
-	nvlist_add_bool(r, "powered", false);
+	nvlist_add_bool(r, "on", false);
 	put(a, r);
-	expect_done(a, 10, "powered-off");
+	expect_done(a, 10, "adapter-off");
 	expect_adapter(a, false, false, NULL);
 	expect_done(a, 11, "ok");
 	ATF_CHECK_EQ(2, fake.nscan);
@@ -853,15 +853,15 @@ ATF_TC_BODY(adapter_requests, tc)
 	turn();
 	/* Off: radio requests refused. */
 	put(a, req(12, "scan"));
-	expect_done(a, 12, "powered-off");
+	expect_done(a, 12, "adapter-off");
 	r = req(13, "connect");
 	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
 	put(a, r);
-	expect_done(a, 13, "powered-off");
+	expect_done(a, 13, "adapter-off");
 	ATF_CHECK_EQ(2, fake.nscan);
 	ATF_CHECK_EQ(0, fake.nconnect);
 	r = req(14, "adapter-set");
-	nvlist_add_bool(r, "powered", true);
+	nvlist_add_bool(r, "on", true);
 	put(a, r);
 	expect_adapter(a, false, true, NULL);
 	expect_done(a, 14, "ok");
@@ -886,7 +886,7 @@ ATF_TC_BODY(adapter_requests, tc)
 	put(a, req(18, "scan"));
 	expect_done(a, 18, "no-adapter");
 	r = req(19, "adapter-set");
-	nvlist_add_bool(r, "powered", false);
+	nvlist_add_bool(r, "on", false);
 	put(a, r);
 	expect_done(a, 19, "no-adapter");
 	/* Back, a second later: its saved name again. */
@@ -1352,7 +1352,7 @@ ATF_TC_BODY(damaged, tc)
 	put(b, r);
 	expect_done(b, 7, "bad-request");
 	r = req(7, "adapter-set");			/* not a bool */
-	nvlist_add_string(r, "powered", "no");
+	nvlist_add_string(r, "on", "no");
 	put(b, r);
 	expect_done(b, 7, "bad-request");
 	r = req(7, "adapter-set");			/* not a string */
@@ -1361,12 +1361,12 @@ ATF_TC_BODY(damaged, tc)
 	expect_done(b, 7, "bad-request");
 	r = req(7, "adapter-set");			/* not until Phase 3 */
 	nvlist_add_bool(r, "default", true);
-	nvlist_add_bool(r, "powered", false);
+	nvlist_add_bool(r, "on", false);
 	put(b, r);
 	expect_done(b, 7, "bad-request");
 	r = req(7, "adapter-set");
 	nvlist_add_number(r, "adapter", 1);
-	nvlist_add_bool(r, "powered", false);
+	nvlist_add_bool(r, "on", false);
 	put(b, r);
 	expect_done(b, 7, "bad-request");
 	r = req(7, "adapter-set");
@@ -1659,7 +1659,7 @@ ATF_TC_BODY(group_control, tc)
 	put(g, r);
 	expect_done(g, 13, "ok");
 	r = req(14, "adapter-set");
-	nvlist_add_bool(r, "powered", true);
+	nvlist_add_bool(r, "on", true);
 	put(g, r);
 	expect_done(g, 14, "ok");
 	/* The other, in other groups: refused. */

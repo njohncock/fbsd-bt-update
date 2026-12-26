@@ -338,7 +338,7 @@ error_word(int error)
 	case ENXIO:
 		return ("no-adapter");
 	case ENETDOWN:
-		return ("powered-off");
+		return ("adapter-off");
 	default:
 		return ("failed");
 	}
@@ -479,7 +479,7 @@ adapter_nvl(const struct daemon_adapter *a)
 	nvlist_add_string(nvl, "unit", a->unit);
 	client_clean_name((const uint8_t *)a->name, strlen(a->name), name);
 	nvlist_add_string(nvl, "name", name);
-	nvlist_add_bool(nvl, "powered", a->powered);
+	nvlist_add_bool(nvl, "on", a->on);
 	nvlist_add_bool(nvl, "default", true);	/* the only one (D123) */
 	return (nvl);
 }
@@ -519,7 +519,7 @@ static const struct op ops[] = {
 	{ "adapters", VIEW, { { "from", NV_TYPE_NUMBER, false } } },
 	/* No default until Phase 3 (D123). */
 	{ "adapter-set", CONTROL, { { "adapter", NV_TYPE_STRING, false },
-	    { "powered", NV_TYPE_BOOL, false },
+	    { "on", NV_TYPE_BOOL, false },
 	    { "name", NV_TYPE_STRING, false } } },
 	{ "refresh", CONTROL, { { "reason", NV_TYPE_STRING, true } } },
 };
@@ -628,7 +628,7 @@ scan_sync(struct clients *c)
 	if (c->next_num == 0)
 		c->next_num = 1;
 	if ((error = daemon_scan(c->d, num, want)) != 0) {
-		/* No adapter, or powered off: those waiting are told. */
+		/* No adapter, or it is off: those waiting are told. */
 		if (want && (error == ENXIO || error == ENETDOWN))
 			scans_end(c, error_word(error));
 		else
@@ -833,8 +833,8 @@ op_adapter_set(struct clients *c, struct client *cl, uint64_t id,
 
 	n = nvlist_exists_string(nvl, "name") ?
 	    nvlist_get_string(nvl, "name") : NULL;
-	on = nvlist_exists_bool(nvl, "powered") ?
-	    nvlist_get_bool(nvl, "powered") : -1;
+	on = nvlist_exists_bool(nvl, "on") ?
+	    nvlist_get_bool(nvl, "on") : -1;
 	if (n == NULL && on == -1) {
 		reply(c, cl, id, "bad-request");	/* nothing to set */
 		return;
@@ -1288,8 +1288,8 @@ clients_event(void *arg, const struct daemon_event *ev)
 		if (ev->removed) {
 			c->scanning = false;
 			scans_end(c, "no-adapter");
-		} else if (!ev->adapter.powered) {
-			scans_end(c, "powered-off");
+		} else if (!ev->adapter.on) {
+			scans_end(c, "adapter-off");
 			scan_sync(c);
 		}
 		for (i = 0; i < CLIENTS_MAX; i++) {
