@@ -149,7 +149,8 @@ E4b, E4c and L3 (D106), L4 (D109), E5 (D113), D2 to D4 (D115), the split of E6
 (D120), E6a (D121) agreed;
 D1 (D95), E1 (D98), E2a (D101), E2b and E3 (D102), E4a and L4 (D110), E4b
 (D111), E4c and L3 (D112), D4 (D116), D2 (D117), D3 (D118), E5 (D119), E6a (D122), E6b (D124),
-E7 (D126), E8 (D128) done, so Phase 2a is complete; the rest a draft** for the
+E7 (D126), E8 (D128) done, so Phase 2a is complete; E9 (D129) agreed;
+the rest a draft** for the
 owner to review. No code is written for a task until it is agreed. Task
 names and order may all change.
 
@@ -200,6 +201,7 @@ The roadmap's order: **the sandbox first, before other features.**
 | E6c | **Abilities (D120), not in Phase 2a.** `abilities` in the `pair` reply and the device lists, and the warnings `keyboard-without-code` and `abilities-changed` (client.md section 6). They need the HID report descriptor read, which `bluetoothd` does not do yet; planned with the release of held keys that D86 left for a descriptor parser (bthid.md section 6) | To be written when it is planned |
 | E7 | Damaged radio data from the simulated device, at every step, never stops the daemon | Tests with damaged events, ATT and SMP packets and HID reports. A Phase 2a box |
 | E8 | On the laptop: the mouse and keyboard served by the sandboxed daemon | Every box of the milestone again, the socket now open to all with permissions checked; casper.md test 10. The Phase 2a boxes |
+| E9 | **Pairing without keeping a scan running (D129).** Found devices are kept 60 s after their scan ends (client.md section 4); `btctl pair NAME [-y] [-t seconds]` scans by itself, 30 s by default, waits 2 s after the first match, refuses when two devices share the name, and pairs while the scan runs; an expired ID gets a clear message; settings.md "Pairing a device" | `daemon_test` (pair at 59 s, not at 61 s, a new scan keeps the ID), `match_test` for the choice; on the laptop, scan then pair by ID within the minute, and `btctl pair NAME` in one command |
 
 **Not here** (Phase 2b or later): the GATT cache, RPA resolution, Battery
 Service, `rc.d` and `devd`, `daemon(8)`, releasing held keys when a device
