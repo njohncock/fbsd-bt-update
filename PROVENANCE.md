@@ -4523,6 +4523,25 @@ owner checks the mouse. Risk: between a forget and its pairing the mouse
 does not work; the keyboard is not touched. Way back: the saved build
 copied back and `bth` restarted. No addresses recorded.
 
+#### K231. E9 on the laptop: the results (2026-12-26, Tested)
+As K230. (0) `b1346b1a` saved to `obj/prog-before-e9`; `obj/prog` built
+from `71c0369`, `bluetoothd` `9c41576b`, as K229; `bth` restarted at
+23:18:04 (pid 12270 became 34708), both devices back, both input devices
+made again, nothing in the log but the start. (a) The mouse forgotten at
+23:21:18, its link gone; in pairing mode; `btctl scan 15` from 23:21:44
+to 23:21:59 found it once; `btctl pair <id> -y` at 23:22:02, after the
+scan had ended, answered `paired` within a second (before E9 it gave
+`no-device`, K228); input device made at 23:22:04; the owner confirmed
+the mouse working. (b) Forgotten again at 23:22:51; in pairing mode;
+`btctl pair "KM BT5.0" -y` at 23:23:07 scanned, saw the mouse at once,
+waited its 2 s and answered `paired` at 23:23:11; input device made at
+23:23:12; the owner confirmed it working. Seen, not from E9: `btctl`
+prints a found device's name as broadcast, and one nearby device's name
+held a byte the terminal could not show; a name with terminal control
+codes would reach the terminal as it is, in `scan`, `pair` and `devices`,
+as since `btctl scan` was written. No addresses recorded. The laptop
+stays on this `bluetoothd`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -4661,6 +4680,7 @@ for, and are proposals until the owner or a test changes them.
 | D127 | Task E8 as planned, on the laptop, each root step asked first: (0) E7's build (`74e0549`) into `obj/prog`, the running one kept in `obj/prog-before-e7/`, `bth` restarted; (1) `procstat`: `bluetoothd` uid and gid 27, that group only, capability mode, the root service and syslog service root; (2) casper.md test 4 whole: `procstat -C` rights of each descriptor against casper.md's list; (3) test 9: `hccontrol read_bd_addr` and `read_connection_list`, `l2control read_channel_list`, reading only; (4) test 10: the keyboard off, `btctl connect` to it waits while the mouse keeps moving and `btctl devices` answers at once, the keyboard on ends the connect; (5) the milestone again: `nobody` may list but not forget; the mouse forgotten stays away; paired again with `btctl scan` and `pair -y`, pointer, buttons, wheel and keyboard checked; after its sleep a click brings it back with the same input device; back after a restart without pairing; a time of use chosen by the owner, the log without warnings. Privileged actions through one interface follow from capability mode; the adapted tests are E7's run. Risk: a failed pairing leaves the mouse forgotten until one succeeds. Done when 1 to 5 pass; then the three open Phase 2a boxes. No addresses recorded. Decided by the owner | casper.md 9; checklists, milestone and Phase 2a | K172, K187, D126 |
 | D128 | Task E8 is done (K227, K228): on the laptop, `bluetoothd` as `_bluetooth` in capability mode with the descriptor rights of casper.md, base's tools beside it, a connect to an absent device not holding anything up, `nobody` refused, the mouse forgotten, paired again, back from its sleep with the same input device and after a restart, and 30 minutes of use without a fault. The three open Phase 2a boxes are ticked (casper.md test 11 waits for a second adapter): Phase 2a is complete. Seen, not faults: the kqueues and Casper channels keep every right; found devices end with their scan, which E9 changes. Decided by the owner | casper.md 9; checklists, Phase 2a | K227, K228, D127 |
 | D129 | Task E9, after E8, from what K228 showed: `btctl pair` after a finished scan answered `no-device`, as found devices ended with their scan. The owner noted that a device's pairing mode lasts longer than a short scan, and its address changes only when pairing mode starts again, so a scan's ID is usually still good after it. Part 1: `bluetoothd` keeps found devices 60 s after their scan ends (a length chosen by the owner; no specification sets it), freed by the 5-second check and when looked up, a device seen by a new scan kept while it runs; the limit of 64 and a device being paired stay as they are; client.md section 4 changed to match. Part 2: `btctl pair NAME [-y] [-t seconds]`, for a name or alias no known device has, scans, 30 s by default, waits 2 s after the first match, refuses and lists them when two or more share the name, pairs while the scan runs, then ends it; a known name or an ID as before; an expired ID gets a message saying to scan again or pair by name. settings.md gains "Pairing a device". Tests: `daemon_test` (pair works at 59 s, ENOENT at 61 s, a new scan keeps the ID), the choice in `match.c` with cases in `match_test`; clean build and sanitizers, deliberate breaks. On the laptop: the mouse forgotten; scan, then pair by ID within the minute; forgotten again; `btctl pair "KM BT5.0" -y` in one command. Decided by the owner | client.md 4; settings.md | K228, D128 |
+| D130 | Task E9 is done (K229, K231): found devices kept 60 s after their scan, and `btctl pair NAME`, both shown on the laptop, with the tests passing and ten breaks caught. Pairing a known device again by its name is left to `btctl forget` first, as settings.md says. Decided by the owner | client.md 4; settings.md | K229, K230, K231, D129 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
