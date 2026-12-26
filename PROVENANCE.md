@@ -4578,6 +4578,20 @@ source: no warnings; of the modules only `bthid.ko` differs from
 kernel change and `test_names()` are compiled only, for the laptop.
 `bthid.ko` `861e3fc912348188`, `bthid_fake` `b111aff9991ebb31`, `bluetoothd` `c839022355c830c0`.
 
+#### K234. E10 on the laptop: the plan (2026-12-27, Planned)
+Written down before it runs, as docs/testing.md asks. Only `bthid.ko` is
+reloaded; nothing in `/boot` or `/etc` changes, and the running
+`bluetoothd` (E9's build) stays as it is. (1) With the old module still
+loaded (`ccae5f2f12576e0b`), `obj/tests/bthid_fake` is run as root: the
+older checks should pass and `test_names` should fail. (2) `service bth
+onestop`. (3) `kldunload bthid`, `kldload obj/modules/bthid.ko`
+(`861e3fc912348188`, built from `fce290b`), checked with `kldstat`.
+(4) `bthid_fake` again: everything should pass. (5) `service bth
+onestart`; the owner checks both devices, and `dmesg` shows their names.
+Way back: stop `bth`, unload, load `obj/modules-before-e10/bthid.ko`,
+start `bth`. A crash is possible; everything is committed and pushed. No
+addresses recorded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
