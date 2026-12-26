@@ -3787,6 +3787,7 @@ for, and are proposals until the owner or a test changes them.
 | D111 | Task E4b is done (K184 to K188): `bluetoothd` waits for its adapter's graph, notices within 5 seconds when it goes or is built again, waits until `rc.d/bluetooth` has finished, and attaches again; both devices come back without pairing again. Decided by the owner | 3.5, 3.7 | K184 to K188 |
 | D112 | Tasks E4c and L3 are done (K194, K195): base's `hcsecd` and `bthidd` run on our kernel and the switch back needs no restart; the AX201 fix is kept as its own patch to `ng_ubt_intel.c`, and builds the `ng_ubt.ko` in use. Decided by the owner | 3.7 | K194, K195 |
 | D113 | Task E5 as written out: the client socket 0666; Control for root and members of the group `bluetooth`, gid 28, made with `pw` (D99, D100), its number looked up before the sandbox, root only without it; a full list of 16 groups without it gives View, logged; 16 of the 64 places kept for Control. Agreed by the owner | client.md 2, 3, 9; casper.md 7 | K12, K47 |
+| D114 | Task C8, and with it the first working mouse, is done: every box of the milestone is met (K149, K150, K151, K152, K153, K155, K156, K198), and the boxes are ticked in docs/checklists.md. Decided by the owner | checklists.md | K198 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

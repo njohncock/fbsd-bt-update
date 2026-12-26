@@ -59,18 +59,18 @@ our Netgraph modules needs the rehearsal as well.
 
 ## Milestone: one working mouse
 
-- [ ] The mouse is found and paired with `btctl`.
-- [ ] It moves the pointer, and its buttons and wheel work, through
-      `/dev/bthid`.
-- [ ] After its own sleep, a click brings it back without a delay that gets in
-      the way.
-- [ ] Its input device stays the same one through that sleep.
-- [ ] It comes back after a restart without being paired again.
-- [ ] `btctl` can forget it, and it then no longer connects.
-- [ ] The control socket is open to root only.
-- [ ] Every privileged action goes through the one internal interface.
-- [ ] The adapted pairing, GATT and HOGP tests pass.
-- [ ] It has been used for a while without a fault.
+- [x] The mouse is found and paired with `btctl` (K150).
+- [x] It moves the pointer, and its buttons and wheel work, through
+      `/dev/bthid` (K150).
+- [x] After its own sleep, a click brings it back without a delay that gets in
+      the way (K151).
+- [x] Its input device stays the same one through that sleep (K151).
+- [x] It comes back after a restart without being paired again (K152, K155).
+- [x] `btctl` can forget it, and it then no longer connects (K149).
+- [x] The control socket is open to root only (K150; opened on purpose by E5).
+- [x] Every privileged action goes through the one internal interface (K153).
+- [x] The adapted pairing, GATT and HOGP tests pass (K156).
+- [x] It has been used for a while without a fault (K198); done (D114).
 
 **Not needed here:** sandbox, groups, GATT cache, several devices, startup
 scripts. If one of these creeps in, it is moved to Phase 2a or 2b.

@@ -1,9 +1,9 @@
 # First tasks, and how we work
 
-**Status: track C in progress.** Done: tasks 1 to 4, A1 to A9 and B1 to B5
-(D78). They covered Phase 1a and the parts of the first working mouse that
-need no kernel. Track C, the rest of that mouse, is in section 5 (D79); C1
-to C7 are done (D80 to D89).
+**Status: the first working mouse is done (D114).** Done: tasks 1 to 4, A1
+to A9 and B1 to B5 (D78), which covered Phase 1a and the parts of the mouse
+that need no kernel, and track C, the rest of it (section 5; C1 to C7, D80
+to D89; C8, D114). What comes after is at the end of section 5.
 
 ## 1. Who does what
 
@@ -145,10 +145,11 @@ before C8 starts.
 ### After the mouse: tracks D and E (draft in part)
 
 **Status: L1, L2 (D93), D1 (D94), E1 (D97), E2a, E2b and E3 (D100), E4a,
-E4b, E4c and L3 (D106), L4 (D109) agreed; D1 (D95), E1 (D98), E2a (D101),
-E2b and E3 (D102), E4a and L4 (D110), E4b (D111), E4c and L3 (D112) done;
-the rest a draft** for the owner to review. No code is written for a task
-until it is agreed. Task names and order may all change.
+E4b, E4c and L3 (D106), L4 (D109), E5 (D113) agreed; D1 (D95), E1 (D98),
+E2a (D101), E2b and E3 (D102), E4a and L4 (D110), E4b (D111), E4c and L3
+(D112) done; E5 tested on the laptop (K197); the rest a draft** for the
+owner to review. No code is written for a task until it is agreed. Task
+names and order may all change.
 
 Two tracks again, as before. **Track D is the rest of the kernel work**
 (checklists.md, "Phase 1b"); each task needs a kernel test, so it suits days

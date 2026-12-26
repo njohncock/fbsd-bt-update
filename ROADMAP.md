@@ -405,7 +405,7 @@ The first tasks, in small steps, are in [docs/tasks.md](docs/tasks.md).
 5. As its own patch, require privilege to connect to ATT and SMP (O6), with tests for root, an ordinary user, and the `sysctl` turned off.
 
 ### Milestone: One Working Mouse
-The shortest path through the new design to a real device, before the full daemon is built.
+The shortest path through the new design to a real device, before the full daemon is built. **Done** (2026-12-26, D114): the test mouse, and a BLE keyboard beside it, used for a day through `bluetoothd`.
 
 * **Goal:** the LE test mouse, paired through a slim `bluetoothd`, moves the pointer through `/dev/bthid` and `hidbus`, and reconnects after sleeping without its input device being recreated (O2).
 * **Needs from Phase 1:** steps 1, 3 and 4. The missing-link fix of step 2 comes along with step 1. LE flow control, SSP events and the ATT/SMP privilege patch (the rest of step 2, and step 5) can follow.
