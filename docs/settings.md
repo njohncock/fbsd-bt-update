@@ -179,6 +179,17 @@ Only one Bluetooth stack runs at a time: this one, or the base system's
 `hcsecd` and `bthidd`. Both use the adapter set up by the base system's
 `/etc/rc.d/bluetooth`, so `bluetooth_enable="YES"` stays either way.
 
+**To install it,** from a built copy of this repository, as root:
+
+```sh
+tools/install-bth.sh -n    # shows what it would do
+tools/install-bth.sh
+```
+
+It puts `bluetoothd` in `/usr/local/sbin`, `btctl` in `/usr/local/bin`,
+the startup script `bth` in `/usr/local/etc/rc.d` and the `bthid` module in
+`/boot/kernel.btupdate`. A file it replaces is kept in `/var/backups/bth`.
+
 **To use this one,** as root:
 
 ```sh
@@ -207,6 +218,17 @@ service bthidd start
 ```
 
 A restart into the normal kernel then leaves nothing of this stack running.
+
+**To remove it,** after going back, as root:
+
+```sh
+rm /usr/local/sbin/bluetoothd /usr/local/bin/btctl /usr/local/etc/rc.d/bth
+rm /boot/kernel.btupdate/bthid.ko
+kldxref /boot/kernel.btupdate
+sysrc -x bth_enable
+```
+
+Saved devices stay in `/var/db/bluetooth` until it is deleted too.
 
 **Noticing an adapter at once (optional).** `bluetoothd` notices within 5
 seconds when its adapter appears or goes, as after a resume or plugging one

@@ -4659,6 +4659,39 @@ choose, the paths, and the optional `devd` rule with its cost. Tried as
 the user: `sh -n` passes; `onerefresh` does nothing, since the pid file is
 root's. Not yet run as root or on the laptop.
 
+#### K238. The install script (2026-12-27, Tried as the user: `-n` only)
+`tools/install-bth.sh` installs from `obj/`: `bluetoothd` to
+`/usr/local/sbin`, `btctl` to `/usr/local/bin`, `rc.d/bth` to
+`/usr/local/etc/rc.d`, `bthid.ko` to `/boot/kernel.btupdate` (each
+`PREFIX`, `KERNDIR`), `root:wheel`, mode 555; a file that is the same is
+left alone; one that differs is first kept in `/var/backups/bth/`
+(mode 700, the copies 400), replacing the copy from the time before;
+`kldxref` runs when the module changed. Not kept beside the script:
+`rc.subr`'s `find_local_scripts_new()` (line 2591) runs every executable
+file with `# PROVIDE:` in a local `rc.d`, so a saved `bth` would start
+too. It refuses without root unless `-n`, which prints the steps.
+settings.md gains how to install and remove. `a4a1e8e` was built into
+`obj/prog` with no warnings: `bluetoothd` `c839022355c830c0` (E10's, as
+`obj/e10`), `btctl` `9cffef5e7429167c`; E9's `bluetoothd` kept in
+`obj/prog-before-f1/`. The dry run: both programs new, the script
+replacing `16214a5bb5e188ed` with `c2b47556f08e809e`, `bthid.ko`
+(`861e3fc912348188`) new, then `kldxref`.
+
+#### K239. F1 on the laptop: the plan (2026-12-27, Planned)
+Each root step asked first. (1) `tools/install-bth.sh` as root, then
+`sysrc -x bth_bluetoothd`, so `bth` uses `/usr/local`. (2) `service bth
+onerestart`, then `service bth onerefresh`: the log shows "refresh"; the
+owner checks both devices. Later, asked apart, since it ends the
+session: (3) `sysrc bth_enable=YES`, a reboot into `kernel.btupdate`
+chosen in the boot menu; `bth` started by itself, `bthid` loaded from
+`/boot/kernel.btupdate`, both devices back, the keyboard typing at a text
+login prompt. (4) Optional: the normal kernel, where `bth` stops at
+"Unable to load kernel module bthid". Way back: `sysrc bth_enable=NO`,
+`/var/backups/bth/bth` put back, the installed programs and
+`/boot/kernel.btupdate/bthid.ko` removed with `kldxref`, and
+`bth_bluetoothd` set to `obj/prog-before-f1/bluetoothd`. No addresses
+recorded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -4802,6 +4835,7 @@ for, and are proposals until the owner or a test changes them.
 | D132 | Task E10 done, by the owner's decision: the kernel and `bluetoothd` both give the kernel printable ASCII names, the tests catch the old behaviour, and the laptop check passed (K233, K235). E10's `bluetoothd` goes onto the laptop at the next `bth` restart. |
 | D133 | Phase 2b as track F, in the order of K236: F1 starting at boot, F2 suspend and resume, F3 a HID descriptor parser (held keys, E6c), F4 the GATT cache, F5 private address resolution, F6 GATT reads (battery, a non-HID device), F7 manual pages, F8 the remaining client tests. F1 as planned: the switch stays `bth_enable` with `hcsecd` and `bthidd` off and the refusal; `bth` loads `bthid` through `required_modules`, `bthid.ko` in `/boot/kernel.btupdate`; `service bth refresh`; a `devd` rule in `/usr/local/etc/devd/bth.conf` (D123's), checked against devd.conf(5) first; the start after a restart confirmed by reading; settings.md "Starting at boot"; roadmap 3.7's "No `devd` rule of our own" corrected. `kernel.btupdate` stays a boot-menu choice. Laptop steps each asked first. The base-stack compatibility check stays in Phase 3. Decided by the owner | 3.7, 3.10 | K236, D123 |
 | D134 | F1 has no `devd` rule of its own, since `devd` runs only the highest-priority matching rule (K237) and ours would replace base's: `bluetoothd`'s 5-second check stays, and settings.md shows sysadmins an optional rule that repeats base's actions and adds `service bth quietrefresh`, with its cost. Roadmap 3.7's "No `devd` rule of our own is needed" stands. Decided by the owner | 3.7 | K237, D123, D133 |
+| D135 | F1 installs into `/usr/local` rather than running from `/home`, since `bth` will start at boot: `tools/install-bth.sh` installs the programs, the script and `bthid.ko`, keeping the previous copies in `/var/backups/bth/`; `bth_bluetoothd` is removed from `rc.conf`, so the script's defaults apply. Each new build is installed by a root step, asked each time. Decided by the owner | 3.7 | K238, D133 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
