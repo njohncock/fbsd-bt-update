@@ -89,6 +89,7 @@ struct client {
 
 struct clients {
 	int		 lfd, kq;
+	gid_t		 control_gid;	/* the group bluetooth, or none */
 	struct daemon	*d;
 	uint32_t	 next_num;
 	bool		 scanning;	/* the adapter scans */
@@ -98,27 +99,51 @@ struct clients {
 };
 
 static int
-real_peer_uid(int fd, uid_t *uid)
+real_peer_cred(int fd, struct xucred *xu)
 {
-	struct xucred xu;
-	socklen_t len = sizeof(xu);
+	socklen_t len = sizeof(*xu);
 
-	if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERCRED, &xu, &len) != 0)
+	if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERCRED, xu, &len) != 0)
 		return (-1);
-	if (xu.cr_version != XUCRED_VERSION) {
+	if (xu->cr_version != XUCRED_VERSION) {
 		errno = EINVAL;
 		return (-1);
 	}
-	*uid = xu.cr_uid;
 	return (0);
 }
 
 #ifdef CLIENT_TESTING
-int	(*client_peer_uid)(int fd, uid_t *uid) = real_peer_uid;
-#define	PEER_UID(fd, u)	client_peer_uid(fd, u)
+int	(*client_peer_cred)(int fd, struct xucred *xu) = real_peer_cred;
+#define	PEER_CRED(fd, x)	client_peer_cred(fd, x)
 #else
-#define	PEER_UID(fd, u)	real_peer_uid(fd, u)
+#define	PEER_CRED(fd, x)	real_peer_cred(fd, x)
 #endif
+
+/*
+ * Section 3: root, or a member of the group control_gid, has Control.
+ * The kernel passes on at most XU_NGROUPS groups, the effective one
+ * first (K12, K47); a full list without it may have cut it off, which
+ * *cut says, so that the log can say why the client has View.
+ */
+static enum level
+level_of(const struct xucred *xu, gid_t control_gid, bool *cut)
+{
+	int i, n;
+
+	*cut = false;
+	if (xu->cr_uid == 0)
+		return (CONTROL);
+	if (control_gid == CLIENT_NO_GROUP)
+		return (VIEW);
+	n = xu->cr_ngroups;
+	if (n < 0 || n > XU_NGROUPS)
+		n = 0;
+	for (i = 0; i < n; i++)
+		if (xu->cr_groups[i] == control_gid)
+			return (CONTROL);
+	*cut = n == XU_NGROUPS;
+	return (VIEW);
+}
 
 /* Names. */
 
@@ -804,7 +829,7 @@ out:
 /* Clients coming and going. */
 
 struct clients *
-clients_new(int lfd)
+clients_new(int lfd, gid_t control_gid)
 {
 	struct clients *c;
 	struct kevent k;
@@ -813,6 +838,7 @@ clients_new(int lfd)
 	if ((c = calloc(1, sizeof(*c))) == NULL)
 		return (NULL);
 	c->lfd = lfd;
+	c->control_gid = control_gid;
 	c->next_num = 1;
 	for (i = 0; i < CLIENTS_MAX; i++)
 		c->cl[i].fd = -1;
@@ -881,23 +907,43 @@ accept_all(struct clients *c)
 {
 	struct client *cl;
 	struct kevent k;
-	uid_t uid;
-	int fd, i;
+	struct xucred xu;
+	enum level level;
+	bool cut;
+	int fd, i, used;
 
 	while ((fd = accept4(c->lfd, NULL, NULL,
 	    SOCK_NONBLOCK | SOCK_CLOEXEC)) >= 0) {
-		for (i = 0; i < CLIENTS_MAX && c->cl[i].used; i++)
-			;
-		if (i == CLIENTS_MAX) {
+		for (i = 0, used = 0; i < CLIENTS_MAX; i++)
+			if (c->cl[i].used)
+				used++;
+		if (used == CLIENTS_MAX) {
 			log_msg(LOG_WARNING, "client: too many clients");
 			close(fd);
 			continue;
 		}
-		if (PEER_UID(fd, &uid) != 0) {
+		if (PEER_CRED(fd, &xu) != 0) {
 			log_msg(LOG_WARNING, "client: no credentials: %m");
 			close(fd);
 			continue;
 		}
+		level = level_of(&xu, c->control_gid, &cut);
+		/* Section 9: the last places are kept for Control. */
+		if (level == VIEW &&
+		    used >= CLIENTS_MAX - CLIENTS_CONTROL_KEPT) {
+			log_msg(LOG_WARNING, "client: uid %u refused: the "
+			    "last %d places are kept for Control",
+			    (unsigned)xu.cr_uid, CLIENTS_CONTROL_KEPT);
+			close(fd);
+			continue;
+		}
+		if (cut)
+			log_msg(LOG_NOTICE, "client: uid %u has View: %d "
+			    "groups came, the most the kernel passes, "
+			    "without bluetooth; newgrp bluetooth puts it "
+			    "first", (unsigned)xu.cr_uid, XU_NGROUPS);
+		for (i = 0; i < CLIENTS_MAX && c->cl[i].used; i++)
+			;
 		EV_SET(&k, fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
 		if (kevent(c->kq, &k, 1, NULL, 0, NULL) != 0) {
 			close(fd);
@@ -907,8 +953,7 @@ accept_all(struct clients *c)
 		memset(cl, 0, sizeof(*cl));
 		cl->used = true;
 		cl->fd = fd;
-		/* Root has Control; the group bluetooth comes later. */
-		cl->level = uid == 0 ? CONTROL : VIEW;
+		cl->level = level;
 		STAILQ_INIT(&cl->out);
 	}
 }

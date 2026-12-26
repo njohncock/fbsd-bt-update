@@ -37,6 +37,7 @@
 #include <sys/nv.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/ucred.h>
 #include <sys/un.h>
 
 #include <atf-c.h>
@@ -53,18 +54,27 @@
 
 #define	SOCK	"s.sock"
 #define	DIR_NAME "001122aabbcc"
+#define	GROUP	28		/* the group bluetooth, in these tests */
 
 static struct clients	*C;
 static struct daemon	*D;
 static int		 lfd = -1, storefd = -1;
 static uid_t		 next_uid;
+static gid_t		 next_groups[XU_NGROUPS];
+static int		 next_ngroups;
+static gid_t		 setup_gid = GROUP;	/* for clients_new() */
 static time_t		 now_;
 
+/* As LOCAL_PEERCRED: the effective group first, at most XU_NGROUPS. */
 static int
-fake_uid(int fd, uid_t *uid)
+fake_cred(int fd, struct xucred *xu)
 {
 	(void)fd;
-	*uid = next_uid;
+	memset(xu, 0, sizeof(*xu));
+	xu->cr_version = XUCRED_VERSION;
+	xu->cr_uid = next_uid;
+	xu->cr_ngroups = next_ngroups;
+	memcpy(xu->cr_groups, next_groups, sizeof(gid_t) * next_ngroups);
 	return (0);
 }
 
@@ -123,7 +133,7 @@ setup(void)
 	fake_reset();
 	now_ = 100;
 	daemon_clock = fclock;
-	client_peer_uid = fake_uid;
+	client_peer_cred = fake_cred;
 	memset(&sun, 0, sizeof(sun));
 	sun.sun_family = AF_UNIX;
 	strlcpy(sun.sun_path, SOCK, sizeof(sun.sun_path));
@@ -131,7 +141,7 @@ setup(void)
 	    0)) >= 0);
 	ATF_REQUIRE_EQ(0, bind(lfd, (struct sockaddr *)&sun, sizeof(sun)));
 	ATF_REQUIRE_EQ(0, listen(lfd, 16));
-	ATF_REQUIRE((C = clients_new(lfd)) != NULL);
+	ATF_REQUIRE((C = clients_new(lfd, setup_gid)) != NULL);
 	ATF_REQUIRE((storefd = open(".", O_RDONLY | O_DIRECTORY)) >= 0);
 	ATF_REQUIRE((D = daemon_new("ubt0", storefd, NULL, clients_event,
 	    C)) != NULL);
@@ -157,14 +167,16 @@ teardown(void)
 	unlink(SOCK);
 }
 
-/* A client with this user, connected and accepted. */
+/* A client with this user and these groups, connected and accepted. */
 static int
-conn(uid_t uid)
+conn_groups(uid_t uid, const gid_t *groups, int n)
 {
 	struct sockaddr_un sun;
 	int fd;
 
 	next_uid = uid;
+	next_ngroups = n;
+	memcpy(next_groups, groups, sizeof(gid_t) * n);
 	memset(&sun, 0, sizeof(sun));
 	sun.sun_family = AF_UNIX;
 	strlcpy(sun.sun_path, SOCK, sizeof(sun.sun_path));
@@ -172,6 +184,15 @@ conn(uid_t uid)
 	ATF_REQUIRE_EQ(0, connect(fd, (struct sockaddr *)&sun, sizeof(sun)));
 	turn();
 	return (fd);
+}
+
+/* A client with this user, its own group only. */
+static int
+conn(uid_t uid)
+{
+	gid_t g = (gid_t)uid;
+
+	return (conn_groups(uid, &g, 1));
 }
 
 static void
@@ -1115,6 +1136,156 @@ ATF_TC_BODY(names, tc)
 	teardown();
 }
 
+/* The level hello gives this client. */
+static void
+expect_level(int fd, const char *level)
+{
+	nvlist_t *r = req(1, "hello"), *m;
+
+	nvlist_add_number(r, "version", CLIENT_VERSION);
+	put(fd, r);
+	if ((m = expect(fd, 1, "ok")) != NULL) {
+		ATF_CHECK_STREQ(level, nvlist_get_string(m, "level"));
+		nvlist_destroy(m);
+	}
+}
+
+/* Section 3 and test 3: the group bluetooth gives what root has. */
+ATF_TC_WITHOUT_HEAD(group_control);
+ATF_TC_BODY(group_control, tc)
+{
+	static const gid_t member[] = { 1001, 0, 5, GROUP };
+	static const gid_t other[] = { 1001, 0, 5, 920 };
+	nvlist_t *r;
+	int g, o;
+
+	setup();
+	g = conn_groups(1001, member, nitems(member));
+	o = conn_groups(1002, other, nitems(other));
+	expect_level(g, "control");
+	expect_level(o, "view");
+	/* Every Control request: as root gets it (test levels). */
+	put(g, req(5, "scan"));
+	turn();
+	ATF_CHECK_EQ(1, fake.nscan);
+	r = req(6, "answer");
+	nvlist_add_number(r, "request", 5);
+	put(g, r);
+	expect_done(g, 6, "bad-request");
+	r = req(7, "forget");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(g, r);
+	expect_done(g, 7, "no-device");
+	r = req(8, "pair");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", true);
+	put(g, r);
+	expect_done(g, 8, "no-device");
+	r = req(9, "cancel");
+	nvlist_add_number(r, "request", 5);
+	put(g, r);
+	expect_done(g, 5, "cancelled");		/* the scan's own reply */
+	expect_done(g, 9, "ok");
+	/* The other, in other groups: refused. */
+	put(o, req(5, "scan"));
+	expect_done(o, 5, "not-permitted");
+	r = req(7, "forget");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(o, r);
+	expect_done(o, 7, "not-permitted");
+	ATF_CHECK_EQ(1, fake.nscan);
+	close(g);
+	close(o);
+	teardown();
+}
+
+/* Test 4: a user in 20 groups; the kernel passes on 16 (K12, K47). */
+ATF_TC_WITHOUT_HEAD(many_groups);
+ATF_TC_BODY(many_groups, tc)
+{
+	gid_t gs[XU_NGROUPS];
+	int i, listed, cut, first;
+
+	setup();
+	/* Listed: a low number, among the first 16 in ascending order. */
+	gs[0] = 1001;
+	gs[1] = GROUP;
+	for (i = 2; i < XU_NGROUPS; i++)
+		gs[i] = 100 + i;
+	listed = conn_groups(1001, gs, XU_NGROUPS);
+	expect_level(listed, "control");
+	/* Cut off: the 16 that came are all lower, or others. */
+	for (i = 1; i < XU_NGROUPS; i++)
+		gs[i] = 1 + i;
+	cut = conn_groups(1001, gs, XU_NGROUPS);
+	expect_level(cut, "view");
+	/* After newgrp bluetooth: the effective group, always first. */
+	gs[0] = GROUP;
+	first = conn_groups(1001, gs, XU_NGROUPS);
+	expect_level(first, "control");
+	close(listed);
+	close(cut);
+	close(first);
+	teardown();
+}
+
+/* Section 9: of 64 places, the last 16 are kept for Control. */
+ATF_TC_WITHOUT_HEAD(kept_for_control);
+ATF_TC_BODY(kept_for_control, tc)
+{
+	static const gid_t member[] = { 1001, GROUP };
+	int fds[CLIENTS_MAX + 1], n, extra;
+	char b;
+
+	setup();
+	for (n = 0; n < CLIENTS_MAX - CLIENTS_CONTROL_KEPT; n++) {
+		fds[n] = conn(1000 + n);
+		expect_level(fds[n], "view");
+	}
+	/* One more View client: closed at once. */
+	extra = conn(1999);
+	ATF_CHECK_EQ(0, recv(extra, &b, 1, MSG_DONTWAIT));
+	close(extra);
+	/* Control clients still come in, up to 64. */
+	for (; n < CLIENTS_MAX; n++) {
+		fds[n] = (n % 2 == 0) ? conn(0) :
+		    conn_groups(1001, member, nitems(member));
+		expect_level(fds[n], "control");
+	}
+	/* Then nobody, root included. */
+	extra = conn(0);
+	ATF_CHECK_EQ(0, recv(extra, &b, 1, MSG_DONTWAIT));
+	close(extra);
+	/* A place freed: View again only below the 48. */
+	close(fds[0]);
+	turn();
+	extra = conn(1998);
+	ATF_CHECK_EQ(0, recv(extra, &b, 1, MSG_DONTWAIT));
+	close(extra);
+	for (n = 1; n < CLIENTS_MAX; n++)
+		close(fds[n]);
+	teardown();
+}
+
+/* No group bluetooth: root only, whatever the groups say. */
+ATF_TC_WITHOUT_HEAD(no_group);
+ATF_TC_BODY(no_group, tc)
+{
+	static const gid_t member[] = { 1001, GROUP };
+	int g, a;
+
+	setup_gid = CLIENT_NO_GROUP;
+	setup();
+	g = conn_groups(1001, member, nitems(member));
+	a = conn(0);
+	expect_level(g, "view");
+	expect_level(a, "control");
+	close(g);
+	close(a);
+	teardown();
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, levels);
@@ -1128,5 +1299,9 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, slow_client);
 	ATF_TP_ADD_TC(tp, descriptors);
 	ATF_TP_ADD_TC(tp, names);
+	ATF_TP_ADD_TC(tp, group_control);
+	ATF_TP_ADD_TC(tp, many_groups);
+	ATF_TP_ADD_TC(tp, kept_for_control);
+	ATF_TP_ADD_TC(tp, no_group);
 	return (atf_no_error());
 }

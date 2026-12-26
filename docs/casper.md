@@ -251,8 +251,15 @@ the next start replaces it.
     pw useradd _bluetooth -u 27 -g 27 -d /var/empty -s /usr/sbin/nologin \
         -c "Bluetooth Daemon"
 
-The group `bluetooth`, for the people allowed to use the client socket,
-comes with task E5.
+**The group** `bluetooth`, gid 28, holds the people allowed Control on
+the client socket (client.md, section 3; D113). It is made with `pw(8)`,
+and people are added to it, as root:
+
+    pw groupadd bluetooth -g 28
+    pw groupmod bluetooth -m <user>
+
+`bluetoothd` looks its number up before the sandbox; without the group,
+only root has Control, and the log says so at start.
 
 ## 8. What a taken-over `bluetoothd` can still do
 

@@ -47,6 +47,7 @@
 #include <err.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <pwd.h>
 #ifdef WITH_CASPER
 #include <libcasper.h>
@@ -84,7 +85,10 @@ priv_log(int prio, const char *msg)
 	log_msg(prio, "priv: %s", msg);
 }
 
-/* The client socket: a stale one is replaced; mode 0600 (section 2). */
+/*
+ * The client socket: a stale one is replaced.  Mode 0666: every request
+ * is checked against the client's level (client.md, sections 2 and 3).
+ */
 static int
 listen_socket(void)
 {
@@ -104,7 +108,7 @@ listen_socket(void)
 	if (bind(fd, (struct sockaddr *)&sun, sizeof(sun)) != 0)
 		err(1, "%s", CLIENT_PATH);
 	umask(old);
-	if (chmod(CLIENT_PATH, 0600) != 0 || listen(fd, 16) != 0)
+	if (chmod(CLIENT_PATH, 0666) != 0 || listen(fd, 16) != 0)
 		err(1, "%s", CLIENT_PATH);
 	return (fd);
 }
@@ -203,6 +207,8 @@ main(int argc, char *argv[])
 	char name[ENGINE_NAME_MAX + 1];
 	struct sandbox sb;
 	struct passwd *pw;
+	struct group *gr;
+	gid_t control_gid;
 	struct clients *cl;
 	struct daemon *d;
 	struct kevent k[4];
@@ -250,6 +256,16 @@ main(int argc, char *argv[])
 	if ((pw = getpwnam(SANDBOX_USER)) == NULL)
 		errx(1, "no user %s: pw useradd %s (docs/casper.md, 7)",
 		    SANDBOX_USER, SANDBOX_USER);
+	/* The group database cannot be read in the sandbox (section 3). */
+	if ((gr = getgrnam(CLIENT_GROUP)) != NULL)
+		control_gid = gr->gr_gid;
+	else {
+		control_gid = CLIENT_NO_GROUP;
+		log_msg(LOG_NOTICE, "no group %s: only root has Control "
+		    "(pw groupadd %s; docs/casper.md, 7)", CLIENT_GROUP,
+		    CLIENT_GROUP);
+	}
+	endgrent();
 	sb.store = store_open(pw);
 	sb.listen = listen_socket();
 	conf_open(adapter, sb.conf);
@@ -264,7 +280,7 @@ main(int argc, char *argv[])
 
 	/* Only now what comes from outside: settings, store, adapter. */
 	named = conf_name(sb.conf, name, sizeof(name));
-	if ((cl = clients_new(sb.listen)) == NULL)
+	if ((cl = clients_new(sb.listen, control_gid)) == NULL)
 		err(1, "clients");
 	if ((d = daemon_new(adapter, sb.store, named ? name : NULL,
 	    clients_event, cl)) == NULL)

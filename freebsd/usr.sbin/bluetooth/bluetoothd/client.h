@@ -33,8 +33,8 @@
  * A message is one packed nvlist ended with MSG_EOR, collected in pieces
  * and sent in pieces without waiting (section 2; K46, K11).  Each key of
  * a request is checked before it is read, and unknown keys are refused.
- * Root has Control and anyone else View (section 3); the socket itself
- * is 0600 until the group check comes (Phase 2a).
+ * Root and members of the group bluetooth have Control, anyone else
+ * View (section 3), so the socket is open to all, 0666 (section 2).
  *
  * The descriptors are in the clients' own kqueue: the main loop watches
  * clients_fd() and calls clients_run() when it is readable.
@@ -54,6 +54,9 @@
 #define	CLIENT_IN_MAX		8192	/* client.md, section 2 */
 #define	CLIENT_OUT_MAX		32768
 #define	CLIENTS_MAX		64	/* section 9 */
+#define	CLIENTS_CONTROL_KEPT	16	/* of them, for Control only */
+#define	CLIENT_NO_GROUP		((gid_t)-1)	/* no group bluetooth */
+#define	CLIENT_GROUP		"bluetooth"
 #define	CLIENT_REQUESTS_MAX	16
 #define	CLIENT_EVENTS_MAX	256
 #define	CLIENT_ITEMS_MAX	16	/* devices in one reply */
@@ -61,8 +64,11 @@
 
 struct clients;
 
-/* lfd: a listening SOCK_SEQPACKET socket, non-blocking. */
-struct clients	*clients_new(int lfd);
+/*
+ * lfd: a listening SOCK_SEQPACKET socket, non-blocking.  control_gid:
+ * the group whose members have Control, or CLIENT_NO_GROUP for root only.
+ */
+struct clients	*clients_new(int lfd, gid_t control_gid);
 /* The daemon whose events come to clients_event(). */
 void		 clients_attach(struct clients *c, struct daemon *d);
 void		 clients_free(struct clients *c);
@@ -80,8 +86,9 @@ void		 client_clean_name(const uint8_t *name, size_t len,
 		    char out[CLIENT_NAME_MAX + 1]);
 
 #ifdef CLIENT_TESTING
-/* The peer's user, from LOCAL_PEERCRED unless a test says otherwise. */
-extern int	(*client_peer_uid)(int fd, uid_t *uid);
+/* The peer's credentials, from LOCAL_PEERCRED unless a test says so. */
+struct xucred;
+extern int	(*client_peer_cred)(int fd, struct xucred *xu);
 #endif
 
 #endif /* !_CLIENT_H_ */

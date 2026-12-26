@@ -3605,6 +3605,32 @@ SHA-256 begins `f2d8852b7c7598a2`, byte-identical to
 the AX201 as `ubt0` all day, including after K188's USB reset. L3's
 "Done when" is met without installing anything.
 
+#### K196. Task E5: the socket open to all, the group `bluetooth` (2026-12-26, Tested; not yet on the laptop)
+`client.c`: the peer's whole `struct xucred` is read (`LOCAL_PEERCRED`),
+and `level_of()` gives Control to uid 0 or to a client with the group's
+number among its groups; a list of `XU_NGROUPS` (16) without it gives
+View, and the log says that `newgrp bluetooth` puts it first (K12, K47).
+`accept_all()` turns a View client away once 48 of the 64 places are
+taken (`CLIENTS_CONTROL_KEPT`), with a log line. `clients_new()` takes
+the group's number, or `CLIENT_NO_GROUP`. `bluetoothd.c` looks the group
+up with `getgrnam()` before the sandbox, logs once if there is none,
+and makes the socket 0666.
+
+Tests (client.md section 10): `group_control` (test 3: a member gets
+every Control request as root does, another user `not-permitted`),
+`many_groups` (test 4: listed among 16, cut off, and the effective
+group as after `newgrp`), `kept_for_control` (the 49th View client is
+closed, Control clients come in to 64, then nobody), `no_group` (root
+only); tests 5 and 7 ran unchanged. A first run failed one check of my
+own test, which expected `cancel` of a running scan to be refused; the
+scan's `cancelled` and the cancel's `ok`, as the root test has it, are
+right, and the test was corrected. Two breaks: the group never counted
+(`group_control` and `many_groups` failed, `kept_for_control` broken),
+no places kept (`kept_for_control` failed). Clean build, no warnings,
+`bluetoothd` SHA-256 begins `fc4f844595bd95f5`; 197 of 198 passed,
+`drop` skipped; the same under ASan and UBSan. The socket's mode is
+only read, in `listen_socket()`, until the laptop check.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -3726,6 +3752,7 @@ for, and are proposals until the owner or a test changes them.
 | D110 | Tasks E4a and L4 are done (K178, K179, K181 to K183): `bluetoothd` starts and stops through `bth`, refuses beside the base stack, leaves auto-connect off when stopped, is restarted by `daemon(8)`, and its devices come back by themselves after a crash. Decided by the owner | 3.5, 3.10 | K178 to K183 |
 | D111 | Task E4b is done (K184 to K188): `bluetoothd` waits for its adapter's graph, notices within 5 seconds when it goes or is built again, waits until `rc.d/bluetooth` has finished, and attaches again; both devices come back without pairing again. Decided by the owner | 3.5, 3.7 | K184 to K188 |
 | D112 | Tasks E4c and L3 are done (K194, K195): base's `hcsecd` and `bthidd` run on our kernel and the switch back needs no restart; the AX201 fix is kept as its own patch to `ng_ubt_intel.c`, and builds the `ng_ubt.ko` in use. Decided by the owner | 3.7 | K194, K195 |
+| D113 | Task E5 as written out: the client socket 0666; Control for root and members of the group `bluetooth`, gid 28, made with `pw` (D99, D100), its number looked up before the sandbox, root only without it; a full list of 16 groups without it gives View, logged; 16 of the 64 places kept for Control. Agreed by the owner | client.md 2, 3, 9; casper.md 7 | K12, K47 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

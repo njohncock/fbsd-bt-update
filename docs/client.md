@@ -41,7 +41,8 @@ by another of its unfinished requests.
 
 `/var/run/bluetoothd.sock`, type `SOCK_SEQPACKET`, mode 0666. Opening it to
 everyone is safe because permission is checked for each request (section 3).
-Until that check exists, as in the first milestone, the mode is 0600.
+In the first milestone, before that check, the mode was 0600; it is 0666
+since task E5.
 
 **A message is one packed nvlist, ended with `MSG_EOR`.**
 
