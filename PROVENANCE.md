@@ -4759,6 +4759,35 @@ the rest of the boot is normal. No `ubt0` either, since only
 The way back is another restart with `kernel.btupdate` chosen in the boot
 menu. Nothing is changed in `/boot` or `/etc`.
 
+#### K244. F1 on the laptop, step 4: the results (2026-12-27, Tested; one surprise)
+The owner restarted at 10:07; the normal kernel started by itself at
+10:08 (`kern.bootfile` `/boot/kernel/kernel`). As K243 expected,
+`/var/log/messages` holds, from `root` through `logger`,
+"/etc/rc: WARNING: Unable to load kernel module bthid", followed by
+"/etc/rc: WARNING: failed precmd routine for bth", which rc.subr adds
+when a `precmd` fails (not foreseen in K243, but its own doing). No
+`bluetoothd`; `bth_enable` is still `YES`. The boot is otherwise as
+the one before it: the same warnings in the kernel message buffer,
+104 then 106, the difference being those two lines.
+
+Not as expected: `ubt0` attached (`8087:0026`), and `ng_ubt.ko` is
+loaded from `/boot/kernel`, whose SHA-256 still begins
+`75ba994d1ddb4eed`, the stock module (K174). K174's "the normal kernel
+shows no `ubt0`" was read from the source, never seen. The stock
+`ubt_intel_probe()` (`releng/15.1`, `ng_ubt_intel.c` lines 240 to 251)
+attaches an 8260-family device only when Intel Read Version reports
+`fw_variant` 0x23, operational firmware; the code's own comment (lines
+33 to 37) says that firmware is loaded by `iwmbtfw`. The owner's view:
+it is left over from earlier, since this was a warm restart from
+`kernel.btupdate`, after a day of `fbsd-ble` and our stack, and the
+adapter keeps its firmware while the power stays on. Not checked: a
+start from power off would show whether the stock driver refuses it
+then. No HCI command was sent to the adapter.
+
+The `ng_hci` debug lines at the top of `dmesg` are from earlier boots,
+before the first `---<<BOOT>>---` in the buffer, not from this one.
+Read only; nothing changed. No addresses recorded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
