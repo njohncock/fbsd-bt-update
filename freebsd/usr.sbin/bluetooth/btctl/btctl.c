@@ -32,7 +32,7 @@
  *
  *	btctl devices
  *	btctl scan [seconds]
- *	btctl pair device [-y]
+ *	btctl pair device [-y] [-t seconds]
  *	btctl forget device
  *	btctl watch
  *	btctl connect device
@@ -77,13 +77,14 @@
 static int			 fd;
 static uint64_t			 next_id = 1;
 static volatile sig_atomic_t	 stop;
+static struct match_list	*found_into;	/* pair by name (D129) */
 
 static void
 usage(void)
 {
 	fprintf(stderr, "usage: btctl devices\n"
 	    "       btctl scan [seconds]\n"
-	    "       btctl pair device [-y]\n"
+	    "       btctl pair device [-y] [-t seconds]\n"
 	    "       btctl forget device\n"
 	    "       btctl watch\n"
 	    "       btctl connect device\n"
@@ -231,8 +232,19 @@ wait_reply(uint64_t id, int timeout_ms)
 		if (nvlist_exists_string(m, "event")) {
 			const char *e = nvlist_get_string(m, "event");
 
-			if (strcmp(e, "found") == 0)
+			if (strcmp(e, "found") == 0) {
 				print_device(m);
+				if (found_into != NULL &&
+				    nvlist_exists_string(m, "device") &&
+				    match_list_put(found_into,
+				    nvlist_get_string(m, "device"),
+				    nvlist_exists_string(m, "name") ?
+				    nvlist_get_string(m, "name") : NULL,
+				    nvlist_exists_number(m, "signal") ?
+				    (int)(int64_t)nvlist_get_number(m,
+				    "signal") : 127) != 0)
+					err(1, "match_list_put");
+			}
 			else if (strcmp(e, "question") == 0 &&
 			    strcmp(str(m, "kind"), "show-code") == 0)
 				printf("Type %s on the device, then Enter.\n",
@@ -438,8 +450,19 @@ cmd_scan(int seconds)
 	nvlist_destroy(m);
 }
 
-static void
-cmd_pair(const char *dev, bool yes)
+/* Milliseconds on a clock that only goes forward. */
+static int64_t
+now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ((int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+/* Pairs the device with ID dev: the reply's error word. */
+static char *
+pair_id(const char *dev, bool yes)
 {
 	nvlist_t *req;
 	char *word, line[16];
@@ -466,6 +489,110 @@ cmd_pair(const char *dev, bool yes)
 		nvlist_add_bool(req, "agreed", true);
 		word = call(req, NULL);
 	}
+	return (word);
+}
+
+/*
+ * Scans up to seconds for a device called name, waits PAIR_SETTLE_MS
+ * after the first to catch a second, and pairs the one there is while
+ * the scan runs (D129).
+ */
+#define	PAIR_SETTLE_MS	2000
+
+static void
+pair_by_scan(const char *name, bool yes, int seconds)
+{
+	struct match_list l;
+	nvlist_t *req, *m;
+	uint64_t id;
+	int64_t end;
+	size_t i;
+	char *word;
+	int found;
+
+	memset(&l, 0, sizeof(l));
+	found_into = &l;
+	printf("Scanning up to %d seconds for \"%s\"...\n", seconds, name);
+	req = request("scan");
+	id = nvlist_get_number(req, "id");
+	put(req);
+	end = now_ms() + (int64_t)seconds * 1000;
+	found = MATCH_NONE;
+	while (!stop && now_ms() < end) {
+		if ((m = wait_reply(id, 250)) != NULL)
+			errx(1, "scan: %s", nvlist_get_string(m, "error"));
+		if (found == MATCH_NONE &&
+		    (found = match_device(name, l.d, l.n)) != MATCH_NONE &&
+		    end > now_ms() + PAIR_SETTLE_MS)
+			end = now_ms() + PAIR_SETTLE_MS;
+	}
+	found_into = NULL;
+	found = match_device(name, l.d, l.n);
+	word = NULL;
+	if (found >= 0 && !stop)
+		word = pair_id(l.d[found].id, yes);
+	req = request("cancel");
+	nvlist_add_number(req, "request", id);
+	put(req);
+	while ((m = wait_reply(id, -1)) == NULL)
+		;
+	nvlist_destroy(m);
+	if (stop)
+		errx(1, "stopped");
+	if (found == MATCH_SEVERAL) {
+		fprintf(stderr, "btctl: more than one device is called "
+		    "\"%s\"; give one of their IDs:\n", name);
+		for (i = 0; i < l.n; i++)
+			if (match_device(name, &l.d[i], 1) == 0)
+				fprintf(stderr, "  %s  %s\n", l.d[i].id,
+				    l.d[i].name);
+		exit(1);
+	}
+	if (found == MATCH_NONE)
+		errx(1, "no device called \"%s\" was found in %d seconds; "
+		    "is it in pairing mode?", name, seconds);
+	match_list_free(&l);
+	check(word, "pair");
+	printf("paired\n");
+}
+
+/*
+ * pair takes an ID, the name or alias of a known device (to pair it
+ * again), or the name of a device to scan for (D129).
+ */
+static void
+cmd_pair(const char *dev, bool yes, int seconds)
+{
+	struct known k;
+	size_t i;
+	char *word;
+	int found;
+
+	if (!match_is_id(dev)) {
+		memset(&k, 0, sizeof(k));
+		each_device(add_known, &k);
+		found = match_device(dev, k.d, k.n);
+		for (i = 0; i < k.n; i++) {
+			free((char *)(uintptr_t)k.d[i].id);
+			free((char *)(uintptr_t)k.d[i].name);
+			free((char *)(uintptr_t)k.d[i].alias);
+		}
+		free(k.d);
+		if (found == MATCH_NONE) {
+			pair_by_scan(dev, yes, seconds);
+			return;
+		}
+	}
+	{
+		char id[MATCH_ID_LEN + 1];
+
+		resolve(dev, id);
+		word = pair_id(id, yes);
+	}
+	if (strcmp(word, "no-device") == 0)
+		errx(1, "pair: no-device: a scan's devices are kept a minute "
+		    "after it ends;\nscan again, or pair by name: btctl pair "
+		    "\"name\"");
 	check(word, "pair");
 	printf("paired\n");
 }
@@ -610,6 +737,28 @@ cmd_watch(void)
 		(void)wait_reply(0, 500);	/* events only */
 }
 
+/* pair device [-y] [-t seconds]: the scan lasts 30 seconds by default. */
+static void
+pair_args(int argc, char *argv[])
+{
+	const char *errstr;
+	bool yes = false;
+	int i, seconds = 30;
+
+	for (i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "-y") == 0)
+			yes = true;
+		else if (strcmp(argv[i], "-t") == 0 && i + 1 < argc) {
+			seconds = (int)strtonum(argv[++i], 1, 600, &errstr);
+			if (errstr != NULL)
+				errx(2, "-t %s: %s (1 to 600 seconds)",
+				    argv[i], errstr);
+		} else
+			usage();
+	}
+	cmd_pair(argv[0], yes, seconds);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -644,9 +793,8 @@ main(int argc, char *argv[])
 		cmd_devices();
 	else if (strcmp(argv[1], "scan") == 0 && argc <= 3)
 		cmd_scan(argc == 3 ? atoi(argv[2]) : 10);
-	else if (strcmp(argv[1], "pair") == 0 && (argc == 3 || (argc == 4 &&
-	    strcmp(argv[3], "-y") == 0)))
-		cmd_pair(argv[2], argc == 4);
+	else if (strcmp(argv[1], "pair") == 0 && argc >= 3)
+		pair_args(argc - 2, argv + 2);
 	else if (strcmp(argv[1], "forget") == 0 && argc == 3)
 		cmd_forget(argv[2]);
 	else if (strcmp(argv[1], "watch") == 0 && argc == 2)

@@ -1,9 +1,40 @@
 # Changing a device's settings
 
-**Status: works since tasks E6a and E6b,** for the commands shown here. The manual page
+**Status: works since tasks E6a, E6b and E9,** for the commands shown here. The manual page
 `btctl(1)` will carry these instructions too, once there is one.
 
 You need to be root or a member of the `bluetooth` group.
+
+## Pairing a device
+
+Put the device in pairing mode first, then either:
+
+**Pair it by its name, in one command:**
+
+```sh
+btctl pair "KM BT5.0" -y
+```
+
+`btctl` scans for up to 30 seconds (`-t seconds` changes that), and pairs the
+device once it is seen. If two devices nearby have that name, it pairs
+neither and lists both with their IDs: pair one by its ID instead. `-y`
+agrees in advance for a device that pairs without a code; without it,
+`btctl` asks.
+
+**Or scan, then pair by ID:**
+
+```sh
+btctl scan 20
+btctl pair 0123456789abcdef0123456789abcdef -y
+```
+
+A scan's devices are kept for a minute after it ends. A device in pairing
+mode usually keeps its address for longer than that, until its pairing mode
+is started again. If `pair` answers `no-device`, scan again, or pair by name.
+
+To pair a known device again, `btctl forget` it first, then pair it as above:
+a device often takes a new address when its pairing mode starts, and a
+known device's name names its old record.
 
 ## Reconnecting automatically
 

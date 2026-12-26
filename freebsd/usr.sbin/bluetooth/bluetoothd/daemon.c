@@ -73,6 +73,7 @@ struct dev {
 	uint16_t		appearance;
 	int8_t			rssi;
 	time_t			found_at;
+	time_t			found_until;	/* found: 0 while scanned */
 	int			nsvc;
 	struct engine_hid_service *svc[SERVICES_MAX];
 };
@@ -270,6 +271,17 @@ by_num(struct daemon *d, uint32_t num)
 	return (NULL);
 }
 
+/*
+ * A found device whose scan ended DAEMON_FOUND_KEEP seconds ago, and is
+ * not being paired, is gone (D129).
+ */
+static bool
+expired(const struct daemon *d, const struct dev *v)
+{
+	return (!v->known && v->found_until != 0 &&
+	    v->found_until <= NOW() && (!d->p.active || v->num != d->p.num));
+}
+
 static struct dev *
 by_id(struct daemon *d, const uint8_t id[DAEMON_ID_SIZE])
 {
@@ -278,7 +290,7 @@ by_id(struct daemon *d, const uint8_t id[DAEMON_ID_SIZE])
 	for (i = 0; i < DEVS_MAX; i++)
 		if (d->devs[i].used &&
 		    memcmp(d->devs[i].rec.id, id, DAEMON_ID_SIZE) == 0)
-			return (&d->devs[i]);
+			return (expired(d, &d->devs[i]) ? NULL : &d->devs[i]);
 	return (NULL);
 }
 
@@ -618,12 +630,15 @@ detach(struct daemon *d)
 	tell_adapter(d, true);
 }
 
+static void	expire_found(struct daemon *);
+
 void
 daemon_check(struct daemon *d)
 {
 	uint32_t id;
 	int error;
 
+	expire_found(d);
 	if (d->le != NULL) {
 		if ((error = le_adapter_id(d->adapter, &id)) == 0 &&
 		    id == le_node_id(d->le))
@@ -819,6 +834,8 @@ found(struct daemon *d, const struct engine_found *f)
 		memcpy(v->rec.addr, f->addr, ENGINE_ADDR_SIZE);
 		v->found_at = NOW() - 1;
 	}
+	if (!v->known)
+		v->found_until = 0;	/* kept while this scan runs */
 	if (!v->known && f->name_len > 0) {
 		memcpy(v->rec.name, f->name, f->name_len);
 		v->rec.name_len = f->name_len;
@@ -843,15 +860,30 @@ found(struct daemon *d, const struct engine_found *f)
 	}
 }
 
-/* Found devices end with their scan, unless they are being paired. */
+/*
+ * Found devices outlive their scan by DAEMON_FOUND_KEEP seconds (D129):
+ * a device's pairing mode outlasts a short scan, and its address
+ * changes only when pairing mode starts again, so its ID is still good.
+ */
 static void
 scan_ended(struct daemon *d)
 {
+	time_t until = NOW() + DAEMON_FOUND_KEEP;
 	int i;
 
 	for (i = 0; i < DEVS_MAX; i++)
 		if (d->devs[i].used && !d->devs[i].known &&
-		    (!d->p.active || d->devs[i].num != d->p.num))
+		    d->devs[i].found_until == 0)
+			d->devs[i].found_until = until;
+}
+
+static void
+expire_found(struct daemon *d)
+{
+	int i;
+
+	for (i = 0; i < DEVS_MAX; i++)
+		if (d->devs[i].used && expired(d, &d->devs[i]))
 			dev_free(&d->devs[i]);
 }
 

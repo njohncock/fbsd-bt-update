@@ -26,6 +26,8 @@
  */
 
 #include <ctype.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "match.h"
@@ -41,6 +43,70 @@ match_is_id(const char *arg)
 		if (!isxdigit((unsigned char)arg[i]))
 			return (false);
 	return (true);
+}
+
+int
+match_list_put(struct match_list *l, const char *id, const char *name,
+    int signal)
+{
+	struct match_dev *d;
+	char *nid, *nname;
+	size_t i;
+	int *s;
+
+	for (i = 0; i < l->n; i++)
+		if (strcmp(l->d[i].id, id) == 0)
+			break;
+	if (i == l->n) {
+		if (l->n == l->cap) {
+			if ((d = reallocarray(l->d, l->cap + 16,
+			    sizeof(*d))) == NULL)
+				return (-1);
+			l->d = d;
+			if ((s = reallocarray(l->signal, l->cap + 16,
+			    sizeof(*s))) == NULL)
+				return (-1);
+			l->signal = s;
+			l->cap += 16;
+		}
+		if ((nid = strdup(id)) == NULL)
+			return (-1);
+		if ((nname = strdup("")) == NULL) {
+			free(nid);
+			return (-1);
+		}
+		l->d[i].id = nid;
+		l->d[i].name = nname;
+		l->d[i].alias = NULL;
+		l->signal[i] = 127;
+		l->n++;
+	}
+	if (name != NULL && name[0] != '\0' &&
+	    strcmp(l->d[i].name, name) != 0) {
+		if ((nname = strdup(name)) == NULL)
+			return (-1);
+		free((char *)(uintptr_t)l->d[i].name);
+		l->d[i].name = nname;
+	}
+	if (signal != 127)
+		l->signal[i] = signal;
+	return (0);
+}
+
+void
+match_list_free(struct match_list *l)
+{
+	size_t i;
+
+	for (i = 0; i < l->n; i++) {
+		free((char *)(uintptr_t)l->d[i].id);
+		free((char *)(uintptr_t)l->d[i].name);
+	}
+	free(l->d);
+	free(l->signal);
+	l->d = NULL;
+	l->signal = NULL;
+	l->n = l->cap = 0;
 }
 
 int

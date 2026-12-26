@@ -53,7 +53,8 @@
 #include "engine.h"
 
 #define	DAEMON_ID_SIZE		DEVICE_STORE_ID_SIZE
-#define	DAEMON_FOUND_MAX	64	/* found devices kept during a scan */
+#define	DAEMON_FOUND_MAX	64	/* found devices kept at once */
+#define	DAEMON_FOUND_KEEP	60	/* seconds they outlive their scan (D129) */
 
 struct daemon_device {
 	uint8_t		id[DAEMON_ID_SIZE];

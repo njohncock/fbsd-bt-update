@@ -4474,6 +4474,42 @@ other boxes: every privileged action goes through `bluetoothd.casper`,
 as capability mode leaves no other way (1); the adapted tests pass
 (K225). No addresses recorded. The laptop stays on this `bluetoothd`.
 
+#### K229. E9 written and tested (2026-12-26, Tested)
+As D129. `daemon.c`: a found device gets `found_until` when its scan ends,
+`DAEMON_FOUND_KEEP` (60) seconds on, and 0 again when a scan reports it;
+`expired()` says it is gone once that time has come, unless it is being
+paired; `by_id()` gives NULL for it, and `daemon_check()` frees it first
+thing, as the rest of that function returns early when the adapter is
+fine. A device re-found by its address after its time but before the
+check takes it up again with its old ID, its address being the same
+device's. `btctl`: `pair device [-y] [-t seconds]`; an ID, or a known
+device's name or alias, as for the other commands; any other name is
+scanned for (30 s, `-t` 1 to 600), with `PAIR_SETTLE_MS` 2000 after the
+first match, refused with the IDs listed when two or more share it, and
+paired while the scan runs; `no-device` for an ID says to scan again or
+pair by name. The found list is `match_list_put()` in `match.c`: one entry
+for each ID, a name taken from the first report that has one, an empty one
+never replacing it. client.md section 4 and settings.md ("Pairing a
+device") changed; settings.md says to forget a device before pairing it
+again, as a known name names its old record and a device often takes a new
+address in pairing mode, which `pair` by a known name does not handle.
+Tests: `scanning` extended (pair at 59 s; a pairing past the minute; gone
+at 61 s, looked up both before and after the check; re-found by a later
+scan keeps its ID past the minute while scanned; freed by the check, so
+found again it gets a new ID), new `found_kept_while_pairing`, and
+`match_test`'s `found_list` and `found_list_grows`. Build, no warnings:
+214 of 215, `drop` skipped, and `btctl` 5 of 5; the same under ASan and
+UBSan, no reports. Ten breaks, each caught: the scan's end freeing at
+once, devices kept for ever, pairing not protecting a device (caught only
+by `found_kept_while_pairing`; a failed pairing's reply looks the same
+either way), a re-found device's time not stopped, lookups not checking
+the time, the check not freeing, the time ending a second late, the list
+not keeping one entry for each ID, an empty name replacing one, and an
+unknown signal replacing a known one. Three breaks first reported `passed`
+from stale binaries, the source and the last build falling in the same
+second; rerun a second apart. `btctl pair NAME`'s scan and the choice in
+it are compiled only, for the laptop. `bluetoothd` `9c41576b644b950c`, `btctl` `9cffef5e7429167c`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

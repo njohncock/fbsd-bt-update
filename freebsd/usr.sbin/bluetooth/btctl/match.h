@@ -53,4 +53,20 @@ bool	match_is_id(const char *arg);
  */
 int	match_device(const char *arg, const struct match_dev *devs, size_t n);
 
+/*
+ * The devices a scan has found so far, one entry for each ID (task E9,
+ * D129): a later report with a name gives the entry its name.  Its
+ * entries have no alias, so match_device() chooses among them by name.
+ */
+struct match_list {
+	struct match_dev	*d;
+	int			*signal;	/* dBm; 127 if not known */
+	size_t			 n, cap;
+};
+
+/* Adds id, or updates it: 0, or -1 with errno if out of memory. */
+int	match_list_put(struct match_list *l, const char *id, const char *name,
+	    int signal);
+void	match_list_free(struct match_list *l);
+
 #endif /* !_MATCH_H_ */

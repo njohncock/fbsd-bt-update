@@ -93,8 +93,11 @@ not take it apart.
 - For a known device it is the random ID in its record. It stays the same
   across restarts, belongs to one adapter, and is the one given to
   `/dev/bthid`, so a client can match it to the input device.
-- For a device only found by scanning, it is valid until that scan ends, or
-  until pairing or connecting gives the device a record, which keeps the ID.
+- For a device only found by scanning, it is valid until 60 seconds after
+  that scan ends (D129), or until pairing or connecting gives the device a
+  record, which keeps the ID. A device seen again by a later scan inside the
+  60 seconds keeps its ID, and its 60 seconds start again when that scan
+  ends. A device being paired is kept until the pairing ends.
 
 **Adapters** are named by their Bluetooth address, as text. Where `adapter` is
 optional, leaving it out means the default one.

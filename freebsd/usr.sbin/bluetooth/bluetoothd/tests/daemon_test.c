@@ -495,7 +495,28 @@ ATF_TC_BODY(starting, tc)
 	stop();
 }
 
-/* Found devices: an ID each, once a second, gone when the scan ends. */
+/* The scanning test's device is found again. */
+static void
+find_thing(void)
+{
+	struct engine_event *f = mk(ENGINE_FOUND, 0);
+
+	f->found.addr_type = ENGINE_ADDR_RANDOM;
+	f->found.addr[0] = 0x55;
+	f->found.addr[5] = 0xc0;
+	fake_event(f);
+}
+
+static void
+scan_off(uint32_t req)
+{
+	ATF_CHECK_EQ(0, daemon_scan(D, req, false));
+	ev_done(fake.scan_req, 0);
+	run();
+	check_reply(req, 0);
+}
+
+/* Found devices: an ID each, once a second, gone a minute after the scan. */
 ATF_TC_WITHOUT_HEAD(scanning);
 ATF_TC_BODY(scanning, tc)
 {
@@ -559,16 +580,77 @@ ATF_TC_BODY(scanning, tc)
 		ATF_CHECK(memcmp(e->device.id, a.id, sizeof(a.id)) == 0);
 		ATF_CHECK(e->device.paired);
 	}
-	/* The scan ends: found devices with it. */
+	/*
+	 * The scan ends: found devices outlive it by DAEMON_FOUND_KEEP
+	 * seconds (D129), then are gone, both when looked up and from the
+	 * table.
+	 */
 	ATF_CHECK_EQ(0, daemon_scan(D, 11, false));
 	ATF_CHECK(!fake.scan_on);
 	ev_done(fake.scan_req, 0);
 	run();
 	check_reply(11, 0);
+	now_ += DAEMON_FOUND_KEEP - 1;
+	daemon_check(D);
 	ATF_CHECK_EQ(0, daemon_pair(D, 12, id, true, true));
+	ATF_REQUIRE_EQ(1, fake.npair);
+	/* Being paired, it stays past the time; failing, it goes. */
+	now_ += 2;
+	daemon_check(D);
+	ev_done(fake.pair_req, EIO);
 	run();
-	check_reply(12, ENOENT);
-	ATF_CHECK_EQ(0, fake.npair);
+	check_reply(12, EIO);
+	ATF_CHECK_EQ(0, daemon_pair(D, 13, id, true, true));
+	run();
+	check_reply(13, ENOENT);
+	ATF_CHECK_EQ(1, fake.npair);
+	/* A new scan sees it again: kept as long again after it. */
+	ATF_CHECK_EQ(0, daemon_scan(D, 14, true));
+	ev_done(fake.scan_req, 0);
+	run();
+	check_reply(14, 0);
+	find_thing();
+	run();
+	if ((e = next(DAEMON_FOUND)) != NULL)
+		memcpy(id, e->device.id, sizeof(id));
+	scan_off(15);
+	/* Seen by a later scan inside the minute: its time stops. */
+	now_ += DAEMON_FOUND_KEEP - 10;
+	ATF_CHECK_EQ(0, daemon_scan(D, 16, true));
+	ev_done(fake.scan_req, 0);
+	run();
+	check_reply(16, 0);
+	now_++;
+	find_thing();
+	run();
+	if ((e = next(DAEMON_FOUND)) != NULL)
+		ATF_CHECK(memcmp(e->device.id, id, sizeof(id)) == 0);
+	now_ += DAEMON_FOUND_KEEP + 5;
+	daemon_check(D);
+	now_++;
+	find_thing();
+	run();
+	if ((e = next(DAEMON_FOUND)) != NULL)
+		ATF_CHECK_MSG(memcmp(e->device.id, id, sizeof(id)) == 0,
+		    "seen while scanning, it must keep its ID");
+	scan_off(17);
+	/* Past the minute, looked up before the check runs: gone. */
+	now_ += DAEMON_FOUND_KEEP;
+	ATF_CHECK_EQ(0, daemon_pair(D, 18, id, true, true));
+	run();
+	check_reply(18, ENOENT);
+	/* And freed by the check: found again, it gets a new ID. */
+	daemon_check(D);
+	ATF_CHECK_EQ(0, daemon_scan(D, 19, true));
+	ev_done(fake.scan_req, 0);
+	run();
+	check_reply(19, 0);
+	find_thing();
+	run();
+	if ((e = next(DAEMON_FOUND)) != NULL)
+		ATF_CHECK_MSG(memcmp(e->device.id, id, sizeof(id)) != 0,
+		    "an expired device must leave the table");
+	scan_off(20);
 	no_more();
 	stop();
 }
@@ -709,6 +791,51 @@ ATF_TC_BODY(pairing, tc)
 	check_reply(21, 0);
 	ATF_CHECK_EQ(2, (int)daemon_devices(D, list, 8));
 	no_more();
+	stop();
+}
+
+/*
+ * A pairing started in a found device's last second goes on past the
+ * minute (D129): the device is not freed under it, and it is saved.
+ */
+ATF_TC_WITHOUT_HEAD(found_kept_while_pairing);
+ATF_TC_BODY(found_kept_while_pairing, tc)
+{
+	const struct daemon_event *e;
+	uint8_t id[DAEMON_ID_SIZE];
+	uint32_t n;
+
+	start();
+	find_new(0x66, id);
+	scan_off(2);
+	now_ += DAEMON_FOUND_KEEP - 1;
+	daemon_check(D);
+	ATF_CHECK_EQ(0, daemon_pair(D, 3, id, true, true));
+	ATF_REQUIRE_EQ(1, fake.npair);
+	n = fake.pair_dev.dev;
+	now_ += 10;
+	daemon_check(D);
+	ev(ENGINE_CONNECTED, n);
+	ev_keys(fake.pair_req, n, 0x77);
+	ev(ENGINE_SECURED, n);
+	ev_done(fake.pair_req, 0);
+	run();
+	check_reply(3, 0);
+	/* Other events (the adapter's, from the checks) may come first. */
+	while (iE < nE && E[iE].kind != DAEMON_DEVICE)
+		iE++;
+	if ((e = next(DAEMON_DEVICE)) != NULL) {
+		ATF_CHECK(memcmp(e->device.id, id, sizeof(id)) == 0);
+		ATF_CHECK(e->device.paired);
+	}
+	/* Paired, it has a record: no longer a found device to expire. */
+	now_ += DAEMON_FOUND_KEEP * 2;
+	daemon_check(D);
+	ATF_CHECK_EQ(0, daemon_forget(D, 4, id));
+	run();
+	while (iE < nE && E[iE].kind != DAEMON_REPLY)
+		iE++;
+	check_reply(4, 0);
 	stop();
 }
 
@@ -2241,6 +2368,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, starting);
 	ATF_TP_ADD_TC(tp, scanning);
 	ATF_TP_ADD_TC(tp, pairing);
+	ATF_TP_ADD_TC(tp, found_kept_while_pairing);
 	ATF_TP_ADD_TC(tp, needs_confirmation);
 	ATF_TP_ADD_TC(tp, pairing_not_saved);
 	ATF_TP_ADD_TC(tp, pairing_requests);

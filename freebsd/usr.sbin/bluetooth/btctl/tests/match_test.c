@@ -30,6 +30,9 @@
  * is; otherwise a name or alias that must be one device's only.
  */
 
+#include <stdio.h>
+#include <string.h>
+
 #include <atf-c.h>
 
 #include "match.h"
@@ -82,10 +85,75 @@ ATF_TC_BODY(alias_and_name, tc)
 	ATF_CHECK_EQ(1, match_device("Trackball", d, 2));
 }
 
+/*
+ * A scan's found devices (D129): one entry for each ID, its name from the
+ * first report that has one, chosen among by name.
+ */
+#define	ID_A	"0123456789abcdef0123456789abcdef"
+#define	ID_B	"fedcba9876543210fedcba9876543210"
+#define	ID_C	"00000000000000000000000000000001"
+
+ATF_TC_WITHOUT_HEAD(found_list);
+ATF_TC_BODY(found_list, tc)
+{
+	struct match_list l;
+
+	memset(&l, 0, sizeof(l));
+	/* Found before its name came: no match yet. */
+	ATF_REQUIRE_EQ(0, match_list_put(&l, ID_A, NULL, -60));
+	ATF_CHECK_EQ(1, (int)l.n);
+	ATF_CHECK_EQ(MATCH_NONE, match_device("KM BT5.0", l.d, l.n));
+	/* The same ID with its name: still one entry, now matched. */
+	ATF_REQUIRE_EQ(0, match_list_put(&l, ID_A, "KM BT5.0", 127));
+	ATF_CHECK_EQ(1, (int)l.n);
+	ATF_CHECK_EQ(0, match_device("KM BT5.0", l.d, l.n));
+	ATF_CHECK_EQ(-60, l.signal[0]);		/* 127: not known, kept */
+	/* An empty name does not take a name away. */
+	ATF_REQUIRE_EQ(0, match_list_put(&l, ID_A, "", -50));
+	ATF_CHECK_EQ(0, match_device("KM BT5.0", l.d, l.n));
+	ATF_CHECK_EQ(-50, l.signal[0]);
+	/* Another device, another name. */
+	ATF_REQUIRE_EQ(0, match_list_put(&l, ID_B, "Speaker", -70));
+	ATF_CHECK_EQ(2, (int)l.n);
+	ATF_CHECK_EQ(0, match_device("KM BT5.0", l.d, l.n));
+	ATF_CHECK_EQ(1, match_device("Speaker", l.d, l.n));
+	/* Not a prefix, and case counts. */
+	ATF_CHECK_EQ(MATCH_NONE, match_device("KM", l.d, l.n));
+	ATF_CHECK_EQ(MATCH_NONE, match_device("km bt5.0", l.d, l.n));
+	/* A second device with the same name: refused. */
+	ATF_REQUIRE_EQ(0, match_list_put(&l, ID_C, "KM BT5.0", -80));
+	ATF_CHECK_EQ(MATCH_SEVERAL, match_device("KM BT5.0", l.d, l.n));
+	match_list_free(&l);
+	ATF_CHECK_EQ(0, (int)l.n);
+	ATF_CHECK(l.d == NULL);
+}
+
+/* Many devices: the list grows past its first allocation. */
+ATF_TC_WITHOUT_HEAD(found_list_grows);
+ATF_TC_BODY(found_list_grows, tc)
+{
+	struct match_list l;
+	char id[MATCH_ID_LEN + 1], name[16];
+	int i;
+
+	memset(&l, 0, sizeof(l));
+	for (i = 0; i < 100; i++) {
+		snprintf(id, sizeof(id), "%032x", i);
+		snprintf(name, sizeof(name), "Device %d", i);
+		ATF_REQUIRE_EQ(0, match_list_put(&l, id, name, -i));
+	}
+	ATF_CHECK_EQ(100, (int)l.n);
+	ATF_CHECK_EQ(73, match_device("Device 73", l.d, l.n));
+	ATF_CHECK_EQ(-73, l.signal[73]);
+	match_list_free(&l);
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, ids);
 	ATF_TP_ADD_TC(tp, names);
 	ATF_TP_ADD_TC(tp, alias_and_name);
+	ATF_TP_ADD_TC(tp, found_list);
+	ATF_TP_ADD_TC(tp, found_list_grows);
 	return (atf_no_error());
 }
