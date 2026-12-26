@@ -973,6 +973,59 @@ ATF_TC_BODY(hid_mouse, tc)
 	ATF_CHECK(send(FB[0].peer, "x", 1, 0) < 0);	/* closed at exit */
 }
 
+/*
+ * Task E7 (D125, part 4): reports of every length go to the input device
+ * whole; a length beyond the data, another service or another device
+ * write nothing; and the mouse is still served.
+ */
+ATF_TC_WITHOUT_HEAD(hid_report_lengths);
+ATF_TC_BODY(hid_report_lengths, tc)
+{
+	struct device_store_device a;
+	struct engine_event *e;
+	uint8_t data[ENGINE_HID_MAX], buf[ENGINE_HID_MAX + 8];
+	uint32_t n;
+	size_t len, i;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	n = mouse_ready(0xa1);
+	ATF_REQUIRE_EQ(1, ncreate);
+	for (i = 0; i < sizeof(data); i++)
+		data[i] = (uint8_t)(i * 7 + 1);
+	for (len = 0; len <= ENGINE_HID_MAX; len++) {
+		ev_report(n, 0, data, len);
+		run();
+		if (len == 0) {
+			ATF_CHECK_EQ(-1, fb_report(&FB[0], buf, sizeof(buf)));
+			continue;
+		}
+		ATF_CHECK_EQ_MSG((ssize_t)len, fb_report(&FB[0], buf,
+		    sizeof(buf)), "length %zu", len);
+		ATF_CHECK(memcmp(buf, data, len) == 0);
+	}
+	e = mk(ENGINE_HID_REPORT, n);
+	e->report.len = ENGINE_HID_MAX + 1;
+	memcpy(e->report.data, data, sizeof(data));
+	fake_event(e);
+	e = mk(ENGINE_HID_REPORT, n);
+	e->report.len = UINT16_MAX;
+	memcpy(e->report.data, data, sizeof(data));
+	fake_event(e);
+	ev_report(n, -1, data, 3);
+	ev_report(n, 1, data, 3);
+	ev_report(n, 1000, data, 3);
+	ev_report(n + 100, 0, data, 3);
+	run();
+	ATF_CHECK_EQ(-1, fb_report(&FB[0], buf, sizeof(buf)));
+	ev_report(n, 0, "\x01\x05\xfb", 3);
+	run();
+	ATF_CHECK_EQ(3, fb_report(&FB[0], buf, sizeof(buf)));
+	no_more();
+	stop();
+}
+
 /* Asleep and back: the same input device, its link down and up. */
 ATF_TC_WITHOUT_HEAD(hid_sleep);
 ATF_TC_BODY(hid_sleep, tc)
@@ -2194,6 +2247,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, key_refused);
 	ATF_TP_ADD_TC(tp, forgetting);
 	ATF_TP_ADD_TC(tp, hid_mouse);
+	ATF_TP_ADD_TC(tp, hid_report_lengths);
 	ATF_TP_ADD_TC(tp, hid_sleep);
 	ATF_TP_ADD_TC(tp, adapter_waits);
 	ATF_TP_ADD_TC(tp, adapter_gone);

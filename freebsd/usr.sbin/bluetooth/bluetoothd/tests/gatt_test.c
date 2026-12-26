@@ -672,6 +672,19 @@ opcode_only(uint8_t *p, size_t *n)
 		*n = 1;
 }
 
+/*
+ * A list whose last entry is one octet short (task E7): Find Information
+ * (0x05), Read By Type (0x09) and Read By Group Type (0x11) Responses,
+ * Part F, 3.4.3.2, 3.4.4.2 and 3.4.4.10.
+ */
+static void
+last_entry_cut(uint8_t *p, size_t *n)
+{
+
+	if ((p[0] == 0x05 || p[0] == 0x09 || p[0] == 0x11) && *n > 2)
+		(*n)--;
+}
+
 static void
 check_protocol_error(corrupt_fn *fn, int what)
 {
@@ -686,9 +699,12 @@ check_protocol_error(corrupt_fn *fn, int what)
 		    NULL) == 0);
 	else if (what == 1)
 		ATF_REQUIRE(gatt_read(c, h_battery, on_read, NULL) == 0);
-	else
+	else if (what == 2)
 		ATF_REQUIRE(gatt_discover_characteristics(c, h_hid,
 		    h_hid_end, on_char, on_done, NULL) == 0);
+	else
+		ATF_REQUIRE(gatt_discover_descriptors(c, h_report + 1, h_ref,
+		    on_desc, on_done, NULL) == 0);
 	simdev_run(c);
 	ATF_CHECK_EQ(1, R.done);
 	ATF_CHECK_EQ(GATT_ERR_PROTOCOL, R.error);
@@ -706,6 +722,9 @@ ATF_TC_BODY(bad_responses, tc)
 	check_protocol_error(out_of_range, 2);
 	check_protocol_error(opcode_only, 0);
 	check_protocol_error(opcode_only, 2);
+	check_protocol_error(last_entry_cut, 0);
+	check_protocol_error(last_entry_cut, 2);
+	check_protocol_error(last_entry_cut, 3);
 }
 
 ATF_TC_WITHOUT_HEAD(unexpected_response);

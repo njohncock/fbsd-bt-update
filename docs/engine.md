@@ -40,7 +40,9 @@ that is done over the air, and nothing about clients, files or permissions.
    turn of the main loop. *Why: otherwise a device can disappear while the
    code that asked is still using it.*
 3. **Every request ends exactly once,** with success or one error, also when
-   it is cancelled, the link drops or the adapter vanishes.
+   it is cancelled, the link drops or the adapter vanishes. Every wait for
+   the radio has a limit, so that a lost event cannot hold a request: 45
+   seconds for Encryption Change, after which the link is ended (K226).
 4. **Calls and events carry plain data and a device number,** never pointers
    into the other side. *Why: an engine could then run in a process of its own
    for each device later (roadmap 3.6).*

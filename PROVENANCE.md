@@ -4323,6 +4323,88 @@ to the end; the owner: both stopped. 10 s: `btctl adapter on` at
 `ubt0 turned on`, nothing else. Addresses not recorded. The laptop
 stays on this `bluetoothd`.
 
+#### K225. E7: damaged radio data at every step, the tests (2026-12-26, Tested without a radio)
+As D125, in `le_test`, through `le.c`, `hci.c`, `gatt.c`, `hogp.c` and
+`le_pairing.c`, with `simdev.c`, `simmouse.c` and `smp_peer.c` as the
+device. One PDU or event in each case is damaged at step k, counted
+from an undamaged run: cut to each shorter length (for HCI also with
+the length octet made to match), each octet flipped (masks 0xff and
+0x01), 8 or 16 seeded random ones of the same length, padded to the
+largest size and one over (ATT 517 and 518, Part F 3.2.9 as `att.h`
+has it; SMP 65 and 66, Part H Table 3.2; HCI 258 and 259), an error in
+its place (ATT_ERROR_RSP, looked up: opcode 0x01, Request Opcode In
+Error, Attribute Handle In Error, Error Code, Vol 3 Part F 3.4.1.1,
+codes 0x01, 0x05, 0x0E, 0x0F, 0x12, 0x80, 0xFF and the reserved 0x00;
+Pairing Failed with 0x05, 0x08 and two reserved), octet 0 changed to
+each code, lost, sent twice, or random octets sent first.
+`damaged_att`: each of the device's answers in a HID setup.
+`damaged_smp`: each of the device's SMP PDUs in Just Works and Passkey
+Entry, Secure Connections and legacy; the simulated controller fails
+the encryption with PIN or Key Missing (0x06, Vol 1 Part F 2.6) if the
+key is not the device's. `damaged_hci`: LE Connection Complete, Command
+Status, Encryption Change and Disconnection Complete, and the first
+three again with the link kept up. `damaged_reports`: Handle Value
+Notifications and Indications (0x1B, 0x1D) of 0 to 597 octets on the
+report handles, handles 0, 1, 0xFFFE, 0xFFFF, and PDUs too short to
+hold a handle. In `daemon_test`, `hid_report_lengths`: reports of every
+length from 0 to 512 reach the input device whole (0: nothing), and a
+length beyond the data, another service or device write nothing.
+
+The rules each case checks: no crash, and under ASan and UBSan no
+report; once the timers have run out, what was waiting has ended by
+itself (a HID setup is ready or failed, or the link has gone; a pairing
+has ended; a connect has ended once there was a link); every request
+ends exactly once over the whole case, including `le_free()`; keys only
+from a pairing that then succeeded; every event about the device;
+reports of 1 to 512 octets; no descriptor left open in `le.c`; and the
+same engine then disconnects the device, connects it again, secures it
+and sets HID up fully. The first version checked only the last of
+these, and a lost ATT answer or a stalled pairing went unseen, the
+disconnect ending them; the rule "ended by itself" was added, and with
+it the link-kept cases, which found K226.
+
+Damage tests found one gap in other tests: the length checks of
+characteristic and descriptor lists in `gatt.c` were caught by no test.
+`gatt_test`'s `bad_responses` gains a list whose last entry is one
+octet short, for Find Information (0x05), Read By Type (0x09) and Read
+By Group Type (0x11) Responses (Part F 3.4.3.2, 3.4.4.2, 3.4.4.10,
+looked up). Eleven deliberate breaks, made one at a time under ASan
+and UBSan, each caught: a report larger than the event (`damaged_reports`),
+the daemon trusting a report's length (`hid_report_lengths`), no ATT
+timeout (`damaged_att` and four older), no pairing timeout
+(`damaged_smp` and three older), no deadline for Encryption Change
+(`damaged_hci`, `encryption_lost`), the two `gatt.c` list checks
+(`bad_responses`); the length checks of LE Connection Complete,
+Disconnection Complete, Encryption Change and of SMP PDUs only by the
+older `hci_test` `damaged_events` and `le_pairing_test` `bad_length`:
+without them a short PDU is read past its end, inside `le.c`'s fixed
+buffers, where neither ASan nor the end-to-end rules can see it, and
+the engine still goes on. Sources compared whole afterwards. Clean
+build, no warnings: 213 of 214, `drop` skipped, `btctl` 3 of 3; the
+same under ASan and UBSan; the five damage tests take about 5 s, 9 s
+with the sanitizers. `bluetoothd` SHA-256 begins `b1346b1a5e154c25`,
+`btctl` `b8de4f8578604165`. Not run on the laptop: D125 has no laptop
+step.
+
+#### K226. E7: a lost Encryption Change held a connect for ever (2026-12-26, Tested without a radio)
+Found by K225's link-kept cases: after Command Status for LE Enable
+Encryption, an Encryption Change that is lost, cut, or flipped in its
+status or handle left the connect waiting with no end while the link
+stayed up (41 cases). Looked up: the controller considers a link lost
+when a Link Layer procedure has no answer for 40 s, and tells the host
+(Vol 6 Part B, 5.2). So `le.c` now waits `LE_ENC_TIMEOUT`, 45 s, for
+Encryption Change, then ends the connect with ETIMEDOUT and the link
+with HCI_Disconnect, Remote User Terminated (Vol 4 Part E 7.1.6); its
+Disconnection Complete is handled as usual. The HCI_Disconnect code
+moved from `le_disconnect()` into `hang_up()`, used by both; a failed
+command already leaves the encrypting state, so the deadline cannot
+fire twice. Following D125: no new policy, the link ended only where a
+request would otherwise never end. engine.md rule 3 says every wait has
+a limit. New test `encryption_lost`: nothing at 44 s, then ETIMEDOUT,
+the HCI_Disconnect for the handle with 0x13, a late Encryption Change
+ignored, and an encryption that came in time not given up later. With
+the deadline taken out, `encryption_lost` and `damaged_hci` fail.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

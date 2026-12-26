@@ -128,6 +128,7 @@ struct conn {
 	uint16_t		handle;
 	int			smp, att;
 	uint32_t		req;	/* a connect waiting, or 0 */
+	time_t			enc_due;	/* C_ENCRYPTING: give up then */
 
 	/* Pairing: pc exists from the link on, for Security Requests. */
 	struct le_pairing_conn	*pc;
@@ -477,6 +478,41 @@ encrypt(struct le *l, struct conn *c)
 		return;
 	}
 	c->state = C_ENCRYPTING;
+	c->enc_due = le_pairing_now() + LE_ENC_TIMEOUT;
+}
+
+/*
+ * HCI_Disconnect (Vol 4 Part E, 7.1.6), Remote User Terminated: the
+ * kernel ends only a link it made itself once its channels close
+ * (ng_l2cap_con_unref()); one the controller made from the auto-connect
+ * list stays up.
+ */
+static void
+hang_up(struct le *l, struct conn *c)
+{
+	ng_hci_discon_cp cp;
+
+	cp.con_handle = htole16(c->handle);
+	cp.reason = ERR_USER_ENDED;
+	if (command(l, X_DISCON, 0, 0, NG_HCI_OPCODE(NG_HCI_OGF_LINK_CONTROL,
+	    NG_HCI_OCF_DISCON), &cp, sizeof(cp)) != 0)
+		log_msg(LOG_WARNING, "le: link not ended");
+}
+
+/*
+ * No Encryption Change by LE_ENC_TIMEOUT (K226): the connect fails and
+ * the link is ended, as it is in an unknown state; its Disconnection
+ * Complete is the usual one.
+ */
+static void
+enc_timeout(struct le *l, struct conn *c)
+{
+	log_msg(LOG_NOTICE, "le: device %u: no answer to encryption",
+	    c->d.dev);
+	c->state = C_LINKED;
+	c->enc_due = 0;
+	hang_up(l, c);
+	conn_done(l, c, ETIMEDOUT);
 }
 
 static void
@@ -1108,6 +1144,10 @@ conn_timers(struct le *l)
 		    (d = gatt_deadline(l->conns[i].gc)) != 0 &&
 		    d <= att_now())
 			gatt_timeout(l->conns[i].gc);
+		if (l->conns[i].used && l->conns[i].state == C_ENCRYPTING &&
+		    l->conns[i].enc_due != 0 &&
+		    l->conns[i].enc_due <= le_pairing_now())
+			enc_timeout(l, &l->conns[i]);
 	}
 }
 
@@ -1132,6 +1172,13 @@ conn_timeout(struct le *l)
 		if (l->conns[i].gc != NULL &&
 		    (d = gatt_deadline(l->conns[i].gc)) != 0) {
 			left = d - att_now();
+			left = left < 0 ? 0 : left * 1000;
+			if (best < 0 || left < best)
+				best = (int)left;
+		}
+		if (l->conns[i].state == C_ENCRYPTING &&
+		    (d = l->conns[i].enc_due) != 0) {
+			left = d - le_pairing_now();
 			left = left < 0 ? 0 : left * 1000;
 			if (best < 0 || left < best)
 				best = (int)left;
@@ -1791,22 +1838,11 @@ le_disconnect(struct le *l, uint32_t req, uint32_t dev)
 		done(l, req, ENOTCONN);
 	else {
 		/*
-		 * The kernel ends only a link it made itself once its
-		 * channels close (ng_l2cap_con_unref()); one the controller
-		 * made from the auto-connect list stays up.  So a link with
-		 * a handle is ended here: HCI_Disconnect (Vol 4 Part E,
-		 * 7.1.6).  Its Disconnection Complete finds no connection.
+		 * A link with a handle is ended here (hang_up()); its
+		 * Disconnection Complete finds no connection.
 		 */
-		if (c->state != C_CONNECTING) {
-			ng_hci_discon_cp cp;
-
-			cp.con_handle = htole16(c->handle);
-			cp.reason = ERR_USER_ENDED;
-			if (command(l, X_DISCON, 0, 0, NG_HCI_OPCODE(
-			    NG_HCI_OGF_LINK_CONTROL, NG_HCI_OCF_DISCON), &cp,
-			    sizeof(cp)) != 0)
-				log_msg(LOG_WARNING, "le: link not ended");
-		}
+		if (c->state != C_CONNECTING)
+			hang_up(l, c);
 		conn_fail(l, c, ECANCELED);
 		conn_free(c);	/* closing the channels */
 		done(l, req, 0);

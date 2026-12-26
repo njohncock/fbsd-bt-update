@@ -126,6 +126,7 @@ fake_ioctl(int fd __unused, unsigned long req, void *data)
 /* --- Stubs: priv.h --- */
 
 static int adapter = -1;		/* the test's end */
+static int hci_end = -1;		/* le.c's end */
 static int attach_error;
 
 static int
@@ -140,6 +141,7 @@ fake_attach(const char *name, int *hci, bool *created, uint32_t *id)
 	ATF_REQUIRE(socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) == 0);
 	ATF_REQUIRE(fcntl(sv[1], F_SETFL, O_NONBLOCK) == 0);
 	adapter = sv[1];
+	hci_end = sv[0];
 	*hci = sv[0];
 	*created = false;
 	*id = 7;
@@ -692,6 +694,60 @@ ATF_TC_BODY(drops, tc)
 	run(l);
 	ev_done(7, ETIMEDOUT);
 	no_more_events();
+	le_free(l);
+}
+
+/*
+ * Command Status, then no Encryption Change (K226): at LE_ENC_TIMEOUT
+ * the connect fails and the link is ended (Vol 4 Part E, 7.1.6); a late
+ * Encryption Change changes nothing.
+ */
+ATF_TC_WITHOUT_HEAD(encryption_lost);
+ATF_TC_BODY(encryption_lost, tc)
+{
+	uint8_t p[8];
+	struct le *l;
+
+	l = start();
+	CALL(le_connect(l, 2, &mouse));
+	le_conn(l, 0x40, 0, 1, mouse.addr, 0);
+	cmd(OP_ENC, NULL);
+	status_ev(l, OP_ENC, 0);
+	ev(ENGINE_CONNECTED);
+	no_more_events();
+	now_s += LE_ENC_TIMEOUT - 1;
+	run(l);
+	no_more_events();
+	cmd(0, NULL);
+	now_s += 1;
+	run(l);
+	ev_done(2, ETIMEDOUT);
+	no_more_events();
+	/* Connection_Handle, then Remote User Terminated (0x13) */
+	ATF_REQUIRE_EQ(cmd(OP_DISCON, p), 3);
+	ATF_CHECK_EQ(le16dec(p), 0x40);
+	ATF_CHECK_EQ(p[2], 0x13);
+	status_ev(l, OP_DISCON, 0);
+	enc_change(l, 0x40, 0, 1);		/* late: nothing */
+	no_more_events();
+	discon(l, 0x40, 0x16);
+	ev(ENGINE_DISCONNECTED);
+	no_more_events();
+	/* Encryption that does come in time is not given up later. */
+	CALL(le_connect(l, 3, &mouse));
+	le_conn(l, 0x41, 0, 1, mouse.addr, 0);
+	cmd(OP_ENC, NULL);
+	status_ev(l, OP_ENC, 0);
+	enc_change(l, 0x41, 0, 1);
+	ev(ENGINE_CONNECTED);
+	ev(ENGINE_SECURED);
+	ev_done(3, 0);
+	now_s += LE_ENC_TIMEOUT + 1;
+	run(l);
+	/* Only HID over GATT gives up, as no device answers it. */
+	ev(ENGINE_HID_READY);
+	no_more_events();
+	cmd(0, NULL);
 	le_free(l);
 }
 
@@ -1984,6 +2040,734 @@ ATF_TC_BODY(gap_name, tc)
 	le_free(l);
 }
 
+/* --- Task E7: damaged radio data at every step (D125) --- */
+
+/*
+ * How the PDU or event sent at step dmg.at is damaged.  Cut keeps its
+ * first arg octets, short does too and sets an HCI event's length octet
+ * to match; flip turns over the bits of mask in octet arg; random keeps
+ * the length; big pads it with random octets to arg; error puts the
+ * caller's error PDU, with mask as its code, in its place; code makes
+ * octet 0 arg; drop loses it; twice sends it twice; extra sends arg
+ * random octets before it.  random() is seeded for each case, so that a
+ * failure can be repeated.
+ */
+enum dmg_kind { D_CUT, D_SHORT, D_FLIP, D_RANDOM, D_BIG, D_ERROR, D_CODE,
+    D_DROP, D_TWICE, D_EXTRA };
+
+static const char *const dmg_name[] = { "cut", "short", "flip", "random",
+    "big", "error", "code", "drop", "twice", "extra" };
+
+static struct {
+	int		at;		/* the step; -1: none */
+	enum dmg_kind	kind;
+	size_t		arg;
+	uint8_t		mask;
+} dmg = { -1, D_CUT, 0, 0 };
+static int dmg_seen;			/* steps sent so far */
+static size_t dmg_lens[128];		/* each step's length */
+static char dmg_ctx[128];		/* the case, for messages */
+
+static void
+dmg_set(const char *what, int at, enum dmg_kind kind, size_t arg,
+    uint8_t mask)
+{
+	dmg.at = at;
+	dmg.kind = kind;
+	dmg.arg = arg;
+	dmg.mask = mask;
+	dmg_seen = 0;
+	srandom((unsigned)(at * 7919 + (int)kind * 104729) +
+	    (unsigned)arg * 31 + mask);
+	snprintf(dmg_ctx, sizeof(dmg_ctx), "%s, step %d, %s %zu %#x", what,
+	    at, dmg_name[kind], arg, mask);
+}
+
+/* Sends b through out, damaged if this is the step. */
+static void
+dmg_send(void (*out)(const uint8_t *, size_t), const uint8_t *b, size_t n,
+    const uint8_t *err, size_t errn)
+{
+	uint8_t d[700], x[700];
+	size_t i, m = n;
+
+	ATF_REQUIRE(n <= sizeof(d));
+	if (dmg_seen < (int)nitems(dmg_lens))
+		dmg_lens[dmg_seen] = n;
+	if (dmg_seen++ != dmg.at) {
+		out(b, n);
+		return;
+	}
+	memcpy(d, b, n);
+	switch (dmg.kind) {
+	case D_CUT:
+	case D_SHORT:
+		m = MIN(dmg.arg, n);
+		if (dmg.kind == D_SHORT && m >= 3)
+			d[2] = (uint8_t)(m - 3);
+		break;
+	case D_FLIP:
+		if (dmg.arg < n)
+			d[dmg.arg] ^= dmg.mask;
+		break;
+	case D_RANDOM:
+		for (i = 0; i < n; i++)
+			d[i] = (uint8_t)random();
+		break;
+	case D_BIG:
+		ATF_REQUIRE(dmg.arg <= sizeof(d));
+		for (i = n; i < dmg.arg; i++)
+			d[i] = (uint8_t)random();
+		m = MAX(n, dmg.arg);
+		break;
+	case D_ERROR:
+		if (err == NULL)
+			return;
+		memcpy(d, err, errn);
+		m = errn;
+		break;
+	case D_CODE:
+		d[0] = (uint8_t)dmg.arg;
+		break;
+	case D_DROP:
+		return;
+	case D_TWICE:
+		out(d, m);
+		break;
+	case D_EXTRA:
+		ATF_REQUIRE(dmg.arg > 0 && dmg.arg <= sizeof(x));
+		for (i = 0; i < dmg.arg; i++)
+			x[i] = (uint8_t)random();
+		out(x, dmg.arg);
+		break;
+	}
+	/* An empty datagram would read as the channel's end, not a PDU. */
+	if (m > 0)
+		out(d, m);
+}
+
+/* Answers what le.c sends the adapter, as a controller would. */
+static void
+answer_cmds(struct le *l)
+{
+	uint8_t b[300];
+	ssize_t r;
+	uint16_t op;
+
+	while ((r = recv(adapter, b, sizeof(b), MSG_DONTWAIT)) >= 4) {
+		op = le16dec(b + 1);
+		if (op == OP_ENC && r >= 6) {
+			status_ev(l, op, 0);
+			enc_change(l, le16dec(b + 4), 0, 1);
+		} else if (op == OP_DISCON && r >= 6) {
+			status_ev(l, op, 0);
+			discon(l, le16dec(b + 4), 0x16);
+		} else
+			complete(l, op, 0);
+	}
+}
+
+/* Time passes: every timer that waits runs out. */
+static void
+settle(struct le *l)
+{
+	now_s += MAX(MAX(GATT_TIMEOUT, LE_PAIRING_TIMEOUT), LE_ENC_TIMEOUT) + 1;
+	now_ms += HCI_CMD_TIMEOUT_MS + 1;
+	run(l);
+	answer_cmds(l);
+}
+
+/*
+ * After the damage, the device is disconnected, and the same engine
+ * connects it again, secures the link and sets HID up fully: request
+ * req is the disconnect, req + 1 the connect.
+ */
+static void
+works_again(struct le *l, uint32_t req)
+{
+	bool done = false, ready = false;
+	int i, from;
+
+	dmg.at = -1;
+	answer_cmds(l);
+	CALL(ATF_CHECK_EQ(le_disconnect(l, req, 7), 0));
+	run(l);
+	answer_cmds(l);
+	discon(l, 0x40, 0x13);	/* the device's end, if le.c had not seen it */
+	answer_cmds(l);
+	simmouse();
+	from = nevs;
+	CALL(ATF_CHECK_EQ(le_connect(l, req + 1, &mouse), 0));
+	run(l);
+	for (i = nchans - 1; i >= 0; i--)
+		if (chans[i].channel == PRIV_CHANNEL_ATT)
+			break;
+	ATF_REQUIRE(i >= 0);
+	att_peer = chans[i].other;
+	nanswered = 0;
+	le_conn(l, 0x41, 0, 1, mouse.addr, 0);
+	answer_cmds(l);
+	gatt_pump(l, -1);
+	for (i = from; i < nevs; i++) {
+		if (evs[i].kind == ENGINE_DONE && evs[i].req == req + 1 &&
+		    evs[i].error == 0)
+			done = true;
+		if (evs[i].kind == ENGINE_HID_READY && evs[i].error == 0)
+			ready = true;
+	}
+	ATF_CHECK_MSG(done && ready, "%s: not set up again (connected %d, "
+	    "HID %d)", dmg_ctx, done, ready);
+}
+
+static bool
+test_end(int fd)
+{
+	int i;
+
+	for (i = 0; i < nchans; i++)
+		if (chans[i].other == fd)
+			return (true);
+	return (fd == adapter);
+}
+
+/*
+ * After le_free(): each request asked for ended exactly once, nothing
+ * else ended, keys came only for a pairing that then succeeded, every
+ * other event is about device 7, reports kept to their size, and le.c's
+ * descriptors are closed.  Then the test's ends are closed.
+ */
+static void
+check_case(const uint32_t *reqs, int nreqs)
+{
+	const struct engine_event *e;
+	int i, j, k, n;
+
+	for (j = 0; j < nreqs; j++) {
+		for (n = i = 0; i < nevs; i++)
+			n += evs[i].kind == ENGINE_DONE &&
+			    evs[i].req == reqs[j];
+		ATF_CHECK_MSG(n == 1, "%s: request %u ended %d times",
+		    dmg_ctx, reqs[j], n);
+	}
+	for (i = 0; i < nevs; i++) {
+		e = &evs[i];
+		if (e->kind == ENGINE_DONE) {
+			for (j = 0; j < nreqs && reqs[j] != e->req; j++)
+				;
+			ATF_CHECK_MSG(j < nreqs, "%s: request %u ended, not "
+			    "asked for", dmg_ctx, e->req);
+			continue;
+		}
+		ATF_CHECK_MSG(e->dev == 7, "%s: event %d about device %u",
+		    dmg_ctx, e->kind, e->dev);
+		if (e->kind == ENGINE_KEYS) {
+			for (k = i + 1; k < nevs; k++)
+				if (evs[k].kind == ENGINE_DONE &&
+				    evs[k].req == e->req)
+					break;
+			ATF_CHECK_MSG(k < nevs && evs[k].error == 0,
+			    "%s: keys from a pairing that failed", dmg_ctx);
+		}
+		if (e->kind == ENGINE_HID_REPORT)
+			ATF_CHECK_MSG(e->report.len > 0 &&
+			    e->report.len <= ENGINE_HID_MAX,
+			    "%s: report of %u octets", dmg_ctx, e->report.len);
+	}
+	for (i = 0; i < nchans; i++)
+		if (!test_end(chans[i].fd))
+			ATF_CHECK_MSG(!chan_open(&chans[i]),
+			    "%s: channel %d left open", dmg_ctx, i);
+	ATF_CHECK_MSG(test_end(hci_end) || fcntl(hci_end, F_GETFD) == -1,
+	    "%s: the adapter's socket left open", dmg_ctx);
+	for (i = 0; i < nchans; i++)
+		close(chans[i].other);
+	close(adapter);
+	adapter = att_peer = peer = -1;
+	nchans = 0;
+	ev_next = nevs;
+}
+
+static const uint32_t four_reqs[] = { 1, 2, 3, 4 };
+
+/* How often request req has ended, or an event of kind come, so far. */
+static int
+count_done(uint32_t req)
+{
+	int i, n = 0;
+
+	for (i = 0; i < nevs; i++)
+		n += evs[i].kind == ENGINE_DONE && evs[i].req == req;
+	return (n);
+}
+
+static int
+count_kind(enum engine_event_kind kind)
+{
+	int i, n = 0;
+
+	for (i = 0; i < nevs; i++)
+		n += evs[i].kind == kind;
+	return (n);
+}
+
+/* --- Part 1: ATT --- */
+
+static void
+att_out(const uint8_t *b, size_t n)
+{
+	(void)send(att_peer, b, n, 0);	/* lost once le.c closed it */
+}
+
+/* gatt_pump(), the device's answers through dmg_send(). */
+static void
+dgatt_pump(struct le *l)
+{
+	uint8_t q[600], r[PDU], err[5];
+	ssize_t n;
+	size_t len;
+	bool moved;
+
+	do {
+		moved = false;
+		run(l);
+		while ((n = recv(att_peer, q, sizeof(q), MSG_DONTWAIT)) > 0) {
+			moved = true;
+			if ((len = simdev_answer(q, (size_t)n, r)) == 0)
+				continue;
+			/* ATT_ERROR_RSP, Vol 3 Part F, 3.4.1.1 */
+			err[0] = 0x01;
+			err[1] = q[0];
+			err[2] = n >= 3 ? q[1] : 0;
+			err[3] = n >= 3 ? q[2] : 0;
+			err[4] = dmg.mask;
+			dmg_send(att_out, r, len, err, sizeof(err));
+		}
+	} while (moved);
+}
+
+static void
+att_case(int at, enum dmg_kind kind, size_t arg, uint8_t mask)
+{
+	struct le *l;
+
+	dmg_set("ATT", at, kind, arg, mask);
+	simmouse();
+	l = secured_mouse();
+	dmg_seen = 0;
+	dgatt_pump(l);
+	settle(l);
+	dgatt_pump(l);
+	/* The setup ended by itself, or the link did. */
+	ATF_CHECK_MSG(count_kind(ENGINE_HID_READY) == 1 ||
+	    (count_kind(ENGINE_HID_READY) == 0 &&
+	    count_kind(ENGINE_DISCONNECTED) > 0),
+	    "%s: HID setup ended %d times by itself", dmg_ctx,
+	    count_kind(ENGINE_HID_READY));
+	works_again(l, 3);
+	le_free(l);
+	check_case(four_reqs, nitems(four_reqs));
+}
+
+/*
+ * Each of the device's answers in a HID setup, damaged in each way: the
+ * engine goes on, and sets the mouse up again (D125, parts 1 and 5).
+ * Error codes: Vol 3 Part F, 3.4.1.1, Table 3.4, and two reserved.
+ */
+ATF_TC_WITHOUT_HEAD(damaged_att);
+ATF_TC_BODY(damaged_att, tc)
+{
+	static const uint8_t errs[] = { 0x00, 0x01, 0x05, 0x0e, 0x0f, 0x12,
+	    0x80, 0xff };
+	static const size_t extra[] = { 1, 3, 23 };
+	size_t lens[nitems(dmg_lens)], n, j;
+	int full, k, c;
+
+	att_case(-1, D_CUT, 0, 0);
+	full = dmg_seen;
+	ATF_REQUIRE(full > 10 && full <= (int)nitems(lens));
+	memcpy(lens, dmg_lens, sizeof(lens));
+	for (k = 0; k < full; k++) {
+		n = lens[k];
+		for (j = 1; j < n; j++)
+			att_case(k, D_CUT, j, 0);
+		for (j = 0; j < n; j++) {
+			att_case(k, D_FLIP, j, 0xff);
+			att_case(k, D_FLIP, j, 0x01);
+		}
+		for (j = 0; j < 8; j++)
+			att_case(k, D_RANDOM, j, 0);
+		att_case(k, D_BIG, ATT_MAX_PDU, 0);
+		att_case(k, D_BIG, ATT_MAX_PDU + 1, 0);
+		att_case(k, D_BIG, 600, 0);
+		for (j = 0; j < nitems(errs); j++)
+			att_case(k, D_ERROR, 0, errs[j]);
+		for (c = 0; c <= 0x1f; c++)
+			att_case(k, D_CODE, (size_t)c, 0);
+		att_case(k, D_CODE, 0x52, 0);
+		att_case(k, D_CODE, 0xd2, 0);
+		att_case(k, D_CODE, 0xff, 0);
+		att_case(k, D_DROP, 0, 0);
+		att_case(k, D_TWICE, 0, 0);
+		for (j = 0; j < nitems(extra); j++)
+			att_case(k, D_EXTRA, extra[j], 0);
+	}
+}
+
+/* --- Part 2: SMP --- */
+
+static const struct {
+	uint8_t		io;
+	int		sc;
+	const char	*name;
+} pmodes[] = {
+	{ LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1, "SMP, Just Works, SC" },
+	{ LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 0, "SMP, Just Works, legacy" },
+	{ LE_PAIRING_IO_KEYBOARD_ONLY, 1, "SMP, passkey, SC" },
+	{ LE_PAIRING_IO_KEYBOARD_ONLY, 0, "SMP, passkey, legacy" },
+};
+
+/* The device's SMP PDUs, through dmg_send(); error: Pairing Failed. */
+static void
+smp_dsend(const uint8_t *b, size_t n)
+{
+	uint8_t err[2] = { LE_PAIRING_PAIRING_FAILED, dmg.mask };
+
+	dmg_send(to_le, b, n, err, sizeof(err));
+}
+
+/*
+ * pump(), answering any command as answer_cmds() does, the encryption
+ * failing if le.c's key is not the device's, and the device seeing only
+ * the PDUs smp_peer.c knows.
+ */
+static void
+dpump(struct le *l)
+{
+	uint8_t b[300];
+	ssize_t r;
+	uint16_t op;
+	bool moved;
+
+	do {
+		moved = false;
+		run(l);
+		while ((r = recv(peer, b, sizeof(b), MSG_DONTWAIT)) > 0) {
+			moved = true;
+			switch (b[0]) {
+			case LE_PAIRING_PAIRING_REQUEST:
+			case LE_PAIRING_PAIRING_CONFIRM:
+			case LE_PAIRING_PAIRING_RANDOM:
+			case LE_PAIRING_PAIRING_FAILED:
+			case LE_PAIRING_PAIRING_PUBLIC_KEY:
+			case LE_PAIRING_PAIRING_DHKEY_CHECK:
+				if (r <= LE_PAIRING_MAX_PDU)
+					smp_peer_input(b, (size_t)r);
+				break;
+			}
+		}
+		if ((r = recv(adapter, b, sizeof(b), MSG_DONTWAIT)) < 4)
+			continue;
+		moved = true;
+		op = le16dec(b + 1);
+		if (op == OP_ENC && r == 4 + 28) {
+			status_ev(l, op, 0);
+			/* PIN or Key Missing (0x06), Vol 1 Part F, 2.6 */
+			if (memcmp(b + 16, smp_peer.expect_key, 16) != 0) {
+				enc_change(l, le16dec(b + 4), 0x06, 0);
+				continue;
+			}
+			enc_change(l, le16dec(b + 4), 0, 1);
+			smp_peer_distribute();
+		} else if (op == OP_DISCON && r >= 6) {
+			status_ev(l, op, 0);
+			discon(l, le16dec(b + 4), 0x16);
+		} else
+			complete(l, op, 0);
+	} while (moved);
+}
+
+static void
+smp_case(int mode, int at, enum dmg_kind kind, size_t arg, uint8_t mask)
+{
+	struct engine_device d = nokey();
+	struct le *l;
+	int i, from, before;
+
+	dmg_set(pmodes[mode].name, at, kind, arg, mask);
+	l = start();
+	CALL(ATF_REQUIRE_EQ(le_pair(l, 2, &d, true), 0));
+	peer_on(pmodes[mode].io, pmodes[mode].sc);
+	smp_peer.send = smp_dsend;
+	dmg_seen = 0;
+	run(l);
+	le_conn(l, 0x40, 0, 1, d.addr, 0);
+	/* The user agrees to whatever is asked. */
+	for (from = 0;;) {
+		before = nevs;
+		dpump(l);
+		for (i = from; i < nevs; i++)
+			if (evs[i].kind == ENGINE_NEEDS_AGREEMENT)
+				CALL((void)le_answer(l, evs[i].req, true));
+		from = nevs;
+		if (nevs == before)
+			break;
+	}
+	settle(l);
+	dpump(l);
+	ATF_CHECK_MSG(count_done(2) == 1, "%s: the pairing ended %d times by "
+	    "itself", dmg_ctx, count_done(2));
+	works_again(l, 3);
+	le_free(l);
+	smp_peer_free();
+	check_case(four_reqs, nitems(four_reqs));
+}
+
+/*
+ * Each of the device's SMP PDUs, in each method, damaged in each way:
+ * the engine goes on, and connects the mouse again (D125, parts 2 and
+ * 5).  Reasons: Vol 3 Part H, 3.5.5, and two reserved.
+ */
+ATF_TC_WITHOUT_HEAD(damaged_smp);
+ATF_TC_BODY(damaged_smp, tc)
+{
+	static const uint8_t reasons[] = { 0x00, 0x05, 0x08, 0xff };
+	static const size_t extra[] = { 1, 2, 17 };
+	size_t lens[nitems(dmg_lens)], n, j;
+	int mode, full, k, c;
+
+	for (mode = 0; mode < (int)nitems(pmodes); mode++) {
+		smp_case(mode, -1, D_CUT, 0, 0);
+		full = dmg_seen;
+		ATF_REQUIRE(full >= 3 && full <= (int)nitems(lens));
+		memcpy(lens, dmg_lens, sizeof(lens));
+		for (k = 0; k < full; k++) {
+			n = lens[k];
+			for (j = 1; j < n; j++)
+				smp_case(mode, k, D_CUT, j, 0);
+			for (j = 0; j < n; j++) {
+				smp_case(mode, k, D_FLIP, j, 0xff);
+				smp_case(mode, k, D_FLIP, j, 0x01);
+			}
+			for (j = 0; j < 8; j++)
+				smp_case(mode, k, D_RANDOM, j, 0);
+			smp_case(mode, k, D_BIG, LE_PAIRING_MAX_PDU, 0);
+			smp_case(mode, k, D_BIG, LE_PAIRING_MAX_PDU + 1, 0);
+			smp_case(mode, k, D_BIG, 300, 0);
+			for (j = 0; j < nitems(reasons); j++)
+				smp_case(mode, k, D_ERROR, 0, reasons[j]);
+			for (c = 0; c <= 0x10; c++)
+				smp_case(mode, k, D_CODE, (size_t)c, 0);
+			smp_case(mode, k, D_CODE, 0xff, 0);
+			smp_case(mode, k, D_DROP, 0, 0);
+			smp_case(mode, k, D_TWICE, 0, 0);
+			for (j = 0; j < nitems(extra); j++)
+				smp_case(mode, k, D_EXTRA, extra[j], 0);
+		}
+	}
+}
+
+/* --- Part 3: HCI events --- */
+
+static void
+hci_out(const uint8_t *b, size_t n)
+{
+	ATF_REQUIRE_EQ(send(adapter, b, n, 0), (ssize_t)n);
+}
+
+/* event(), through dmg_send(). */
+static void
+devent(struct le *l, uint8_t code, const uint8_t *p, size_t len)
+{
+	uint8_t b[300];
+
+	b[0] = NG_HCI_EVENT_PKT;
+	b[1] = code;
+	b[2] = (uint8_t)len;
+	memcpy(b + 3, p, len);
+	dmg_send(hci_out, b, 3 + len, NULL, 0);
+	run(l);
+}
+
+/*
+ * The events of connecting and encrypting, then of the link's end, as
+ * le_conn(), status_ev(), enc_change() and discon() lay them out.
+ */
+static void
+hci_case(int at, enum dmg_kind kind, size_t arg, uint8_t mask, bool end)
+{
+	uint8_t p[19] = { NG_HCI_LEEV_CON_COMPL }, b[300], s[4], e[4];
+	struct le *l;
+	ssize_t r;
+	uint16_t op;
+	int i;
+
+	dmg_set(end ? "HCI" : "HCI, link kept", at, kind, arg, mask);
+	simmouse();
+	l = start();
+	dmg_seen = 0;
+	CALL(le_connect(l, 2, &mouse));
+	for (i = nchans - 1; i >= 0; i--)
+		if (chans[i].channel == PRIV_CHANNEL_ATT)
+			break;
+	ATF_REQUIRE(i >= 0);
+	att_peer = chans[i].other;
+	run(l);
+	p[1] = 0;
+	le16enc(p + 2, 0x40);
+	p[4] = 0;
+	p[5] = 1;
+	memcpy(p + 6, mouse.addr, 6);
+	le16enc(p + 12, 0x18);
+	le16enc(p + 16, 0x190);
+	devent(l, NG_HCI_EVENT_LE, p, sizeof(p));
+	while ((r = recv(adapter, b, sizeof(b), MSG_DONTWAIT)) >= 6) {
+		op = le16dec(b + 1);
+		if (op != OP_ENC) {
+			complete(l, op, 0);
+			continue;
+		}
+		s[0] = 0;
+		s[1] = 1;
+		le16enc(s + 2, op);
+		devent(l, NG_HCI_EVENT_COMMAND_STATUS, s, sizeof(s));
+		e[0] = 0;
+		le16enc(e + 1, le16dec(b + 4));
+		e[3] = 1;
+		devent(l, NG_HCI_EVENT_ENCRYPTION_CHANGE, e, sizeof(e));
+	}
+	gatt_pump(l, -1);
+	if (end) {
+		e[0] = 0;
+		le16enc(e + 1, 0x40);
+		e[3] = 0x13;
+		devent(l, NG_HCI_EVENT_DISCON_COMPL, e, sizeof(e));
+	}
+	settle(l);
+	/* Once there was a link, the connect ended by itself. */
+	if (count_kind(ENGINE_CONNECTED) > 0)
+		ATF_CHECK_MSG(count_done(2) == 1, "%s: the connect ended %d "
+		    "times by itself", dmg_ctx, count_done(2));
+	works_again(l, 3);
+	le_free(l);
+	check_case(four_reqs, nitems(four_reqs));
+}
+
+/*
+ * Each event of connecting, encrypting and the link's end, damaged in
+ * each way, and those of connecting and encrypting with the link kept:
+ * the engine goes on, and connects the mouse again (D125, parts 3 and
+ * 5).
+ */
+ATF_TC_WITHOUT_HEAD(damaged_hci);
+ATF_TC_BODY(damaged_hci, tc)
+{
+	static const size_t extra[] = { 1, 3, 10, 258 };
+	size_t lens[nitems(dmg_lens)], n, j;
+	int full, k, end;
+
+	hci_case(-1, D_CUT, 0, 0, true);
+	full = dmg_seen;
+	ATF_REQUIRE_EQ(full, 4);
+	memcpy(lens, dmg_lens, sizeof(lens));
+	for (end = 1; end >= 0; end--)
+	for (k = 0; k < (end ? full : full - 1); k++) {
+		n = lens[k];
+		for (j = 1; j < n; j++) {
+			hci_case(k, D_CUT, j, 0, end);
+			hci_case(k, D_SHORT, j, 0, end);
+		}
+		for (j = 0; j < n; j++) {
+			hci_case(k, D_FLIP, j, 0xff, end);
+			hci_case(k, D_FLIP, j, 0x01, end);
+		}
+		for (j = 0; j < 16; j++)
+			hci_case(k, D_RANDOM, j, 0, end);
+		hci_case(k, D_BIG, 3 + 255, 0, end);
+		hci_case(k, D_BIG, 3 + 256, 0, end);
+		hci_case(k, D_DROP, 0, 0, end);
+		hci_case(k, D_TWICE, 0, 0, end);
+		for (j = 0; j < nitems(extra); j++)
+			hci_case(k, D_EXTRA, extra[j], 0, end);
+	}
+}
+
+/* --- Part 4: HID reports --- */
+
+/*
+ * Notifications and indications of every shape, on report handles and
+ * others: reports pass only within their size, and the mouse still
+ * works (D125, part 4).
+ */
+ATF_TC_WITHOUT_HEAD(damaged_reports);
+ATF_TC_BODY(damaged_reports, tc)
+{
+	static const uint8_t move[3] = { 1, 2, 3 };
+	static const size_t lens[] = { 0, 1, 2, 19, 20, 21, 22, 64,
+	    ATT_MAX_PDU - 3, ATT_MAX_PDU - 2, 600 };
+	static const uint8_t ops[] = { 0x1b, 0x1d };	/* Part F, 3.4.7 */
+	const struct engine_event *e;
+	uint16_t hs[9];
+	uint8_t p[700], q[64];
+	struct le *l;
+	size_t i, j, k, m;
+	int from, nh, good;
+
+	dmg_set("reports", -1, D_CUT, 0, 0);
+	simmouse();
+	l = secured_mouse();
+	gatt_pump(l, -1);
+	ev(ENGINE_HID_SERVICE);
+	ev(ENGINE_HID_READY);
+	nh = 0;
+	for (i = 0; i < 5; i++)
+		hs[nh++] = h_report[i];
+	hs[nh++] = 0;
+	hs[nh++] = 1;
+	hs[nh++] = 0xfffe;
+	hs[nh++] = 0xffff;
+	from = nevs;
+	for (i = 0; i < (size_t)nh; i++)
+		for (j = 0; j < nitems(lens); j++)
+			for (k = 0; k < nitems(ops); k++) {
+				p[0] = ops[k];
+				le16enc(p + 1, hs[i]);
+				for (m = 0; m < lens[j]; m++)
+					p[3 + m] = (uint8_t)random();
+				(void)send(att_peer, p, 3 + lens[j], 0);
+				run(l);
+				while (recv(att_peer, q, sizeof(q),
+				    MSG_DONTWAIT) > 0)
+					;
+			}
+	/* Too short to hold a handle. */
+	p[0] = 0x1b;
+	(void)send(att_peer, p, 1, 0);
+	(void)send(att_peer, p, 2, 0);
+	p[0] = 0x1d;
+	(void)send(att_peer, p, 1, 0);
+	(void)send(att_peer, p, 2, 0);
+	run(l);
+	for (i = (size_t)from; i < (size_t)nevs; i++) {
+		e = &evs[i];
+		ATF_CHECK_MSG(e->kind == ENGINE_HID_REPORT && e->dev == 7,
+		    "event %d", e->kind);
+		ATF_CHECK(e->report.len > 0 && e->report.len <= ENGINE_HID_MAX);
+	}
+	ev_next = nevs;
+	/* A good report still comes through. */
+	notify_le(h_report[0], move, sizeof(move));
+	run(l);
+	good = 0;
+	for (i = (size_t)ev_next; i < (size_t)nevs; i++)
+		good += evs[i].kind == ENGINE_HID_REPORT &&
+		    evs[i].report.len == 4 &&
+		    memcmp(evs[i].report.data + 1, move, 3) == 0;
+	ATF_CHECK_EQ(good, 1);
+	ev_next = nevs;
+	le_free(l);
+	check_case(four_reqs, 2);
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, start_masks);
@@ -1992,6 +2776,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, key_missing);
 	ATF_TP_ADD_TC(tp, mic_failure);
 	ATF_TP_ADD_TC(tp, drops);
+	ATF_TP_ADD_TC(tp, encryption_lost);
 	ATF_TP_ADD_TC(tp, reconnect_by_itself);
 	ATF_TP_ADD_TC(tp, open_links);
 	ATF_TP_ADD_TC(tp, scan);
@@ -2014,5 +2799,9 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, hid_drops);
 	ATF_TP_ADD_TC(tp, disconnect);
 	ATF_TP_ADD_TC(tp, gap_name);
+	ATF_TP_ADD_TC(tp, damaged_att);
+	ATF_TP_ADD_TC(tp, damaged_smp);
+	ATF_TP_ADD_TC(tp, damaged_hci);
+	ATF_TP_ADD_TC(tp, damaged_reports);
 	return (atf_no_error());
 }

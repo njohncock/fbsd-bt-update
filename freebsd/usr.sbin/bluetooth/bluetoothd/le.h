@@ -54,6 +54,13 @@
 
 #define	LE_CONNS_MAX	16	/* docs/engine.md, section 7 */
 #define	LE_EVENTS_MAX	1024	/* waiting events; found ones are dropped */
+/*
+ * Seconds to wait for Encryption Change once Command Status said yes
+ * (K226): the controller ends a link whose device stops answering after
+ * 40 s (Vol 6 Part B, 5.2) and tells the host, so with 5 s more for
+ * that, an event still missing was lost.
+ */
+#define	LE_ENC_TIMEOUT	45
 
 struct le;
 
