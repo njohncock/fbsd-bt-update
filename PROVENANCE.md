@@ -4542,6 +4542,19 @@ codes would reach the terminal as it is, in `scan`, `pair` and `devices`,
 as since `btctl scan` was written. No addresses recorded. The laptop
 stays on this `bluetoothd`.
 
+#### K232. K231 corrected: names reach clients cleaned (2026-12-27, Read)
+K231 said a found device's name reaches the terminal "as it is". It does
+not: `client.c` passes every name and alias it sends through
+`client_clean_name()`, which replaces invalid UTF-8, C0, DEL and C1 with
+U+FFFD, as client.md section 4 says; the byte the terminal could not show
+was that U+FFFD. What is not cleaned the same way: `hid.c`'s
+`make_name()` replaces only C0 and DEL with `?` before a name goes to
+`/dev/bthid` and to the "bthid: created" log line, and the kernel copies
+that name into `hw.name` unchecked (`bthid.c`, `bthid_attach()`), which
+the drivers below `bthid` and evdev use; only the `bthid` description
+goes through `bthid_printable()`. `dmesg` shows kernel messages through
+`strvisx()` (`/usr/src/sbin/dmesg/dmesg.c`); the console does not.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -4681,6 +4694,7 @@ for, and are proposals until the owner or a test changes them.
 | D128 | Task E8 is done (K227, K228): on the laptop, `bluetoothd` as `_bluetooth` in capability mode with the descriptor rights of casper.md, base's tools beside it, a connect to an absent device not holding anything up, `nobody` refused, the mouse forgotten, paired again, back from its sleep with the same input device and after a restart, and 30 minutes of use without a fault. The three open Phase 2a boxes are ticked (casper.md test 11 waits for a second adapter): Phase 2a is complete. Seen, not faults: the kqueues and Casper channels keep every right; found devices end with their scan, which E9 changes. Decided by the owner | casper.md 9; checklists, Phase 2a | K227, K228, D127 |
 | D129 | Task E9, after E8, from what K228 showed: `btctl pair` after a finished scan answered `no-device`, as found devices ended with their scan. The owner noted that a device's pairing mode lasts longer than a short scan, and its address changes only when pairing mode starts again, so a scan's ID is usually still good after it. Part 1: `bluetoothd` keeps found devices 60 s after their scan ends (a length chosen by the owner; no specification sets it), freed by the 5-second check and when looked up, a device seen by a new scan kept while it runs; the limit of 64 and a device being paired stay as they are; client.md section 4 changed to match. Part 2: `btctl pair NAME [-y] [-t seconds]`, for a name or alias no known device has, scans, 30 s by default, waits 2 s after the first match, refuses and lists them when two or more share the name, pairs while the scan runs, then ends it; a known name or an ID as before; an expired ID gets a message saying to scan again or pair by name. settings.md gains "Pairing a device". Tests: `daemon_test` (pair works at 59 s, ENOENT at 61 s, a new scan keeps the ID), the choice in `match.c` with cases in `match_test`; clean build and sanitizers, deliberate breaks. On the laptop: the mouse forgotten; scan, then pair by ID within the minute; forgotten again; `btctl pair "KM BT5.0" -y` in one command. Decided by the owner | client.md 4; settings.md | K228, D128 |
 | D130 | Task E9 is done (K229, K231): found devices kept 60 s after their scan, and `btctl pair NAME`, both shown on the laptop, with the tests passing and ten breaks caught. Pairing a known device again by its name is left to `btctl forget` first, as settings.md says. Decided by the owner | client.md 4; settings.md | K229, K230, K231, D129 |
+| D131 | Task E10, from K232: names given to the kernel are printable ASCII. `bthid.c` passes `hw.name` through `bthid_printable()` (0x20 to 0x7e, anything else `?`), as the description already is, so the kernel holds to bthid.md's rule even against a taken-over `bluetoothd`; `hid.c`'s `make_name()` uses the same rule, so the log line and the kernel agree. Names sent to clients keep their UTF-8, cleaned as before. ASCII chosen by the owner over keeping valid UTF-8 in the kernel: simpler, accents shown as `?`. Tests: `hid_test` names with C0, DEL, C1 in UTF-8, invalid UTF-8 and accented letters; the `bthid` test program sends a name with escape codes and checks the `%desc` of `bthid` and the driver below it. bthid.md updated. On the laptop, with its own plan: `bth` stopped, `bthid.ko` reloaded, the test run, `bth` started, both devices checked. Decided by the owner | bthid.md; client.md 4 | K232 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
