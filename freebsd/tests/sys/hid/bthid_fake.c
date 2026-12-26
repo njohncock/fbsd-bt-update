@@ -1450,8 +1450,9 @@ find_evdev_prefix(const char *prefix)
  * sent straight to /dev/bthid as a taken-over bluetoothd could: bthid,
  * the driver below and evdev show it as printable ASCII (D131).
  */
-#define	BAD_NAME	"Bad\x1b" "[31m\x07\x7f\xc2\x9b\xff\xc3\xa9" "!"
-#define	BAD_CLEAN	"Bad?[31m???????" "!"	/* no trigraph */
+/* "mouse" in the name, so hms adds no " Mouse" (hidbus_set_desc()). */
+#define	BAD_NAME	"Bad\x1b" "[31m\x07\x7f\xc2\x9b\xff\xc3\xa9" "! mouse"
+#define	BAD_CLEAN	"Bad?[31m???????" "! mouse"	/* no trigraph */
 
 static void
 test_names(void)

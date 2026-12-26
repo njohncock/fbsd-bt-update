@@ -4592,6 +4592,28 @@ Way back: stop `bth`, unload, load `obj/modules-before-e10/bthid.ko`,
 start `bth`. A crash is possible; everything is committed and pushed. No
 addresses recorded.
 
+#### K235. E10 on the laptop: the results (2026-12-27, Tested)
+As K234. (1) With the old module, `bthid_fake` as root: 168 checks
+passed, and the two new name checks failed as they should (`hms2:
+<Bad\^[[31m\^G\^?...` in `dmesg`, which shows controls through
+`strvisx()`). The gamepad check also failed once: `hgame.ko` was loaded but
+did not attach; it passed in both later runs and has nothing to do with
+names. (2) to (4) `bth` stopped, `bthid` unloaded and the new module
+(`861e3fc912348188`) loaded, as `kldstat` showed. `bthid_fake` then
+failed one check: a slip in the new test, not the kernel. `hms` adds
+" Mouse" to a name that does not contain "mouse" (`hidbus_set_desc()`,
+`sys/dev/hid/hidbus.c:526-531` in releng/15.1), and the test looked for
+the name without it. The test's name now ends in "mouse", as the other
+fake devices' names do; the module rebuilt byte-identical, the test
+program is `cdf62e1911f21116`. Run again: 177 checks passed, none failed;
+`bthid1: <Bad?[31m???????! mouse>` and `hms2:` the same, the input
+device's name the same and all printable. (5) `bth` started; the mouse
+came back at once, the keyboard after a key press, as `<KM BT5.0 Mouse>`
+and `<Logi K580 Keyboard>` as before. The owner confirmed both working;
+the log holds no warnings. The running `bluetoothd` is still E9's build:
+E10's `hid.c` change is tested in `daemon_test` only. No addresses
+recorded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
