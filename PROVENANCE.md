@@ -3631,6 +3631,21 @@ no places kept (`kept_for_control` failed). Clean build, no warnings,
 `drop` skipped; the same under ASan and UBSan. The socket's mode is
 only read, in `listen_socket()`, until the laptop check.
 
+#### K197. E5 on the laptop (2026-12-26, Tested)
+With the owner's agreement: `pw groupadd bluetooth -g 28` (gid 28 was
+free) and `pw groupmod bluetooth -m nathan`; then `service bth
+onerestart` at 18:31 onto K196's build (`fc4f8445`), `bluetoothd` pid
+46615 as `_bluetooth`. `/var/run/bluetoothd.sock` is `srw-rw-rw-
+root:wheel`. `doas -u nathan` is not allowed by this laptop's
+`doas.conf`, so a fresh login was made with `doas su nathan`, whose
+`id -Gn` included `bluetooth`. Through `btctl`: that login listed the
+devices and scanned (5 devices found in 3 seconds); the owner's
+running shell, without the group until a new login, listed them and got
+`not-permitted` for `scan`; `nobody` (`su -m nobody`) the same. Both
+devices came back and the owner confirmed both work. E5's laptop check
+is met; the log line for a cut-off group list and the kept places were
+shown only by the tests.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
