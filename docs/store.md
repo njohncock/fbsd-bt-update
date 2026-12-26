@@ -1,8 +1,8 @@
 # Saved devices
 
 **Status: version 0, partly built.** Sections 2 to 4, 6 (`forget`) and 7
-are in `device_store.c`, without the cache and the `adapter` file (task B5,
-K129 to K132). Marks such as
+are in `device_store.c`, without the cache (task B5, K129 to K132); the
+`adapter` file since task E6b (section 2, D123). Marks such as
 **K54** refer to [PROVENANCE.md](../PROVENANCE.md).
 
 ## 1. Where
@@ -65,6 +65,24 @@ and it needs no library. The parser is small and gets its own tests.*
 | `key link` | Classic key, with `authenticated`, `sc` |
 | `key csrk` | Reserved |
 | `end` | Last line. Without it, the file was cut off |
+
+**The `adapter` file** (task E6b, D123) has the same form, written and read
+the same way (sections 3 and 4), with a damaged one renamed
+`adapter.damaged`:
+
+```text
+bluetooth-adapter 0
+name Desk%20laptop
+end
+```
+
+| Line | Meaning |
+| --- | --- |
+| `bluetooth-adapter 0` | First line: what this is, and the format version |
+| `name` | Optional: the name set with `btctl adapter name`, written as a device's |
+| `end` | Last line |
+
+`powered` is not saved: off lasts until `bluetoothd` restarts.
 
 - **No keys at all is normal:** many sensors never pair.
 - **Strength is always stated** for `ltk` and `link`. A missing word is an

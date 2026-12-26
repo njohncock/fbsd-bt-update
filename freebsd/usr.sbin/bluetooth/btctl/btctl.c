@@ -28,7 +28,7 @@
 
 /*
  * btctl: tells bluetoothd what to do, over its client socket
- * (docs/client.md).  For the first working mouse, and task E6a:
+ * (docs/client.md).  For the first working mouse, and tasks E6a and E6b:
  *
  *	btctl devices
  *	btctl scan [seconds]
@@ -39,6 +39,10 @@
  *	btctl disconnect device
  *	btctl set device reconnect on|off
  *	btctl set device alias text
+ *	btctl adapters
+ *	btctl adapter powered on|off
+ *	btctl adapter name text
+ *	btctl refresh [resume]
  *
  * A known device is named by its ID, or by its name or alias if no other
  * known device has it (docs/settings.md); pair takes the ID that scan
@@ -85,7 +89,11 @@ usage(void)
 	    "       btctl connect device\n"
 	    "       btctl disconnect device\n"
 	    "       btctl set device reconnect on|off\n"
-	    "       btctl set device alias text\n");
+	    "       btctl set device alias text\n"
+	    "       btctl adapters\n"
+	    "       btctl adapter powered on|off\n"
+	    "       btctl adapter name text\n"
+	    "       btctl refresh [resume]\n");
 	exit(2);
 }
 
@@ -198,6 +206,15 @@ print_device(const nvlist_t *d)
 	printf("\n");
 }
 
+static void
+print_adapter(const nvlist_t *a)
+{
+	printf("%s  %s  %s  %s\n", str(a, "address"), str(a, "unit"),
+	    nvlist_exists_bool(a, "powered") &&
+	    !nvlist_get_bool(a, "powered") ? "powered off" : "powered on",
+	    str(a, "name"));
+}
+
 /* Events are shown as they come; the reply to id is returned. */
 static nvlist_t *
 wait_reply(uint64_t id, int timeout_ms)
@@ -231,6 +248,14 @@ wait_reply(uint64_t id, int timeout_ms)
 					printf("  warning: %s\n",
 					    nvlist_get_string_array(m,
 					    "warnings", NULL)[0]);
+			} else if (strcmp(e, "adapter") == 0) {
+				if (nvlist_exists_bool(m, "removed"))
+					printf("adapter %s removed\n",
+					    str(m, "address"));
+				else {
+					printf("adapter ");
+					print_adapter(m);
+				}
 			} else if (strcmp(e, "lost") == 0)
 				printf("(some events were lost)\n");
 			fflush(stdout);
@@ -517,6 +542,58 @@ cmd_set(const char *dev, const char *what, const char *value)
 }
 
 static void
+cmd_adapters(void)
+{
+	const nvlist_t * const *items;
+	nvlist_t *m;
+	size_t i, n;
+
+	check(call(request("adapters"), &m), "adapters");
+	if (!nvlist_exists_nvlist_array(m, "items"))
+		printf("no adapter\n");
+	else {
+		items = nvlist_get_nvlist_array(m, "items", &n);
+		for (i = 0; i < n; i++)
+			print_adapter(items[i]);
+	}
+	nvlist_destroy(m);
+}
+
+/* Powered off lasts until bluetoothd restarts (D123). */
+static void
+cmd_adapter(const char *what, const char *value)
+{
+	nvlist_t *req;
+
+	req = request("adapter-set");
+	if (strcmp(what, "powered") == 0 && (strcmp(value, "on") == 0 ||
+	    strcmp(value, "off") == 0))
+		nvlist_add_bool(req, "powered", strcmp(value, "on") == 0);
+	else if (strcmp(what, "name") == 0)
+		nvlist_add_string(req, "name", value);
+	else {
+		nvlist_destroy(req);
+		usage();
+	}
+	check(call(req, NULL), "adapter");
+	if (strcmp(what, "powered") == 0 && strcmp(value, "off") == 0)
+		printf("powered off: Bluetooth keyboards and mice stop "
+		    "working until \"btctl adapter powered on\"\n"
+		    "or until bluetoothd restarts.  To keep Bluetooth off, "
+		    "disable it in rc.conf.\n");
+}
+
+static void
+cmd_refresh(const char *reason)
+{
+	nvlist_t *req;
+
+	req = request("refresh");
+	nvlist_add_string(req, "reason", reason);
+	check(call(req, NULL), "refresh");
+}
+
+static void
 cmd_watch(void)
 {
 	nvlist_t *req;
@@ -575,6 +652,13 @@ main(int argc, char *argv[])
 		cmd_disconnect(argv[2]);
 	else if (strcmp(argv[1], "set") == 0 && argc == 5)
 		cmd_set(argv[2], argv[3], argv[4]);
+	else if (strcmp(argv[1], "adapters") == 0 && argc == 2)
+		cmd_adapters();
+	else if (strcmp(argv[1], "adapter") == 0 && argc == 4)
+		cmd_adapter(argv[2], argv[3]);
+	else if (strcmp(argv[1], "refresh") == 0 && (argc == 2 ||
+	    (argc == 3 && strcmp(argv[2], "resume") == 0)))
+		cmd_refresh(argc == 3 ? "resume" : "adapters");
 	else
 		usage();
 	close(fd);

@@ -126,6 +126,8 @@ int		 le_hid_send(struct le *l, uint32_t req, uint32_t dev,
  * names an adapter for Classic.
  */
 int		 le_set_name(struct le *l, const char *name);
+/* The name given now. */
+const char	*le_name(const struct le *l);
 
 /*
  * Ends a pair or connect request with ECANCELED.  ENOENT if req is not

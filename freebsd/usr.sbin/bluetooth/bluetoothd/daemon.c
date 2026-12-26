@@ -105,8 +105,14 @@ struct daemon {
 	int			 dirfd;		/* -1 until the first attach */
 	int			 storefd;
 	char			 adapter[16];
-	bool			 named;
+	bool			 named;		/* local_name */
 	char			 name[ENGINE_NAME_MAX + 1];
+	char			 default_name[ENGINE_NAME_MAX + 1];
+	struct device_store_adapter saved;	/* the adapter file */
+	bool			 saved_newer;	/* a newer one: kept */
+	bool			 powered;	/* until restart (D123) */
+	bool			 refreshed;	/* last_refresh is set */
+	time_t			 last_refresh;
 	bool			 have_addr;
 	uint8_t			 addr[ENGINE_ADDR_SIZE];
 	bool			 said_waiting;	/* logged once */
@@ -212,6 +218,44 @@ tell_device(struct daemon *d, const struct dev *v, bool removed,
 	info(v, &ev.device);
 	ev.removed = removed;
 	ev.warning = w;
+	tell(d, &ev);
+}
+
+/*
+ * The name the GATT server gives: the one set with adapter-set, else
+ * local_name, else the engine's own, "host (ubt0)" (D84, D123).
+ */
+static void
+name_now(const struct daemon *d, char out[ENGINE_NAME_MAX + 1])
+{
+	if (d->saved.name_len > 0) {
+		memcpy(out, d->saved.name, d->saved.name_len);
+		out[d->saved.name_len] = '\0';
+	} else if (d->named)
+		(void)strlcpy(out, d->name, ENGINE_NAME_MAX + 1);
+	else
+		(void)strlcpy(out, d->default_name, ENGINE_NAME_MAX + 1);
+}
+
+static void
+adapter_info(const struct daemon *d, struct daemon_adapter *o)
+{
+	memset(o, 0, sizeof(*o));
+	memcpy(o->addr, d->addr, sizeof(o->addr));
+	(void)strlcpy(o->unit, d->adapter, sizeof(o->unit));
+	name_now(d, o->name);
+	o->powered = d->powered;
+}
+
+static void
+tell_adapter(struct daemon *d, bool removed)
+{
+	struct daemon_event ev;
+
+	memset(&ev, 0, sizeof(ev));
+	ev.kind = DAEMON_ADAPTER;
+	adapter_info(d, &ev.adapter);
+	ev.removed = removed;
 	tell(d, &ev);
 }
 
@@ -362,7 +406,8 @@ drop_held(struct daemon *d)
 
 /*
  * The whole reconnect list: known LE devices with a key, set to
- * reconnect, whose key was not refused, and not kept away by disconnect.
+ * reconnect, whose key was not refused, and not kept away by disconnect;
+ * none while powered off.
  */
 static void
 reconnect(struct daemon *d)
@@ -377,7 +422,8 @@ reconnect(struct daemon *d)
 		return;		/* set again when the adapter is back */
 	}
 	n = 0;
-	for (i = 0; i < DEVS_MAX; i++) {
+	/* Powered off: an empty list (D123). */
+	for (i = 0; d->powered && i < DEVS_MAX; i++) {
 		struct dev *v = &d->devs[i];
 
 		if (!v->used || !v->known || !v->rec.reconnect ||
@@ -457,6 +503,8 @@ load_devices(struct daemon *d, const uint8_t addr[ENGINE_ADDR_SIZE])
 	d->dirfd = fd;
 	memcpy(d->addr, addr, ENGINE_ADDR_SIZE);
 	d->have_addr = true;
+	d->saved_newer = device_store_adapter_load(d->dirfd, geteuid(),
+	    &d->saved, store_log, d) == DEVICE_STORE_NEWER;
 	if (device_store_load(d->dirfd, geteuid(), store_found, store_log,
 	    d) < 0)
 		return (-1);
@@ -498,9 +546,16 @@ attach(struct daemon *d)
 		    strerror(error));
 		goto fail;
 	}
-	if (d->named && (error = le_set_name(d->le, d->name)) != 0)
-		log_msg(LOG_WARNING, "name \"%s\" not used: %s", d->name,
-		    strerror(error));
+	(void)strlcpy(d->default_name, le_name(d->le),
+	    sizeof(d->default_name));
+	if (d->named || d->saved.name_len > 0) {
+		char name[ENGINE_NAME_MAX + 1];
+
+		name_now(d, name);
+		if ((error = le_set_name(d->le, name)) != 0)
+			log_msg(LOG_WARNING, "name \"%s\" not used: %s",
+			    name, strerror(error));
+	}
 	EV_SET(&k, le_fd(d->le), EVFILT_READ, EV_ADD, 0, 0, NULL);
 	if (kevent(d->kq, &k, 1, NULL, 0, NULL) != 0) {
 		error = errno;
@@ -560,6 +615,7 @@ detach(struct daemon *d)
 		if (v->known)
 			tell_device(d, v, false, DAEMON_W_NONE);
 	}
+	tell_adapter(d, true);
 }
 
 void
@@ -591,6 +647,7 @@ daemon_check(struct daemon *d)
 		if (d->said_waiting)
 			log_msg(LOG_INFO, "%s is back", d->adapter);
 		d->said_waiting = false;
+		tell_adapter(d, false);
 		return;
 	}
 	if (error == ENXIO) {
@@ -617,6 +674,7 @@ daemon_new(const char *adapter, int storefd, const char *name,
 	d->arg = arg;
 	d->dirfd = d->storefd = -1;
 	d->next_num = d->next_ereq = 1;
+	d->powered = true;
 	if (strlcpy(d->adapter, adapter, sizeof(d->adapter)) >=
 	    sizeof(d->adapter)) {
 		errno = EINVAL;
@@ -877,6 +935,8 @@ pair_done(struct daemon *d, int error)
 
 	if (error == EPERM && d->p.refused)
 		error = ENEEDAUTH;	/* client.md: needs-confirmation */
+	if (error == ECANCELED && !d->powered)
+		error = ENETDOWN;	/* ended by powering off */
 	v = by_num(d, d->p.num);
 	if (error == 0 && (v == NULL || !d->p.have_keys))
 		error = EPROTO;
@@ -915,6 +975,8 @@ connect_done(struct daemon *d, const struct ereq *r, int error)
 
 	if (d->le == NULL)
 		error = ENXIO;		/* the adapter went */
+	else if (error == ECANCELED && !d->powered)
+		error = ENETDOWN;	/* ended by powering off */
 	switch (error) {
 	case 0:
 	case EALREADY:
@@ -930,6 +992,7 @@ connect_done(struct daemon *d, const struct ereq *r, int error)
 	case EAUTH:
 	case ECANCELED:
 	case ENXIO:
+	case ENETDOWN:
 	case EIO:
 	case ENOMEM:
 	case ENOBUFS:
@@ -1198,6 +1261,8 @@ daemon_scan(struct daemon *d, uint32_t req, bool on)
 
 	if (d->le == NULL)
 		return (ENXIO);
+	if (on && !d->powered)
+		return (ENETDOWN);
 	if ((r = ereq_new(d, E_SCAN)) == NULL)
 		return (ENOMEM);
 	r->req = req;
@@ -1220,6 +1285,10 @@ daemon_pair(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE],
 
 	if (d->le == NULL) {
 		reply(d, req, ENXIO);
+		return (0);
+	}
+	if (!d->powered) {
+		reply(d, req, ENETDOWN);
 		return (0);
 	}
 	if (d->p.active) {
@@ -1310,6 +1379,10 @@ daemon_connect(struct daemon *d, uint32_t req,
 	/* Only known devices until Phase 2b (D121). */
 	if ((v = by_id(d, id)) == NULL || !v->known) {
 		reply(d, req, ENOENT);
+		return (0);
+	}
+	if (!d->powered) {
+		reply(d, req, ENETDOWN);
 		return (0);
 	}
 	if (v->held) {
@@ -1405,6 +1478,110 @@ daemon_device_set(struct daemon *d, uint32_t req,
 	tell_device(d, v, false, DAEMON_W_NONE);
 	reply(d, req, 0);
 	return (0);
+}
+
+/*
+ * Powered off (D123): what waits ends, the list is emptied, and every
+ * link is ended once the empty list is set, as disconnect does.
+ */
+static void
+power_off(struct daemon *d)
+{
+	int i;
+
+	d->powered = false;
+	if (d->p.active)
+		(void)le_cancel(d->le, d->p.ereq);
+	for (i = 0; i < EREQS_MAX; i++)
+		if (d->ereqs[i].used && d->ereqs[i].kind == E_CONNECT)
+			(void)le_cancel(d->le, d->ereqs[i].num);
+	for (i = 0; i < DEVS_MAX; i++)
+		if (d->devs[i].used && d->devs[i].connected)
+			d->devs[i].drop = true;
+	reconnect(d);
+}
+
+int
+daemon_adapter_set(struct daemon *d, uint32_t req, const uint8_t *name,
+    size_t name_len, int powered)
+{
+	struct device_store_adapter a;
+	bool changed = false;
+	int error;
+
+	if (name_len > DEVICE_STORE_NAME_MAX ||
+	    (name != NULL && memchr(name, '\0', name_len) != NULL) ||
+	    powered < -1 || powered > 1)
+		return (EINVAL);
+	if (d->le == NULL) {
+		reply(d, req, ENXIO);
+		return (0);
+	}
+	if (name != NULL) {
+		char now[ENGINE_NAME_MAX + 1];
+
+		if (d->saved_newer) {
+			log_msg(LOG_WARNING, "name not saved: the adapter "
+			    "file is a newer version's");
+			reply(d, req, EEXIST);
+			return (0);
+		}
+		memset(&a, 0, sizeof(a));
+		memcpy(a.name, name, name_len);
+		a.name_len = name_len;
+		if (device_store_adapter_save(d->dirfd, &a) != 0) {
+			error = errno;
+			log_msg(LOG_ERR, "name not saved: %s",
+			    strerror(error));
+			reply(d, req, error);
+			return (0);
+		}
+		d->saved = a;
+		name_now(d, now);
+		if ((error = le_set_name(d->le, now)) != 0)
+			log_msg(LOG_WARNING, "name \"%s\" not used: %s",
+			    now, strerror(error));
+		changed = true;
+	}
+	if (powered != -1 && (powered == 1) != d->powered) {
+		if (powered == 1) {
+			d->powered = true;
+			reconnect(d);
+		} else
+			power_off(d);
+		log_msg(LOG_INFO, "%s powered %s", d->adapter,
+		    powered ? "on" : "off");
+		changed = true;
+	}
+	if (changed)
+		tell_adapter(d, false);
+	reply(d, req, 0);
+	return (0);
+}
+
+int
+daemon_refresh(struct daemon *d, uint32_t req, const char *reason)
+{
+	time_t now = NOW();
+
+	/* At most once a second, so that a client cannot keep it busy. */
+	if (!d->refreshed || d->last_refresh != now) {
+		d->refreshed = true;
+		d->last_refresh = now;
+		log_msg(LOG_INFO, "refresh (%s)", reason);
+		daemon_check(d);
+	}
+	reply(d, req, 0);
+	return (0);
+}
+
+bool
+daemon_adapter(const struct daemon *d, struct daemon_adapter *out)
+{
+	if (d->le == NULL)
+		return (false);
+	adapter_info(d, out);
+	return (true);
 }
 
 void

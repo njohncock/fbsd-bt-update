@@ -573,6 +573,24 @@ parse_line(const struct word *w, int nw, struct device_store_device *d)
 	return (-1);		/* key csrk among them: reserved */
 }
 
+/*
+ * A first line, "<word> N", N decimal without a leading zero: 0 for
+ * version 0, 1 for a newer one, -1 for anything else.
+ */
+static int
+header(const struct word *w, int nw, const char *word)
+{
+	size_t i;
+
+	if (nw != 2 || !is(&w[0], word) || w[1].len > 9 ||
+	    (w[1].len > 1 && w[1].p[0] == '0'))
+		return (-1);
+	for (i = 0; i < w[1].len; i++)
+		if (w[1].p[i] < '0' || w[1].p[i] > '9')
+			return (-1);
+	return (is(&w[1], "0") ? 0 : 1);
+}
+
 #define	DAMAGED(s) do {							\
 	if (why != NULL)						\
 		*why = (s);						\
@@ -586,8 +604,7 @@ device_store_parse(const char *buf, size_t len,
 	struct device_store_device n;
 	struct word w[MAX_WORDS];
 	const char *p, *nl, *end = buf + len;
-	size_t i;
-	int nw, bit, seen = 0, line = 0;
+	int nw, bit, r, seen = 0, line = 0;
 
 	if (len > DEVICE_STORE_FILE_MAX)
 		DAMAGED("too long");
@@ -598,14 +615,9 @@ device_store_parse(const char *buf, size_t len,
 		if (split(p, nl - p, w, &nw) != 0)
 			DAMAGED("bad characters or spacing");
 		if (line == 0) {
-			/* "bluetooth-device N", N decimal, no leading zero */
-			if (nw != 2 || !is(&w[0], "bluetooth-device") ||
-			    w[1].len > 9 || (w[1].len > 1 && w[1].p[0] == '0'))
+			if ((r = header(w, nw, "bluetooth-device")) < 0)
 				DAMAGED("not a device file");
-			for (i = 0; i < w[1].len; i++)
-				if (w[1].p[i] < '0' || w[1].p[i] > '9')
-					DAMAGED("not a device file");
-			if (!is(&w[1], "0")) {
+			if (r > 0) {
 				if (why != NULL)
 					*why = "newer format version";
 				return (DEVICE_STORE_NEWER);
@@ -687,17 +699,12 @@ write_all(int fd, const char *p, size_t n)
  * the old one, flush the directory.  rename(2) keeps the old or the new
  * file under the name across a crash (K55).
  */
-int
-device_store_save(int dirfd, const struct device_store_device *d)
+static int
+save_text(int dirfd, const char *tmp, const char *name, const char *text,
+    int len)
 {
-	char text[DEVICE_STORE_FILE_MAX], tmp[DEVICE_STORE_NAME_SIZE];
-	char name[DEVICE_STORE_NAME_SIZE];
-	int fd, len, saved;
+	int fd, saved;
 
-	if ((len = device_store_format(d, text, sizeof(text))) < 0)
-		return (-1);
-	device_store_file(d->id, ".device.tmp", tmp);
-	device_store_file(d->id, ".device", name);
 	fd = openat(dirfd, tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW |
 	    O_CLOEXEC, 0600);
 	if (fd < 0)
@@ -734,6 +741,20 @@ fail:
 	unlinkat(dirfd, tmp, 0);
 	errno = saved;
 	return (-1);
+}
+
+int
+device_store_save(int dirfd, const struct device_store_device *d)
+{
+	char text[DEVICE_STORE_FILE_MAX], tmp[DEVICE_STORE_NAME_SIZE];
+	char name[DEVICE_STORE_NAME_SIZE];
+	int len;
+
+	if ((len = device_store_format(d, text, sizeof(text))) < 0)
+		return (-1);
+	device_store_file(d->id, ".device.tmp", tmp);
+	device_store_file(d->id, ".device", name);
+	return (save_text(dirfd, tmp, name, text, len));
 }
 
 /*
@@ -808,22 +829,26 @@ newer(const struct loaded *a, const struct loaded *b)
  * One "<id>.device" file into *l: 0 if usable, else -1 after dealing
  * with it as store.md section 4 says.
  */
-static int
-load_one(int dirfd, uid_t uid, const char *name, struct loaded *l,
-    device_store_log_cb *log, void *arg)
+/*
+ * Read one of our files, as store.md section 4 says: a regular file,
+ * not a link, owned by uid and closed to others.  Its length, or -1
+ * after logging why it is not used; a missing file is -1 with errno
+ * ENOENT, not logged.
+ */
+static ssize_t
+read_ours(int dirfd, uid_t uid, const char *name, char *buf, size_t size,
+    struct stat *stp, device_store_log_cb *log, void *arg)
 {
-	char buf[DEVICE_STORE_FILE_MAX + 1];
-	char damaged[DEVICE_STORE_NAME_SIZE + 8];
 	struct stat st;
-	const char *why = NULL;
 	ssize_t n;
-	int fd, r;
+	int fd;
 
-	memset(l, 0, sizeof(*l));
 	/* No links; no waiting on a FIFO left in the directory */
 	fd = openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK |
 	    O_CLOEXEC);
 	if (fd < 0) {
+		if (errno == ENOENT)
+			return (-1);
 		LOG(name, errno == ELOOP || errno == EMLINK ?
 		    "a link, not used" : "cannot be opened, not used");
 		return (-1);
@@ -838,12 +863,44 @@ load_one(int dirfd, uid_t uid, const char *name, struct loaded *l,
 		LOG(name, "wrong owner or open to others, not used");
 		return (-1);
 	}
-	n = read(fd, buf, sizeof(buf));
+	n = read(fd, buf, size);
 	close(fd);
 	if (n < 0) {
 		LOG(name, "cannot be read, not used");
 		return (-1);
 	}
+	*stp = st;
+	return (n);
+}
+
+/* A damaged file is kept aside under "<name>.damaged" (section 4). */
+static void
+put_aside(int dirfd, const char *name, const char *why,
+    device_store_log_cb *log, void *arg)
+{
+	char damaged[DEVICE_STORE_NAME_SIZE + 8];
+
+	snprintf(damaged, sizeof(damaged), "%s.damaged", name);
+	if (renameat(dirfd, name, dirfd, damaged) == 0)
+		LOG(name, why != NULL ? why : "damaged");
+	else
+		LOG(name, "damaged, and could not be renamed");
+}
+
+static int
+load_one(int dirfd, uid_t uid, const char *name, struct loaded *l,
+    device_store_log_cb *log, void *arg)
+{
+	char buf[DEVICE_STORE_FILE_MAX + 1];
+	struct stat st;
+	const char *why = NULL;
+	ssize_t n;
+	int r;
+
+	memset(l, 0, sizeof(*l));
+	if ((n = read_ours(dirfd, uid, name, buf, sizeof(buf), &st, log,
+	    arg)) < 0)
+		return (-1);
 	our_name(name, ".device", l->d.id);
 	r = device_store_parse(buf, n, &l->d, &why);
 	if (r == DEVICE_STORE_NEWER) {
@@ -852,11 +909,7 @@ load_one(int dirfd, uid_t uid, const char *name, struct loaded *l,
 		return (-1);
 	}
 	if (r != 0) {
-		snprintf(damaged, sizeof(damaged), "%s.damaged", name);
-		if (renameat(dirfd, name, dirfd, damaged) == 0)
-			LOG(name, why != NULL ? why : "damaged");
-		else
-			LOG(name, "damaged, and could not be renamed");
+		put_aside(dirfd, name, why, log, arg);
 		return (-1);
 	}
 	strlcpy(l->name, name, sizeof(l->name));
@@ -966,4 +1019,110 @@ fail:
 	free(l);
 	errno = saved;
 	return (-1);
+}
+
+/* --- The adapter's file (D123) --- */
+
+int
+device_store_adapter_format(const struct device_store_adapter *a, char *buf,
+    size_t size)
+{
+	struct out o = { buf, size, 0, 0 };
+
+	if (a->name_len > DEVICE_STORE_NAME_MAX) {
+		errno = EINVAL;
+		return (-1);
+	}
+	put(&o, "bluetooth-adapter %d\n", DEVICE_STORE_VERSION);
+	put_name(&o, "name", a->name, a->name_len);
+	put(&o, "end\n");
+	if (o.full) {
+		errno = ENOSPC;
+		return (-1);
+	}
+	return ((int)o.len);
+}
+
+int
+device_store_adapter_parse(const char *buf, size_t len,
+    struct device_store_adapter *a, const char **why)
+{
+	struct device_store_adapter n;
+	struct word w[MAX_WORDS];
+	const char *p, *nl, *end = buf + len;
+	int nw, r, seen = 0, line = 0;
+
+	if (len > DEVICE_STORE_FILE_MAX)
+		DAMAGED("too long");
+	memset(&n, 0, sizeof(n));
+	for (p = buf; p < end; p = nl + 1, line++) {
+		if ((nl = memchr(p, '\n', end - p)) == NULL)
+			DAMAGED("cut off");
+		if (split(p, nl - p, w, &nw) != 0)
+			DAMAGED("bad characters or spacing");
+		if (line == 0) {
+			if ((r = header(w, nw, "bluetooth-adapter")) < 0)
+				DAMAGED("not an adapter file");
+			if (r > 0) {
+				if (why != NULL)
+					*why = "newer format version";
+				return (DEVICE_STORE_NEWER);
+			}
+			continue;
+		}
+		if (nw == 1 && is(&w[0], "end")) {
+			if (nl + 1 != end)
+				DAMAGED("data after end");
+			*a = n;
+			return (0);
+		}
+		if (nw != 2 || !is(&w[0], "name") ||
+		    get_name(&w[1], n.name, &n.name_len) != 0)
+			DAMAGED("unknown or malformed line");
+		if (seen)
+			DAMAGED("repeated line");
+		seen = 1;
+	}
+	DAMAGED("cut off");
+}
+
+int
+device_store_adapter_save(int dirfd, const struct device_store_adapter *a)
+{
+	char text[DEVICE_STORE_FILE_MAX];
+	int len;
+
+	if ((len = device_store_adapter_format(a, text, sizeof(text))) < 0)
+		return (-1);
+	return (save_text(dirfd, DEVICE_STORE_ADAPTER_FILE ".tmp",
+	    DEVICE_STORE_ADAPTER_FILE, text, len));
+}
+
+int
+device_store_adapter_load(int dirfd, uid_t uid, struct device_store_adapter *a,
+    device_store_log_cb *log, void *arg)
+{
+	char buf[DEVICE_STORE_FILE_MAX + 1];
+	struct stat st;
+	const char *why = NULL;
+	ssize_t n;
+	int r;
+
+	memset(a, 0, sizeof(*a));
+	/* Never finished (section 3), so never confirmed */
+	if (unlinkat(dirfd, DEVICE_STORE_ADAPTER_FILE ".tmp", 0) == 0)
+		LOG(DEVICE_STORE_ADAPTER_FILE ".tmp", "unfinished, deleted");
+	/* None, or one not used: nothing set. */
+	if ((n = read_ours(dirfd, uid, DEVICE_STORE_ADAPTER_FILE, buf,
+	    sizeof(buf), &st, log, arg)) < 0)
+		return (0);
+	r = device_store_adapter_parse(buf, n, a, &why);
+	if (r == DEVICE_STORE_NEWER) {
+		LOG(DEVICE_STORE_ADAPTER_FILE, "a newer format version, "
+		    "left alone");
+		return (DEVICE_STORE_NEWER);
+	}
+	if (r != 0)
+		put_aside(dirfd, DEVICE_STORE_ADAPTER_FILE, why, log, arg);
+	return (0);
 }

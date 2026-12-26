@@ -73,11 +73,20 @@ struct daemon_device {
 	char		kind[DEVICE_STORE_KIND_MAX + 1];	/* saved, or "" */
 };
 
+/* The adapter, as clients are given it (client.md, section 7). */
+struct daemon_adapter {
+	uint8_t		addr[ENGINE_ADDR_SIZE];	/* LSB first */
+	char		unit[16];		/* such as "ubt0" */
+	char		name[ENGINE_NAME_MAX + 1];	/* not checked */
+	bool		powered;
+};
+
 enum daemon_event_kind {
 	DAEMON_REPLY,		/* req, error */
 	DAEMON_FOUND,		/* device */
 	DAEMON_QUESTION,	/* req, question, code, seconds */
 	DAEMON_DEVICE,		/* device, removed, warning */
+	DAEMON_ADAPTER,		/* adapter, removed (task E6b) */
 };
 
 enum daemon_warning {
@@ -93,9 +102,11 @@ struct daemon_event {
 	 * client.md's needs-confirmation; EBUSY is busy, ETIMEDOUT
 	 * timed-out, ECANCELED cancelled, ENOENT an ID not known.  For
 	 * connect, ENOTCONN is unreachable and EAUTH rejected (task E6a).
+	 * For all, ENXIO is no-adapter and ENETDOWN powered-off (E6b).
 	 */
 	int			error;
 	struct daemon_device	device;
+	struct daemon_adapter	adapter;
 	bool			removed;
 	enum daemon_warning	warning;
 	enum engine_question	question;
@@ -154,6 +165,25 @@ int		 daemon_disconnect(struct daemon *d, uint32_t req,
 int		 daemon_device_set(struct daemon *d, uint32_t req,
 		    const uint8_t id[DAEMON_ID_SIZE], const uint8_t *alias,
 		    size_t alias_len, int reconnect);
+/*
+ * Task E6b (client.md, section 5; D123).  adapter_set: name, if not
+ * NULL, is saved in the adapter file and used for links made from now
+ * on (name_len 0 removes it: local_name, else the engine's own, again);
+ * powered, if not -1, turns the adapter on or off until the daemon
+ * starts again.  Off: scans, connects and pairs are refused with
+ * ENETDOWN, waiting connects and pairs end with it, the reconnect list
+ * is emptied and every link ended.  refresh: the check of
+ * daemon_check() at once, at most once a second; reason is only logged.
+ * Both tell DAEMON_ADAPTER when something changed, as daemon_check()
+ * does when the adapter goes or comes.  daemon_adapter: false while
+ * there is none.
+ */
+int		 daemon_adapter_set(struct daemon *d, uint32_t req,
+		    const uint8_t *name, size_t name_len, int powered);
+int		 daemon_refresh(struct daemon *d, uint32_t req,
+		    const char *reason);
+bool		 daemon_adapter(const struct daemon *d,
+		    struct daemon_adapter *out);
 /* The adapter's address, LSB first. */
 void		 daemon_addr(const struct daemon *d,
 		    uint8_t addr[ENGINE_ADDR_SIZE]);

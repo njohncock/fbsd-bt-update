@@ -342,7 +342,8 @@ ATF_TC_WITHOUT_HEAD(levels);
 ATF_TC_BODY(levels, tc)
 {
 	static const char *control[] = { "scan", "pair", "answer", "forget",
-	    "cancel", "connect", "disconnect", "device-set" };
+	    "cancel", "connect", "disconnect", "device-set", "adapter-set",
+	    "refresh" };
 	nvlist_t *r, *m;
 	size_t i;
 	int v, a;
@@ -391,17 +392,24 @@ ATF_TC_BODY(levels, tc)
 			nvlist_add_string(r, "device",
 			    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
 			nvlist_add_bool(r, "reconnect", false);
-		} else if (strcmp(control[i], "answer") == 0 ||
+		} else if (strcmp(control[i], "adapter-set") == 0)
+			nvlist_add_bool(r, "powered", false);
+		else if (strcmp(control[i], "refresh") == 0)
+			nvlist_add_string(r, "reason", "adapters");
+		else if (strcmp(control[i], "answer") == 0 ||
 		    strcmp(control[i], "cancel") == 0)
 			nvlist_add_number(r, "request", 1);
 		put(v, r);
 		expect_done(v, 10 + i, "not-permitted");
 	}
+	ATF_CHECK_EQ(0, fake.nid);		/* no refresh */
+	put(v, req(21, "adapters"));		/* View may list them */
+	expect_done(v, 21, "ok");
 	ATF_CHECK_EQ(0, fake.nscan);
 	ATF_CHECK_EQ(0, fake.npair);
 	ATF_CHECK_EQ(0, fake.nconnect);
-	put(v, req(20, "gatt-list"));
-	expect_done(v, 20, "unknown-op");
+	put(v, req(40, "gatt-list"));
+	expect_done(v, 40, "unknown-op");
 
 	/* Root: all of them. */
 	a = conn(0);
@@ -442,6 +450,16 @@ ATF_TC_BODY(levels, tc)
 	nvlist_add_string(r, "alias", "Desk");
 	put(a, r);
 	expect_done(a, 15, "no-device");
+	put(a, req(16, "adapters"));
+	expect_done(a, 16, "ok");
+	r = req(17, "refresh");
+	nvlist_add_string(r, "reason", "resume");
+	put(a, r);
+	expect_done(a, 17, "ok");
+	r = req(18, "adapter-set");
+	nvlist_add_bool(r, "powered", true);	/* already */
+	put(a, r);
+	expect_done(a, 18, "ok");
 	/* An id in use, keys unknown, missing or of the wrong type. */
 	r = req(5, "devices");
 	put(a, r);
@@ -695,6 +713,191 @@ ATF_TC_BODY(device_requests, tc)
 	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
 	put(a, r);
 	expect_done(a, 8, "ok");
+	nothing(a);
+	close(a);
+	teardown();
+}
+
+/* An adapter event: present with this name and power, or removed. */
+static void
+expect_adapter(int fd, bool removed, bool powered, const char *name)
+{
+	nvlist_t *m;
+
+	if ((m = expect_event(fd, "adapter")) == NULL)
+		return;
+	ATF_CHECK_STREQ("00:11:22:aa:bb:cc", nvlist_get_string(m, "address"));
+	ATF_CHECK_EQ(removed, nvlist_exists_bool(m, "removed"));
+	if (!removed) {
+		ATF_CHECK_EQ(powered, nvlist_get_bool(m, "powered"));
+		ATF_CHECK(nvlist_get_bool(m, "default"));
+		ATF_CHECK_STREQ("ubt0", nvlist_get_string(m, "unit"));
+		if (name != NULL)
+			ATF_CHECK_STREQ(name, nvlist_get_string(m, "name"));
+	}
+	nvlist_destroy(m);
+}
+
+/*
+ * Task E6b through the socket: adapters, the name cleaned and saved,
+ * no default, powered off ending scans and refusing radio requests,
+ * refresh, and the adapter going and coming (D123).  The rules
+ * themselves are daemon_test's.
+ */
+ATF_TC_WITHOUT_HEAD(adapter_requests);
+ATF_TC_BODY(adapter_requests, tc)
+{
+	static const char *const want[] = { "adapters", "adapter-set",
+	    "refresh" };
+	struct device_store_device d;
+	const nvlist_t * const *items;
+	const char * const *f;
+	nvlist_t *r, *m;
+	size_t n, i, k;
+	bool seen;
+	int a;
+
+	mkrec(&d, 0xa1, "Mouse");
+	preload(&d);
+	setup();
+	a = conn(0);
+	r = req(1, "hello");
+	nvlist_add_number(r, "version", CLIENT_VERSION);
+	put(a, r);
+	if ((m = expect(a, 1, "ok")) != NULL) {
+		f = nvlist_get_string_array(m, "features", &n);
+		for (k = 0; k < nitems(want); k++) {
+			for (i = 0, seen = false; i < n; i++)
+				seen |= strcmp(f[i], want[k]) == 0;
+			ATF_CHECK_MSG(seen, "no %s", want[k]);
+		}
+		nvlist_destroy(m);
+	}
+	r = req(2, "watch");
+	nvlist_add_bool(r, "on", true);
+	put(a, r);
+	expect_done(a, 2, "ok");
+	put(a, req(3, "adapters"));
+	if ((m = expect(a, 3, "ok")) != NULL) {
+		items = nvlist_get_nvlist_array(m, "items", &n);
+		ATF_REQUIRE_EQ(1, n);
+		ATF_CHECK_STREQ("00:11:22:aa:bb:cc",
+		    nvlist_get_string(items[0], "address"));
+		ATF_CHECK_STREQ("ubt0", nvlist_get_string(items[0], "unit"));
+		ATF_CHECK_STREQ("host (ubt0)",
+		    nvlist_get_string(items[0], "name"));
+		ATF_CHECK(nvlist_get_bool(items[0], "powered"));
+		ATF_CHECK(nvlist_get_bool(items[0], "default"));
+		ATF_CHECK(!nvlist_exists(m, "next"));
+		nvlist_destroy(m);
+	}
+	r = req(4, "adapters");
+	nvlist_add_number(r, "from", 1);
+	put(a, r);
+	if ((m = expect(a, 4, "ok")) != NULL) {
+		ATF_CHECK(!nvlist_exists(m, "items"));
+		nvlist_destroy(m);
+	}
+	/* A name with a control character: cleaned, then saved. */
+	r = req(5, "adapter-set");
+	nvlist_add_string(r, "name", "Desk\x01");
+	put(a, r);
+	expect_adapter(a, false, true, "Desk\xef\xbf\xbd");
+	expect_done(a, 5, "ok");
+	ATF_CHECK_STREQ("Desk\xef\xbf\xbd", fake.name);
+	{
+		char buf[128];
+		ssize_t len;
+		int fd;
+
+		ATF_REQUIRE((fd = open(DIR_NAME "/adapter", O_RDONLY)) >= 0);
+		ATF_REQUIRE((len = read(fd, buf, sizeof(buf) - 1)) > 0);
+		close(fd);
+		buf[len] = '\0';
+		ATF_CHECK_STREQ("bluetooth-adapter 0\nname Desk%ef%bf%bd\n"
+		    "end\n", buf);
+	}
+	/* No default until Phase 3; something to set; this adapter. */
+	r = req(6, "adapter-set");
+	nvlist_add_bool(r, "default", true);
+	put(a, r);
+	expect_done(a, 6, "bad-request");
+	put(a, req(7, "adapter-set"));
+	expect_done(a, 7, "bad-request");
+	r = req(8, "adapter-set");
+	nvlist_add_string(r, "adapter", "00:11:22:aa:bb:cd");
+	nvlist_add_bool(r, "powered", false);
+	put(a, r);
+	expect_done(a, 8, "no-adapter");
+	r = req(9, "refresh");
+	nvlist_add_string(r, "reason", "boot");
+	put(a, r);
+	expect_done(a, 9, "bad-request");
+	put(a, req(9, "refresh"));
+	expect_done(a, 9, "bad-request");
+	/* Powered off while scanning: the scan ends, the adapter stops. */
+	put(a, req(10, "scan"));
+	turn();
+	ATF_CHECK_EQ(1, fake.nscan);
+	ev_done(fake.scan_req, 0);
+	turn();
+	r = req(11, "adapter-set");
+	nvlist_add_bool(r, "powered", false);
+	put(a, r);
+	expect_done(a, 10, "powered-off");
+	expect_adapter(a, false, false, NULL);
+	expect_done(a, 11, "ok");
+	ATF_CHECK_EQ(2, fake.nscan);
+	ATF_CHECK(!fake.scan_on);
+	ev_done(fake.scan_req, 0);
+	turn();
+	/* Off: radio requests refused. */
+	put(a, req(12, "scan"));
+	expect_done(a, 12, "powered-off");
+	r = req(13, "connect");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(a, r);
+	expect_done(a, 13, "powered-off");
+	ATF_CHECK_EQ(2, fake.nscan);
+	ATF_CHECK_EQ(0, fake.nconnect);
+	r = req(14, "adapter-set");
+	nvlist_add_bool(r, "powered", true);
+	put(a, r);
+	expect_adapter(a, false, true, NULL);
+	expect_done(a, 14, "ok");
+	/* The adapter goes, found by refresh: scans end, none is listed. */
+	put(a, req(15, "scan"));
+	turn();
+	ATF_CHECK_EQ(3, fake.nscan);
+	ev_done(fake.scan_req, 0);
+	turn();
+	fake.id_error = fake.new_error = ENXIO;
+	r = req(16, "refresh");
+	nvlist_add_string(r, "reason", "adapters");
+	put(a, r);
+	expect_done(a, 15, "no-adapter");
+	expect_adapter(a, true, false, NULL);
+	expect_done(a, 16, "ok");
+	put(a, req(17, "adapters"));
+	if ((m = expect(a, 17, "ok")) != NULL) {
+		ATF_CHECK(!nvlist_exists(m, "items"));
+		nvlist_destroy(m);
+	}
+	put(a, req(18, "scan"));
+	expect_done(a, 18, "no-adapter");
+	r = req(19, "adapter-set");
+	nvlist_add_bool(r, "powered", false);
+	put(a, r);
+	expect_done(a, 19, "no-adapter");
+	/* Back, a second later: its saved name again. */
+	fake.id_error = fake.new_error = 0;
+	fake.node_id = fake.now_id = 0x11;
+	now_++;
+	r = req(20, "refresh");
+	nvlist_add_string(r, "reason", "resume");
+	put(a, r);
+	expect_adapter(a, false, true, "Desk\xef\xbf\xbd");
+	expect_done(a, 20, "ok");
 	nothing(a);
 	close(a);
 	teardown();
@@ -1144,6 +1347,51 @@ ATF_TC_BODY(damaged, tc)
 	expect_done(b, 7, "bad-request");
 	ATF_CHECK_EQ(0, fake.nconnect);
 	ATF_CHECK_EQ(0, fake.ndisconnect);
+	/* The requests of task E6b, broken. */
+	r = req(7, "adapter-set");			/* nothing to set */
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	r = req(7, "adapter-set");			/* not a bool */
+	nvlist_add_string(r, "powered", "no");
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	r = req(7, "adapter-set");			/* not a string */
+	nvlist_add_number(r, "name", 5);
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	r = req(7, "adapter-set");			/* not until Phase 3 */
+	nvlist_add_bool(r, "default", true);
+	nvlist_add_bool(r, "powered", false);
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	r = req(7, "adapter-set");
+	nvlist_add_number(r, "adapter", 1);
+	nvlist_add_bool(r, "powered", false);
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	r = req(7, "adapter-set");
+	inner = nvlist_create(0);
+	nvlist_add_number(inner, "x", 1);
+	nvlist_move_nvlist(r, "name", inner);
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	put(b, req(7, "refresh"));			/* no reason */
+	expect_done(b, 7, "bad-request");
+	r = req(7, "refresh");
+	nvlist_add_bool(r, "reason", true);
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	r = req(7, "refresh");
+	nvlist_add_string(r, "reason", "adapters\nresume");
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	r = req(7, "adapters");
+	nvlist_add_string(r, "from", "0");
+	put(b, r);
+	expect_done(b, 7, "bad-request");
+	ATF_CHECK_EQ(0, fake.nid);
+	ATF_CHECK_EQ(0, fake.nreconnect - 1);		/* only at start */
+	ATF_CHECK_STREQ("", fake.name);
 	/* The other client noticed nothing. */
 	put(a, req(2, "devices"));
 	expect_done(a, 2, "ok");
@@ -1406,6 +1654,14 @@ ATF_TC_BODY(group_control, tc)
 	nvlist_add_bool(r, "reconnect", true);
 	put(g, r);
 	expect_done(g, 12, "no-device");
+	r = req(13, "refresh");
+	nvlist_add_string(r, "reason", "adapters");
+	put(g, r);
+	expect_done(g, 13, "ok");
+	r = req(14, "adapter-set");
+	nvlist_add_bool(r, "powered", true);
+	put(g, r);
+	expect_done(g, 14, "ok");
 	/* The other, in other groups: refused. */
 	put(o, req(5, "scan"));
 	expect_done(o, 5, "not-permitted");
@@ -1418,6 +1674,16 @@ ATF_TC_BODY(group_control, tc)
 	nvlist_add_bool(r, "reconnect", true);
 	put(o, r);
 	expect_done(o, 8, "not-permitted");
+	r = req(9, "adapter-set");
+	nvlist_add_string(r, "name", "Mine");
+	put(o, r);
+	expect_done(o, 9, "not-permitted");
+	r = req(10, "refresh");
+	nvlist_add_string(r, "reason", "adapters");
+	put(o, r);
+	expect_done(o, 10, "not-permitted");
+	put(o, req(11, "adapters"));
+	expect_done(o, 11, "ok");
 	ATF_CHECK_EQ(1, fake.nscan);
 	close(g);
 	close(o);
@@ -1515,6 +1781,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, levels);
 	ATF_TP_ADD_TC(tp, devices);
 	ATF_TP_ADD_TC(tp, device_requests);
+	ATF_TP_ADD_TC(tp, adapter_requests);
 	ATF_TP_ADD_TC(tp, scanning);
 	ATF_TP_ADD_TC(tp, client_gone);
 	ATF_TP_ADD_TC(tp, questions);

@@ -1748,6 +1748,12 @@ le_set_name(struct le *l, const char *name)
 	return (0);
 }
 
+const char *
+le_name(const struct le *l)
+{
+	return (l->name);
+}
+
 int
 le_cancel(struct le *l, uint32_t req)
 {

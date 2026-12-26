@@ -135,8 +135,26 @@ lists, then apply events.
 
 | `op` | Level | Keys | Effect |
 | --- | --- | --- | --- |
-| `adapter-set` | Control | [`adapter`, `powered`, `default`, `name`] | Changes what is given |
-| `refresh` | Control | `reason`: `adapters` or `resume` | Sent by `devd` rules through `btctl` |
+| `adapter-set` | Control | [`adapter`, `powered`, `default`, `name`] | Changes what is given; at least one key |
+| `refresh` | Control | `reason`: `adapters` or `resume` | Checks the adapter at once; for `devd` rules through `btctl` |
+
+- **`powered`** off lasts until `bluetoothd` restarts; a permanent off is
+  `rc.conf` (D123). While off, scans end and new ones, `connect` and `pair`
+  get `powered-off`; the adapter connects to no device and every link is
+  ended, so Bluetooth keyboards and mice stop. On sets the reconnect list
+  again. Off stays off when the adapter goes and comes back.
+- **`name`** is the name devices that connect are given (D84). It is cleaned
+  as names are (section 4), saved, and wins over `local_name` in
+  `/etc/bluetooth`; an empty one removes it, and `local_name`, else
+  "host (ubt0)", is used again. Open links keep the name they were given.
+- **`default`** is refused with `bad-request` until Phase 3: with one
+  adapter there is nothing to choose, and lists give `default` true.
+- **`refresh`** checks at once what is otherwise checked every 5 seconds
+  (D107): whether the adapter has gone, come or been built again. At most
+  once a second; more are answered `ok` without a check. The `devd` rule
+  that sends it is chosen in Phase 2b (D123).
+- **An adapter that goes** ends the scans with `no-adapter`, and requests
+  for it get `no-adapter` until it is back.
 
 ### Finding and connecting
 

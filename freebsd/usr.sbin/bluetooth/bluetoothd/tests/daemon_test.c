@@ -1038,6 +1038,7 @@ ATF_TC_BODY(hid_sleep, tc)
 ATF_TC_WITHOUT_HEAD(adapter_waits);
 ATF_TC_BODY(adapter_waits, tc)
 {
+	const struct daemon_event *e;
 	struct device_store_device a;
 	struct daemon_device list[8];
 	uint8_t id[DAEMON_ID_SIZE];
@@ -1076,6 +1077,14 @@ ATF_TC_BODY(adapter_waits, tc)
 	run();
 	ATF_REQUIRE_EQ(1, fake.nreconnect);
 	ATF_CHECK_EQ(0xa1, fake.list[0].addr[0]);
+	/* Clients are told it is there (task E6b). */
+	if ((e = next(DAEMON_ADAPTER)) != NULL) {
+		ATF_CHECK(!e->removed);
+		ATF_CHECK(e->adapter.powered);
+		ATF_CHECK_STREQ("ubt0", e->adapter.unit);
+		ATF_CHECK_STREQ("host (ubt0)", e->adapter.name);
+		ATF_CHECK_EQ(0xcc, e->adapter.addr[0]);
+	}
 	/* The same graph: nothing done. */
 	daemon_check(D);
 	ATF_CHECK_EQ(3, fake.nnew);
@@ -1865,6 +1874,315 @@ ATF_TC_BODY(device_settings, tc)
 	stop();
 }
 
+/* A file in the adapter's directory, as the daemon's user would have it. */
+static void
+put_file(const char *name, const char *text)
+{
+	char path[64];
+	int fd;
+
+	if (mkdir(DIR_NAME, 0700) != 0)
+		ATF_REQUIRE_EQ(EEXIST, errno);
+	(void)snprintf(path, sizeof(path), "%s/%s", DIR_NAME, name);
+	ATF_REQUIRE((fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600)) >=
+	    0);
+	ATF_REQUIRE_EQ((ssize_t)strlen(text), write(fd, text, strlen(text)));
+	close(fd);
+}
+
+static void
+get_file(const char *name, char *buf, size_t size)
+{
+	ssize_t n;
+	int fd;
+
+	ATF_REQUIRE((fd = openat(dirfd_, name, O_RDONLY)) >= 0);
+	ATF_REQUIRE((n = read(fd, buf, size - 1)) >= 0);
+	buf[n] = '\0';
+	close(fd);
+}
+
+static void
+check_adapter_event(bool removed, bool powered, const char *name)
+{
+	const struct daemon_event *e;
+
+	if ((e = next(DAEMON_ADAPTER)) == NULL)
+		return;
+	ATF_CHECK_EQ(removed, e->removed);
+	ATF_CHECK_EQ(0xcc, e->adapter.addr[0]);
+	if (removed)
+		return;
+	ATF_CHECK_EQ(powered, e->adapter.powered);
+	if (name != NULL)
+		ATF_CHECK_STREQ(name, e->adapter.name);
+}
+
+/*
+ * Task E6b: the adapter's name, saved in its file, before local_name;
+ * cleared, local_name or the engine's own again (D123).
+ */
+ATF_TC_WITHOUT_HEAD(adapter_name);
+ATF_TC_BODY(adapter_name, tc)
+{
+	struct daemon_adapter ad;
+	char buf[256];
+	uint8_t long_name[DEVICE_STORE_NAME_MAX + 1];
+
+	start_named("Conf name");
+	ATF_CHECK_STREQ("Conf name", fake.name);
+	ATF_REQUIRE(daemon_adapter(D, &ad));
+	ATF_CHECK_STREQ("Conf name", ad.name);
+	ATF_CHECK_STREQ("ubt0", ad.unit);
+	ATF_CHECK(ad.powered);
+	ev_done(fake.start_req, 0);
+	run();
+	ATF_CHECK_EQ(0, daemon_adapter_set(D, 10,
+	    (const uint8_t *)"Desk 1", 6, -1));
+	run();
+	check_adapter_event(false, true, "Desk 1");
+	check_reply(10, 0);
+	ATF_CHECK_STREQ("Desk 1", fake.name);	/* for links from now on */
+	get_file("adapter", buf, sizeof(buf));
+	ATF_CHECK_STREQ("bluetooth-adapter 0\nname Desk%201\nend\n", buf);
+	no_more();
+	stop();
+
+	/* Saved: it wins over local_name after a restart. */
+	start_named("Conf name");
+	ATF_CHECK_STREQ("Desk 1", fake.name);
+	ATF_REQUIRE(daemon_adapter(D, &ad));
+	ATF_CHECK_STREQ("Desk 1", ad.name);
+	/* Cleared: local_name again, and the file says nothing. */
+	ATF_CHECK_EQ(0, daemon_adapter_set(D, 11, (const uint8_t *)"", 0,
+	    -1));
+	run();
+	check_adapter_event(false, true, "Conf name");
+	check_reply(11, 0);
+	ATF_CHECK_STREQ("Conf name", fake.name);
+	get_file("adapter", buf, sizeof(buf));
+	ATF_CHECK_STREQ("bluetooth-adapter 0\nend\n", buf);
+	/* What could never be saved. */
+	memset(long_name, 'a', sizeof(long_name));
+	ATF_CHECK_EQ(EINVAL, daemon_adapter_set(D, 12, long_name,
+	    sizeof(long_name), -1));
+	ATF_CHECK_EQ(EINVAL, daemon_adapter_set(D, 13,
+	    (const uint8_t *)"a\0b", 3, -1));
+	ATF_CHECK_EQ(EINVAL, daemon_adapter_set(D, 14, NULL, 0, 2));
+	run();
+	no_more();
+	stop();
+
+	/* No local_name: set and cleared, the engine's own again. */
+	start_named(NULL);
+	ATF_CHECK_EQ(0, daemon_adapter_set(D, 15, (const uint8_t *)"X", 1,
+	    -1));
+	ATF_CHECK_STREQ("X", fake.name);
+	ATF_CHECK_EQ(0, daemon_adapter_set(D, 16, (const uint8_t *)"", 0,
+	    -1));
+	ATF_CHECK_STREQ("host (ubt0)", fake.name);
+	ATF_REQUIRE(daemon_adapter(D, &ad));
+	ATF_CHECK_STREQ("host (ubt0)", ad.name);
+	discard = true;
+	run();
+	stop();
+
+	/* A damaged file: put aside, local_name used. */
+	put_file("adapter", "bluetooth-adapter 0\nname\nend\n");
+	start_named("Conf name");
+	ATF_CHECK_STREQ("Conf name", fake.name);
+	ATF_CHECK_EQ(0, faccessat(dirfd_, "adapter.damaged", F_OK, 0));
+	ATF_CHECK_EQ(-1, faccessat(dirfd_, "adapter", F_OK, 0));
+	stop();
+
+	/* A newer version's file: left alone, and not replaced. */
+	put_file("adapter", "bluetooth-adapter 1\nname Later\nend\n");
+	start_named("Conf name");
+	ATF_CHECK_STREQ("Conf name", fake.name);
+	ATF_CHECK_EQ(0, daemon_adapter_set(D, 17, (const uint8_t *)"Y", 1,
+	    -1));
+	run();
+	check_reply(17, EEXIST);
+	get_file("adapter", buf, sizeof(buf));
+	ATF_CHECK_STREQ("bluetooth-adapter 1\nname Later\nend\n", buf);
+	ATF_CHECK_STREQ("Conf name", fake.name);
+	no_more();
+	stop();
+
+	/* No adapter: nothing to set. */
+	start_named(NULL);
+	ev_done(fake.start_req, 0);
+	run();
+	fake.id_error = fake.new_error = ENXIO;
+	daemon_check(D);
+	ATF_CHECK(!daemon_adapter(D, &ad));
+	ATF_CHECK_EQ(0, daemon_adapter_set(D, 18, (const uint8_t *)"Z", 1,
+	    0));
+	run();
+	check_adapter_event(true, false, NULL);
+	check_reply(18, ENXIO);
+	no_more();
+	stop();
+}
+
+/*
+ * Task E6b: powered off until restart (D123).  What waits ends, the list
+ * is emptied before links are ended, radio requests are refused, and it
+ * stays off when the adapter comes back; on sets the list again.
+ */
+ATF_TC_WITHOUT_HEAD(powered);
+ATF_TC_BODY(powered, tc)
+{
+	struct device_store_device a, b, c;
+	struct daemon_adapter ad;
+	const struct daemon_event *e;
+	uint32_t n, pair_req, connect_req;
+	int r0;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	mkrec(&b, 0xb2, true, false, "Keyboard");
+	preload(&b);
+	mkrec(&c, 0xc3, false, false, "New");
+	preload(&c);
+	start();
+	n = mouse_ready(0xa1);
+	fb_record(&FB[0], BTHID_OP_READY, 0, 0, NULL, 0);
+	run();
+	ATF_CHECK_EQ(0, daemon_connect(D, 20, b.id));
+	connect_req = fake.connect_req;
+	ATF_CHECK_EQ(0, daemon_pair(D, 21, c.id, true, false));
+	pair_req = fake.pair_req;
+	r0 = fake.nreconnect;
+	ATF_CHECK_EQ(0, daemon_adapter_set(D, 22, NULL, 0, 0));
+	ATF_CHECK_EQ(2, fake.ncancel);		/* the pair and the connect */
+	ATF_CHECK_EQ(r0 + 1, fake.nreconnect);
+	ATF_CHECK_EQ(0, (int)fake.nlist);	/* emptied */
+	ATF_CHECK_EQ(0, fake.ndisconnect);	/* not before it is set */
+	run();
+	check_adapter_event(false, false, NULL);
+	check_reply(22, 0);
+	ev_done(pair_req, ECANCELED);
+	ev_done(connect_req, ECANCELED);
+	run();
+	check_reply(21, ENETDOWN);
+	check_reply(20, ENETDOWN);
+	ev_done(fake.reconnect_req, 0);
+	run();
+	ATF_CHECK_EQ(1, fake.ndisconnect);
+	ATF_CHECK_EQ(n, fake.disconnect_dev);
+	ev_done(fake.disconnect_req, 0);
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL)
+		ATF_CHECK(!e->device.connected);
+	ATF_REQUIRE(FB[0].nlink > 0);
+	ATF_CHECK_EQ(0, FB[0].link[FB[0].nlink - 1]);
+	no_more();
+
+	/* Off: radio requests refused; stopping a scan is not. */
+	ATF_CHECK_EQ(ENETDOWN, daemon_scan(D, 23, true));
+	ATF_CHECK_EQ(0, daemon_connect(D, 24, b.id));
+	ATF_CHECK_EQ(0, daemon_pair(D, 25, c.id, true, false));
+	ATF_CHECK_EQ(1, fake.nconnect);
+	ATF_CHECK_EQ(1, fake.npair);
+	ATF_CHECK_EQ(0, daemon_scan(D, 26, false));
+	ev_done(fake.scan_req, 0);
+	run();
+	check_reply(24, ENETDOWN);
+	check_reply(25, ENETDOWN);
+	check_reply(26, 0);
+	/* A device set to reconnect: still nobody in the list. */
+	ATF_CHECK_EQ(0, daemon_device_set(D, 27, b.id, NULL, 0, 1));
+	ATF_CHECK_EQ(0, (int)fake.nlist);
+	run();
+	(void)next(DAEMON_DEVICE);
+	check_reply(27, 0);
+	/* Saying off again changes nothing. */
+	r0 = fake.nreconnect;
+	ATF_CHECK_EQ(0, daemon_adapter_set(D, 28, NULL, 0, 0));
+	ATF_CHECK_EQ(r0, fake.nreconnect);
+	run();
+	check_reply(28, 0);
+	no_more();
+
+	/* The adapter goes and comes back: still off. */
+	fake.id_error = fake.new_error = ENXIO;
+	daemon_check(D);
+	fake.id_error = fake.new_error = 0;
+	fake.node_id = fake.now_id = 0x11;
+	daemon_check(D);
+	ATF_REQUIRE(fake.live);
+	ev_done(fake.start_req, 0);
+	run();
+	check_adapter_event(true, false, NULL);
+	check_adapter_event(false, false, NULL);
+	ATF_CHECK_EQ(0, (int)fake.nlist);
+	ATF_REQUIRE(daemon_adapter(D, &ad));
+	ATF_CHECK(!ad.powered);
+	no_more();
+
+	/* On: the list again, with both. */
+	ATF_CHECK_EQ(0, daemon_adapter_set(D, 30, NULL, 0, 1));
+	ATF_CHECK_EQ(2, (int)fake.nlist);
+	run();
+	check_adapter_event(false, true, NULL);
+	check_reply(30, 0);
+	r0 = fake.nreconnect;
+	ATF_CHECK_EQ(0, daemon_adapter_set(D, 31, NULL, 0, 1));
+	ATF_CHECK_EQ(r0, fake.nreconnect);
+	run();
+	check_reply(31, 0);
+	no_more();
+
+	/* Off, then a restart: on again, for it was never saved. */
+	ATF_CHECK_EQ(0, daemon_adapter_set(D, 32, NULL, 0, 0));
+	discard = true;
+	run();
+	stop();
+	start();
+	ATF_REQUIRE(daemon_adapter(D, &ad));
+	ATF_CHECK(ad.powered);
+	ATF_CHECK_EQ(2, (int)fake.nlist);
+	stop();
+}
+
+/* Task E6b: refresh checks at once, at most once a second (D123). */
+ATF_TC_WITHOUT_HEAD(refreshing);
+ATF_TC_BODY(refreshing, tc)
+{
+	int ids;
+
+	start();
+	ids = fake.nid;
+	ATF_CHECK_EQ(0, daemon_refresh(D, 40, "adapters"));
+	ATF_CHECK_EQ(ids + 1, fake.nid);
+	run();
+	check_reply(40, 0);
+	/* Rebuilt: seen at once, not within 5 seconds. */
+	fake.now_id = fake.node_id = 0x21;
+	now_++;
+	ATF_CHECK_EQ(0, daemon_refresh(D, 41, "resume"));
+	ATF_CHECK_EQ(ids + 2, fake.nid);
+	ATF_CHECK_EQ(1, fake.nfree);
+	ATF_CHECK_EQ(2, fake.nnew);
+	run();
+	check_adapter_event(true, false, NULL);
+	check_adapter_event(false, true, NULL);
+	check_reply(41, 0);
+	/* The same second: answered, not checked. */
+	fake.now_id = fake.node_id = 0x22;
+	ATF_CHECK_EQ(0, daemon_refresh(D, 42, "adapters"));
+	ATF_CHECK_EQ(ids + 2, fake.nid);
+	ATF_CHECK_EQ(1, fake.nfree);
+	run();
+	check_reply(42, 0);
+	now_++;
+	ATF_CHECK_EQ(0, daemon_refresh(D, 43, "adapters"));
+	ATF_CHECK_EQ(2, fake.nfree);
+	iE = nE;
+	stop();
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, starting);
@@ -1889,5 +2207,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, connecting);
 	ATF_TP_ADD_TC(tp, disconnecting);
 	ATF_TP_ADD_TC(tp, device_settings);
+	ATF_TP_ADD_TC(tp, adapter_name);
+	ATF_TP_ADD_TC(tp, powered);
+	ATF_TP_ADD_TC(tp, refreshing);
 	return (atf_no_error());
 }

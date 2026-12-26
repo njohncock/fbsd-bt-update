@@ -185,6 +185,31 @@ typedef void	device_store_log_cb(void *arg, const char *file,
 int	device_store_load(int dirfd, uid_t uid, device_store_found_cb *found,
 	    device_store_log_cb *log, void *arg);
 
+/*
+ * The adapter's own settings, in "adapter" beside its devices (store.md,
+ * section 1; D123): "bluetooth-adapter 0", an optional "name" line as a
+ * device's, "end".  Format, parse and save as for devices.  load: 0 with
+ * *a read, or cleared if there is no usable file (a damaged one is put
+ * aside as "adapter.damaged" and logged); DEVICE_STORE_NEWER if a newer
+ * version's file is there, left alone.
+ */
+#define	DEVICE_STORE_ADAPTER_FILE	"adapter"
+
+struct device_store_adapter {
+	uint8_t		name[DEVICE_STORE_NAME_MAX];	/* any octets */
+	size_t		name_len;			/* 0: none */
+};
+
+int	device_store_adapter_format(const struct device_store_adapter *a,
+	    char *buf, size_t size);
+int	device_store_adapter_parse(const char *buf, size_t len,
+	    struct device_store_adapter *a, const char **why);
+int	device_store_adapter_save(int dirfd,
+	    const struct device_store_adapter *a);
+int	device_store_adapter_load(int dirfd, uid_t uid,
+	    struct device_store_adapter *a, device_store_log_cb *log,
+	    void *arg);
+
 #ifdef DEVICE_STORE_TESTING
 /* Called at each step of device_store_save(), for the tests only. */
 extern void	(*device_store_step)(int step);

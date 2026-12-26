@@ -44,6 +44,7 @@ struct le {
 	struct engine_event	 q[QUEUE_MAX];
 	int			 nq;
 	uint32_t		 node_id;
+	char			 name[ENGINE_NAME_MAX + 1];
 };
 
 struct fake	fake;
@@ -91,6 +92,7 @@ le_new(const char *adapter, uint32_t req, engine_event_fn *fn, void *arg)
 	l->fn = fn;
 	l->arg = arg;
 	l->node_id = fake.node_id;
+	(void)strlcpy(l->name, "host (ubt0)", sizeof(l->name));
 	the = l;
 	fake.live = true;
 	fake.start_req = req;
@@ -239,11 +241,17 @@ le_hid_send(struct le *l, uint32_t req, uint32_t dev, int index,
 int
 le_set_name(struct le *l, const char *name)
 {
-	(void)l;
 	if (name == NULL || strlen(name) > ENGINE_NAME_MAX)
 		return (EINVAL);
 	(void)strlcpy(fake.name, name, sizeof(fake.name));
+	(void)strlcpy(l->name, name, sizeof(l->name));
 	return (0);
+}
+
+const char *
+le_name(const struct le *l)
+{
+	return (l->name);
 }
 
 int

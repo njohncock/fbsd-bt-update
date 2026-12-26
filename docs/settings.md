@@ -1,6 +1,6 @@
 # Changing a device's settings
 
-**Status: works since task E6a,** for the commands shown here. The manual page
+**Status: works since tasks E6a and E6b,** for the commands shown here. The manual page
 `btctl(1)` will carry these instructions too, once there is one.
 
 You need to be root or a member of the `bluetooth` group.
@@ -97,3 +97,45 @@ A graphical program can offer the same setting; it sends `device-set` with
 
 Please do not edit the files in `/var/db/bluetooth`: `bluetoothd` does not
 notice, and may write over the change.
+
+## The adapter
+
+**To see it:**
+
+```sh
+btctl adapters
+```
+
+**To give it a name,** the one devices that connect to it are given:
+
+```sh
+btctl adapter name "Desk laptop"
+```
+
+- It is saved, and wins over `local_name` in `/etc/bluetooth`.
+- `btctl adapter name ""` removes it: `local_name` is used again, or if
+  there is none, the host name and the adapter, such as "laptop (ubt0)".
+- Devices already connected keep the old name until they connect again.
+- The name a Classic device sees is still the one `/etc/rc.d/bluetooth`
+  sets from `local_name`.
+
+**To turn Bluetooth off for now:**
+
+```sh
+btctl adapter powered off
+btctl adapter powered on
+```
+
+- Off, the laptop connects to no device and ends every link: **Bluetooth
+  keyboards and mice stop working.** Have another keyboard to hand.
+- It lasts until `btctl adapter powered on`, or until `bluetoothd` starts
+  again, as after a reboot.
+- **To keep Bluetooth off,** disable it in `/etc/rc.conf` instead, as root;
+  then `bluetoothd` does not run at all.
+
+**To make `bluetoothd` check the adapter at once,** rather than within 5
+seconds, for instance after plugging one in:
+
+```sh
+btctl refresh
+```

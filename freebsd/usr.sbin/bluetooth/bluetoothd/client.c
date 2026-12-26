@@ -54,7 +54,8 @@
 #define	READS_MAX	64	/* messages from one client in one turn */
 
 enum level { VIEW, CONTROL };
-enum rkind { R_SCAN, R_PAIR, R_FORGET, R_CONNECT, R_DISCONNECT, R_SET };
+enum rkind { R_SCAN, R_PAIR, R_FORGET, R_CONNECT, R_DISCONNECT, R_SET,
+    R_ADAPTER };
 
 struct msg {
 	STAILQ_ENTRY(msg)	next;
@@ -334,6 +335,10 @@ error_word(int error)
 		return ("rejected");
 	case ENOTCONN:
 		return ("unreachable");
+	case ENXIO:
+		return ("no-adapter");
+	case ENETDOWN:
+		return ("powered-off");
 	default:
 		return ("failed");
 	}
@@ -462,6 +467,23 @@ device_nvl(struct clients *c, const struct daemon_device *v, bool found)
 
 /* Requests. */
 
+static nvlist_t *
+adapter_nvl(const struct daemon_adapter *a)
+{
+	char addr[18], name[CLIENT_NAME_MAX + 1];
+	nvlist_t *nvl;
+
+	nvl = nvlist_create(0);
+	addr_text(a->addr, addr);
+	nvlist_add_string(nvl, "address", addr);
+	nvlist_add_string(nvl, "unit", a->unit);
+	client_clean_name((const uint8_t *)a->name, strlen(a->name), name);
+	nvlist_add_string(nvl, "name", name);
+	nvlist_add_bool(nvl, "powered", a->powered);
+	nvlist_add_bool(nvl, "default", true);	/* the only one (D123) */
+	return (nvl);
+}
+
 struct key {
 	const char	*name;
 	int		 type;
@@ -494,6 +516,12 @@ static const struct op ops[] = {
 	{ "device-set", CONTROL, { { "device", NV_TYPE_STRING, true },
 	    { "alias", NV_TYPE_STRING, false },
 	    { "reconnect", NV_TYPE_BOOL, false } } },
+	{ "adapters", VIEW, { { "from", NV_TYPE_NUMBER, false } } },
+	/* No default until Phase 3 (D123). */
+	{ "adapter-set", CONTROL, { { "adapter", NV_TYPE_STRING, false },
+	    { "powered", NV_TYPE_BOOL, false },
+	    { "name", NV_TYPE_STRING, false } } },
+	{ "refresh", CONTROL, { { "reason", NV_TYPE_STRING, true } } },
 };
 
 /* Every key known and of its type, every required one there. */
@@ -573,6 +601,8 @@ req_by_num(struct clients *c, uint32_t num, struct client **clp)
 	return (NULL);
 }
 
+static void	scans_end(struct clients *, const char *);
+
 /*
  * The adapter scans while at least one client wants it (section 5): one
  * daemon_scan() at a time, and again after it if wishes changed.
@@ -598,8 +628,12 @@ scan_sync(struct clients *c)
 	if (c->next_num == 0)
 		c->next_num = 1;
 	if ((error = daemon_scan(c->d, num, want)) != 0) {
-		log_msg(LOG_WARNING, "client: scan %s: %s", want ? "on" : "off",
-		    strerror(error));
+		/* No adapter, or powered off: those waiting are told. */
+		if (want && (error == ENXIO || error == ENETDOWN))
+			scans_end(c, error_word(error));
+		else
+			log_msg(LOG_WARNING, "client: scan %s: %s",
+			    want ? "on" : "off", strerror(error));
 		return;
 	}
 	c->scan_op = num;
@@ -641,7 +675,8 @@ op_hello(struct clients *c, struct client *cl, uint64_t id,
     const nvlist_t *nvl)
 {
 	static const char *features[] = { "devices", "watch", "scan", "pair",
-	    "forget", "connect", "disconnect", "device-set" };
+	    "forget", "connect", "disconnect", "device-set", "adapters",
+	    "adapter-set", "refresh" };
 	nvlist_t *r;
 
 	if (nvlist_get_number(nvl, "version") != CLIENT_VERSION) {
@@ -770,6 +805,77 @@ op_device(struct clients *c, struct client *cl, uint64_t id,
 }
 
 static void
+op_adapters(struct clients *c, struct client *cl, uint64_t id,
+    const nvlist_t *nvl)
+{
+	struct daemon_adapter a;
+	nvlist_t *item, *r;
+
+	r = reply_new(id, "ok");
+	if ((!nvlist_exists_number(nvl, "from") ||
+	    nvlist_get_number(nvl, "from") == 0) && daemon_adapter(c->d, &a)) {
+		item = adapter_nvl(&a);
+		nvlist_add_nvlist_array(r, "items",
+		    (const nvlist_t * const *)&item, 1);
+		nvlist_destroy(item);
+	}
+	queue(c, cl, r, false);
+}
+
+static void
+op_adapter_set(struct clients *c, struct client *cl, uint64_t id,
+    const nvlist_t *nvl)
+{
+	char name[CLIENT_NAME_MAX + 1];
+	const char *n;
+	struct req *r;
+	int on;
+
+	n = nvlist_exists_string(nvl, "name") ?
+	    nvlist_get_string(nvl, "name") : NULL;
+	on = nvlist_exists_bool(nvl, "powered") ?
+	    nvlist_get_bool(nvl, "powered") : -1;
+	if (n == NULL && on == -1) {
+		reply(c, cl, id, "bad-request");	/* nothing to set */
+		return;
+	}
+	if ((r = req_new(c, cl, id, R_ADAPTER)) == NULL) {
+		reply(c, cl, id, "limit");
+		return;
+	}
+	/* Cleaned as names are, before it is saved (D123). */
+	if (n != NULL)
+		client_clean_name((const uint8_t *)n, strlen(n), name);
+	if (daemon_adapter_set(c->d, r->num,
+	    n != NULL ? (const uint8_t *)name : NULL,
+	    n != NULL ? strlen(name) : 0, on) != 0) {
+		r->used = false;
+		reply(c, cl, id, "failed");
+	}
+}
+
+static void
+op_refresh(struct clients *c, struct client *cl, uint64_t id,
+    const nvlist_t *nvl)
+{
+	const char *why = nvlist_get_string(nvl, "reason");
+	struct req *r;
+
+	if (strcmp(why, "adapters") != 0 && strcmp(why, "resume") != 0) {
+		reply(c, cl, id, "bad-request");
+		return;
+	}
+	if ((r = req_new(c, cl, id, R_ADAPTER)) == NULL) {
+		reply(c, cl, id, "limit");
+		return;
+	}
+	if (daemon_refresh(c->d, r->num, why) != 0) {
+		r->used = false;
+		reply(c, cl, id, "failed");
+	}
+}
+
+static void
 op_cancel(struct clients *c, struct client *cl, uint64_t id,
     const nvlist_t *nvl)
 {
@@ -868,6 +974,12 @@ request(struct clients *c, struct client *cl, const uint8_t *buf, size_t len)
 		op_device(c, cl, id, nvl, R_DISCONNECT);
 	else if (strcmp(op->name, "device-set") == 0)
 		op_device(c, cl, id, nvl, R_SET);
+	else if (strcmp(op->name, "adapters") == 0)
+		op_adapters(c, cl, id, nvl);
+	else if (strcmp(op->name, "adapter-set") == 0)
+		op_adapter_set(c, cl, id, nvl);
+	else if (strcmp(op->name, "refresh") == 0)
+		op_refresh(c, cl, id, nvl);
 	else
 		op_cancel(c, cl, id, nvl);
 out:
@@ -1168,6 +1280,31 @@ clients_event(void *arg, const struct daemon_event *ev)
 
 				nvlist_add_string_array(nvl, "warnings", w, 1);
 			}
+			queue(c, &c->cl[i], nvl, true);
+		}
+		break;
+	case DAEMON_ADAPTER:
+		/* Scans end with the adapter, or when it is turned off. */
+		if (ev->removed) {
+			c->scanning = false;
+			scans_end(c, "no-adapter");
+		} else if (!ev->adapter.powered) {
+			scans_end(c, "powered-off");
+			scan_sync(c);
+		}
+		for (i = 0; i < CLIENTS_MAX; i++) {
+			if (!c->cl[i].used || !c->cl[i].watch)
+				continue;
+			if (ev->removed) {
+				char addr[18];
+
+				nvl = nvlist_create(0);
+				addr_text(ev->adapter.addr, addr);
+				nvlist_add_string(nvl, "address", addr);
+				nvlist_add_bool(nvl, "removed", true);
+			} else
+				nvl = adapter_nvl(&ev->adapter);
+			nvlist_add_string(nvl, "event", "adapter");
 			queue(c, &c->cl[i], nvl, true);
 		}
 		break;

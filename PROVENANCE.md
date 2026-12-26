@@ -4150,6 +4150,71 @@ created` for each device at each restart, no warning or error;
 `/var/log/messages` had only the kernel's `bthid` lines. The first
 restart of K216 was at 20:24:11, not 20:25; the second at 20:30:11.
 
+#### K219. Task E6b: adapters, the code (2026-12-26, Compiled; Tested without a radio)
+As D123. `device_store.c`: the `adapter` file, `bluetooth-adapter 0`, an
+optional `name` written as a device's, `end`; parsed as strictly; saved
+with the device files' temporary file, flush and rename, and read with
+their checks (`O_NOFOLLOW`, owner, mode), a damaged one renamed
+`adapter.damaged`, an unfinished `adapter.tmp` deleted, a newer
+version's left alone. To share them, the first-line check (`header()`),
+the writing (`save_text()`), the reading (`read_ours()`) and the
+renaming (`put_aside()`) were taken out of the device code, which the
+existing tests still pass. A missing file is told by `openat()` failing
+with `ENOENT`, not by `faccessat()`, whose right rights(4) does not
+name. `daemon.c`: `powered`, true at start; off cancels a waiting pair
+and connects, whose `ECANCELED` becomes `ENETDOWN`, marks every
+connected device to be dropped and sets an empty reconnect list, the
+links ended once it is set (`drop_held()`, as K216's disconnect); while
+off `reconnect()` gives an empty list, also when the adapter returns,
+`scan` on, `connect` and `pair` get `ENETDOWN`, `scan` off is allowed.
+The name given: the saved one, else `local_name`, else the engine's own,
+read with a new `le_name()` at attach; `adapter-set name` saves it and
+calls `le_set_name()`, which `le.c` uses for links made after
+(`gatt_new()` at connect). `refresh` runs `daemon_check()` unless one
+ran in the same second of the daemon's clock. `DAEMON_ADAPTER` events
+when the adapter comes (from `daemon_check()`, not at start), goes, and
+changes; a rebuilt graph gives a removal and then the adapter again.
+`client.c`: `adapters`, `adapter-set` (no `default` key, so
+`bad-request`; the name cleaned with `client_clean_name()`), `refresh`
+(reason `adapters` or `resume`), in `features`; `adapter` events to
+watchers. Error words: `ENXIO` is now `no-adapter` and `ENETDOWN`
+`powered-off`, as client.md section 8 has them; `ENXIO` was `failed`
+before, for scan, pair and connect without an adapter. Two gaps since
+E4b closed: a running scan never ended when the adapter went, and a
+scan asked for while there was no adapter was never answered (only
+logged); now both end, with `no-adapter`, and powered off ends scans
+with `powered-off`. `btctl adapters`, `adapter powered on|off` (it says
+that keyboards and mice stop, and that `rc.conf` keeps Bluetooth off),
+`adapter name TEXT`, `refresh [resume]`; `watch` shows adapter events.
+client.md section 5, settings.md (a section on the adapter) and
+store.md (the file) brought in line.
+
+Tests: `daemon_test` `adapter_name`, `powered`, `refreshing`, and
+`adapter_waits` now sees the adapter come; `client_test`
+`adapter_requests`, the new requests in `levels` and `group_control`,
+ten broken ones in `damaged`; `device_store_test` `adapter_text`,
+`adapter_files`, and the adapter file in `sandbox`, so that
+`sandbox_rights_needed` covers it: no right was added. Two of my test
+expectations had wrong byte counts and were corrected; the code was
+right. Seventeen breaks, each made alone and undone, each failing at
+least one new test: the list kept while off; links ended before the
+empty list; a connect ended by off not `powered-off`; scan allowed
+while off; off lost when the adapter returns; `local_name` winning over
+the saved name; a cleared name not given to the engine; refresh not
+limited; a newer file replaced; scans not ended by off; the name saved
+uncleaned; `default` accepted; a scan without adapter left waiting;
+scans not ended when the adapter goes; a damaged file not put aside;
+`adapter.tmp` kept; a repeated `name` line accepted. Two of them first
+failed to build as written and were rewritten. Sources compared whole
+afterwards: unchanged. Clean build from an empty tree (`obj/e6b`), no
+warnings: 207 of 208, `drop` skipped as before, and `btctl`'s 3 of 3;
+the same under ASan and UBSan (`obj/e6b-san`, both runtimes linked in
+all five programs), no report. `bluetoothd` SHA-256 begins
+`cff8ba0f4094907a`, `btctl` `479cf3652e6e2a11`. The new `btctl` against
+the running E6a `bluetoothd`, read-only: `adapters` was answered
+`unknown-op`, `devices` listed both devices. `btctl`'s new commands are
+otherwise compiled only. Not yet run on the laptop.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

@@ -1150,6 +1150,9 @@ sandbox_dir(uint8_t a_id[DEVICE_STORE_ID_SIZE],
 	ATF_REQUIRE_EQ(0, utimensat(dirfd, name, t, 0));
 	saved(dirfd, &b, name);
 	memcpy(b_id, b.id, DEVICE_STORE_ID_SIZE);
+	/* The adapter's: one never finished, one damaged (task E6b) */
+	put_file(dirfd, "adapter.tmp", "x", 1, 0600);
+	put_file(dirfd, "adapter", "bluetooth-adapter 0\nend", 23, 0600);
 	return (dirfd);
 }
 
@@ -1200,6 +1203,23 @@ sandboxed(int dirfd, const uint64_t *rights, int nrights,
 			_exit(5);
 		if (load(dirfd, getuid()) != 3)
 			_exit(6);
+		{
+			struct device_store_adapter ad;
+
+			memset(&ad, 0x55, sizeof(ad));
+			if (device_store_adapter_load(dirfd, getuid(), &ad,
+			    NULL, NULL) != 0 || ad.name_len != 0)
+				_exit(7);
+			ad.name_len = 4;
+			memcpy(ad.name, "Desk", 4);
+			if (device_store_adapter_save(dirfd, &ad) != 0)
+				_exit(8);
+			memset(&ad, 0, sizeof(ad));
+			if (device_store_adapter_load(dirfd, getuid(), &ad,
+			    NULL, NULL) != 0 || ad.name_len != 4 ||
+			    memcmp(ad.name, "Desk", 4) != 0)
+				_exit(9);
+		}
 		_exit(0);
 	}
 	ATF_REQUIRE_EQ(pid, waitpid(pid, &status, 0));
@@ -1230,6 +1250,16 @@ ATF_TC_BODY(sandbox, tc)
 	a.reconnect = 0;
 	device_store_file(a_id, ".device", name);
 	ATF_CHECK(same_text(dirfd, name, &a));
+	ATF_CHECK(!exists(dirfd, "adapter.tmp"));
+	ATF_CHECK(exists(dirfd, "adapter.damaged"));
+	{
+		char got[64];
+		int n;
+
+		n = read_file(dirfd, "adapter", got, sizeof(got));
+		ATF_CHECK(n == 34 && memcmp(got,
+		    "bluetooth-adapter 0\nname Desk\nend\n", 34) == 0);
+	}
 	close(dirfd);
 }
 
@@ -1268,6 +1298,164 @@ ATF_TC_BODY(sandbox_rights_needed, tc)
 	}
 }
 
+/* Task E6b: the adapter's file, its text (D123, store.md section 2). */
+ATF_TC_WITHOUT_HEAD(adapter_text);
+ATF_TC_BODY(adapter_text, tc)
+{
+	static const char *const bad[] = {
+		"",
+		"bluetooth-adapter 0\n",			/* no end */
+		"bluetooth-adapter 0\nend",			/* cut */
+		"bluetooth-device 0\nend\n",
+		"bluetooth-adapter 00\nend\n",
+		"bluetooth-adapter 0\nname\nend\n",		/* empty */
+		"bluetooth-adapter 0\nname a\nname b\nend\n",
+		"bluetooth-adapter 0\npowered no\nend\n",	/* not saved */
+		"bluetooth-adapter 0\ndefault yes\nend\n",
+		"bluetooth-adapter 0\nname %41\nend\n",	/* A is plain */
+		"bluetooth-adapter 0\nname a b\nend\n",
+		"bluetooth-adapter 0\nend\nname a\n",
+		"bluetooth-adapter 0\n name a\nend\n",
+	};
+	struct device_store_adapter a, b;
+	char buf[DEVICE_STORE_FILE_MAX];
+	const char *why;
+	size_t i;
+	int len;
+
+	memset(&a, 0, sizeof(a));
+	len = device_store_adapter_format(&a, buf, sizeof(buf));
+	ATF_REQUIRE_EQ(24, len);
+	ATF_CHECK(memcmp(buf, "bluetooth-adapter 0\nend\n", 24) == 0);
+	memcpy(a.name, "Desk 1\xe2\x80\x99s", 10);
+	a.name_len = 10;
+	len = device_store_adapter_format(&a, buf, sizeof(buf));
+	ATF_REQUIRE(len > 0);
+	buf[len] = '\0';
+	ATF_CHECK_STREQ("bluetooth-adapter 0\nname Desk%201%e2%80%99s\nend\n",
+	    buf);
+	memset(&b, 0x55, sizeof(b));
+	ATF_REQUIRE_EQ(0, device_store_adapter_parse(buf, len, &b, NULL));
+	ATF_CHECK_EQ(10, (int)b.name_len);
+	ATF_CHECK(memcmp(b.name, a.name, 10) == 0);
+	/* Every octet value, at the longest. */
+	for (i = 0; i < DEVICE_STORE_NAME_MAX; i++)
+		a.name[i] = (uint8_t)i;
+	a.name_len = DEVICE_STORE_NAME_MAX;
+	len = device_store_adapter_format(&a, buf, sizeof(buf));
+	ATF_REQUIRE(len > 0);
+	ATF_REQUIRE_EQ(0, device_store_adapter_parse(buf, len, &b, NULL));
+	ATF_CHECK(b.name_len == a.name_len &&
+	    memcmp(b.name, a.name, a.name_len) == 0);
+	a.name_len = DEVICE_STORE_NAME_MAX + 1;
+	errno = 0;
+	ATF_CHECK_EQ(-1, device_store_adapter_format(&a, buf, sizeof(buf)));
+	ATF_CHECK_EQ(EINVAL, errno);
+	a.name_len = 4;
+	ATF_CHECK_EQ(-1, device_store_adapter_format(&a, buf, 10));
+	ATF_CHECK_EQ(ENOSPC, errno);
+	for (i = 0; i < nitems(bad); i++) {
+		memset(&b, 0x55, sizeof(b));
+		why = NULL;
+		ATF_CHECK_EQ_MSG(DEVICE_STORE_DAMAGED,
+		    device_store_adapter_parse(bad[i], strlen(bad[i]), &b,
+		    &why), "bad[%zu]", i);
+		ATF_CHECK_MSG(why != NULL, "bad[%zu] has no reason", i);
+		ATF_CHECK_EQ_MSG(0x55, b.name[0], "bad[%zu] changed it", i);
+	}
+	ATF_CHECK_EQ(DEVICE_STORE_NEWER, device_store_adapter_parse(
+	    "bluetooth-adapter 1\nwhatever\n", 29, &b, NULL));
+}
+
+/* Task E6b: the adapter's file saved and read, as section 4 says. */
+ATF_TC_WITHOUT_HEAD(adapter_files);
+ATF_TC_BODY(adapter_files, tc)
+{
+	struct device_store_adapter a, b;
+	char got[64];
+	int dirfd;
+
+	dirfd = fresh_dir();
+	/* None: nothing set. */
+	memset(&L, 0, sizeof(L));
+	memset(&b, 0x55, sizeof(b));
+	ATF_CHECK_EQ(0, device_store_adapter_load(dirfd, getuid(), &b, on_log,
+	    NULL));
+	ATF_CHECK_EQ(0, (int)b.name_len);
+	ATF_CHECK_EQ(0, L.nlog);
+	/* Saved, 0600, and read back; replaced in one step. */
+	memset(&a, 0, sizeof(a));
+	memcpy(a.name, "Desk", 4);
+	a.name_len = 4;
+	ATF_REQUIRE_EQ(0, device_store_adapter_save(dirfd, &a));
+	{
+		struct stat st;
+
+		ATF_REQUIRE_EQ(0, fstatat(dirfd, "adapter", &st, 0));
+		ATF_CHECK_EQ(0600, st.st_mode & 0777);
+	}
+	ATF_CHECK_EQ(0, device_store_adapter_load(dirfd, getuid(), &b, on_log,
+	    NULL));
+	ATF_CHECK(b.name_len == 4 && memcmp(b.name, "Desk", 4) == 0);
+	a.name_len = 0;
+	ATF_REQUIRE_EQ(0, device_store_adapter_save(dirfd, &a));
+	ATF_CHECK_EQ(24, read_file(dirfd, "adapter", got, sizeof(got)));
+	ATF_CHECK(!exists(dirfd, "adapter.tmp"));
+	/* One never finished: deleted. */
+	put_file(dirfd, "adapter.tmp", "bluetooth-adapter 0\n", 20, 0600);
+	memset(&L, 0, sizeof(L));
+	ATF_CHECK_EQ(0, device_store_adapter_load(dirfd, getuid(), &b, on_log,
+	    NULL));
+	ATF_CHECK(!exists(dirfd, "adapter.tmp"));
+	ATF_CHECK(logged("adapter.tmp"));
+	/* Open to others, or not ours: not used, left where it is. */
+	put_file(dirfd, "adapter", "bluetooth-adapter 0\nname X\nend\n", 31,
+	    0644);
+	memset(&L, 0, sizeof(L));
+	ATF_CHECK_EQ(0, device_store_adapter_load(dirfd, getuid(), &b, on_log,
+	    NULL));
+	ATF_CHECK_EQ(0, (int)b.name_len);
+	ATF_CHECK(logged("adapter"));
+	ATF_CHECK(exists(dirfd, "adapter"));
+	ATF_REQUIRE_EQ(0, fchmodat(dirfd, "adapter", 0600, 0));
+	memset(&L, 0, sizeof(L));
+	ATF_CHECK_EQ(0, device_store_adapter_load(dirfd, getuid() + 1, &b,
+	    on_log, NULL));
+	ATF_CHECK_EQ(0, (int)b.name_len);
+	ATF_CHECK(logged("adapter"));
+	/* A link: not followed. */
+	ATF_REQUIRE_EQ(0, renameat(dirfd, "adapter", dirfd, "real"));
+	ATF_REQUIRE_EQ(0, symlinkat("real", dirfd, "adapter"));
+	memset(&L, 0, sizeof(L));
+	ATF_CHECK_EQ(0, device_store_adapter_load(dirfd, getuid(), &b, on_log,
+	    NULL));
+	ATF_CHECK_EQ(0, (int)b.name_len);
+	ATF_CHECK(logged("adapter"));
+	ATF_REQUIRE_EQ(0, unlinkat(dirfd, "adapter", 0));
+	/* Damaged: put aside, nothing set. */
+	put_file(dirfd, "adapter", "bluetooth-adapter 0\nname\nend\n", 29,
+	    0600);
+	memset(&L, 0, sizeof(L));
+	ATF_CHECK_EQ(0, device_store_adapter_load(dirfd, getuid(), &b, on_log,
+	    NULL));
+	ATF_CHECK_EQ(0, (int)b.name_len);
+	ATF_CHECK(logged("adapter"));
+	ATF_CHECK(!exists(dirfd, "adapter"));
+	ATF_CHECK(exists(dirfd, "adapter.damaged"));
+	/* A newer version's: left alone. */
+	put_file(dirfd, "adapter", "bluetooth-adapter 1\nname X\nend\n", 31,
+	    0600);
+	memset(&L, 0, sizeof(L));
+	ATF_CHECK_EQ(DEVICE_STORE_NEWER, device_store_adapter_load(dirfd,
+	    getuid(), &b, on_log, NULL));
+	ATF_CHECK_EQ(0, (int)b.name_len);
+	ATF_CHECK(logged("adapter"));
+	ATF_CHECK_EQ(31, read_file(dirfd, "adapter", got, sizeof(got)));
+	/* Device files are not taken for it, nor it for one. */
+	ATF_CHECK_EQ(0, load(dirfd, getuid()));
+	close(dirfd);
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 
@@ -1293,6 +1481,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, load_same_address);
 	ATF_TP_ADD_TC(tp, load_limit_and_others);
 	ATF_TP_ADD_TC(tp, sandbox);
+	ATF_TP_ADD_TC(tp, adapter_text);
+	ATF_TP_ADD_TC(tp, adapter_files);
 	ATF_TP_ADD_TC(tp, sandbox_rights_needed);
 
 	return (atf_no_error());
