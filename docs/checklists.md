@@ -78,7 +78,8 @@ scripts. If one of these creeps in, it is moved to Phase 2a or 2b.
 ## Phase 1b: the rest of the kernel work
 
 - [x] The event constants match the specification (D95).
-- [ ] LE data never exceeds the buffers that the adapter reports.
+- [x] LE data never exceeds the buffers that the adapter reports (K208,
+      K210); done (D117).
 - [ ] The remaining SSP events no longer cause errors in the kernel.
 - [x] Root can open ATT and SMP, an ordinary user cannot, and turning the
       `sysctl` off allows it again (K203); done (D116).

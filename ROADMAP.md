@@ -399,7 +399,7 @@ While testing, the installed files go under the prefix of 3.7.
 The first tasks, in small steps, are in [docs/tasks.md](docs/tasks.md).
 
 1. Bring the `fbsd-ble` Netgraph changes onto the `CURRENT` (`main`) source, building and running on 15.1 (3.7): LE auto-connect and connection-parameter forwarding.
-2. Stop the kernel from using a link that no longer exists when an Encryption Change arrives (K57). Fix the LE event mask constants, let the kernel accept the remaining SSP events quietly (raw HCI sockets already receive them), and add LE flow control.
+2. Stop the kernel from using a link that no longer exists when an Encryption Change arrives (K57). Fix the LE event mask constants, let the kernel accept the remaining SSP events quietly (raw HCI sockets already receive them), and add LE flow control (done, D117).
 3. Write `bthid`: cloning device, `BTHID_CREATE`, asynchronous attach, framed requests, bounded queue, link state, teardown on close.
 4. Test the bridge with a small userland program that plays a fake keyboard and mouse, so it can be proven without any Bluetooth hardware. Cover requests during attach, late answers, and closing the device mid-request: this path is new, since `freebsd-bthid` handled input only.
 5. Done (D116): as its own patch, require privilege to connect to ATT and SMP (O6), with tests for root, an ordinary user, and the `sysctl` turned off.

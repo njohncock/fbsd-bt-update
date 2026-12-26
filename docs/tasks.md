@@ -147,7 +147,7 @@ before C8 starts.
 **Status: L1, L2 (D93), D1 (D94), E1 (D97), E2a, E2b and E3 (D100), E4a,
 E4b, E4c and L3 (D106), L4 (D109), E5 (D113), D2 to D4 (D115) agreed;
 D1 (D95), E1 (D98), E2a (D101), E2b and E3 (D102), E4a and L4 (D110), E4b
-(D111), E4c and L3 (D112), D4 (D116) done; E5 tested on the laptop (K197);
+(D111), E4c and L3 (D112), D4 (D116), D2 (D117) done; E5 tested on the laptop (K197);
 the rest a draft** for the
 owner to review. No code is written for a task until it is agreed. Task
 names and order may all change.

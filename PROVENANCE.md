@@ -3902,6 +3902,44 @@ Lengths chosen just before each step. Sleep and wake is a separate
 question, after these. Device addresses from `hccontrol` are not
 recorded. Way back as K207.
 
+#### K210. D2a and D2b on the laptop: the deeper test, the results (2026-12-26, Tested)
+As K209, on K208's boot, `bluetoothd` as there. A small script sampled,
+as root, `get_le_buffer`, `get_buff_info`, `get_stat` (`acl_sent`) and
+`hccontrol read_connection_list` (Pending and Queue per handle); each
+reading is four commands, so free plus Pending is not exact while
+packets move, and only readings at rest are compared. Stock `hccontrol`
+prints every link that is not ACL as "SCO" (`node.c`), which is what it
+showed for the two LE links; the kernel's reply carries the LE type.
+1. At rest: LE free 6, both links Pending 0 and Queue 0, ACL free 4,
+   `acl_sent` 97.
+2. 30 s, chosen by the owner, Caps Lock and Num Lock toggled quickly:
+   130 readings; LE free took every value from 6 to 0 (0 once), never
+   below; ACL free 4 throughout; `acl_sent` 157 to 789; both links had
+   packets pending, since the KM BT5.0 has a keyboard too and the light
+   change goes to every keyboard; Queue always 0. At rest after: 6, Pending
+   0. `dmesg` unchanged.
+3. `set_debug 4`; `service bth onerestart` (`bluetoothd` pid 6776 to
+   15493); `set_debug 3`, read back as 3. Both links kept their handles,
+   2048 and 2049. `dmesg`: `ng_hci_buff_le_set: ubt0hci - LE buffer
+   size=251, pkts=6, free=6, LE pending=0`, the two `bthid` devices
+   detached and attached again, and no warning among about 690 new lines.
+   The new `bluetoothd` sent about 80 packets at once, LE free dipping to
+   4 and back; at rest 251, 6, 6, Pending 0, ACL free 4. The owner
+   confirmed both devices working. Step 2 again, 20 s: 86 readings, LE
+   free 6 to 2 and back, ACL free 4, `acl_sent` 1098 to 1446, same two
+   links, at rest 6 and Pending 0, `dmesg` unchanged.
+4. 30 s: the owner toggled Caps Lock, then switched the K580 off and on.
+   127 readings; LE free 6 to 3, ACL free 4 throughout. Handle 2048
+   went at 19:43:41 with LE free 6 and Pending 0 on both links (no packet
+   sent for about 4 s before); a new link, 2050, came at 19:43:43. At rest
+   6, Pending 0, ACL free 4. `dmesg` unchanged, as `docs/bthid.md`
+   section 6 says: the input device stays while the link is down. The
+   owner confirmed the K580 working.
+Not shown: packets moved by `ng_hci_buff_le_set()`, or given back when
+a link ends, while some are in flight; both ran with none (LE pending=0;
+Pending 0 at the drop), and that moment cannot be arranged from outside.
+Sleep and wake was not wanted.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -4027,6 +4065,7 @@ for, and are proposals until the owner or a test changes them.
 | D114 | Task C8, and with it the first working mouse, is done: every box of the milestone is met (K149, K150, K151, K152, K153, K155, K156, K198), and the boxes are ticked in docs/checklists.md. Decided by the owner | checklists.md | K198 |
 | D115 | Phase 1b as rewritten, without a fake controller: D4 first (ATT and SMP need `PRIV_NETBLUETOOTH_RAW` on connect, a `sysctl` turns the check off, its own patch; tested on the laptop); then D3 (the remaining SSP events accepted quietly; checked by reading, shown on hardware in Phase 3); then D2a (`ng_hci` keeps the LE buffer and counts LE links against it, or the shared one if the length is 0; `get_le_buffer` for `ngctl`; `bluetoothd` sends LE Read Buffer Size on attach) and D2b (`NODE_UP` carries the LE size and L2CAP cuts LE packets to it; checked by reading). Each kernel change: commit, push, restart onto `kernel.btupdate`. Agreed by the owner | 3.1, checklists.md Phase 1b | K1, K3, K7, K8, K37, K199, K200 |
 | D116 | Task D4 is done (K201 to K203): connecting to ATT or SMP needs `PRIV_NETBLUETOOTH_RAW`, and the `sysctl` `net.bluetooth.l2cap.sockets.seq.le_fixed_privileged` at 0 turns the check off; on the laptop an ordinary user got `EPERM`, root and the user with the `sysctl` at 0 got past the check, and both devices still work under `bluetoothd`, confirmed by the owner. The Phase 1b box is ticked in docs/checklists.md. Decided by the owner | 3.1, checklists.md Phase 1b | K201, K202, K203 |
+| D117 | Task D2 (D2a and D2b) is done (K205 to K210): `ng_hci` counts LE links against the LE buffer that LE Read Buffer Size reports, `bluetoothd` sends the command at start, and L2CAP cuts LE packets to the LE size (checked by reading). On the laptop the counts started at 251 × 6, went from 6 to 0 and back under use, came back to 6 with nothing pending at rest, left the ACL count at 4, and stayed right through a restart of `bth` with links open and a keyboard switched off and on; both devices worked, confirmed by the owner. Packets moved or given back while in flight were not shown (K210). The Phase 1b box is ticked in docs/checklists.md. Decided by the owner | 3.1, checklists.md Phase 1b | K205, K206, K207, K208, K209, K210 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
