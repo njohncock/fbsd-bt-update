@@ -3940,6 +3940,29 @@ a link ends, while some are in flight; both ran with none (LE pending=0;
 Pending 0 at the drop), and that moment cannot be arranged from outside.
 Sleep and wake was not wanted.
 
+#### K211. Task D3 read again (2026-12-26, Read)
+Core v7.0 (S3, SHA-256 checked again), Vol 4 Part E §7.7.40 to
+§7.7.49, read from the file: event codes 0x31, 0x32, 0x33, 0x34, 0x35,
+0x36, 0x3B, 0x3C; parameters IO Capability Response 6 + 1 + 1 + 1
+octets, User Confirmation Request 6 + 4, User Passkey Request 6, Remote
+OOB Data Request 6, Simple Pairing Complete 1 + 6, User Passkey
+Notification 6 + 4, Keypress Notification 6 + 1. `eeadf9b`'s constants
+and structures in `ng_hci.h`, and the ones already there, match; 0x30
+(§7.7.39) and 0x3D (§7.7.50, BD_ADDR and 8 octets of host features)
+are rightly left out (K204). None of the new names is defined
+elsewhere in this repository or in `main`'s `hccontrol`,
+`libbluetooth`, `iwmbtfw` or `rtlbtfw`. What the change shows: before
+it, `ng_hci_process_event()` freed the six events in its `default:`
+case and returned `EINVAL`, unlogged, and `ubt_fwd_mbuf_up()`
+(`ng_ubt.c`) counts any error from `ng_hci` with `UBT_STAT_IERROR`, read
+by `ngctl msg ubt0: get_stat`; that count, still during SSP, is the
+measure for showing it on hardware. Stock `hccontrol` cannot set the
+event mask or Simple Pairing Mode or answer the SSP requests, so the
+test waits for a program that can, as the task says. The
+`ng_hci.ko.before-d2` copy (2026-12-25) predates `eeadf9b`, for a
+comparison. The D3 code is in the running `ng_hci.ko`
+(`121857363f834d8a`) through K208 and K210, with no SSP event sent.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -4066,6 +4089,7 @@ for, and are proposals until the owner or a test changes them.
 | D115 | Phase 1b as rewritten, without a fake controller: D4 first (ATT and SMP need `PRIV_NETBLUETOOTH_RAW` on connect, a `sysctl` turns the check off, its own patch; tested on the laptop); then D3 (the remaining SSP events accepted quietly; checked by reading, shown on hardware in Phase 3); then D2a (`ng_hci` keeps the LE buffer and counts LE links against it, or the shared one if the length is 0; `get_le_buffer` for `ngctl`; `bluetoothd` sends LE Read Buffer Size on attach) and D2b (`NODE_UP` carries the LE size and L2CAP cuts LE packets to it; checked by reading). Each kernel change: commit, push, restart onto `kernel.btupdate`. Agreed by the owner | 3.1, checklists.md Phase 1b | K1, K3, K7, K8, K37, K199, K200 |
 | D116 | Task D4 is done (K201 to K203): connecting to ATT or SMP needs `PRIV_NETBLUETOOTH_RAW`, and the `sysctl` `net.bluetooth.l2cap.sockets.seq.le_fixed_privileged` at 0 turns the check off; on the laptop an ordinary user got `EPERM`, root and the user with the `sysctl` at 0 got past the check, and both devices still work under `bluetoothd`, confirmed by the owner. The Phase 1b box is ticked in docs/checklists.md. Decided by the owner | 3.1, checklists.md Phase 1b | K201, K202, K203 |
 | D117 | Task D2 (D2a and D2b) is done (K205 to K210): `ng_hci` counts LE links against the LE buffer that LE Read Buffer Size reports, `bluetoothd` sends the command at start, and L2CAP cuts LE packets to the LE size (checked by reading). On the laptop the counts started at 251 × 6, went from 6 to 0 and back under use, came back to 6 with nothing pending at rest, left the ACL count at 4, and stayed right through a restart of `bth` with links open and a keyboard switched off and on; both devices worked, confirmed by the owner. Packets moved or given back while in flight were not shown (K210). The Phase 1b box is ticked in docs/checklists.md. Decided by the owner | 3.1, checklists.md Phase 1b | K205, K206, K207, K208, K209, K210 |
+| D118 | Task D3 is done for Phase 1b, by reading (K204, K211): `ng_hci` accepts all eight SSP events of Core §7.7.40 to §7.7.49 quietly. Showing it on hardware waits for Phase 3, as the task says, with a phone (and a Classic keyboard for the passkey notifications) and `ng_ubt`'s input error count as the measure; a box for it is added to Phase 3 in docs/checklists.md. With D116 and D117, every Phase 1b box is ticked. Decided by the owner | 3.1, checklists.md Phase 1b and 3 | K204, K211 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

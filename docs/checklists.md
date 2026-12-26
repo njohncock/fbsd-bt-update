@@ -80,7 +80,8 @@ scripts. If one of these creeps in, it is moved to Phase 2a or 2b.
 - [x] The event constants match the specification (D95).
 - [x] LE data never exceeds the buffers that the adapter reports (K208,
       K210); done (D117).
-- [ ] The remaining SSP events no longer cause errors in the kernel.
+- [x] The remaining SSP events no longer cause errors in the kernel (K211);
+      done by reading (D118), shown on hardware in Phase 3.
 - [x] Root can open ATT and SMP, an ordinary user cannot, and turning the
       `sysctl` off allows it again (K203); done (D116).
 
@@ -134,6 +135,8 @@ here.
 
 - [ ] An older device pairs with a PIN.
 - [ ] A phone or computer pairs with matching numbers.
+- [ ] During SSP pairing, `ng_ubt`'s input error count (`ngctl msg ubt0:
+      get_stat`) stays still: D3's events are accepted (D118, K211).
 - [ ] A Classic keyboard or mouse works through `/dev/bthid`.
 - [ ] Classic and LE devices work at the same time.
 - [ ] Unmodified `virtual_oss` plays music to paired headphones.
