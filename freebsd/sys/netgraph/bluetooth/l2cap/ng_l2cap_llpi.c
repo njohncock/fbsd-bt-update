@@ -596,6 +596,7 @@ ng_l2cap_lp_send(ng_l2cap_con_p con, u_int16_t dcid, struct mbuf *m0)
         ng_hci_acldata_pkt_t	*acl_hdr = NULL;
         struct mbuf		*m_last = NULL, *m = NULL;
         int			 len, flag = (con->linktype == NG_HCI_LINK_ACL) ? NG_HCI_PACKET_START : NG_HCI_LE_PACKET_START;
+	int			 size;
 
 	KASSERT((con->tx_pkt == NULL),
 ("%s: %s - another packet pending?!\n", __func__, NG_NODE_NAME(l2cap->node)));
@@ -618,6 +619,14 @@ ng_l2cap_lp_send(ng_l2cap_con_p con, u_int16_t dcid, struct mbuf *m0)
 	l2cap_hdr->dcid = htole16(dcid);
 
 	/*
+	 * An LE link is cut to the controller's LE buffer, if it has one
+	 * (Vol 4 Part E, 7.8.2); otherwise LE and ACL share one size.
+	 */
+	size = l2cap->pkt_size;
+	if (con->linktype != NG_HCI_LINK_ACL && l2cap->le_pkt_size > 0)
+		size = l2cap->le_pkt_size;
+
+	/*
 	 * Segment single L2CAP packet according to the HCI layer MTU. Convert 
 	 * each segment into ACL data packet and prepend it with ACL data packet
 	 * header. Link all segments together via m_nextpkt link. 
@@ -628,16 +637,16 @@ ng_l2cap_lp_send(ng_l2cap_con_p con, u_int16_t dcid, struct mbuf *m0)
 	while (m0 != NULL) {
 		/* Check length of the packet against HCI MTU */
 		len = m0->m_pkthdr.len;
-		if (len > l2cap->pkt_size) {
-			m = m_split(m0, l2cap->pkt_size, M_NOWAIT);
+		if (len > size) {
+			m = m_split(m0, size, M_NOWAIT);
 			if (m == NULL) {
 				NG_L2CAP_ALERT(
 "%s: %s - m_split(%d) failed\n",	__func__, NG_NODE_NAME(l2cap->node),
-					l2cap->pkt_size);
+					size);
 				goto fail;
 			}
 
-			len = l2cap->pkt_size;
+			len = size;
 		}
 
 		/* Convert packet fragment into ACL data packet */

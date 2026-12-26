@@ -683,7 +683,7 @@ typedef struct {
 typedef struct {
 	u_int16_t	pkt_size; /* max. ACL/SCO packet size (w/out header) */
 	u_int16_t	num_pkts; /* ACL/SCO packet queue size */
-	u_int16_t	reserved; /* place holder */
+	u_int16_t	le_pkt_size; /* max. LE packet size, 0: as pkt_size */
 	bdaddr_t	bdaddr;	  /* bdaddr */
 } ng_hci_node_up_ep;
 

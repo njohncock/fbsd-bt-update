@@ -892,7 +892,10 @@ ng_hci_acl_rcvdata(hook_p hook, item_p item)
 	u_int16_t		 con_handle;
 	int			 size, error = 0;
 
+	/* The larger of the two: each link's own is checked below */
 	NG_HCI_BUFF_ACL_SIZE(unit->buffer, size);
+	if (unit->buffer.le_pkts > 0 && unit->buffer.le_size > size)
+		NG_HCI_BUFF_LE_SIZE(unit->buffer, size);
 	/* Check packet */
 	NGI_GET_M(item, m);
 
@@ -964,6 +967,27 @@ ng_hci_acl_rcvdata(hook_p hook, item_p item)
 			con->state, con_handle);
 
 		error = EHOSTDOWN;
+		goto drop;
+	}
+
+	/* An LE link with an LE buffer: its packets fit that buffer */
+	if (ng_hci_con_buff(unit, con) == NG_HCI_BUFF_LE) {
+		if (size > unit->buffer.le_size) {
+			NG_HCI_ALERT(
+"%s: %s - HCI ACL data packet too long for the LE buffer, con_handle=%d, " \
+"length=%d, mtu=%d\n",	__func__, NG_NODE_NAME(unit->node), con_handle,
+				size, unit->buffer.le_size);
+
+			error = EMSGSIZE;
+			goto drop;
+		}
+	} else if (size > unit->buffer.acl_size) {
+		NG_HCI_ALERT(
+"%s: %s - HCI ACL data packet too long, con_handle=%d, length=%d, mtu=%d\n",
+			__func__, NG_NODE_NAME(unit->node), con_handle, size,
+			unit->buffer.acl_size);
+
+		error = EMSGSIZE;
 		goto drop;
 	}
 

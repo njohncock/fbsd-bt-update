@@ -107,9 +107,12 @@ ng_hci_node_is_up(node_p node, hook_p hook, void *arg1, int arg2)
 		if (hook == unit->acl) {
 			NG_HCI_BUFF_ACL_SIZE(unit->buffer, ep->pkt_size);
 			NG_HCI_BUFF_ACL_TOTAL(unit->buffer, ep->num_pkts);
+			/* 0 without an LE buffer: LE data is cut as ACL */
+			NG_HCI_BUFF_LE_SIZE(unit->buffer, ep->le_pkt_size);
 		} else {
 			NG_HCI_BUFF_SCO_SIZE(unit->buffer, ep->pkt_size);
 			NG_HCI_BUFF_SCO_TOTAL(unit->buffer, ep->num_pkts);
+			ep->le_pkt_size = 0;
 		} 
 
 		bcopy(&unit->bdaddr, &ep->bdaddr, sizeof(ep->bdaddr));
@@ -412,6 +415,9 @@ ng_hci_buff_le_set(ng_hci_unit_p unit, int size, int pkts)
 "%s: %s - LE buffer size=%d, pkts=%d, free=%d, LE pending=%d\n",
 		__func__, NG_NODE_NAME(unit->node), unit->buffer.le_size,
 		unit->buffer.le_pkts, unit->buffer.le_free, pending);
+
+	/* Tell L2CAP the size to cut LE packets to (NODE_UP le_pkt_size) */
+	ng_hci_node_is_up(unit->node, unit->acl, NULL, 0);
 } /* ng_hci_buff_le_set */
 
 /*

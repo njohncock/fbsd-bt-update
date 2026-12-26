@@ -273,16 +273,19 @@ ng_l2cap_lower_rcvmsg(node_p node, item_p item, hook_p lasthook)
 
 				NG_L2CAP_INFO(
 "%s: %s - HCI node is up, bdaddr: %x:%x:%x:%x:%x:%x, " \
-"pkt_size=%d bytes, num_pkts=%d\n",	__func__, NG_NODE_NAME(l2cap->node),
+"pkt_size=%d bytes, num_pkts=%d, le_pkt_size=%d bytes\n",
+					__func__, NG_NODE_NAME(l2cap->node),
 					ep->bdaddr.b[5], ep->bdaddr.b[4],
 					ep->bdaddr.b[3], ep->bdaddr.b[2],
 					ep->bdaddr.b[1], ep->bdaddr.b[0],
-					ep->pkt_size, ep->num_pkts);
+					ep->pkt_size, ep->num_pkts,
+					ep->le_pkt_size);
 
 				bcopy(&ep->bdaddr, &l2cap->bdaddr,
 					sizeof(l2cap->bdaddr));
 				l2cap->pkt_size = ep->pkt_size;
 				l2cap->num_pkts = ep->num_pkts;
+				l2cap->le_pkt_size = ep->le_pkt_size;
 
 				/* Notify upper layers */
 				ng_l2cap_send_hook_info(l2cap->node,

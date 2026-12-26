@@ -82,6 +82,7 @@ typedef struct ng_l2cap {
 	ng_l2cap_node_auto_discon_ep	discon_timo;  /* auto discon. timeout */
 
 	u_int16_t			pkt_size;     /* max. ACL packet size */
+	u_int16_t			le_pkt_size;  /* max. LE one, 0: pkt_size */
 	u_int16_t			num_pkts;     /* out queue size */
 	bdaddr_t			bdaddr;       /* unit BDADDR */
 

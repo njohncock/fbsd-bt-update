@@ -3812,6 +3812,27 @@ built as in K156: no warnings; `kyua test` 197 of 198, `drop` skipped
 as in K197. `bluetoothd` SHA-256 begins `f10b8cb4ba66dcb4`. Not yet run
 on the laptop.
 
+#### K206. Task D2b: LE packets cut to the LE buffer, the code (2026-12-26, Read; Compiled)
+§7.8.2 (K205): the host fragments LE data to LE_ACL_Data_Packet_Length.
+`ng_hci_node_up_ep`'s unused `reserved` field becomes `le_pkt_size`,
+so the message keeps its size and an old `ng_l2cap` ignores it.
+`ng_hci_node_is_up()` puts the LE size there on the ACL hook (0 without
+an LE buffer) and 0 on the SCO hook, and `ng_hci_buff_le_set()` sends
+`NODE_UP` again, since LE Read Buffer Size comes after the node is up; a
+second `NODE_UP` only refreshes the sockets' route entry
+(`ng_btsocket_l2cap.c`, `NGM_L2CAP_NODE_HOOK_INFO`). `ng_l2cap` keeps it
+(`le_pkt_size`) and `ng_l2cap_lp_send()` cuts packets on LE links to
+it, or to `pkt_size` when it is 0. `ng_hci_acl_rcvdata()` first checks
+against the larger of the two sizes, then, once the link is known,
+against that link's own buffer. Other users of `ng_hci_node_up_ep`:
+`ng_btsocket_sco.c`, on the SCO hook only, which does not read the
+field. A packet already cut at the ACL size when the LE size arrives
+would be refused by the new check; HID packets never come near 251
+bytes. The L2CAP signalling MTU is unchanged. `tools/build-modules.sh`:
+no warnings; `ng_hci.ko` `121857363f834d8a`, `ng_l2cap.ko`
+`a9b848c4548d018c` differ from those installed, the rest do not.
+Checked by reading, as the task says: no HID packet reaches the cut.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
