@@ -3692,6 +3692,31 @@ names the SSP commands only in its table for printing (`util.c`),
 base's programs, and D3 cannot be shown on hardware before Phase 3.
 Work outside `main` was not searched.
 
+#### K201. Task D4: ATT and SMP need privilege, the code (2026-12-26, Compiled; Tested before the change)
+`ng_btsocket_l2cap.c`: in `ng_btsocket_l2cap_connect()`, once the
+address is known to be LE with the ATT or SMP channel, `priv_check(td,
+PRIV_NETBLUETOOTH_RAW)` unless the new `sysctl`
+`net.bluetooth.l2cap.sockets.seq.le_fixed_privileged` (default 1) is 0;
+the check comes before the routing and before
+`ng_btsocket_l2cap_fixed_in_use()`. `<sys/priv.h>` is included, as in
+`ng_btsocket_hci_raw.c`. Read: `listen()` needs a PSM
+(`ng_btsocket_l2cap_listen()`, `EADDRNOTAVAIL` without one) and fixed
+channels have none, and incoming fixed-channel data goes to the socket
+that connected (`ng_btsocket_l2cap_pcb_by_cid()`), so `connect()` is
+the only way in. `bluetoothd`'s channels are connected by
+`bluetoothd.casper`, as root (`priv.c`, `cmd_l2cap_connect()`).
+`tools/build-modules.sh`: all built, no warnings; only `ng_btsocket.ko`
+differs from `/boot/kernel.btupdate` (`97f4680ce08dba86`). (`bthid.ko`
+is not in `kernel.btupdate`, and its `ubtbcmfw.ko` is the stock one.)
+
+Before the change, on the running kernel, with a test program in the
+scratchpad (`connect()` on a non-blocking socket, closed at once): as
+the owner's user, ATT and SMP to the connected mouse both gave
+`EADDRINUSE`. So an ordinary user passes every check and is stopped
+only because `bluetoothd` holds the channels; while a device reconnects,
+before `bluetoothd` has its channels, the user could take them, and
+`bluetoothd` would then get `EADDRINUSE` itself.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

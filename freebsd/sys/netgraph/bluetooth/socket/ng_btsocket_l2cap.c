@@ -45,6 +45,7 @@
 #include <sys/malloc.h>
 #include <sys/mbuf.h>
 #include <sys/mutex.h>
+#include <sys/priv.h>
 #include <sys/protosw.h>
 #include <sys/queue.h>
 #include <sys/socket.h>
@@ -131,6 +132,18 @@ SYSCTL_UINT(_net_bluetooth_l2cap_sockets_seq, OID_AUTO, queue_drops,
 	CTLFLAG_RD,
 	&ng_btsocket_l2cap_queue.drops, 0,
 	"Bluetooth SEQPACKET L2CAP sockets input queue drops");
+
+/*
+ * ATT and SMP carry pairing and the HID Service of every LE device, and
+ * only one socket per device may hold each (ng_btsocket_l2cap_fixed_in_use):
+ * connecting to them needs the privilege raw sockets need, unless this is
+ * turned off.
+ */
+static u_int32_t				ng_btsocket_l2cap_le_fixed_privileged = 1;
+SYSCTL_UINT(_net_bluetooth_l2cap_sockets_seq, OID_AUTO, le_fixed_privileged,
+	CTLFLAG_RW,
+	&ng_btsocket_l2cap_le_fixed_privileged, 1,
+	"Connecting to the LE ATT and SMP channels needs privilege");
 
 /* Debug */
 #define NG_BTSOCKET_L2CAP_INFO \
@@ -2185,6 +2198,9 @@ ng_btsocket_l2cap_connect(struct socket *so, struct sockaddr *nam,
 			// Not supported yet
 			return EINVAL;
 		}
+		if (ng_btsocket_l2cap_le_fixed_privileged != 0 &&
+		    (error = priv_check(td, PRIV_NETBLUETOOTH_RAW)) != 0)
+			return (error);
 	}
 	if (pcb->psm != 0 && pcb->psm != le16toh(sa->l2cap_psm))
 		return (EINVAL);

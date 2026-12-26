@@ -89,8 +89,11 @@ Done on 2026-12-23, and it worked (K64).
    default `../freebsd-src-15.1`, and stops if the commit differs or the copy
    has changes. Not against `/usr/src`, whose contents cannot be identified
    reliably (D49).
-3. Refresh `/boot/kernel.btupdate` from `/boot/kernel`, and replace only the
-   modules under test. `ng_ubt` comes along with the copy, AX201 fix included.
+3. Replace only the modules under test in `/boot/kernel.btupdate`. Do not
+   refresh it from `/boot/kernel` any more: since K174 that holds the stock
+   `ng_ubt`, which does not attach the AX201; `kernel.btupdate` holds ours
+   (L3, K195). After a FreeBSD update, rebuild it from `/boot/kernel` and put
+   all of this repository's modules in.
 4. Note the commit being tested, then restart and choose `kernel.btupdate` in
    the boot menu (section 4).
 5. Stop `hcsecd` and `bthidd` by hand for this boot. They start again by
