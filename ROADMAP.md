@@ -147,7 +147,7 @@ This is the final form, once the new stack has replaced the old. For the arrange
 * **The Graph Stays With `rc.d/bluetooth` (D103):** as in stock FreeBSD, the script builds and takes down the `ubtXhci` / `ubtXl2cap` graph and sends its HCI set-up commands. `bluetoothd` opens the finished graph through `bluetoothd.casper`, notices when an adapter's graph appears or goes (hotplug, resume) and attaches again, and sends only its own LE set-up. An earlier plan had `bluetoothd` build the graph through `libnetgraph` to avoid shell-script races; no such race was ever seen, and it would have put more code in the root service.
 * **Hotplug & ACPI Suspend/Resume (`/etc/devd/bluetooth.conf`):**
   * `ubt[0-9]+` attach/detach events notify `bluetoothd` over its control socket. They do not start or stop the service.
-  * `ACPI` `Suspend` resume notifications invoke `service bluetooth resume`, prompting `bluetoothd` to re-initialise the controller, reload its resolving and accept lists, and resume passive auto-connect scanning. LTKs stay in the host and are supplied when encryption starts.
+  * `ACPI` `Suspend` resume notifications invoke `service bluetooth resume`, prompting `bluetoothd` to re-initialise the controller, reload its resolving and accept lists, and resume passive auto-connect scanning. LTKs stay in the host and are supplied when encryption starts. This is for the later replacement of the base stack; side by side, `bluetoothd`'s 5-second check of its adapter's node ID (task E4b) does that work, and `rc.d/bth` has no `resume` keyword (D137).
 * **Coexistence With the Base Stack (O4, decided):** Side by side while testing, a replacement later. See 3.7.
 
 ### 3.6 Privilege Separation Model
