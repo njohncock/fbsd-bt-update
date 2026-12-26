@@ -3646,6 +3646,25 @@ devices came back and the owner confirmed both work. E5's laptop check
 is met; the log line for a cut-off group list and the kept places were
 shown only by the tests.
 
+#### K198. C8: the day of use, read and asked (2026-12-26, Tested)
+From 19:46 on 2026-12-25 (K158) to 18:33 on 2026-12-26: `bluetoothd`'s
+log (the file of K158 until E2a, then `/var/log/daemon.log`) and the
+kernel's messages (`dmesg`, `/var/log/messages`) were read whole. No
+panic, lock-order warning or kernel fault. Every error `bluetoothd`
+logged came from the evening's deliberate tests, each already recorded:
+the crash tests (K179, K180), the attach too early (K185, K186), the
+failing starts under `daemon(8)` (K189) and the refusal beside `hcsecd`
+(K194); the one kernel error, an HCI command timeout at 22:39:25
+(OGF 0x3, OCF 0x3), was the reset that `service bluetooth restart` sent
+in K186. From 23:05:23 to 18:31:05, about 19.5 hours of use with the
+mouse and the keyboard, neither `bluetoothd` nor the kernel logged
+anything about Bluetooth: no link dropped and no input device was made
+again; the laptop did not suspend. The owner: "seemed fine". The
+milestone box "It has been used for a while without a fault" is met.
+Through the day the program changed (E1 to E5, L4) and was restarted
+by design (D96), so the day tests the code as it grew, ending with
+K196's build.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
