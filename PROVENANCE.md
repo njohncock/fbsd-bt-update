@@ -3665,6 +3665,33 @@ Through the day the program changed (E1 to E5, L4) and was restarted
 by design (D96), so the day tests the code as it grew, ending with
 K196's build.
 
+#### K199. The AX201 has LE buffers of its own (2026-12-26, Tested)
+As root, read-only: `hccontrol -n ubt0hci le_read_buffer_size` gave an LE
+ACL data packet length of 251 and 6 packets; `read_buffer_size` gave
+ACL 1021 bytes and 4 packets, SCO 96 bytes and 6 packets; the node's own
+view (`read_node_buffer_size`) holds only the Classic numbers, ACL 1021
+and 4. So on this adapter the kernel counts LE data against 4 buffers
+where it has 6, and L2CAP would cut an LE packet at 1021 bytes where the
+controller takes 251. Core v7.0 Vol 4 Part E §7.8.2 (read from `refs/`):
+the host shall fragment to `LE_ACL_Data_Packet_Length`; a length of 0
+means no LE buffer, and the buffers of HCI_Read_Buffer_Size are shared;
+the host shall issue the command before sending data to an LE
+controller. Nothing sends it now: the stock `rc.d/bluetooth` sends only
+`read_buffer_size` (line 148). HID packets are far below 251 bytes,
+which is why nothing has gone wrong.
+
+#### K200. SSP in FreeBSD's programs: none (2026-12-26, Read)
+In `main` at `eda7715` (`newvers.sh`: 16.0-CURRENT; no `stable/16` in
+the clone) and in `releng/15.1`: `ng_hci` accepts two SSP events, IO
+Capability Request and Simple Pairing Complete, and `ng_hci.h` has the
+SSP reply commands, from `4ae0fa8a2f8b` ("ng_hci: add support for
+Bluetooth Secure Simple Pairing", 2025-01-27, PR 265066). No program
+uses them: `hcsecd` handles PIN codes and link keys only, `hccontrol`
+names the SSP commands only in its table for printing (`util.c`),
+`libbluetooth` has nothing. So no SSP event reaches the kernel with
+base's programs, and D3 cannot be shown on hardware before Phase 3.
+Work outside `main` was not searched.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -3788,6 +3815,7 @@ for, and are proposals until the owner or a test changes them.
 | D112 | Tasks E4c and L3 are done (K194, K195): base's `hcsecd` and `bthidd` run on our kernel and the switch back needs no restart; the AX201 fix is kept as its own patch to `ng_ubt_intel.c`, and builds the `ng_ubt.ko` in use. Decided by the owner | 3.7 | K194, K195 |
 | D113 | Task E5 as written out: the client socket 0666; Control for root and members of the group `bluetooth`, gid 28, made with `pw` (D99, D100), its number looked up before the sandbox, root only without it; a full list of 16 groups without it gives View, logged; 16 of the 64 places kept for Control. Agreed by the owner | client.md 2, 3, 9; casper.md 7 | K12, K47 |
 | D114 | Task C8, and with it the first working mouse, is done: every box of the milestone is met (K149, K150, K151, K152, K153, K155, K156, K198), and the boxes are ticked in docs/checklists.md. Decided by the owner | checklists.md | K198 |
+| D115 | Phase 1b as rewritten, without a fake controller: D4 first (ATT and SMP need `PRIV_NETBLUETOOTH_RAW` on connect, a `sysctl` turns the check off, its own patch; tested on the laptop); then D3 (the remaining SSP events accepted quietly; checked by reading, shown on hardware in Phase 3); then D2a (`ng_hci` keeps the LE buffer and counts LE links against it, or the shared one if the length is 0; `get_le_buffer` for `ngctl`; `bluetoothd` sends LE Read Buffer Size on attach) and D2b (`NODE_UP` carries the LE size and L2CAP cuts LE packets to it; checked by reading). Each kernel change: commit, push, restart onto `kernel.btupdate`. Agreed by the owner | 3.1, checklists.md Phase 1b | K1, K3, K7, K8, K37, K199, K200 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
