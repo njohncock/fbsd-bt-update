@@ -97,7 +97,8 @@ This may be done before or after the mouse, but before Phase 2b ends.
 - [x] Tests 1 to 7 and 9 in [client.md](client.md) pass. *For the requests
   that section 11 gives Phase 2a; later phases' requests are tested with
   them (D124).*
-- [ ] Damaged radio data, from the simulated device, never stops the daemon.
+- [x] Damaged radio data, from the simulated device, never stops the daemon.
+  *K225, K226 (D126). The kernel's parsing is not covered: a later task.*
 
 ## Phase 2b: complete LE support
 
