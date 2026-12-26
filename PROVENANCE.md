@@ -3731,6 +3731,21 @@ K201 against the connected mouse: as the owner's user `EPERM`; as root
 `sysctl` set back to 1. Way back: the default kernel, then the `.k174`
 copy put back.
 
+#### K203. D4 on the laptop: the results (2026-12-26, Tested)
+As K202. `kern.bootfile` was `/boot/kernel.btupdate/kernel`, the
+installed `ng_btsocket.ko` was `97f4680ce08dba86`, and the `sysctl` read
+1. `bthid.ko` from `obj/modules` (build of `88e9be0`) was loaded and
+`service bth onestart` started `bluetoothd` on `ubt0`; the owner
+brought both devices back, and `btctl devices` showed both paired and
+connected. K201's program against the mouse, ATT (4) and SMP (6):
+as the owner's user, `EPERM` for both; as root, `EADDRINUSE` for both;
+with `le_fixed_privileged=0`, the owner's user `EADDRINUSE` for both;
+the `sysctl` set back to 1 and read back as 1. Afterwards `btctl
+devices` still showed both devices connected, and `dmesg` had nothing
+new from Bluetooth. (`service bth onestatus` as the owner's user says
+"not running", because `/var/run/bth.pid` is root's; `pgrep` showed
+`bluetoothd`.)
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
