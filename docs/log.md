@@ -5153,6 +5153,15 @@ the same course, and fills only the kind's own part. 318 of 319, plain and
 under ASan and UBSan, both built clean, no report. `bluetoothd` SHA-256
 begins `4ca9559b01964cb4`. Not run on the laptop.
 
+#### K333. Q1 on the laptop (2026-12-27, Tested)
+As K330, each root step asked first: `bth` stopped, `install-bth.sh`
+(`bluetoothd` SHA-256 begins `4ca9559b01964cb4`, as K332), `service
+bluetooth restart ubt0` (worked first time, state 0x3), `bth` started at
+21:21:56, its start as before. The mouse was usable 987 ms after its link
+came up, the K580 998 ms; the K580's `state=5` line came with its
+reconnect, as K316. No other kernel message. The owner typed, moved the
+mouse and clicked, and found all of it normal.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
