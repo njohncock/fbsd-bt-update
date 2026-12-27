@@ -273,7 +273,7 @@ attach(struct daemon *d)
 fail:
 	le_free(d->le);
 	d->le = NULL;
-	d->neq = 0;	/* only the start, cancelled */
+	evq_clear(&d->eq);	/* only the start, cancelled */
 	r->used = false;
 	return (error);
 }
@@ -286,7 +286,7 @@ fail:
 static void
 detach(struct daemon *d)
 {
-	size_t i;
+	struct engine_event e;
 	int j;
 
 	classic_free(d->classic);	/* its last events, as le's */
@@ -296,11 +296,10 @@ detach(struct daemon *d)
 	d->reconnect_waits = false;
 	le_free(d->le);		/* its last events, queued by on_engine */
 	d->le = NULL;
-	for (i = 0; i < d->neq; i++) {
-		handle(d, &d->eq[i]);
-		explicit_bzero(&d->eq[i], sizeof(d->eq[i]));
+	while (evq_pop(&d->eq, &e)) {
+		handle(d, &e);
+		explicit_bzero(&e, sizeof(e));
 	}
-	d->neq = 0;
 	for (j = 0; j < EREQS_MAX; j++) {
 		struct ereq *r = &d->ereqs[j], copy;
 

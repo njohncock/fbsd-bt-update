@@ -79,20 +79,12 @@ int64_t	(*daemon_ms)(void) = real_ms;
 void
 tell(struct daemon *d, const struct daemon_event *ev)
 {
-	struct daemon_event *q;
 	struct kevent k;
-	size_t cap;
 
-	if (d->nq == d->qcap) {
-		cap = d->qcap == 0 ? 16 : 2 * d->qcap;
-		if ((q = reallocarray(d->q, cap, sizeof(*q))) == NULL) {
-			log_msg(LOG_ERR, "out of memory; an event is lost");
-			return;
-		}
-		d->q = q;
-		d->qcap = cap;
+	if (evq_push(&d->q, ev, false) != 0) {
+		log_msg(LOG_ERR, "out of memory; an event is lost");
+		return;
 	}
-	d->q[d->nq++] = *ev;
 	EV_SET(&k, KQ_WAKE, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
 	(void)kevent(d->kq, &k, 1, NULL, 0, NULL);
 }
@@ -433,25 +425,9 @@ void
 on_engine(void *arg, const struct engine_event *ev)
 {
 	struct daemon *d = arg;
-	struct engine_event *eq;
-	size_t cap;
 
-	if (d->neq == d->eqcap) {
-		cap = d->eqcap == 0 ? 16 : 2 * d->eqcap;
-		if ((eq = calloc(cap, sizeof(*eq))) == NULL) {
-			log_msg(LOG_ERR, "out of memory; an event is lost");
-			return;
-		}
-		if (d->neq > 0)
-			memcpy(eq, d->eq, d->neq * sizeof(*eq));
-		if (d->eq != NULL) {
-			explicit_bzero(d->eq, d->eqcap * sizeof(*eq));
-			free(d->eq);
-		}
-		d->eq = eq;
-		d->eqcap = cap;
-	}
-	d->eq[d->neq++] = *ev;
+	if (evq_push(&d->eq, ev, false) != 0)
+		log_msg(LOG_ERR, "out of memory; an event is lost");
 }
 
 /* --- Events from the engines --- */
@@ -673,6 +649,8 @@ daemon_new(const char *adapter, int storefd, const char *name,
 	d->fn = fn;
 	d->arg = arg;
 	d->kq = d->dirfd = d->storefd = -1;	/* nothing to close yet */
+	evq_init(&d->eq, sizeof(struct engine_event), 0);
+	evq_init(&d->q, sizeof(struct daemon_event), 0);
 	d->next_num = d->next_ereq = 1;
 	d->on = true;
 	if (strlcpy(d->adapter, adapter, sizeof(d->adapter)) >=
@@ -725,11 +703,8 @@ daemon_free(struct daemon *d)
 	for (i = 0; i < DEVS_MAX; i++)
 		if (d->devs[i].used)
 			dev_free(&d->devs[i]);
-	if (d->eq != NULL) {
-		explicit_bzero(d->eq, d->eqcap * sizeof(d->eq[0]));
-		free(d->eq);
-	}
-	free(d->q);
+	evq_free(&d->eq);
+	evq_free(&d->q);
 	explicit_bzero(&d->p, sizeof(d->p));
 	if (d->dirfd >= 0)
 		close(d->dirfd);
@@ -751,7 +726,9 @@ daemon_run(struct daemon *d)
 {
 	struct timespec zero = { 0, 0 };
 	struct kevent k[16];
-	size_t i, n;
+	struct engine_event e;
+	struct daemon_event ev;
+	size_t n;
 	int j, m;
 
 	while ((m = kevent(d->kq, NULL, 0, k, 16, &zero)) > 0) {
@@ -772,12 +749,10 @@ daemon_run(struct daemon *d)
 					le_run(d->le);
 				else
 					classic_run(d->classic);
-				for (i = 0; i < d->neq; i++) {
-					handle(d, &d->eq[i]);
-					explicit_bzero(&d->eq[i],
-					    sizeof(d->eq[i]));
+				while (evq_pop(&d->eq, &e)) {
+					handle(d, &e);
+					explicit_bzero(&e, sizeof(e));
 				}
-				d->neq = 0;
 			} else
 				(void)hid_io(d->hid, (int)k[j].ident,
 				    (k[j].flags & EV_EOF) != 0);
@@ -785,14 +760,9 @@ daemon_run(struct daemon *d)
 		if (m < 16)
 			break;
 	}
-	/* Events queued from now on wait for the next turn. */
-	if ((n = d->nq) == 0)
-		return;
-	for (i = 0; i < n; i++) {
-		struct daemon_event ev = d->q[i];	/* fn may queue */
-
+	/* Events queued from now on, as fn may, wait for the next turn. */
+	for (n = evq_len(&d->q); n > 0 && evq_pop(&d->q, &ev); n--) {
 		d->fn(d->arg, &ev);
+		explicit_bzero(&ev, sizeof(ev));
 	}
-	memmove(d->q, d->q + n, (d->nq - n) * sizeof(d->q[0]));
-	d->nq -= n;
 }

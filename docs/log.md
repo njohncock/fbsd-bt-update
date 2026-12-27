@@ -5162,6 +5162,36 @@ came up, the K580 998 ms; the K580's `state=5` line came with its
 reconnect, as K316. No other kernel message. The owner typed, moved the
 mouse and clicked, and found all of it normal.
 
+#### K334. Q2 (review B3): one event queue for all (2026-12-27, Tested on simulated devices)
+As D189. New `evq.c` and `evq.h`: a first-in, first-out queue of
+fixed-size items with `evq_init`, `evq_push` (0, ENOBUFS when a droppable
+item meets the limit, ENOMEM), `evq_pop`, `evq_len`, `evq_clear` and
+`evq_free`; growing takes a new array and wipes the old, a pop wipes the
+slot it leaves, clear and free wipe what is left. It holds no state; its
+one test hook, `evq_calloc`, exists only under `EVQ_TESTING`. Used by
+`le.c` (`le_queue`, `deliver`, `le_free`; `take()` went), `classic.c`
+(`queue`, `deliver`, `classic_free`), the daemon's engine events
+(`on_engine`, `daemon_run`, `detach`, and the failed `attach`, now
+`evq_clear`) and its client events (`tell`, `daemon_run`, `daemon_free`).
+Each keeps its policy: the engines drop FOUND (and HID_REPORT for LE) past
+their limits (`LE_EVENTS_MAX`, `classic.c`'s 256) and abort on ENOMEM for
+anything else; the daemon logs and drops. Only wiping changed. Four gaps
+closed, all copies of events left in memory: `classic.c`'s `deliver()`
+and `classic_free()` left the slot they freed and their copy (Classic
+KEYS carry link keys); the failed attach dropped the daemon's waiting
+engine events without wiping; `tell()` wiped nothing. New `evq_test`, four
+cases: order through growth and mixed use, wiped slots and clear, the
+limit, no memory. Six faults put into `evq.c` one at a time were each
+caught by the case meant for them (a pop leaving its slot, clear not
+wiping: `wiped`; the droppable flag ignored, the limit one late: `limit`;
+last in first out: `order` and others; no memory emptying the queue:
+`no_memory`). A first fault run read stale objects, as `make` saw source
+and object with the same second; it was run again with the objects
+deleted before each build and each case judged by its exit code. 322 of
+323, `sandbox_test:drop` skipped, plain and under ASan and UBSan, both
+built clean, no report. `bluetoothd` SHA-256 begins `da941d26983bf4c6`.
+Not run on the laptop.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

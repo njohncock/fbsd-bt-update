@@ -38,6 +38,7 @@
 #include <stdint.h>
 #include <time.h>
 
+#include "evq.h"
 #include "gatt.h"
 #include "hci.h"
 #include "hogp.h"
@@ -196,8 +197,7 @@ struct le {
 	struct engine_device	 list[HCI_RECONNECT_MAX];
 	size_t			 nlist;
 
-	struct engine_event	*ev;
-	size_t			 nev, evcap;
+	struct evq		 ev;		/* events to deliver */
 
 	/* GATT caches, one for each paired device (F4b) */
 	struct lcache {

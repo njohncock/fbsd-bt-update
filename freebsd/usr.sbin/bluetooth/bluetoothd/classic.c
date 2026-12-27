@@ -44,6 +44,7 @@
 
 #include "ad.h"
 #include "classic.h"
+#include "evq.h"
 #include "hci.h"
 #include "log.h"
 #include "priv.h"
@@ -221,8 +222,7 @@ struct classic {
 	struct classic_key	 keys[KEYS_MAX];
 	size_t			 nkeys;
 
-	struct engine_event	*ev;
-	size_t			 nev, evcap;
+	struct evq		 ev;		/* events to deliver */
 };
 
 static void	next_step(struct classic *);
@@ -247,30 +247,21 @@ wake(struct classic *c)
 static void
 queue(struct classic *c, const struct engine_event *e)
 {
-	struct engine_event *n;
-	size_t cap;
+	/* Found again at the next inquiry. */
+	bool droppable = e->kind == ENGINE_FOUND;
 
-	if (c->nev == c->evcap) {
-		if (c->evcap >= EVENTS_MAX && e->kind == ENGINE_FOUND)
-			return;		/* found again at the next inquiry */
-		cap = c->evcap == 0 ? 16 : c->evcap * 2;
-		if ((n = calloc(cap, sizeof(*n))) == NULL) {
-			if (e->kind == ENGINE_FOUND)
-				return;
-			log_msg(LOG_CRIT, "classic: out of memory for an event");
-			abort();	/* a request would never end */
-		}
-		/* The old copy may hold keys (rule 6). */
-		if (c->nev > 0) {
-			memcpy(n, c->ev, c->nev * sizeof(*n));
-			explicit_bzero(c->ev, c->nev * sizeof(*n));
-		}
-		free(c->ev);
-		c->ev = n;
-		c->evcap = cap;
+	switch (evq_push(&c->ev, e, droppable)) {
+	case 0:
+		wake(c);
+		break;
+	case ENOMEM:
+		if (droppable)
+			break;
+		log_msg(LOG_CRIT, "classic: out of memory for an event");
+		abort();	/* a request would never end */
+	default:
+		break;		/* past EVENTS_MAX: dropped */
 	}
-	c->ev[c->nev++] = *e;
-	wake(c);
 }
 
 static void
@@ -291,12 +282,11 @@ deliver(struct classic *c)
 	struct engine_event e;
 	size_t n;
 
-	for (n = c->nev; n > 0 && c->nev > 0; n--) {
-		e = c->ev[0];
-		memmove(c->ev, c->ev + 1, --c->nev * sizeof(e));
+	for (n = evq_len(&c->ev); n > 0 && evq_pop(&c->ev, &e); n--) {
 		c->fn(c->arg, &e);
+		explicit_bzero(&e, sizeof(e));	/* it may hold keys */
 	}
-	if (c->nev > 0)
+	if (evq_len(&c->ev) > 0)
 		wake(c);
 }
 
@@ -1321,6 +1311,7 @@ classic_new(const char *adapter, uint32_t req, engine_event_fn *fn,
 	}
 	if ((c = calloc(1, sizeof(*c))) == NULL)
 		return (NULL);
+	evq_init(&c->ev, sizeof(struct engine_event), EVENTS_MAX);
 	c->fn = fn;
 	c->arg = arg;
 	c->start_req = req;
@@ -1373,12 +1364,11 @@ classic_free(struct classic *c)
 	if (c->ps != P_NONE)
 		done(c, c->preq, ECANCELED);
 	hci_free(c->hci);	/* no callbacks: freeing */
-	while (c->nev > 0) {
-		e = c->ev[0];
-		memmove(c->ev, c->ev + 1, --c->nev * sizeof(e));
+	while (evq_pop(&c->ev, &e)) {
 		c->fn(c->arg, &e);
+		explicit_bzero(&e, sizeof(e));
 	}
-	free(c->ev);
+	evq_free(&c->ev);
 	close(c->kq);
 	explicit_bzero(c->keys, sizeof(c->keys));
 	free(c);

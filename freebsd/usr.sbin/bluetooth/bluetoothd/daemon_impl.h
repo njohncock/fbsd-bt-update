@@ -41,6 +41,7 @@
 #include "daemon.h"
 #include "device_store.h"
 #include "engine.h"
+#include "evq.h"
 
 #define	DEVS_MAX	(DEVICE_STORE_DEVICES_MAX + DAEMON_FOUND_MAX)
 #define	SERVICES_MAX	8	/* hogp.c's limit */
@@ -131,10 +132,8 @@ struct daemon {
 	struct dev		 devs[DEVS_MAX];
 	struct ereq		 ereqs[EREQS_MAX];
 	struct pairing		 p;
-	struct engine_event	*eq;		/* from the engine */
-	size_t			 neq, eqcap;
-	struct daemon_event	*q;		/* to the client */
-	size_t			 nq, qcap;
+	struct evq		 eq;		/* from the engines */
+	struct evq		 q;		/* to the client */
 };
 
 #ifdef DAEMON_TESTING

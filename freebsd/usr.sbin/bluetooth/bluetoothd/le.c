@@ -88,33 +88,22 @@ wake(struct le *l)
 void
 le_queue(struct le *l, const struct engine_event *e)
 {
-	struct engine_event *n;
-	size_t cap;
+	/* Found again at the next report; a report is lost. */
+	bool droppable = e->kind == ENGINE_FOUND ||
+	    e->kind == ENGINE_HID_REPORT;
 
-	if (l->nev == l->evcap) {
-		/* Found again at the next report; a report is lost. */
-		if (l->evcap >= LE_EVENTS_MAX && (e->kind == ENGINE_FOUND ||
-		    e->kind == ENGINE_HID_REPORT))
-			return;
-		cap = l->evcap == 0 ? 16 : l->evcap * 2;
-		/* Not realloc(): the old copy may hold keys (rule 6). */
-		if ((n = calloc(cap, sizeof(*n))) == NULL) {
-			if (e->kind == ENGINE_FOUND ||
-			    e->kind == ENGINE_HID_REPORT)
-				return;
-			log_msg(LOG_CRIT, "le: out of memory for an event");
-			abort();	/* a request would never end */
-		}
-		if (l->nev > 0) {
-			memcpy(n, l->ev, l->nev * sizeof(*n));
-			explicit_bzero(l->ev, l->nev * sizeof(*n));
-		}
-		free(l->ev);
-		l->ev = n;
-		l->evcap = cap;
+	switch (evq_push(&l->ev, e, droppable)) {
+	case 0:
+		wake(l);
+		break;
+	case ENOMEM:
+		if (droppable)
+			break;
+		log_msg(LOG_CRIT, "le: out of memory for an event");
+		abort();	/* a request would never end */
+	default:
+		break;		/* past LE_EVENTS_MAX: dropped */
 	}
-	l->ev[l->nev++] = *e;
-	wake(l);
 }
 
 void
@@ -147,15 +136,6 @@ dev_event(struct le *l, enum engine_event_kind kind, const struct conn *c,
 	le_queue(l, &e);
 }
 
-/* Takes the first waiting event out, leaving no copy behind. */
-static void
-take(struct le *l, struct engine_event *e)
-{
-	*e = l->ev[0];
-	memmove(l->ev, l->ev + 1, --l->nev * sizeof(*e));
-	explicit_bzero(&l->ev[l->nev], sizeof(*e));
-}
-
 /* Delivers the events waiting when it began; later ones wake again. */
 static void
 deliver(struct le *l)
@@ -163,12 +143,11 @@ deliver(struct le *l)
 	struct engine_event e;
 	size_t n;
 
-	for (n = l->nev; n > 0 && l->nev > 0; n--) {
-		take(l, &e);
+	for (n = evq_len(&l->ev); n > 0 && evq_pop(&l->ev, &e); n--) {
 		l->fn(l->arg, &e);
 		explicit_bzero(&e, sizeof(e));
 	}
-	if (l->nev > 0)
+	if (evq_len(&l->ev) > 0)
 		wake(l);
 }
 
@@ -581,6 +560,7 @@ le_new(const char *adapter, uint32_t req, engine_event_fn *fn, void *arg)
 	}
 	if ((l = calloc(1, sizeof(*l))) == NULL)
 		return (NULL);
+	evq_init(&l->ev, sizeof(struct engine_event), LE_EVENTS_MAX);
 	l->fn = fn;
 	l->arg = arg;
 	/* As /etc/rc.d/bluetooth names an adapter: "`uname -n` (ubt0)". */
@@ -654,8 +634,7 @@ le_free(struct le *l)
 			conn_fail(l, &l->conns[i], ECANCELED);
 			conn_free(&l->conns[i]);
 		}
-	while (l->nev > 0) {
-		take(l, &e);
+	while (evq_pop(&l->ev, &e)) {
 		l->fn(l->arg, &e);
 		explicit_bzero(&e, sizeof(e));
 	}
@@ -664,9 +643,7 @@ le_free(struct le *l)
 	for (i = 0; i < HCI_RECONNECT_MAX; i++)
 		cache_drop(&l->caches[i]);
 	close(l->kq);
-	if (l->ev != NULL)
-		explicit_bzero(l->ev, l->evcap * sizeof(l->ev[0]));
-	free(l->ev);
+	evq_free(&l->ev);
 	free(l);
 }
 
