@@ -5653,6 +5653,17 @@ Items 1 and 3 are not tested by the suite: 1 needs a kernel without
 capability mode, 3 is checked on the laptop. `bluetoothd` built,
 `821fdf96dac8fd9c`, not yet installed.
 
+#### K360. The sandbox fix on the laptop (2026-12-28)
+
+With the owner's agreement, as root: `sandbox_test:drop` passed (uid and
+gid 27, one group, no way back to root), the first run as root since
+early on. `install-bth.sh` replaced only `bluetoothd` (`821fdf96dac8fd9c`);
+`service bth restart` at 09:11:21. It started without complaint, so
+`cap_getmode()` found capability mode. `procstat -f -C` on the new daemon
+showed the same descriptors and rights as K359, nothing inherited, and
+the two Casper processes unchanged. The mouse was usable 212 ms after its
+link came up, the K580 980 ms after its own; the owner found both working.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -5855,3 +5866,4 @@ for, and are proposals until the owner or a test changes them.
 | D204 | F7 planned in docs/tasks.md (proposed): `btctl(1)` and `bluetoothd(8)` in mdoc(7), settings.md first given a section for `gatt watch`, the pages installed by `install-bth.sh`, checked with `mandoc -Tlint` and a comparison with `usage()` and settings.md | 3.7 | ROADMAP.md 146, client.md 3, settings.md |
 | D205 | F7 agreed by the owner as written in docs/tasks.md (2026-12-28) | 3.7 | D204 |
 | D206 | F7 done, by the owner's judgement (2026-12-28): `mandoc -Tlint` quiet but for the two pages not yet in the manual database, the comparison found nothing missing (K357), the pages installed and shown on the laptop (K358), and the owner found they read well. Left: `makewhatis` at the next periodic run; `btctl` reading a leading 0 as octal, and `bluetoothd.c`'s stale first comment, both noted in K357 | 3.7 | K357, K358, D204 |
+| D207 | The sandbox review's items 1 to 3 done as a small fix (K359, K360). Left open: item 4 (resource limits, to be planned in docs/tasks.md if wanted), 5 (store directory mode), 6 (adapter name in `main()`), 7 (`-z now`), and the adapter directory's unneeded `CAP_MKDIRAT` (2026-12-28) | 3.6 | K359, K360 |
