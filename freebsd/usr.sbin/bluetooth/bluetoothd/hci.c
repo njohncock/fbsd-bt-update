@@ -80,6 +80,13 @@ uint64_t (*hci_clock)(void) = mono_ms;
 
 /* Controller error codes (Vol 1, Part F) */
 #define	ERR_MEMORY_FULL		0x07	/* Memory Capacity Exceeded */
+
+/* Resolving list commands, Core Vol 4 Part E (K272) */
+#define	OCF_ADD_TO_RESOLVING	0x0027	/* 7.8.38 */
+#define	OCF_CLEAR_RESOLVING	0x0029	/* 7.8.40 */
+#define	OCF_RESOLUTION_ENABLE	0x002d	/* 7.8.44 */
+#define	OCF_PRIVACY_MODE	0x004e	/* 7.8.77 */
+#define	PRIVACY_DEVICE		0x01	/* device privacy mode */
 #define	ERR_DISALLOWED		0x0c	/* Command Disallowed */
 
 /* Fixed parameter lengths of the events read here */
@@ -105,7 +112,11 @@ struct rs_end {
 	size_t			 added;
 };
 
-enum rs_step { RS_IDLE, RS_CLEAR, RS_ADD };
+enum rs_step {
+	RS_IDLE,
+	RS_RES_OFF, RS_RES_CLEAR, RS_RES_ADD, RS_RES_MODE, RS_RES_ON,
+	RS_CLEAR, RS_ADD
+};
 
 struct hci {
 	int			 fd;
@@ -135,6 +146,15 @@ struct hci {
 	size_t			 nnext;
 	hci_reconnect_done_t	*next_done;
 	void			*next_arg;
+
+	/* The resolving list (task F5b, D150) */
+	bool			 scanning;
+	bool			 parked;	/* waiting for the scan to end */
+	bool			 no_privacy;	/* refused: not tried again */
+	bool			 res_clean;	/* off and empty, or taken so */
+	bool			 res_undo;	/* a privacy mode refused */
+	bool			 res_full;	/* logged once */
+	size_t			 ri, nres;
 
 	/* What the adapter was last given in full. */
 	bool			 known;
@@ -171,6 +191,12 @@ hci_new(int fd, const struct hci_ops *ops, void *arg)
 	h->fd = fd;
 	h->ops = ops;
 	h->arg = arg;
+	/*
+	 * Taken as off and empty until a device with an IRK needs it: what
+	 * an earlier run may have left holds only such devices, each in
+	 * device privacy mode, and is cleared before the list is written.
+	 */
+	h->res_clean = true;
 	return (h);
 }
 
@@ -453,6 +479,7 @@ rs_end(struct hci *h, int error)
 {
 	rs_end_later(h, h->rs_done, h->rs_arg, error, h->added);
 	h->step = RS_IDLE;
+	h->parked = false;
 	h->retry_due = false;
 	if (h->have_next) {
 		h->have_next = false;
@@ -487,26 +514,213 @@ autoconnect(struct hci *h, int set, bool on, bool *is_on)
 
 static void	rs_cmd_done(void *, int, uint8_t, const uint8_t *, size_t);
 
-/* Sends the step's command: Clear (7.8.15), or Add for want[i] (7.8.16). */
+/* A device the resolving list can take: an IRK, an identity address. */
+static bool
+resolvable(const struct hci_device *d)
+{
+
+	/* Random static: the two most significant bits 1 (Vol 6 B 1.3.2.1) */
+	return (d->has_irk && (d->type == 0 ||
+	    (d->addr[HCI_ADDR_SIZE - 1] & 0xc0) == 0xc0));
+}
+
+static int
+le_cmd(struct hci *h, uint16_t ocf, const void *p, size_t len)
+{
+
+	return (hci_cmd(h, NG_HCI_OPCODE(NG_HCI_OGF_LE, ocf), p, len,
+	    rs_cmd_done, h));
+}
+
+/*
+ * Sends the step's command: the resolving list's (K272), then Clear
+ * (7.8.15), or Add for want[i] (7.8.16).
+ */
 static void
 rs_send(struct hci *h)
 {
 	ng_hci_le_add_device_to_white_list_cp cp;
+	const struct hci_device *d = &h->want[h->ri];
+	uint8_t p[1 + HCI_ADDR_SIZE + 2 * HCI_IRK_SIZE];
 	int error;
 
-	if (h->step == RS_CLEAR)
+	switch (h->step) {
+	case RS_RES_OFF:
+	case RS_RES_ON:
+		p[0] = h->step == RS_RES_ON ? 1 : 0;
+		error = le_cmd(h, OCF_RESOLUTION_ENABLE, p, 1);
+		break;
+	case RS_RES_CLEAR:
+		error = le_cmd(h, OCF_CLEAR_RESOLVING, NULL, 0);
+		break;
+	case RS_RES_ADD:
+		/* Peer identity, its IRK, and our IRK: none (10.7) */
+		memset(p, 0, sizeof(p));
+		p[0] = d->type;
+		memcpy(p + 1, d->addr, HCI_ADDR_SIZE);
+		memcpy(p + 1 + HCI_ADDR_SIZE, d->irk, HCI_IRK_SIZE);
+		error = le_cmd(h, OCF_ADD_TO_RESOLVING, p, sizeof(p));
+		explicit_bzero(p, sizeof(p));
+		break;
+	case RS_RES_MODE:
+		p[0] = d->type;
+		memcpy(p + 1, d->addr, HCI_ADDR_SIZE);
+		p[1 + HCI_ADDR_SIZE] = PRIVACY_DEVICE;
+		error = le_cmd(h, OCF_PRIVACY_MODE, p, 2 + HCI_ADDR_SIZE);
+		break;
+	case RS_CLEAR:
 		error = hci_cmd(h, NG_HCI_OPCODE(NG_HCI_OGF_LE,
 		    NG_HCI_OCF_LE_CLEAR_WHITE_LIST), NULL, 0, rs_cmd_done, h);
-	else {
+		break;
+	default:
 		memset(&cp, 0, sizeof(cp));
 		cp.address_type = h->want[h->i].type;
 		memcpy(&cp.address, h->want[h->i].addr, HCI_ADDR_SIZE);
 		error = hci_cmd(h, NG_HCI_OPCODE(NG_HCI_OGF_LE,
 		    NG_HCI_OCF_LE_ADD_DEVICE_TO_WHITE_LIST), &cp, sizeof(cp),
 		    rs_cmd_done, h);
+		break;
 	}
 	if (error != 0)
 		rs_end(h, error);
+}
+
+/* Whether the resolving list needs writing at all. */
+static bool
+res_needed(const struct hci *h)
+{
+	size_t i;
+
+	if (h->no_privacy)
+		return (false);
+	if (!h->res_clean)
+		return (true);		/* unknown, or holding entries */
+	for (i = 0; i < h->nwant; i++)
+		if (resolvable(&h->want[i]))
+			return (true);
+	return (false);
+}
+
+/* The next step after the resolving list, from want[ri] on. */
+static void
+res_next(struct hci *h)
+{
+
+	while (h->ri < h->nwant && !resolvable(&h->want[h->ri]))
+		h->ri++;
+	if (h->ri < h->nwant)
+		h->step = RS_RES_ADD;
+	else if (h->nres > 0)
+		h->step = RS_RES_ON;
+	else {
+		h->res_clean = true;
+		h->step = RS_CLEAR;
+	}
+	h->retries = 0;
+	rs_send(h);
+}
+
+/* The resolving list's steps answered (status 0 or a refusal). */
+static void
+res_done(struct hci *h, uint8_t status)
+{
+
+	switch (h->step) {
+	case RS_RES_OFF:
+		if (status != 0) {
+			log_msg(LOG_NOTICE, "the adapter does not resolve "
+			    "private addresses (status %#x): devices "
+			    "reconnect by their own address", status);
+			h->no_privacy = true;
+			h->step = RS_CLEAR;
+			break;
+		}
+		h->step = RS_RES_CLEAR;
+		break;
+	case RS_RES_CLEAR:
+		if (status != 0) {
+			log_msg(LOG_WARNING, "the adapter refused to clear "
+			    "its resolving list, status %#x", status);
+			h->res_clean = false;
+			h->no_privacy = true;
+			h->step = RS_CLEAR;
+			break;
+		}
+		if (h->res_undo) {
+			h->res_undo = false;
+			h->res_clean = true;
+			h->step = RS_CLEAR;
+			break;
+		}
+		h->ri = 0;
+		h->nres = 0;
+		res_next(h);
+		return;
+	case RS_RES_ADD:
+		if (status == 0) {
+			h->step = RS_RES_MODE;
+			break;
+		}
+		if (status == ERR_MEMORY_FULL) {
+			if (!h->res_full)
+				log_msg(LOG_WARNING, "the resolving list is "
+				    "full: other devices reconnect by their "
+				    "own address");
+			h->res_full = true;
+			h->ri = h->nwant;
+		} else {
+			log_msg(LOG_WARNING, "the adapter refused a device "
+			    "for its resolving list, status %#x", status);
+			h->ri++;
+		}
+		res_next(h);
+		return;
+	case RS_RES_MODE:
+		if (status != 0) {
+			/*
+			 * Left in network privacy mode, the device would not
+			 * be accepted by its identity address (7.8.38): the
+			 * list is cleared and resolution stays off.
+			 */
+			log_msg(LOG_WARNING, "the adapter refused device "
+			    "privacy mode, status %#x: private addresses are "
+			    "not resolved", status);
+			h->no_privacy = true;
+			h->res_undo = true;
+			h->step = RS_RES_CLEAR;
+			break;
+		}
+		h->nres++;
+		h->ri++;
+		res_next(h);
+		return;
+	case RS_RES_ON:
+		if (status != 0)
+			log_msg(LOG_WARNING, "address resolution not turned "
+			    "on, status %#x", status);
+		else
+			log_msg(LOG_INFO, "address resolution on for %zu "
+			    "device%s", h->nres, h->nres == 1 ? "" : "s");
+		h->res_clean = false;
+		h->step = RS_CLEAR;
+		break;
+	default:
+		return;
+	}
+	h->retries = 0;
+	rs_send(h);
+}
+
+void
+hci_scanning(struct hci *h, bool on)
+{
+
+	h->scanning = on;
+	if (!on && h->parked) {
+		h->parked = false;
+		h->retries = 0;
+		rs_send(h);
+	}
 }
 
 static void
@@ -535,7 +749,7 @@ rs_start(struct hci *h)
 		rs_end(h, error);
 		return;
 	}
-	h->step = RS_CLEAR;
+	h->step = res_needed(h) ? RS_RES_OFF : RS_CLEAR;
 	h->retries = 0;
 	rs_send(h);
 }
@@ -579,6 +793,12 @@ rs_cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret __unused,
 		rs_end(h, error);
 		return;
 	}
+	/* The resolving list waits for a scan to end (7.8.38, 7.8.44). */
+	if (status == ERR_DISALLOWED && h->scanning && h->step >= RS_RES_OFF &&
+	    h->step <= RS_RES_ON) {
+		h->parked = true;
+		return;
+	}
 	/*
 	 * Command Disallowed while the cancelled background connection
 	 * winds down (7.8.13): again shortly.
@@ -587,6 +807,10 @@ rs_cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret __unused,
 		h->retries++;
 		h->retry_due = true;
 		h->retry_at = NOW() + HCI_RETRY_MS;
+		return;
+	}
+	if (h->step >= RS_RES_OFF && h->step <= RS_RES_ON) {
+		res_done(h, status);
 		return;
 	}
 	if (h->step == RS_CLEAR) {
@@ -637,8 +861,8 @@ hci_reconnect_set(struct hci *h, const struct hci_device *devs, size_t n,
 		h->nnext = n;
 		h->next_done = done;
 		h->next_arg = arg;
-		/* Waiting to retry: nothing is outstanding, so end it now. */
-		if (h->retry_due)
+		/* Waiting: nothing is outstanding, so end it now. */
+		if (h->retry_due || h->parked)
 			rs_end(h, ECANCELED);
 		return (0);
 	}

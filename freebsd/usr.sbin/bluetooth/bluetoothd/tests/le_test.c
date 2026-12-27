@@ -70,6 +70,11 @@
 #define	OP_CLEAR	LEOP(NG_HCI_OCF_LE_CLEAR_WHITE_LIST)
 #define	OP_ADD		LEOP(NG_HCI_OCF_LE_ADD_DEVICE_TO_WHITE_LIST)
 #define	OP_DISCON	OP(NG_HCI_OGF_LINK_CONTROL, NG_HCI_OCF_DISCON)
+/* The resolving list, Core Vol 4 Part E (K272) */
+#define	OP_RES_ADD	LEOP(0x0027)	/* 7.8.38 */
+#define	OP_RES_CLEAR	LEOP(0x0029)	/* 7.8.40 */
+#define	OP_RES_ENABLE	LEOP(0x002d)	/* 7.8.44 */
+#define	OP_RES_MODE	LEOP(0x004e)	/* 7.8.77 */
 
 static const uint8_t local[6] = { 0x10, 0x20, 0x30, 0x40, 0x50, 0x60 };
 
@@ -386,6 +391,7 @@ static const struct engine_device mouse = {
 	{ true, { 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9,
 	    0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf }, 0x1234,
 	    { 1, 2, 3, 4, 5, 6, 7, 8 }, 16, true, false },
+	false, { 0 }
 };
 
 static struct engine_device
@@ -770,6 +776,76 @@ answer_list(struct le *l, size_t n)
 	}
 }
 
+/*
+ * Task F5b (D150): a device's IRK reaches the resolving list, in device
+ * privacy mode, before the accept list; a list set during a scan waits
+ * for the scan to end.
+ */
+ATF_TC_WITHOUT_HEAD(reconnect_resolving);
+ATF_TC_BODY(reconnect_resolving, tc)
+{
+	struct engine_device m = mouse;
+	uint8_t p[64];
+	struct le *l;
+
+	m.has_irk = true;
+	memset(m.irk, 0x5a, sizeof(m.irk));
+	l = start();
+	CALL(ATF_REQUIRE_EQ(le_reconnect_set(l, 2, &m, 1), 0));
+	ATF_REQUIRE_EQ(cmd(OP_RES_ENABLE, p), 1);
+	ATF_CHECK_EQ(p[0], 0);
+	complete(l, OP_RES_ENABLE, 0);
+	cmd(OP_RES_CLEAR, NULL);
+	complete(l, OP_RES_CLEAR, 0);
+	ATF_REQUIRE_EQ(cmd(OP_RES_ADD, p), 39);
+	ATF_CHECK(p[0] == 1 && memcmp(p + 1, m.addr, 6) == 0 &&
+	    memcmp(p + 7, m.irk, 16) == 0);
+	complete(l, OP_RES_ADD, 0);
+	ATF_REQUIRE_EQ(cmd(OP_RES_MODE, p), 8);
+	ATF_CHECK(p[0] == 1 && memcmp(p + 1, m.addr, 6) == 0 && p[7] == 1);
+	complete(l, OP_RES_MODE, 0);
+	ATF_REQUIRE_EQ(cmd(OP_RES_ENABLE, p), 1);
+	ATF_CHECK_EQ(p[0], 1);
+	complete(l, OP_RES_ENABLE, 0);
+	answer_list(l, 1);
+	ev_done(2, 0);
+	ATF_CHECK(k_on);
+	no_more_events();
+	/* During a scan: waits for it to end */
+	CALL(le_scan(l, 3, true));
+	cmd(OP_SCAN_PARAMS, NULL);
+	complete(l, OP_SCAN_PARAMS, 0);
+	cmd(OP_SCAN, NULL);
+	complete(l, OP_SCAN, 0);
+	ev_done(3, 0);
+	m.irk[0] ^= 1;
+	CALL(ATF_REQUIRE_EQ(le_reconnect_set(l, 4, &m, 1), 0));
+	cmd(OP_RES_ENABLE, NULL);
+	complete(l, OP_RES_ENABLE, 0x0c);	/* Command Disallowed */
+	run(l);
+	ATF_CHECK_EQ(cmd(0, NULL), 0);
+	no_more_events();
+	CALL(le_scan(l, 5, false));
+	cmd(OP_SCAN, NULL);
+	complete(l, OP_SCAN, 0);
+	ev_done(5, 0);
+	ATF_REQUIRE_EQ(cmd(OP_RES_ENABLE, p), 1);
+	ATF_CHECK_EQ(p[0], 0);
+	complete(l, OP_RES_ENABLE, 0);
+	cmd(OP_RES_CLEAR, NULL);
+	complete(l, OP_RES_CLEAR, 0);
+	cmd(OP_RES_ADD, NULL);
+	complete(l, OP_RES_ADD, 0);
+	cmd(OP_RES_MODE, NULL);
+	complete(l, OP_RES_MODE, 0);
+	cmd(OP_RES_ENABLE, NULL);
+	complete(l, OP_RES_ENABLE, 0);
+	answer_list(l, 1);
+	ev_done(4, 0);
+	no_more_events();
+	le_free(l);
+}
+
 ATF_TC_WITHOUT_HEAD(reconnect_by_itself);
 ATF_TC_BODY(reconnect_by_itself, tc)
 {
@@ -926,6 +1002,17 @@ ATF_TC_BODY(scan, tc)
 	if ((e = ev(ENGINE_FOUND)) != NULL)
 		ATF_CHECK(e->found.name_len == 3 &&
 		    memcmp(e->found.name, "ABC", 3) == 0);
+	no_more_events();
+	/* Resolved by the adapter: the identity address's type (F5b) */
+	memcpy(b, one, sizeof(one));
+	b[2] = 0x02;
+	adv(l, b, sizeof(one));
+	if ((e = ev(ENGINE_FOUND)) != NULL)
+		ATF_CHECK_EQ(e->found.addr_type, 0);
+	b[2] = 0x03;
+	adv(l, b, sizeof(one));
+	if ((e = ev(ENGINE_FOUND)) != NULL)
+		ATF_CHECK_EQ(e->found.addr_type, 1);
 	no_more_events();
 
 	/* Damaged reports: nothing found. */
@@ -2920,6 +3007,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, drops);
 	ATF_TP_ADD_TC(tp, encryption_lost);
 	ATF_TP_ADD_TC(tp, reconnect_by_itself);
+	ATF_TP_ADD_TC(tp, reconnect_resolving);
 	ATF_TP_ADD_TC(tp, open_links);
 	ATF_TP_ADD_TC(tp, scan);
 	ATF_TP_ADD_TC(tp, free_cancels);

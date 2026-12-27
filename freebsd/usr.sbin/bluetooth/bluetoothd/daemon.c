@@ -433,6 +433,10 @@ to_engine(const struct dev *v, struct engine_device *e)
 		e->key.authenticated = v->rec.ltk.authenticated;
 		e->key.sc = v->rec.ltk.sc;
 	}
+	if (v->known && v->rec.irk.have) {
+		e->has_irk = true;
+		memcpy(e->irk, v->rec.irk.key, ENGINE_KEY_SIZE);
+	}
 }
 
 /*

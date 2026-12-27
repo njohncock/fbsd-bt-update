@@ -54,6 +54,11 @@
 #define	OP_CLEAR	LE(NG_HCI_OCF_LE_CLEAR_WHITE_LIST)
 #define	OP_ADD		LE(NG_HCI_OCF_LE_ADD_DEVICE_TO_WHITE_LIST)
 #define	OP_ENC		LE(NG_HCI_OCF_LE_START_ENCRYPTION)
+/* The resolving list, Core Vol 4 Part E (K272) */
+#define	OP_RES_ADD	LE(0x0027)	/* 7.8.38 */
+#define	OP_RES_CLEAR	LE(0x0029)	/* 7.8.40 */
+#define	OP_RES_ENABLE	LE(0x002d)	/* 7.8.44 */
+#define	OP_RES_MODE	LE(0x004e)	/* 7.8.77 */
 
 /* --- Stubs --- */
 
@@ -587,8 +592,8 @@ ATF_TC_BODY(send_fails, tc)
 }
 
 static const struct hci_device devs[2] = {
-	{ 1, { 6, 5, 4, 3, 2, 0xc1 } },
-	{ 0, { 1, 2, 3, 4, 5, 6 } },
+	{ 1, { 6, 5, 4, 3, 2, 0xc1 }, false, { 0 } },
+	{ 0, { 1, 2, 3, 4, 5, 6 }, false, { 0 } },
 };
 
 /* Answers each command of a list being set, and checks what was sent. */
@@ -787,7 +792,7 @@ ATF_TC_BODY(reconnect_refused, tc)
 ATF_TC_WITHOUT_HEAD(reconnect_unsupported);
 ATF_TC_BODY(reconnect_unsupported, tc)
 {
-	struct hci_device bad = { 2, { 1, 2, 3, 4, 5, 6 } };
+	struct hci_device bad = { 2, { 1, 2, 3, 4, 5, 6 }, false, { 0 } };
 	struct rs_rec r = { 0 };
 	struct hci *h;
 
@@ -804,6 +809,258 @@ ATF_TC_BODY(reconnect_unsupported, tc)
 	ATF_CHECK_EQ(hci_reconnect_set(h, devs, 1, NULL, &r), EINVAL);
 	hci_timer(h);
 	ATF_CHECK_EQ(r.calls, 1);
+	hci_free(h);
+}
+
+/* --- The resolving list (task F5b, D150) --- */
+
+/*
+ * Sorted as hci.c sorts (the whole struct): rdevs[0] public without an
+ * IRK, then rdevs[1] random static with one, rdevs[2] random static with
+ * one, rdevs[3] random but not static with one (left off the list).
+ */
+static struct hci_device rdevs[4];
+
+static void
+rdevs_make(void)
+{
+	static const uint8_t a0[6] = { 1, 2, 3, 4, 5, 6 };
+	static const uint8_t a1[6] = { 1, 1, 1, 1, 1, 0xc1 };
+	static const uint8_t a2[6] = { 2, 2, 2, 2, 2, 0xc2 };
+	static const uint8_t a3[6] = { 3, 3, 3, 3, 3, 0x43 };
+	int i;
+
+	memset(rdevs, 0, sizeof(rdevs));
+	memcpy(rdevs[0].addr, a0, 6);
+	memcpy(rdevs[1].addr, a1, 6);
+	memcpy(rdevs[2].addr, a2, 6);
+	memcpy(rdevs[3].addr, a3, 6);
+	for (i = 1; i < 4; i++) {
+		rdevs[i].type = 1;
+		rdevs[i].has_irk = true;
+		memset(rdevs[i].irk, 0x10 * i, HCI_IRK_SIZE);
+	}
+}
+
+/* The next command is op with status answered; its parameters copied. */
+static void
+expect(struct hci *h, uint16_t op, uint8_t status, uint8_t *p, size_t *len)
+{
+	uint8_t buf[64];
+	size_t n;
+	uint16_t got;
+
+	ATF_REQUIRE_MSG(sent(&got, buf, &n), "nothing sent, want %#x", op);
+	ATF_CHECK_EQ_MSG(got, op, "sent %#x, want %#x", got, op);
+	if (p != NULL)
+		memcpy(p, buf, n);
+	if (len != NULL)
+		*len = n;
+	cmd_complete(h, got, &status, 1);
+}
+
+static void
+expect_enable(struct hci *h, uint8_t on, uint8_t status)
+{
+	uint8_t p[64];
+	size_t len;
+
+	expect(h, OP_RES_ENABLE, status, p, &len);
+	ATF_CHECK(len == 1 && p[0] == on);
+}
+
+/* Add, then device privacy mode, for rdevs[i]. */
+static void
+expect_entry(struct hci *h, int i, uint8_t add, uint8_t mode)
+{
+	static const uint8_t zero[HCI_IRK_SIZE];
+	uint8_t p[64];
+	size_t len;
+
+	expect(h, OP_RES_ADD, add, p, &len);
+	ATF_CHECK_EQ(len, 39);
+	ATF_CHECK_EQ(p[0], rdevs[i].type);
+	ATF_CHECK(memcmp(p + 1, rdevs[i].addr, 6) == 0);
+	ATF_CHECK(memcmp(p + 7, rdevs[i].irk, HCI_IRK_SIZE) == 0);
+	ATF_CHECK(memcmp(p + 23, zero, HCI_IRK_SIZE) == 0);
+	if (add != 0)
+		return;
+	expect(h, OP_RES_MODE, mode, p, &len);
+	ATF_CHECK(len == 8 && p[0] == rdevs[i].type &&
+	    memcmp(p + 1, rdevs[i].addr, 6) == 0 && p[7] == 0x01);
+}
+
+static void
+expect_accept(struct hci *h, size_t n)
+{
+	size_t i;
+
+	expect(h, OP_CLEAR, 0, NULL, NULL);
+	for (i = 0; i < n; i++)
+		expect(h, OP_ADD, 0, NULL, NULL);
+}
+
+static void
+settle(struct hci *h, struct rs_rec *r, int calls, size_t added)
+{
+	hci_timer(h);
+	ATF_CHECK_EQ(sent_op(), 0);
+	ATF_CHECK_MSG(r->calls == calls && r->error == 0 &&
+	    r->added == added, "calls %d error %d added %zu", r->calls,
+	    r->error, r->added);
+}
+
+/*
+ * Devices with an IRK and an identity address go on the resolving list,
+ * each in device privacy mode, before the accept list; an unchanged list
+ * is not written again; one without such devices empties it once; a
+ * list of devices without IRKs, the list empty, does not touch it.
+ */
+ATF_TC_WITHOUT_HEAD(resolving_list);
+ATF_TC_BODY(resolving_list, tc)
+{
+	struct rs_rec r = { 0 };
+	struct hci *h;
+
+	rdevs_make();
+	h = setup();
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 4, rs_done, &r), 0);
+	expect_enable(h, 0, 0);
+	expect(h, OP_RES_CLEAR, 0, NULL, NULL);
+	expect_entry(h, 1, 0, 0);
+	expect_entry(h, 2, 0, 0);
+	expect_enable(h, 1, 0);
+	expect_accept(h, 4);
+	settle(h, &r, 1, 4);
+	ATF_CHECK(k_on);
+	/* The same: nothing */
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 4, rs_done, &r), 0);
+	settle(h, &r, 2, 4);
+	/* Another IRK: written again */
+	rdevs[2].irk[0] ^= 1;
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 4, rs_done, &r), 0);
+	expect_enable(h, 0, 0);
+	expect(h, OP_RES_CLEAR, 0, NULL, NULL);
+	expect_entry(h, 1, 0, 0);
+	expect_entry(h, 2, 0, 0);
+	expect_enable(h, 1, 0);
+	expect_accept(h, 4);
+	settle(h, &r, 3, 4);
+	/* None with an IRK: emptied and left off, once */
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 1, rs_done, &r), 0);
+	expect_enable(h, 0, 0);
+	expect(h, OP_RES_CLEAR, 0, NULL, NULL);
+	expect_accept(h, 1);
+	settle(h, &r, 4, 1);
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, devs, 2, rs_done, &r), 0);
+	expect_accept(h, 2);
+	settle(h, &r, 5, 2);
+	/* Only one not static: nothing to resolve, the list untouched */
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs + 3, 1, rs_done, &r), 0);
+	expect_accept(h, 1);
+	settle(h, &r, 6, 1);
+	hci_free(h);
+}
+
+/*
+ * The adapter refusing: resolution not offered (never tried again); the
+ * list full (the rest by their own address); device privacy mode refused
+ * (the list emptied, resolution left off, never tried again).
+ */
+ATF_TC_WITHOUT_HEAD(resolving_refused);
+ATF_TC_BODY(resolving_refused, tc)
+{
+	struct rs_rec r = { 0 };
+	struct hci *h;
+
+	rdevs_make();
+	h = setup();
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 3, rs_done, &r), 0);
+	expect_enable(h, 0, 0x01);		/* Unknown HCI Command */
+	expect_accept(h, 3);
+	settle(h, &r, 1, 3);
+	rdevs[1].irk[0] ^= 1;
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 3, rs_done, &r), 0);
+	expect_accept(h, 3);
+	settle(h, &r, 2, 3);
+	hci_free(h);
+
+	rdevs_make();
+	h = setup();
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 3, rs_done, &r), 0);
+	expect_enable(h, 0, 0);
+	expect(h, OP_RES_CLEAR, 0, NULL, NULL);
+	expect_entry(h, 1, 0, 0);
+	expect_entry(h, 2, 0x07, 0);		/* Memory Capacity Exceeded */
+	expect_enable(h, 1, 0);
+	expect_accept(h, 3);
+	settle(h, &r, 3, 3);
+	hci_free(h);
+
+	rdevs_make();
+	h = setup();
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 3, rs_done, &r), 0);
+	expect_enable(h, 0, 0);
+	expect(h, OP_RES_CLEAR, 0, NULL, NULL);
+	expect_entry(h, 1, 0x12, 0);		/* refused: the next one */
+	expect_entry(h, 2, 0, 0x01);		/* privacy mode refused */
+	expect(h, OP_RES_CLEAR, 0, NULL, NULL);
+	expect_accept(h, 3);
+	settle(h, &r, 4, 3);
+	rdevs[1].irk[0] ^= 1;
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 3, rs_done, &r), 0);
+	expect_accept(h, 3);
+	settle(h, &r, 5, 3);
+	hci_free(h);
+}
+
+/*
+ * During a scan the resolving list waits for it to end, without giving
+ * up; a list replaced meanwhile ends at once.
+ */
+ATF_TC_WITHOUT_HEAD(resolving_scanning);
+ATF_TC_BODY(resolving_scanning, tc)
+{
+	struct rs_rec r = { 0 }, r2 = { 0 };
+	struct hci *h;
+	int i;
+
+	rdevs_make();
+	h = setup();
+	hci_scanning(h, true);
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 2, rs_done, &r), 0);
+	expect_enable(h, 0, 0x0c);		/* Command Disallowed */
+	for (i = 0; i < 2 * HCI_RETRIES; i++) {
+		now_ms += HCI_RETRY_MS;
+		hci_timer(h);
+		ATF_CHECK_EQ(sent_op(), 0);	/* waits, does not give up */
+	}
+	ATF_CHECK_EQ(r.calls, 0);
+	hci_scanning(h, false);
+	expect_enable(h, 0, 0);
+	expect(h, OP_RES_CLEAR, 0, NULL, NULL);
+	hci_scanning(h, true);			/* a scan starts meanwhile */
+	expect(h, OP_RES_ADD, 0x0c, NULL, NULL);
+	ATF_CHECK_EQ(sent_op(), 0);
+	hci_scanning(h, false);
+	expect_entry(h, 1, 0, 0);
+	expect_enable(h, 1, 0);
+	expect_accept(h, 2);
+	settle(h, &r, 1, 2);
+	/* Replaced while waiting: ended, and the next one starts */
+	rdevs[1].irk[0] ^= 1;
+	hci_scanning(h, true);
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 2, rs_done, &r), 0);
+	expect_enable(h, 0, 0x0c);
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 1, rs_done, &r2), 0);
+	hci_timer(h);
+	ATF_CHECK(r.calls == 2 && r.error == ECANCELED);
+	expect_enable(h, 0, 0x0c);		/* the next one waits too */
+	hci_scanning(h, false);
+	expect_enable(h, 0, 0);
+	expect(h, OP_RES_CLEAR, 0, NULL, NULL);
+	expect_accept(h, 1);
+	settle(h, &r2, 1, 1);
 	hci_free(h);
 }
 
@@ -907,6 +1164,9 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, reconnect_refused);
 	ATF_TP_ADD_TC(tp, reconnect_unsupported);
 	ATF_TP_ADD_TC(tp, reconnect_replaced);
+	ATF_TP_ADD_TC(tp, resolving_list);
+	ATF_TP_ADD_TC(tp, resolving_refused);
+	ATF_TP_ADD_TC(tp, resolving_scanning);
 	ATF_TP_ADD_TC(tp, links);
 	return (atf_no_error());
 }

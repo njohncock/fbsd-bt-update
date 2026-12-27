@@ -5525,6 +5525,37 @@ privacy mode it would no longer be accepted. Judgement: controller
 resolution, (A), needs no kernel change; device privacy mode for every
 entry.
 
+#### K273. F5b: the controller resolves (2026-12-27, Tested with the simulated adapter)
+As D150. `engine_device` and `hci_device` carry the IRK; `daemon.c`'s
+`to_engine()` gives a known device's saved one; `le.c` passes it to
+`hci_reconnect_set()` and wipes its copy. `hci.c`: in the reconnect-list
+sequence, after auto-connect is turned off and before the accept list,
+address resolution off (OCF 0x002D), the resolving list cleared (0x0029),
+each device with an IRK and an identity address (public, or random with
+the two most significant bits set) added with an all-zero local IRK
+(0x0027) and set to device privacy mode (0x004E, 0x01), resolution on
+(0x002D) if any was added, logged at `info` with the count (all K272).
+An unchanged list is not written; a list with no such device empties the
+resolving list once, then leaves it alone. Differences from D150, both
+judgement: the list size is not read, a Memory Capacity Exceeded answer
+(as for the accept list) ending the additions, logged once; and the list
+is taken as off and empty until a device with an IRK needs it, so an
+adapter whose devices have none gets no new commands, and what an
+earlier run left (only devices with IRKs, in device privacy mode) is
+cleared before the list is written. Refusals: resolution not offered (a
+refused "off"), or device privacy mode refused (the list cleared, since
+an entry in network privacy mode would refuse the device's identity
+address), are logged and not tried again while the engine runs; a
+refused entry is skipped. `le.c` tells `hci.c` when a scan runs
+(`hci_scanning()`); a resolving-list command answered Command Disallowed
+during a scan waits for the scan to end without giving up; a list
+replaced meanwhile ends at once. Scan reports of type 0x02 or 0x03 are
+given as type 0 or 1 (7.7.65.2, looked up). Tests: `hci_test`
+`resolving_list`, `resolving_refused`, `resolving_scanning`; `le_test`
+`reconnect_resolving` and `scan` (resolved types); `daemon_test`
+`irk_passed`. 248 of 249 pass, plain and under ASan and UBSan with no
+reports. Not yet run on the laptop.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

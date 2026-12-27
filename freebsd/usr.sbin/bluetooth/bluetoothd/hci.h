@@ -86,10 +86,18 @@ struct hci_link {
 	bool		encrypted;
 };
 
-/* A device for the auto-connect list. */
+/*
+ * A device for the auto-connect list.  One with an IRK and an identity
+ * address (public, or random static) also goes on the resolving list
+ * (task F5b, D150).
+ */
+#define	HCI_IRK_SIZE	16
+
 struct hci_device {
 	uint8_t		type;			/* 0 public, 1 random */
 	uint8_t		addr[HCI_ADDR_SIZE];
+	bool		has_irk;
+	uint8_t		irk[HCI_IRK_SIZE];
 };
 
 struct hci_ops {
@@ -145,6 +153,12 @@ unsigned	 hci_damaged(const struct hci *h);
  */
 int		 hci_cmd(struct hci *h, uint16_t opcode, const void *params,
 		    size_t len, hci_done_t *done, void *arg);
+
+/*
+ * Whether a scan is running: changes to the resolving list wait for it
+ * to end (Core Vol 4 Part E 7.8.38, 7.8.44).
+ */
+void		 hci_scanning(struct hci *h, bool on);
 
 /*
  * Makes devs, n of them, the auto-connect list: the whole list, replacing

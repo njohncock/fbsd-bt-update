@@ -199,6 +199,7 @@ struct le {
 };
 
 _Static_assert(ENGINE_CACHE_MAX == HOGP_CACHE_MAX, "cache sizes");
+_Static_assert(HCI_IRK_SIZE == ENGINE_KEY_SIZE, "IRK sizes");
 
 static void	on_le_connected(void *, const struct hci_le_conn *);
 static void	on_disconnected(void *, uint16_t, uint8_t, uint8_t);
@@ -529,6 +530,7 @@ static void
 scan_end(struct le *l, int error)
 {
 	l->scan_busy = false;
+	hci_scanning(l->hci, l->scanning);
 	done(l, l->scan_req, error);
 }
 
@@ -1580,7 +1582,12 @@ on_adv(void *arg, const uint8_t *p, size_t len)
 		}
 		memset(&e, 0, sizeof(e));
 		e.kind = ENGINE_FOUND;
-		e.found.addr_type = at[i];
+		/*
+		 * 0x02 and 0x03: a private address the adapter resolved,
+		 * reported as the identity address, public or random static
+		 * (Vol 4 Part E 7.7.65.2; F5b, K272).
+		 */
+		e.found.addr_type = at[i] & 0x01;
 		memcpy(e.found.addr, ad + 6 * i, ENGINE_ADDR_SIZE);
 		e.found.rssi = (int8_t)rs[i];
 		e.found.connectable = et[i] <= 0x01;
@@ -1727,6 +1734,7 @@ le_scan(struct le *l, uint32_t req, bool on)
 	l->scan_busy = true;
 	l->scan_req = req;
 	if (on) {
+		hci_scanning(l->hci, true);
 		/* LE_Scan_Type, Interval, Window, Own_Address_Type, Policy */
 		p[0] = 1;
 		le16enc(p + 1, SCAN_INTERVAL);
@@ -1821,15 +1829,19 @@ le_reconnect_set(struct le *l, uint32_t req, const struct engine_device *devs,
 	if (n > 0)
 		memcpy(l->list, devs, n * sizeof(devs[0]));
 	l->nlist = n;
-	memset(hd, 0, sizeof(hd));
+	explicit_bzero(hd, sizeof(hd));
 	for (i = 0; i < n; i++) {
 		hd[i].type = devs[i].addr_type;
 		memcpy(hd[i].addr, devs[i].addr, ENGINE_ADDR_SIZE);
+		hd[i].has_irk = devs[i].has_irk;
+		memcpy(hd[i].irk, devs[i].irk, HCI_IRK_SIZE);
 	}
 	x->l = l;
 	x->kind = X_LIST;
 	x->req = req;
-	if ((error = hci_reconnect_set(l->hci, hd, n, list_done, x)) != 0) {
+	error = hci_reconnect_set(l->hci, hd, n, list_done, x);
+	explicit_bzero(hd, sizeof(hd));
+	if (error != 0) {
 		free(x);
 		done(l, req, error);
 	}

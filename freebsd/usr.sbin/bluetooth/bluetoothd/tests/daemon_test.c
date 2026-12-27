@@ -1700,6 +1700,31 @@ ATF_TC_BODY(gatt_cache, tc)
 	stop();
 }
 
+/* Task F5b: a saved IRK reaches the engine with the device; none, none. */
+ATF_TC_WITHOUT_HEAD(irk_passed);
+ATF_TC_BODY(irk_passed, tc)
+{
+	struct device_store_device a, b;
+	size_t i;
+
+	mkrec(&a, 0xa1, true, true, "Keyboard");
+	a.irk.have = 1;
+	memset(a.irk.key, 0x3c, sizeof(a.irk.key));
+	mkrec(&b, 0xb1, true, true, "Mouse");
+	preload(&a);
+	preload(&b);
+	start();
+	ATF_REQUIRE_EQ(2, fake.nlist);
+	for (i = 0; i < fake.nlist; i++) {
+		if (fake.list[i].addr[0] == 0xa1)
+			ATF_CHECK(fake.list[i].has_irk && memcmp(
+			    fake.list[i].irk, a.irk.key, 16) == 0);
+		else
+			ATF_CHECK(!fake.list[i].has_irk);
+	}
+	stop();
+}
+
 ATF_TC_WITHOUT_HEAD(pair_kind);
 ATF_TC_BODY(pair_kind, tc)
 {
@@ -2939,6 +2964,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, hid_abilities);
 	ATF_TP_ADD_TC(tp, pair_kind);
 	ATF_TP_ADD_TC(tp, gatt_cache);
+	ATF_TP_ADD_TC(tp, irk_passed);
 	ATF_TP_ADD_TC(tp, ready_time);
 	ATF_TP_ADD_TC(tp, adapter_waits);
 	ATF_TP_ADD_TC(tp, adapter_gone);

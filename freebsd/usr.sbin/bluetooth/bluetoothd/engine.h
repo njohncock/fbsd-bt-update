@@ -70,6 +70,8 @@ struct engine_device {
 	uint8_t			addr_type;
 	uint8_t			addr[ENGINE_ADDR_SIZE];	/* LSB first */
 	struct engine_key	key;
+	bool			has_irk;	/* its IRK, for resolving (F5b) */
+	uint8_t			irk[ENGINE_KEY_SIZE];
 };
 
 /* What pairing produced, for the store only (rule 6). */
