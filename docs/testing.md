@@ -21,6 +21,13 @@ not appear as `ubt0`. **The way back from a test is the stock kernel:** the
 laptop works, but without Bluetooth. Only `kernel.btupdate` has the fix,
 in the `ng_ubt` copied from `fbsd-ble`.
 
+`/etc/rc.resume` has one added line, `/bin/pkill -CONT -x bluetoothd`
+(D138, K249). 15.1's kernel stops periodic `kqueue` timers that fall due
+during a suspend, among them `bluetoothd`'s 5-second check, and only
+`SIGCONT` restarts them (K248). `CURRENT` has the fix. **The line comes
+out when the laptop moves to 16;** `etcupdate` shows it as a local
+change meanwhile.
+
 ## 2. Three stages
 
 | Stage | What runs | If it goes wrong |

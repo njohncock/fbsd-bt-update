@@ -4952,6 +4952,18 @@ and "ubt0 is back", the parked check being overdue; the same pid, the
 same input devices under the same `bthid`s; the owner said both devices
 worked again. No addresses recorded.
 
+#### K249. The workaround in `/etc/rc.resume` (2026-12-27, Read; checked with `diff` and `sh -n` only)
+As D138, at 10:37, as root with the owner's permission: one line added to
+`/etc/rc.resume`, after its `logger` line, "/bin/pkill -CONT -x
+bluetoothd", with a comment naming 15.1, PR 301530 and its removal on
+16. Owner, group and mode unchanged (`root`, `wheel`, 755); the original
+kept outside the repository. `pkill -x bluetoothd` matches the daemon and
+its two `bluetoothd.casper` processes, which share the name; to a
+running process `SIGCONT` only restarts parked timers (K248). `devd`
+runs `rc.resume` on waking (`/etc/devd.conf` line 98), after
+`resume_all_proc()`, so no timer can be parked again after it. Checked
+by `diff` and `sh -n`; not yet run by a resume.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -5098,6 +5110,7 @@ for, and are proposals until the owner or a test changes them.
 | D135 | F1 installs into `/usr/local` rather than running from `/home`, since `bth` will start at boot: `tools/install-bth.sh` installs the programs, the script and `bthid.ko`, keeping the previous copies in `/var/backups/bth/`; `bth_bluetoothd` is removed from `rc.conf`, so the script's defaults apply. Each new build is installed by a root step, asked each time. Decided by the owner | 3.7 | K238, D133 |
 | D136 | Task F1 is done, by the owner's decision (K240 to K245): `tools/install-bth.sh` installed into `/usr/local`, `service bth refresh` answered, and a restart into `kernel.btupdate` started `bth` by itself, loading `bthid`, with both devices back and the keyboard typing at a text login prompt; settings.md's "To use this one" was run word for word, the rest of "Starting at boot" checked by reading. On the normal kernel `bth` stops at "Unable to load kernel module bthid". CLAUDE.md's "the normal kernel shows no `ubt0`" corrected: after a warm restart the stock `ng_ubt` attached it, probably because the adapter kept its firmware (K244); a start from power off is unchecked. Decided by the owner | 3.7, 3.10 | K240, K241, K242, K244, K245, D133, D134, D135 |
 | D137 | Task F2 as planned in docs/tasks.md: readings first (ACPI suspend reaching `bthid` under `root`; `bluetoothd`'s clock and `kqueue` timers across S3, looked up; links and waiting requests when the adapter is gone on waking, against E4b), any fault fixed with tests before the laptop; then on the laptop, each root step asked first, `acpiconf -s 3` with both devices connected, with the mouse asleep or off, and several in a row. Noticing a resume at once: option (a), nothing new, E4b's 5-second check; not chosen for now, (b) the `resume` keyword in `rc.d/bth` so that `/etc/rc.resume` runs `btctl refresh resume` (`libexec/rc/rc.resume`, `sbin/devd/devd.conf` lines 95 to 99), which probably runs before `ubt0` returns (K176); taken up only if the test shows a delay that gets in the way. Roadmap 3.7's `service bluetooth resume` noted as the later replacement's. Decided by the owner | 3.7, 3.10 | K31, K82, K84, K176, K188, D123, D133 |
+| D138 | The kernel fault of K248, parked periodic timers after `resume_all_proc()`, is worked around only while testing on 15.1: it is fixed in `CURRENT` (`d36369e0f0f5`), which the code is written against, and 16.0 will have it. The workaround is one line in the laptop's `/etc/rc.resume` sending `SIGCONT` to `bluetoothd` (K249), outside the repository and removed when the laptop moves to 16 (docs/testing.md, section 1). Not chosen: a one-shot check timer in `bluetoothd`, a 15.1 workaround in code meant for `CURRENT`; upstream's fix in `kernel.btupdate`, a kernel rebuild and restart for the same result. Roadmap 3.7's list of 15.1 differences gains it. Step (1) of K247 is repeated, then (2) and (3). Decided by the owner | 3.7 | K246, K247, K248, K249, D137 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
