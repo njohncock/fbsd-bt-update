@@ -138,7 +138,8 @@ the device has one.
 | Not paired, and has no hash | No |
 
 It is saved as a device file is (section 3), through `<id>.cache.tmp`. The
-engine's format starts with a version and ends with a checksum, and anything
+engine's format starts with a version (2 since task F6a, which added the
+Battery Level's handles) and ends with a checksum, and anything
 it does not accept is deleted and the layout read again. It is also deleted
 when the device is paired again, since a new bond may mean the device was
 reset (D147).

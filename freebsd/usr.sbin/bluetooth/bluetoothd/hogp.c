@@ -48,6 +48,7 @@
 #define	UUID_HID_SERVICE		0x1812
 #define	UUID_DEVICE_INFORMATION		0x180a
 #define	UUID_BATTERY_SERVICE		0x180f
+#define	UUID_BATTERY_LEVEL		0x2a19	/* Assigned Numbers */
 #define	UUID_REPORT			0x2a4d
 #define	UUID_REPORT_MAP			0x2a4b
 #define	UUID_HID_INFORMATION		0x2a4a
@@ -132,6 +133,11 @@ struct hogp {
 	uint16_t		 pnp_vh;
 	struct hogp_info	 info;
 
+	/* Battery Level of the first Battery Service (task F6a, D167) */
+	uint16_t		 bat_vh, bat_cccd;
+	uint8_t			 bat_props;
+	struct gatt_sub		*bat_sub;
+
 	/* The GATT service (Part G 7) and the cache (D147) */
 	uint16_t		 sc_vh, sc_cccd, hash_vh;
 	int			 have_hash;
@@ -174,6 +180,7 @@ hogp_free(struct hogp *h)
 	for (i = 0; i < h->nreports; i++)
 		gatt_unsubscribe(h->gc, h->reports[i].sub);
 	gatt_unsubscribe(h->gc, h->sc_sub);
+	gatt_unsubscribe(h->gc, h->bat_sub);
 	for (i = 0; i < h->nhids; i++)
 		free(h->hids[i].map);
 	free(h);
@@ -438,6 +445,23 @@ on_sc_desc(void *arg, uint16_t handle, const struct gatt_uuid *uuid)
 }
 
 static void
+on_bat_desc(void *arg, uint16_t handle, const struct gatt_uuid *uuid)
+{
+	struct hogp *h = arg;
+
+	if (gatt_uuid_is16(uuid, GATT_UUID_CCC) && h->bat_cccd == 0)
+		h->bat_cccd = handle;
+}
+
+/* The battery's procedures: a device that refuses them still works. */
+static void
+on_bat_done(void *arg, int error)
+{
+
+	done(arg, error < 0 ? error : 0);
+}
+
+static void
 start_descriptors(struct hogp *h)
 {
 	struct hchar *c;
@@ -460,6 +484,17 @@ start_descriptors(struct hogp *h)
 		}
 		if (c->kind == SVC_DIS && c->uuid == UUID_PNP_ID) {
 			h->pnp_vh = c->vh;
+			continue;
+		}
+		/* BAS 3.1: the first Battery Service's only, D167 */
+		if (c->kind == SVC_BATTERY && c->uuid == UUID_BATTERY_LEVEL &&
+		    h->bat_vh == 0) {
+			h->bat_vh = c->vh;
+			h->bat_props = c->props;
+			if (c->props & GATT_PROP_NOTIFY)
+				START(h, gatt_discover_descriptors(h->gc,
+				    c->vh + 1, c->end, on_bat_desc,
+				    on_bat_done, h));
 			continue;
 		}
 		if (c->kind != SVC_HID)
@@ -642,6 +677,55 @@ on_sc_done(void *arg, int error)
 	done(arg, error < 0 ? error : 0);
 }
 
+/* GSS 3.30: one uint8, 0 to 100; other values are reserved. */
+static void
+battery_value(struct hogp *h, const uint8_t *v, size_t len)
+{
+
+	if (len == 1 && v[0] <= 100 && h->ops->battery != NULL)
+		h->ops->battery(h->arg, v[0]);
+}
+
+static void
+on_bat_read(void *arg, int error, const uint8_t *v, size_t len)
+{
+	struct hogp *h = arg;
+
+	if (error == 0)
+		battery_value(h, v, len);
+	done(h, error < 0 ? error : 0);
+}
+
+static void
+on_bat_notify(void *arg, uint16_t handle __unused, const uint8_t *v,
+    size_t len, int indication __unused)
+{
+
+	battery_value(arg, v, len);
+}
+
+/*
+ * The Battery Level, read at every setup, from the cache too, and
+ * notified if the device can (BAS 3.1.1).
+ */
+static void
+start_battery(struct hogp *h)
+{
+
+	if (h->bat_vh == 0 || h->ops->battery == NULL)
+		return;
+	if (h->bat_props & GATT_PROP_READ)
+		START(h, gatt_read(h->gc, h->bat_vh, on_bat_read, h));
+	if ((h->bat_props & GATT_PROP_NOTIFY) && h->bat_cccd != 0 &&
+	    h->bat_sub == NULL) {
+		h->pending++;
+		h->bat_sub = gatt_subscribe(h->gc, h->bat_vh, h->bat_cccd,
+		    GATT_CCC_NOTIFY, on_bat_notify, h, on_bat_done, h);
+		if (h->bat_sub == NULL)
+			h->pending--;
+	}
+}
+
 /*
  * Enable the Input Reports of every service that has a Report Map.  A
  * service without one, or without an Input Report, is left out, and the
@@ -661,6 +745,7 @@ start_notifications(struct hogp *h)
 		if (h->sc_sub == NULL)
 			h->pending--;
 	}
+	start_battery(h);
 	for (i = 0; i < h->nhids; i++)
 		h->hids[i].info.ninput = h->hids[i].info.noutput =
 		    h->hids[i].info.usable = 0;
@@ -814,6 +899,10 @@ reset(struct hogp *h)
 
 	for (i = 0; i < h->nreports; i++)
 		gatt_forget(h->gc, h->reports[i].sub);
+	gatt_forget(h->gc, h->bat_sub);
+	h->bat_sub = NULL;
+	h->bat_vh = h->bat_cccd = 0;
+	h->bat_props = 0;
 	for (i = 0; i < h->nhids; i++)
 		free(h->hids[i].map);
 	memset(h->svcs, 0, sizeof(h->svcs));
@@ -841,9 +930,11 @@ rediscover(struct hogp *h)
 }
 
 /*
- * The cache, little-endian: "BTHC", version 1, flags (bit 0: a hash),
+ * The cache, little-endian: "BTHC", version 2, flags (bit 0: a hash),
  * the hash, the Service Changed value and CCC handles, nservices,
  * have_battery, the PnP ID (have, source, vendor, product, version);
+ * the Battery Level's value and CCC handles and properties (version 2,
+ * task F6a);
  * nhids, and for each: bcdHID, country, flags, the Report Map's value
  * handle, length and bytes; nreports, and for each usable one: its
  * service, value handle, CCC handle, Report Reference handle,
@@ -851,7 +942,7 @@ rediscover(struct hogp *h)
  * back only if every part holds.
  */
 #define	CACHE_MAGIC	"BTHC"
-#define	CACHE_VERSION	1
+#define	CACHE_VERSION	2	/* 1: before task F6a */
 
 struct cbuf {
 	uint8_t		*p;
@@ -911,6 +1002,9 @@ hogp_cache(const struct hogp *h, uint8_t *buf, size_t size)
 	put16(&b, h->info.vendor_id);
 	put16(&b, h->info.product_id);
 	put16(&b, h->info.version);
+	put16(&b, h->bat_vh);
+	put16(&b, h->bat_cccd);
+	put8(&b, h->bat_props);
 	put8(&b, (uint8_t)h->nhids);
 	for (i = 0; i < h->nhids; i++) {
 		hid = &h->hids[i];
@@ -1013,6 +1107,9 @@ load(struct hogp *h, const uint8_t *cache, size_t len)
 	h->info.vendor_id = take16(&c);
 	h->info.product_id = take16(&c);
 	h->info.version = take16(&c);
+	h->bat_vh = take16(&c);
+	h->bat_cccd = take16(&c);
+	h->bat_props = take8(&c);
 	n = take8(&c);
 	if (c.bad || n < 1 || n > HOGP_MAX_SERVICES || n > h->info.nservices)
 		goto bad;

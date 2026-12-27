@@ -3445,8 +3445,60 @@ ATF_TC_BODY(adapter_ssp, tc)
 	stop();
 }
 
+/* Task F6a: the battery level, while connected, told on change. */
+ATF_TC_WITHOUT_HEAD(battery);
+ATF_TC_BODY(battery, tc)
+{
+	struct device_store_device a;
+	const struct daemon_event *e;
+	struct engine_event *g;
+	uint32_t n;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	/* Before the link: nothing */
+	n = num_of(0xa1);
+	g = mk(ENGINE_BATTERY, n);
+	g->code = 50;
+	fake_event(g);
+	run();
+	no_more();
+	n = mouse_ready(0xa1);
+	g = mk(ENGINE_BATTERY, n);
+	g->code = 85;
+	fake_event(g);
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL) {
+		ATF_CHECK(e->device.connected);
+		ATF_CHECK_EQ(85, e->device.battery);
+	}
+	/* The same again: not told; over 100: ignored */
+	fake_event(g);
+	g = mk(ENGINE_BATTERY, n);
+	g->code = 101;
+	fake_event(g);
+	run();
+	no_more();
+	g = mk(ENGINE_BATTERY, n);
+	g->code = 0;
+	fake_event(g);
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL)
+		ATF_CHECK_EQ(0, e->device.battery);
+	/* Gone with the link, and not saved */
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL) {
+		ATF_CHECK(!e->device.connected);
+		ATF_CHECK_EQ(-1, e->device.battery);
+	}
+	stop();
+}
+
 ATF_TP_ADD_TCS(tp)
 {
+	ATF_TP_ADD_TC(tp, battery);
 	ATF_TP_ADD_TC(tp, classic_pin);
 	ATF_TP_ADD_TC(tp, adapter_ssp);
 	ATF_TP_ADD_TC(tp, classic_pair_saved);

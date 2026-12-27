@@ -102,6 +102,7 @@ enum engine_event_kind {
 	ENGINE_HID_REPORT,	/* dev, report */
 	ENGINE_HID_READY,	/* dev, error, reason: services announced */
 	ENGINE_CACHE,		/* dev: its cache changed; le_cache_get() */
+	ENGINE_BATTERY,		/* dev, code: battery level, 0 to 100 (F6a) */
 };
 
 /* docs/client.md, section 6; show-code and enter-pin for now. */
@@ -164,7 +165,7 @@ struct engine_event {
 	bool			authenticated;
 	bool			sc;
 	enum engine_question	question;
-	uint32_t		code;		/* 0 to 999999 */
+	uint32_t		code;		/* 0 to 999999; battery 0 to 100 */
 	int			seconds;	/* left to answer */
 	struct engine_found	found;
 	struct engine_keys	keys;

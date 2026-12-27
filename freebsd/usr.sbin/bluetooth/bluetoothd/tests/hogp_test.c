@@ -52,6 +52,7 @@ static struct {
 	size_t		len;
 	int		npackets;
 	int		index;		/* the last report's service */
+	int		nbattery, battery;	/* task F6a */
 } R;
 
 static const struct gatt_ops gops = { simdev_send, NULL };
@@ -74,7 +75,15 @@ on_input(void *arg __unused, int index, const uint8_t *p, size_t len)
 	R.len = len;
 }
 
-static const struct hogp_ops hops = { on_ready, on_input };
+static void
+on_battery(void *arg __unused, int level)
+{
+
+	R.nbattery++;
+	R.battery = level;
+}
+
+static const struct hogp_ops hops = { on_ready, on_input, on_battery };
 
 static void
 setup(void)
@@ -215,6 +224,7 @@ ATF_TC_BODY(no_report_ids, tc)
 	ATF_REQUIRE_EQ(0, R.error);
 	ATF_CHECK(!hogp_info(hp)->have_pnp);
 	ATF_CHECK(!hogp_info(hp)->have_battery);
+	ATF_CHECK_EQ(0, R.nbattery);		/* task F6a */
 
 	notify(h_report[0], "\x09\x08", 2);
 	ATF_REQUIRE_EQ(2, R.len);
@@ -584,8 +594,11 @@ ATF_TC_BODY(cache_used, tc)
 	ATF_CHECK_EQ_MSG(0, R.error, "error %d, phase %s", R.error, hogp_phase(hp));
 	ATF_CHECK(!hogp_discovered(hp));
 	ATF_CHECK_EQ(0, hogp_cache(hp, cache, sizeof(cache)));
-	/* Only the writes: 4 Input Reports and Service Changed */
-	ATF_CHECK_EQ(5, S.requests);
+	/*
+	 * Only the writes, 4 Input Reports and Service Changed, and the
+	 * battery: its read, refused, and its CCC write (task F6a).
+	 */
+	ATF_CHECK_EQ(7, S.requests);
 	for (i = 0; i < 4; i++)
 		ATF_CHECK_EQ(GATT_CCC_NOTIFY,
 		    le16dec(S.db[h_cccd[i] - 1].value));
@@ -622,7 +635,7 @@ ATF_TC_BODY(cache_hash, tc)
 	ATF_CHECK_EQ(1, R.ready);
 	ATF_CHECK_EQ_MSG(0, R.error, "error %d, phase %s", R.error, hogp_phase(hp));
 	ATF_CHECK(!hogp_discovered(hp));
-	ATF_CHECK_EQ(6, S.requests);
+	ATF_CHECK_EQ(8, S.requests);		/* with the battery's two */
 	end_conn();
 	/* Another hash: discovered instead, once ready */
 	set_hash(0x22);
@@ -775,7 +788,7 @@ ATF_TC_BODY(cache_damaged, tc)
 		for (i = 0; i < len; i++)
 			cache[i] = (uint8_t)random();
 		if (round % 2 == 0)
-			memcpy(cache, "BTHC\x01", 5);
+			memcpy(cache, "BTHC\x02", 5);
 		ATF_REQUIRE((hp = hogp_new(gc, &hops, NULL)) != NULL);
 		ATF_CHECK_EQ(-1, hogp_start_cached(hp, cache,
 		    (size_t)random() % (len + 1)));
@@ -802,8 +815,139 @@ ATF_TC_BODY(cache_damaged, tc)
 	end_conn();
 }
 
+/* --- The Battery Level (task F6a, D167) --- */
+
+/* The simulated mouse's Battery Level value, and its CCC after it. */
+static uint16_t
+battery_handle(void)
+{
+	uint16_t h;
+
+	for (h = 1; simdev_find(h) != NULL; h++)
+		if (simdev_find(h)->type == 0x2a19)
+			return (h);
+	return (0);
+}
+
+ATF_TC_WITHOUT_HEAD(battery_read);
+ATF_TC_BODY(battery_read, tc)
+{
+	uint16_t bh;
+
+	simmouse();
+	ATF_REQUIRE((bh = battery_handle()) != 0);
+	simdev_find(bh)->read_error = 0;	/* GSS 3.30: 0x55, 85 % */
+	setup();
+	ATF_REQUIRE_EQ(1, R.ready);
+	ATF_CHECK_EQ(0, R.error);
+	ATF_CHECK_EQ(1, R.nbattery);
+	ATF_CHECK_EQ(85, R.battery);
+	/* BAS 3.1.1: notifications turned on, and followed */
+	ATF_CHECK_EQ(GATT_CCC_NOTIFY, le16dec(simdev_find(bh + 1)->value));
+	notify(bh, "\x40", 1);
+	ATF_CHECK_EQ(2, R.nbattery);
+	ATF_CHECK_EQ(64, R.battery);
+	notify(bh, "\x00", 1);
+	ATF_CHECK_EQ(3, R.nbattery);
+	ATF_CHECK_EQ(0, R.battery);
+	notify(bh, "\x64", 1);			/* 100, the most */
+	ATF_CHECK_EQ(4, R.nbattery);
+	ATF_CHECK_EQ(100, R.battery);
+	/* Reserved values and other lengths: ignored */
+	notify(bh, "\x65", 1);
+	notify(bh, "\xff", 1);
+	notify(bh, "\x40\x00", 2);
+	notify(bh, "", 0);
+	ATF_CHECK_EQ(4, R.nbattery);
+	ATF_CHECK_EQ(100, R.battery);
+	end_conn();
+	/* hogp_free() turned them off at the device */
+	ATF_CHECK_EQ(0, le16dec(simdev_find(bh + 1)->value));
+}
+
+/* A refused read does not fail setup; notifications still come. */
+ATF_TC_WITHOUT_HEAD(battery_read_refused);
+ATF_TC_BODY(battery_read_refused, tc)
+{
+	uint16_t bh;
+
+	simmouse();				/* refuses with 0x0a */
+	ATF_REQUIRE((bh = battery_handle()) != 0);
+	setup();
+	ATF_REQUIRE_EQ(1, R.ready);
+	ATF_CHECK_EQ(0, R.error);
+	ATF_CHECK_EQ(0, R.nbattery);
+	notify(bh, "\x2a", 1);
+	ATF_CHECK_EQ(1, R.nbattery);
+	ATF_CHECK_EQ(42, R.battery);
+	teardown();
+}
+
+/* A value read over 100, or a Battery Level that cannot notify. */
+ATF_TC_WITHOUT_HEAD(battery_odd);
+ATF_TC_BODY(battery_odd, tc)
+{
+	uint16_t bh;
+	uint8_t decl;
+
+	simmouse();
+	ATF_REQUIRE((bh = battery_handle()) != 0);
+	simdev_find(bh)->read_error = 0;
+	simdev_find(bh)->value[0] = 0x65;	/* 101, reserved */
+	setup();
+	ATF_REQUIRE_EQ(1, R.ready);
+	ATF_CHECK_EQ(0, R.error);
+	ATF_CHECK_EQ(0, R.nbattery);
+	teardown();
+	/* Read only: read, nothing written to its CCC */
+	simmouse();
+	ATF_REQUIRE((bh = battery_handle()) != 0);
+	simdev_find(bh)->read_error = 0;
+	decl = simdev_find(bh - 1)->value[0];
+	simdev_find(bh - 1)->value[0] = (uint8_t)(decl & ~GATT_PROP_NOTIFY);
+	setup();
+	ATF_REQUIRE_EQ(1, R.ready);
+	ATF_CHECK_EQ(1, R.nbattery);
+	ATF_CHECK_EQ(85, R.battery);
+	ATF_CHECK_EQ(0, le16dec(simdev_find(bh + 1)->value));
+	teardown();
+}
+
+/* From the cache: read and turned on again; version 1 is refused. */
+ATF_TC_WITHOUT_HEAD(battery_cached);
+ATF_TC_BODY(battery_cached, tc)
+{
+	uint16_t bh;
+
+	simmouse();
+	ATF_REQUIRE((bh = battery_handle()) != 0);
+	simdev_find(bh)->read_error = 0;
+	discover_and_keep();
+	le16enc(simdev_find(bh + 1)->value, 0);
+	ATF_REQUIRE_EQ(2, cache[4]);		/* the version */
+	cache[4] = 1;
+	ATF_REQUIRE((gc = gatt_new(&gops, NULL, 23, "host", 0)) != NULL);
+	ATF_REQUIRE((hp = hogp_new(gc, &hops, NULL)) != NULL);
+	ATF_CHECK_EQ(-1, hogp_start_cached(hp, cache, cache_len));
+	hogp_free(hp);
+	gatt_free(gc);
+	cache[4] = 2;
+	ATF_REQUIRE_EQ(0, start_cached());
+	simdev_run(gc);
+	ATF_REQUIRE_EQ(1, R.ready);
+	ATF_CHECK_EQ(0, R.error);
+	ATF_CHECK_EQ(1, R.nbattery);
+	ATF_CHECK_EQ(85, R.battery);
+	ATF_CHECK_EQ(GATT_CCC_NOTIFY, le16dec(simdev_find(bh + 1)->value));
+	end_conn();
+}
+
 ATF_TP_ADD_TCS(tp)
 {
+	ATF_TP_ADD_TC(tp, battery_read);
+	ATF_TP_ADD_TC(tp, battery_read_refused);
+	ATF_TP_ADD_TC(tp, battery_odd);
+	ATF_TP_ADD_TC(tp, battery_cached);
 
 	ATF_TP_ADD_TC(tp, setup_mouse);
 	ATF_TP_ADD_TC(tp, input_packets);

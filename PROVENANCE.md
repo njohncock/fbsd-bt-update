@@ -6246,6 +6246,42 @@ battery (3.1.2.1). GSS (S22) 3.30: Battery Level is one uint8, 0 to 100,
 other values reserved. Assigned Numbers (S5): Battery Service 0x180F,
 Battery Level 0x2A19.
 
+#### K302. F6a: the battery level, the code (2026-12-27, Tested with the simulated device only)
+As D167, with S21, S22 and K301. `hogp.c`: in the first Battery Service,
+the Battery Level characteristic (0x2A19) is noted with its properties,
+and its CCC descriptor found if it can notify. At every setup, from the
+cache too, it is read if readable and its notifications are turned on if
+offered, beside the Service Changed watch and with the same rule: a
+refusal does not fail setup. A value is passed on only if it is one octet
+of 0 to 100 (GSS 3.30); others are ignored. `hogp_free()` turns the
+notifications off at the device as it does the reports'. The cache
+carries the two handles and the properties, as version 2; a version 1
+cache is refused, and the layout read again, as store.md section 5 says.
+`le.c` gives ENGINE_BATTERY (dev, level in `code`); the daemon keeps the
+level per device only while it is connected, tells a `device` event when
+it changes, and drops it at disconnection; it is never saved. The client
+protocol gives `battery`, and `btctl` shows `battery N%` in `devices` and
+`watch`. The simulated mouse, from `fbsd-ble` (task B4), refuses reads of
+its Battery Level with ATT error 0x0a, "as on the mouse"; that is not
+known of the owner's mouse, and a device that refuses the read shows a
+level only once it notifies one. Tests: 4 HOGP tests (read and notified,
+the reserved values and other lengths ignored, turned off at the end; a
+refused read; a value over 100, and a level that cannot notify; from the
+cache, and version 1 refused), 1 daemon test, a client check, and four
+request counts raised by the battery's read and CCC write. 302 of 303
+pass, plain and under ASan and UBSan with no reports (`sandbox_test:drop`
+skipped as always); `btctl` only compiled. Not yet run on the laptop.
+Not handled: more than one Battery Service (BAS 3.1.2.1).
+
+#### K303. F6a on the laptop: the plan (2026-12-27)
+On `kernel.btupdate`, with K302's build, each root step asked first: (0)
+`tools/install-bth.sh` (`bluetoothd` and `btctl`), then `service bth
+restart`; both devices' caches are version 1, so each reads its layout
+again once. (1) `btctl devices`, which should show a battery level for
+the mouse and the K580 once they are connected; if one refuses the read,
+its level shows only once it notifies one. (2) If time allows,
+`btctl watch` for a change.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

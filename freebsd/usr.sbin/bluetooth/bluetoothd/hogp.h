@@ -105,6 +105,12 @@ struct hogp_ops {
 	/* An Input Report of service index: [Report ID,] data */
 	void	(*input)(void *arg, int index, const uint8_t *report,
 		    size_t len);
+	/*
+	 * The Battery Level of the first Battery Service, 0 to 100 (BAS
+	 * 3.1, GSS 3.30; task F6a): read at each setup, then notified if
+	 * the device can.  May come before ready().  NULL: not wanted.
+	 */
+	void	(*battery)(void *arg, int level);
 };
 
 /*

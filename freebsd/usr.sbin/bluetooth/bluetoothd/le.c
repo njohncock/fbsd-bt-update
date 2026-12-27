@@ -1445,7 +1445,21 @@ h_input(void *arg, int index, const uint8_t *report, size_t len)
 	queue(c->l, &e);
 }
 
-static const struct hogp_ops hogp_ops = { h_ready, h_input };
+/* BAS 3.1: the level, as hogp.c checked it (task F6a, D167). */
+static void
+h_battery(void *arg, int level)
+{
+	struct conn *c = arg;
+	struct engine_event e;
+
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_BATTERY;
+	e.dev = c->d.dev;
+	e.code = (uint32_t)level;
+	queue(c->l, &e);
+}
+
+static const struct hogp_ops hogp_ops = { h_ready, h_input, h_battery };
 
 /* From the cache if there is one that holds together (D147). */
 static int

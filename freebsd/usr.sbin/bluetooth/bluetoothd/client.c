@@ -473,6 +473,10 @@ device_nvl(struct clients *c, const struct daemon_device *v, bool found)
 	} else {
 		nvlist_add_bool(nvl, "connected", v->connected);
 		nvlist_add_bool(nvl, "reconnect", v->reconnect);
+		/* Percent, while connected (task F6a, D167) */
+		if (v->battery >= 0 && v->battery <= 100)
+			nvlist_add_number(nvl, "battery",
+			    (uint64_t)v->battery);
 	}
 	return (nvl);
 }

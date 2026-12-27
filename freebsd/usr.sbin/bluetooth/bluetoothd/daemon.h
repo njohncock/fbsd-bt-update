@@ -76,6 +76,7 @@ struct daemon_device {
 	int8_t		rssi;			/* found only */
 	char		kind[DEVICE_STORE_KIND_MAX + 1];	/* saved, or "" */
 	char		abilities[DEVICE_STORE_ABILITIES_MAX + 1];  /* or "" */
+	int		battery;	/* 0 to 100 while connected, or -1 */
 };
 
 /* The adapter, as clients are given it (client.md, section 7). */

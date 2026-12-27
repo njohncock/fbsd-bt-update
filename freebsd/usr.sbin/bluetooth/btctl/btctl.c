@@ -219,6 +219,10 @@ print_device(const nvlist_t *d)
 			printf("%s%s", i == 0 ? "" : ",", a[i]);
 		printf("]");
 	}
+	if (nvlist_exists_number(d, "battery") &&
+	    nvlist_get_number(d, "battery") <= 100)
+		printf("  battery %u%%",
+		    (unsigned)nvlist_get_number(d, "battery"));
 	printf("\n");
 }
 

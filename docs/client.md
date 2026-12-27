@@ -300,6 +300,10 @@ An **adapter** is `address`, `unit` (such as `ubt0`), `name`, `on`,
 
 - `connected` says whether the link is up now. A sleeping mouse shows false
   although its input device is still there (O2).
+- `battery` (task F6a, D167) is the Battery Level of the device's first
+  Battery Service, a percentage from 0 to 100 (BAS 3.1, GSS 3.30). It is
+  given only while the device is connected and has said one, and is not
+  saved. A change comes as a `device` event.
 - `kind` comes from what the device advertises, such as `mouse`, and is
   `unknown` if it says nothing. It is a claim, not a fact. It is saved at
   pairing. A Classic device claims it with its Class of Device: `headset`,

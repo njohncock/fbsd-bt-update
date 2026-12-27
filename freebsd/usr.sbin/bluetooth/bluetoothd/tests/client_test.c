@@ -567,6 +567,8 @@ ATF_TC_BODY(devices, tc)
 		ATF_CHECK(nvlist_get_bool(items[0], "paired"));
 		ATF_CHECK(!nvlist_get_bool(items[0], "connected"));
 		ATF_CHECK(nvlist_get_bool(items[0], "reconnect"));
+		/* battery (F6a): only while connected */
+		ATF_CHECK(!nvlist_exists(items[0], "battery"));
 		nvlist_destroy(m);
 	}
 	r = req(3, "devices");

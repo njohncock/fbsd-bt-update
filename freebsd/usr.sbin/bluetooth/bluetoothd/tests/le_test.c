@@ -1925,7 +1925,8 @@ ATF_TC_BODY(hid_cache, tc)
 	/* Made in this run: used, not checked; only the writes */
 	secured_again(l, 3, 0x41);
 	gatt_pump(l, -1);
-	ATF_CHECK_MSG(nanswered == 5, "%d requests, %d at first", nanswered,
+	/* With the battery's read and CCC write (task F6a) */
+	ATF_CHECK_MSG(nanswered == 7, "%d requests, %d at first", nanswered,
 	    full);
 	if ((e = ev(ENGINE_HID_SERVICE)) != NULL)
 		ATF_CHECK(e->hid.map_len == sizeof(map) &&
@@ -1941,7 +1942,7 @@ ATF_TC_BODY(hid_cache, tc)
 	ATF_CHECK_EQ(0, le_cache_set(l, 7, buf, len));
 	secured_again(l, 4, 0x42);
 	gatt_pump(l, -1);
-	ATF_CHECK_MSG(nanswered > 5, "%d requests", nanswered);
+	ATF_CHECK_MSG(nanswered > 7, "%d requests", nanswered);
 	ev(ENGINE_HID_SERVICE);
 	ev(ENGINE_HID_READY);
 	ATF_CHECK_EQ(1, count_kind(ENGINE_CACHE));
@@ -1949,7 +1950,7 @@ ATF_TC_BODY(hid_cache, tc)
 	ev(ENGINE_DISCONNECTED);
 	secured_again(l, 5, 0x43);
 	gatt_pump(l, -1);
-	ATF_CHECK_MSG(nanswered == 5, "%d requests", nanswered);
+	ATF_CHECK_MSG(nanswered == 7, "%d requests", nanswered);
 	ev(ENGINE_HID_SERVICE);
 	ev(ENGINE_HID_READY);
 	discon(l, 0x43, 0x13);

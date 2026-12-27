@@ -55,7 +55,9 @@ can wait for only a limited number of devices.* Headphones and speakers are
 decided in Phase 3.
 
 **To see the setting:** list the devices, and find the name or ID. A device
-with the setting off shows `(reconnect off)`.
+with the setting off shows `(reconnect off)`. A connected device that
+reports its battery also shows it, such as `battery 85%` (task F6a);
+`btctl watch` shows it as it changes.
 
 ```sh
 btctl devices

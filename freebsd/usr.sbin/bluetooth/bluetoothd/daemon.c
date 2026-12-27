@@ -84,6 +84,7 @@ struct dev {
 	time_t			found_until;	/* found: 0 while scanned */
 	int			nsvc;
 	struct engine_hid_service *svc[SERVICES_MAX];
+	int			battery;	/* this link's, or -1 (F6a) */
 };
 
 enum ekind { E_START, E_SCAN, E_RECONNECT, E_PAIR, E_SEND, E_DISCONNECT,
@@ -317,6 +318,7 @@ info(const struct dev *v, struct daemon_device *o)
 	o->classic = v->seen_classic || (v->known &&
 	    (v->rec.transport & DEVICE_STORE_CLASSIC) != 0);
 	o->rssi = v->rssi;
+	o->battery = v->connected ? v->battery : -1;
 	if (v->known) {
 		(void)strlcpy(o->kind, v->rec.kind, sizeof(o->kind));
 		(void)strlcpy(o->abilities, v->rec.abilities,
@@ -449,6 +451,7 @@ dev_new(struct daemon *d)
 		if (!d->devs[i].used) {
 			memset(&d->devs[i], 0, sizeof(d->devs[i]));
 			d->devs[i].used = true;
+			d->devs[i].battery = -1;
 			d->devs[i].num = d->next_num++;
 			if (d->next_num == 0)
 				d->next_num = 1;
@@ -1303,6 +1306,7 @@ static void
 link_down(struct daemon *d, struct dev *v)
 {
 	v->connected = v->secured = false;
+	v->battery = -1;		/* not saved: it would mislead */
 	services_free(v);
 	hid_link_down(d->hid, v->num);
 	if (v->known)
@@ -1583,6 +1587,14 @@ handle(struct daemon *d, const struct engine_event *ev)
 		break;
 	case ENGINE_DISCONNECTED:
 		link_down(d, v);
+		break;
+	case ENGINE_BATTERY:
+		/* Task F6a, D167: only while connected, told on change */
+		if (!v->connected || ev->code > 100 ||
+		    v->battery == (int)ev->code)
+			break;
+		v->battery = (int)ev->code;
+		tell_device(d, v, false, DAEMON_W_NONE);
 		break;
 	case ENGINE_NEEDS_AGREEMENT:
 		if (!d->p.active || ev->req != d->p.ereq)
