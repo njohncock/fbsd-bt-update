@@ -6129,6 +6129,32 @@ the user, the scratch folder, printing each message's bytes. With
 open. Not yet decoded; not known whether buttons were pressed in that
 time. `virtual_oss` stopped with `kill` each time.
 
+#### K297. G4a: what the speaker sends over AVCTP (2026-12-27, Tested)
+As K296, with S17 to S20. The first message of K296, decoded: AVCTP
+single packet, transaction label 1, command, PID 0x110E (AVCTP 6.1.1;
+Assigned Numbers: A/V Remote Control); AV/C ctype 0x1 STATUS, subunit
+type 0x9 Panel, ID 0, opcode 0x00 VENDOR-DEPENDENT (AV/C General 7.1,
+Table 7.1, Table 7.4, Table 7.11); company ID 0x001958 (AVRCP 6.3.1);
+PDU 0x20 GetElementAttributes, packet type 0, parameter length 21,
+identifier 0 (PLAYING), 3 attributes, IDs 1, 2, 3 (AVRCP 6.6.1): the
+speaker, as Controller, asks us, as Target, for the playing track's
+metadata. Then a probe as the user, the scratch folder, on PSM 0x0017,
+answering each command with its frame echoed, the C/R bit set and the
+response code in place of ctype (AVCTP 6.1.1; AV/C General 8.3, Table
+7.2): PASS THROUGH (opcode 0x7C, AV/C General Table 7.11) ACCEPTED 0x9,
+anything else NOT IMPLEMENTED 0x8. With `virtual_oss` at 16:05:54, each
+root step asked: the channel at 16:05:57.535, the same request at .538,
+answered NOT IMPLEMENTED at .539. The owner pressed volume up twice and
+down twice: four messages from the speaker, 16:06:09-16:06:19, each `92
+11 0e 0d 48 00 00 19 58 31 00 00 02 0d XX`: transaction label 9,
+**response**, code 0xD CHANGED, Panel, VENDOR-DEPENDENT, PDU 0x31
+RegisterNotification (AVRCP Table 4.5), event 0x0d EVENT_VOLUME_CHANGED
+("changed locally on the TG", AVRCP Appendix), absolute volume 0x2f,
+0x33, 0x2f, 0x2b (0x0 is 0%, 0x7F 100%, bit 7 reserved, AVRCP 6.13.1):
+steps of 4. We never sent a RegisterNotification, so these responses
+were unasked. No PASS THROUGH; no message closed the channel; the probe
+stopped at 16:07:33, `virtual_oss` stopped with `kill`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
