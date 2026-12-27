@@ -5862,6 +5862,26 @@ came back as fresh links, encrypted in 315 and 319 ms, both working (the
 owner). So K285 turns the mode on after a reset with base's page scan
 on, and puts the scan back.
 
+#### K287. G2b2: Classic pairing, the reading (2026-12-27, Read)
+In this tree, `ng_hci_evnt.c` `con_compl`: a Connection Complete with no
+connection the kernel asked for is taken as one opened "from the RAW
+hook", and a connection descriptor is made for it, so a Classic link
+opened by `bluetoothd`'s raw socket is tracked like any other; the
+adapter socket is privileged (K7), so the pairing commands pass the
+raw-socket filter (`ng_btsocket_hci_raw.c:684-690`). client.md section 6
+already has the `enter-pin` question (Classic), answered by `answer` with
+`code`; `answer` is not built (`client.c:980`, "no question waits") and
+`btctl` asks for no code. Read in `refs/Core_v7.0.pdf`: Create
+Connection (Vol 4 Part E 7.1.5, OCF 0x0005: BD_ADDR, Packet_Type,
+Page_Scan_Repetition_Mode, Reserved 0x00, Clock_Offset with bit 15 the
+valid flag, Allow_Role_Switch); PIN Code Request (7.7.22, 0x16), to be
+answered "before the remote Link Manager detects LMP response timeout",
+30 seconds (Vol 2 Part C 2.4.1), as Link Key Request is (7.1.10,
+7.1.11). The event and command sections for the rest of the pairing
+were located (7.1.6, 7.1.10 to 7.1.13, 7.1.29 to 7.1.31, 7.1.36, 7.7.3,
+7.7.5, 7.7.6, 7.7.22 to 7.7.24, 7.7.40 to 7.7.45) and are read with the
+code.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6027,6 +6047,7 @@ for, and are proposals until the owner or a test changes them.
 | D154 | G2a done, by the owner's decision: the tests pass (268 of 269, plain and sanitized) and the laptop test passed (K280). Changed from D153 on the way, as base: Simple Pairing Mode only read, not written (K279); it is off on the AX201, and why the write was refused is not known. Not known: whether the speaker's name came from its inquiry data. G2b's pairing method, legacy PIN as base or SSP as D153, is open | Phase 3, 1; 3.13 | K277 to K280, D153 |
 | D155 | G2b split, by the owner's choice to get SSP working first: G2b1, Simple Pairing Mode written on by `bluetoothd` at each attach, after reading it, before LE's reconnect list, tested on the laptop after `service bluetooth restart ubt0`; G2b2, SSP Just Works pairing with legacy PIN pairing as the fallback (the PIN given to `btctl pair`, no default), planned in full after G2b1. Changes D153's G2b | Phase 3, 1; 3.13 | K279, K281, D153 |
 | D156 | G2b1 done, by the owner's decision: tests pass (K285); on the laptop the adapter refused the mode while page scan was on (K284) and took it after a reset with scanning turned off around the write, page scan put back to 0x2, both HID devices working (K286). Caveats: scanning off around the write was added after K284, with the owner's agreement; `bluetoothd` stopping mid-sequence would leave page scan off until the next reset; why base's first reset failed in K286 is not known | Phase 3, 1; 3.13 | K284 to K286, D155 |
+| D157 | G2b2 split, by the owner: G2b2a, SSP Just Works pairing and link keys, agreement as for LE, a PIN request declined with a clear error; G2b2b, the PIN fallback through client.md's `enter-pin` question and `answer`, not a PIN on the command line, planned after G2b2a | Phase 3, 1; 3.13 | K287, D155 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
