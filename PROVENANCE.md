@@ -6333,6 +6333,41 @@ that characteristic, compared with what the owner set. (3) On the K580,
 `gatt read` of its Battery Level against `btctl devices`, and a read
 inside its HID Service, which should be refused with `not-allowed`.
 
+#### K307. F6b1 on the laptop: the results so far (2026-12-27, Tested in part)
+As K306. (0) Installed and `bth` restarted. (3) On the K580: `btctl gatt
+list` gave its whole layout, GAP, GATT, Device Information, Battery, the
+HID Service and everything in it marked closed, and a Logitech service of
+a 128-bit UUID; `gatt read` of the Battery Level gave 0x5A, 90, as `btctl
+devices`; of the Manufacturer Name String, "Logitech"; inside the HID
+Service, `not-allowed`. A one-octet value shown as text ("Z") misleads.
+(1, 2) The owner's Android phone, advertising from nRF Connect with
+"Legacy" set and then only its name in the data, never appeared with a
+name in five scans; our parser reads AD types 0x08 and 0x09 and the
+daemon keeps a scan response's name. Not confirmed why: the phone may
+send extended advertisements, which `bluetoothd`'s legacy scan (Vol 4 Part
+E 7.8.10) cannot see, or may not have been advertising. The phone part
+waits for extended scanning (D170).
+
+#### K308. Extended advertising: the adapter, the rules and the kernel (2026-12-27, Tested and Read)
+As root, `hccontrol le_read_local_supported_features` (read only): the
+AX201 sets bit 12, LE Extended Advertising (Vol 6 Part B 4.6), among
+others. Read in Core: Vol 4 Part E 3.1.1, once a Host has issued a legacy
+advertising command since power-on or reset, every extended one is
+refused with Command Disallowed (0x0C), and the other way round; LE
+Create Connection and LE Set Scan Parameters and Enable are legacy, with
+LE Extended Create Connection (7.8.66, OCF 0x0043 for v1), Set Extended
+Scan Parameters (7.8.64, 0x0041) and Enable (7.8.65) their extended
+counterparts. 7.8.66: Extended Create Connection gives a Command Status,
+then an LE Enhanced Connection Complete event (7.7.65.10, subevent 0x0A
+for v1), which, if unmasked with LE Connection Complete, is sent instead of
+it for every connection; LE Create Connection Cancel (7.8.13) cancels
+either command. Read in our kernel: `ng_hci` itself sends LE Create
+Connection, for socket connects and the background list
+(`ng_hci_le_send_create()`), and handles only subevent 0x01
+(`ng_hci_evnt.c`); bluetoothd's LE event mask is 0x1F, subevents 1 to 5.
+So extended scanning in bluetoothd needs the kernel to connect with the
+extended command first.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6511,6 +6546,7 @@ for, and are proposals until the owner or a test changes them.
 | D167 | F6 split: F6a the battery level, planned in docs/tasks.md and agreed; F6b the generic `gatt-` requests, a draft. The mouse and the K580 both have a Battery Service (their caches, read as root: K301) | Phase 2b; client.md 4 | D133 |
 | D168 | F6a is done, by the owner's judgement: the battery level is read and notified, and `btctl` shows it (K302 to K304). The K580 showed 90%; the mouse refuses the read with Attribute Not Found (0x0A) though it declares it readable, and accepted notifications, so it shows a level only once it notifies one, which was not waited for. Not handled: more than one Battery Service | Phase 2b | K302 to K304 |
 | D169 | F6b split: F6b1 connect, list and read, planned in docs/tasks.md and agreed; F6b2 write, watch and `gatt-changed`, a draft. The owner's Android phone with nRF Connect is the non-HID device. A `connect` without pairing makes no record, correcting client.md, since a phone's private address cannot be found again by one | Phase 2b, 4; client.md 4 | D121, D167 |
+| D170 | Extended advertising split from F6b1's phone test: F6c1, the kernel connecting with LE Extended Create Connection and handling LE Enhanced Connection Complete; F6c2, bluetoothd scanning with the extended commands. F6c1 first, since the two kinds of command cannot be mixed (Vol 4 Part E 3.1.1). F6b1's phone steps wait for F6c2 | Phase 2b, 4 | K307, K308 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
