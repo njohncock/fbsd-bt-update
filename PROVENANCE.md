@@ -6077,6 +6077,23 @@ the link secured at 15:18:44, as logged; a 3 s 440 Hz tone written to
 owner heard it. `virtual_oss` stopped with `kill`. Unmodified base
 `virtual_oss` with the `virtual_oss_bluetooth` package's backend.
 
+#### K295. G3 on the laptop: music, LE at the same time, and a drop-out (2026-12-27, Tested)
+As D159, each root step asked; `bluetoothd` of K293 (pid 6286). (1) As
+root, `virtual_oss` as in K294 at 15:26:05 (pid 8454); the speaker's link
+secured at 15:26:08 ("given", "encrypted"). The owner had no music, so a
+generated tune was played to `/dev/dsp.bt` as the user: a Python script
+in the scratch folder, not in the repository, writing four chords (C, A
+minor, F, G) as arpeggios over a bass line, an 8 s loop repeated, the
+length chosen by the owner. The owner: it played fine with no stutters,
+and the K580 and the mouse kept working throughout. Afterwards one
+speaker link, open and encrypted (`hccontrol read_connection_list`), no
+`bluetoothd` warning, no Bluetooth message from the kernel. (2) The tune
+again; the speaker switched off during play and on again: the owner
+heard it stop and come back by itself. `bluetoothd` secured the new link
+at 15:39:27-28, as the first; `virtual_oss` was not restarted; no
+warning. (3) `virtual_oss` stopped with `kill`; `/dev/dsp.bt` gone. The
+speaker stands in for headphones in the checklist boxes.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
