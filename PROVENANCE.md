@@ -5280,6 +5280,25 @@ Appearance; then a restart of `bth`, after which kind and abilities are
 still shown. Its record in `/var/db/bluetooth` is rewritten and it gets
 a new `bthid`.
 
+#### K261. F3b on the laptop: the results (2026-12-27, Tested)
+As K260. (0) As root, `tools/install-bth.sh` installed `bluetoothd`
+(`d625f09a0208a6a5`) and `btctl` (`5eef29d335a412eb`), and `bth` was
+restarted at 12:00:35; the K580 reconnected at 12:00:38 and the mouse,
+once moved, at 12:00:55. (1) `btctl devices`: the mouse
+`[pointer,keyboard,system-keys,consumer-keys]`, the K580
+`[keyboard,system-keys,consumer-keys]`, as K254's Report Maps give; both
+kind `unknown`; no warning in `daemon.log`. (2) `btctl forget` removed
+the K580; in pairing mode, `btctl pair "Logi K580 Keyboard"` found it
+advertising kind `keyboard`, showed a code, which the owner typed on it,
+and printed `paired` at 12:02:29 with no `keyboard-without-code`; its
+new `bthid` was created at 12:02:30, it typed, and `btctl devices`
+showed it as `keyboard` with its abilities. `bth` restarted again at
+12:03:00: both reconnected by themselves within 3 s, with no warnings,
+the K580 still `keyboard` and both with their abilities; the owner said
+both worked. Not seen on hardware: `keyboard-without-code` given, and
+`abilities-changed`, which neither device can cause; those rest on K259's
+tests. The mouse, not paired again, stays `unknown`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
