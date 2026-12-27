@@ -41,6 +41,7 @@
 #include "evq.h"
 #include "gatt.h"
 #include "hci.h"
+#include "hci_codes.h"
 #include "hogp.h"
 #include "le.h"
 #include "le_pairing.h"
@@ -92,14 +93,6 @@
 /* Scan: active, 30 ms in every 60 ms (7.8.10; Judgement, K136) */
 #define	SCAN_INTERVAL		0x0060	/* 0.625 ms: 60 ms */
 #define	SCAN_WINDOW		0x0030	/* 30 ms */
-
-/* Controller error codes (Vol 1, Part F) */
-#define	ERR_KEY_MISSING		0x06	/* PIN or Key Missing */
-#define	ERR_MIC_FAILURE		0x3d	/* Connection Terminated: MIC */
-#define	ERR_UNSPECIFIED		0x1f	/* Unspecified Error */
-#define	ERR_DISALLOWED		0x0c	/* Command Disallowed, 2.12 */
-#define	ERR_USER_ENDED		0x13	/* Remote User Terminated Connection,
-					   Vol 1 Part F, 2.19 */
 
 #define	KQ_WAKE			1	/* EVFILT_USER */
 #define	KQ_TIMER		2	/* EVFILT_TIMER */

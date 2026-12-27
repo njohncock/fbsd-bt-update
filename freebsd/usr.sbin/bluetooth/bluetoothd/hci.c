@@ -48,6 +48,7 @@
 #include <unistd.h>
 
 #include "hci.h"
+#include "hci_codes.h"
 #include "log.h"
 
 static int
@@ -78,16 +79,12 @@ uint64_t (*hci_clock)(void) = mono_ms;
 #define	NOW()		mono_ms()
 #endif
 
-/* Controller error codes (Vol 1, Part F) */
-#define	ERR_MEMORY_FULL		0x07	/* Memory Capacity Exceeded */
-
 /* Resolving list commands, Core Vol 4 Part E (K272) */
 #define	OCF_ADD_TO_RESOLVING	0x0027	/* 7.8.38 */
 #define	OCF_CLEAR_RESOLVING	0x0029	/* 7.8.40 */
 #define	OCF_RESOLUTION_ENABLE	0x002d	/* 7.8.44 */
 #define	OCF_PRIVACY_MODE	0x004e	/* 7.8.77 */
 #define	PRIVACY_DEVICE		0x01	/* device privacy mode */
-#define	ERR_DISALLOWED		0x0c	/* Command Disallowed */
 
 /* Fixed parameter lengths of the events read here */
 #define	LEN_DISCON		4	/* 7.7.5 */

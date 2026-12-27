@@ -5240,6 +5240,22 @@ has, not 8. `daemon.h`: "The adapter's address" moved back above
 changes rebuilt the shared test objects without a clean build, the first
 use of K336.
 
+#### K341. Q3 (review C1): HCI constants in one place (2026-12-27, Compiled and tested on simulated devices)
+As D191. New `hci_codes.h`: the values `ng_hci.h` lacks (K340), each with
+its section; the nine error codes are now defined once, not in
+`classic.c`, `le_impl.h` and `hci.c` (`ERR_DISALLOWED` and
+`ERR_USER_ENDED` had been in two each). `classic.c` builds its `OP_` and
+`EV_` names from `ng_hci.h`'s names (through `LINK()` and `BASEBAND()`)
+or `hci_codes.h`'s, and includes `<bluetooth.h>`; its own numbers are
+gone. `hci.c`'s LE resolving-list OCFs stay there, being defined once and
+not in `ng_hci.h`. The kernel header is unchanged. `classic_test.c` keeps
+its own copies, now with a comment why. Proof of no change: the
+disassembly with relocations (`objdump -dr`) of `classic`, `hci`, `le`,
+`le_conn`, `le_pair`, `le_hid` and `le_browse` is identical before and
+after; with `ERR_EXISTS` made 0x0c on purpose, `classic`'s differed, so
+the comparison would catch a wrong value. 322 of 323, plain and under
+ASan and UBSan, no report. No laptop step: the compiled code is the same.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

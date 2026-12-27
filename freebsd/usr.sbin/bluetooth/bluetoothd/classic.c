@@ -35,6 +35,8 @@
 #include <sys/event.h>
 #include <sys/socket.h>
 
+#define	L2CAP_SOCKET_CHECKED
+#include <bluetooth.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +48,7 @@
 #include "classic.h"
 #include "evq.h"
 #include "hci.h"
+#include "hci_codes.h"
 #include "log.h"
 #include "priv.h"
 
@@ -57,48 +60,53 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	ATTACH		priv_adapter_attach
 #endif
 
-#define	OPCODE(ogf, ocf)	((uint16_t)(((ogf) << 10) | (ocf)))
-#define	OGF_LINK		0x01
-#define	OGF_BASEBAND		0x03
-#define	OP_INQUIRY		OPCODE(OGF_LINK, 0x0001)	/* 7.1.1 */
-#define	OP_INQUIRY_CANCEL	OPCODE(OGF_LINK, 0x0002)	/* 7.1.2 */
-#define	OP_NAME			OPCODE(OGF_LINK, 0x0019)	/* 7.1.19 */
-#define	OP_CONNECT		OPCODE(OGF_LINK, 0x0005)	/* 7.1.5 */
-#define	OP_DISCONNECT		OPCODE(OGF_LINK, 0x0006)	/* 7.1.6 */
-#define	OP_KEY_REPLY		OPCODE(OGF_LINK, 0x000b)	/* 7.1.10 */
-#define	OP_KEY_NEG		OPCODE(OGF_LINK, 0x000c)	/* 7.1.11 */
-#define	OP_PIN_REPLY		OPCODE(OGF_LINK, 0x000d)	/* 7.1.12 */
-#define	OP_PIN_NEG		OPCODE(OGF_LINK, 0x000e)	/* 7.1.13 */
-#define	OP_AUTH			OPCODE(OGF_LINK, 0x0011)	/* 7.1.15 */
-#define	OP_ENCRYPT		OPCODE(OGF_LINK, 0x0013)	/* 7.1.16 */
-#define	OP_IO_REPLY		OPCODE(OGF_LINK, 0x002b)	/* 7.1.29 */
-#define	OP_CONFIRM		OPCODE(OGF_LINK, 0x002c)	/* 7.1.30 */
-#define	OP_CONFIRM_NEG		OPCODE(OGF_LINK, 0x002d)	/* 7.1.31 */
-#define	OP_PASSKEY_NEG		OPCODE(OGF_LINK, 0x002f)	/* 7.1.33 */
-#define	OP_OOB_NEG		OPCODE(OGF_LINK, 0x0033)	/* 7.1.35 */
-#define	OP_IO_NEG		OPCODE(OGF_LINK, 0x0034)	/* 7.1.36 */
-#define	OP_INQUIRY_MODE		OPCODE(OGF_BASEBAND, 0x0045)	/* 7.3.50 */
-#define	OP_SSP_READ		OPCODE(OGF_BASEBAND, 0x0055)	/* 7.3.58 */
-#define	OP_SSP_WRITE		OPCODE(OGF_BASEBAND, 0x0056)	/* 7.3.59 */
-#define	OP_SCAN_READ		OPCODE(OGF_BASEBAND, 0x0019)	/* 7.3.17 */
-#define	OP_SCAN_WRITE		OPCODE(OGF_BASEBAND, 0x001a)	/* 7.3.18 */
+/* Commands and events, by ng_hci.h's names or hci_codes.h's (review C1) */
+#define	LINK(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_LINK_CONTROL, ocf)
+#define	BASEBAND(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_HC_BASEBAND, ocf)
+#define	OP_INQUIRY		LINK(NG_HCI_OCF_INQUIRY)	/* 7.1.1 */
+#define	OP_INQUIRY_CANCEL	LINK(NG_HCI_OCF_INQUIRY_CANCEL)	/* 7.1.2 */
+#define	OP_NAME			LINK(NG_HCI_OCF_REMOTE_NAME_REQ) /* 7.1.19 */
+#define	OP_CONNECT		LINK(NG_HCI_OCF_CREATE_CON)	/* 7.1.5 */
+#define	OP_DISCONNECT		LINK(NG_HCI_OCF_DISCON)		/* 7.1.6 */
+#define	OP_KEY_REPLY		LINK(NG_HCI_OCF_LINK_KEY_REP)	/* 7.1.10 */
+#define	OP_KEY_NEG		LINK(NG_HCI_OCF_LINK_KEY_NEG_REP) /* 7.1.11 */
+#define	OP_PIN_REPLY		LINK(NG_HCI_OCF_PIN_CODE_REP)	/* 7.1.12 */
+#define	OP_PIN_NEG		LINK(NG_HCI_OCF_PIN_CODE_NEG_REP) /* 7.1.13 */
+#define	OP_AUTH			LINK(NG_HCI_OCF_AUTH_REQ)	/* 7.1.15 */
+#define	OP_ENCRYPT		LINK(NG_HCI_OCF_SET_CON_ENCRYPTION) /* 7.1.16 */
+#define	OP_IO_REPLY		LINK(NG_HCI_IO_CAPABILITY_REQUEST_REPLY) /* 7.1.29 */
+#define	OP_CONFIRM		LINK(NG_HCI_USER_CONFIRMATION_REQUEST_REPLY)
+					/* 7.1.30 */
+#define	OP_CONFIRM_NEG		\
+    LINK(NG_HCI_USER_CONFIRMATION_REQUEST_NEGATIVE_REPLY)	/* 7.1.31 */
+#define	OP_PASSKEY_NEG		LINK(HCI_OCF_PASSKEY_NEG_REPLY)	/* 7.1.33 */
+#define	OP_OOB_NEG		LINK(HCI_OCF_OOB_NEG_REPLY)	/* 7.1.35 */
+#define	OP_IO_NEG		\
+    LINK(NG_HCI_IO_CAPABILITY_REQUEST_NEGATIVE_REPLY)		/* 7.1.36 */
+#define	OP_INQUIRY_MODE		BASEBAND(HCI_OCF_WRITE_INQUIRY_MODE) /* 7.3.50 */
+#define	OP_SSP_READ		BASEBAND(HCI_OCF_READ_SIMPLE_PAIRING) /* 7.3.58 */
+#define	OP_SSP_WRITE		BASEBAND(NG_HCI_OCF_WRITE_SIMPLE_PAIRING)
+					/* 7.3.59 */
+#define	OP_SCAN_READ		BASEBAND(NG_HCI_OCF_READ_SCAN_ENABLE) /* 7.3.17 */
+#define	OP_SCAN_WRITE		BASEBAND(NG_HCI_OCF_WRITE_SCAN_ENABLE)
+					/* 7.3.18 */
 
-#define	EV_INQUIRY_DONE		0x01	/* 7.7.1 */
-#define	EV_CONN_DONE		0x03	/* 7.7.3 */
-#define	EV_DISCONN_DONE		0x05	/* 7.7.5 */
-#define	EV_AUTH_DONE		0x06	/* 7.7.6 */
-#define	EV_NAME			0x07	/* 7.7.7 */
-#define	EV_PIN_REQ		0x16	/* 7.7.22 */
-#define	EV_KEY_REQ		0x17	/* 7.7.23 */
-#define	EV_KEY_NOTE		0x18	/* 7.7.24 */
-#define	EV_IO_REQ		0x31	/* 7.7.40 */
-#define	EV_IO_RESP		0x32	/* 7.7.41 */
-#define	EV_CONFIRM_REQ		0x33	/* 7.7.42 */
-#define	EV_PASSKEY_REQ		0x34	/* 7.7.43 */
-#define	EV_OOB_REQ		0x35	/* 7.7.44 */
-#define	EV_SSP_DONE		0x36	/* 7.7.45 */
-#define	EV_INQUIRY_RSSI		0x22	/* 7.7.33 */
-#define	EV_INQUIRY_EIR		0x2f	/* 7.7.38 */
+#define	EV_INQUIRY_DONE		NG_HCI_EVENT_INQUIRY_COMPL	/* 7.7.1 */
+#define	EV_CONN_DONE		NG_HCI_EVENT_CON_COMPL		/* 7.7.3 */
+#define	EV_DISCONN_DONE		NG_HCI_EVENT_DISCON_COMPL	/* 7.7.5 */
+#define	EV_AUTH_DONE		NG_HCI_EVENT_AUTH_COMPL		/* 7.7.6 */
+#define	EV_NAME			NG_HCI_EVENT_REMOTE_NAME_REQ_COMPL /* 7.7.7 */
+#define	EV_PIN_REQ		NG_HCI_EVENT_PIN_CODE_REQ	/* 7.7.22 */
+#define	EV_KEY_REQ		NG_HCI_EVENT_LINK_KEY_REQ	/* 7.7.23 */
+#define	EV_KEY_NOTE		NG_HCI_EVENT_LINK_KEY_NOTIFICATION /* 7.7.24 */
+#define	EV_IO_REQ		HCI_EVENT_IO_CAPABILITY_REQ
+#define	EV_IO_RESP		HCI_EVENT_IO_CAPABILITY_RESP
+#define	EV_CONFIRM_REQ		HCI_EVENT_USER_CONFIRM_REQ
+#define	EV_PASSKEY_REQ		HCI_EVENT_USER_PASSKEY_REQ
+#define	EV_OOB_REQ		HCI_EVENT_REMOTE_OOB_REQ
+#define	EV_SSP_DONE		HCI_EVENT_SIMPLE_PAIRING_COMPL
+#define	EV_INQUIRY_RSSI		HCI_EVENT_INQUIRY_RESULT_RSSI
+#define	EV_INQUIRY_EIR		HCI_EVENT_EXT_INQUIRY_RESULT
 
 #define	GIAC			0x9e8b33	/* Assigned Numbers */
 #define	INQUIRY_LENGTH		0x08	/* × 1.28 s: 10.24 s */
@@ -116,10 +124,6 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	IO_DISPLAY_YES_NO	0x01	/* 7.1.29 */
 #define	AUTH_DEDICATED		0x02	/* no MITM, dedicated bonding */
 #define	KEY_DEBUG		0x03	/* 7.7.24: Debug Combination Key */
-#define	ERR_AUTH_FAILURE	0x05	/* Vol 1 Part F */
-#define	ERR_EXISTS		0x0b	/* Connection Already Exists */
-#define	ERR_USER_ENDED		0x13	/* Remote User Terminated */
-#define	ERR_NOT_ALLOWED		0x18	/* Pairing Not Allowed */
 #define	ANSWER_SECONDS		25	/* within the LMP response timeout */
 #define	PAIR_MS			60000	/* from the link to its end */
 #define	SECURE_MAX	4	/* links being secured at once */

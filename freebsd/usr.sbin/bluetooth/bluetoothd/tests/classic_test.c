@@ -51,6 +51,10 @@
 #include "classic.h"
 #include "hci.h"
 
+/*
+ * Our own copies of the values, not ng_hci.h's or hci_codes.h's, so that
+ * a wrong value there is caught here (review C1).
+ */
 #define	OP(g, c)	((uint16_t)(((g) << 10) | (c)))
 #define	OP_INQUIRY	OP(0x01, 0x0001)	/* 7.1.1 */
 #define	OP_CANCEL	OP(0x01, 0x0002)	/* 7.1.2 */

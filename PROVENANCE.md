@@ -1799,6 +1799,27 @@ to another node or whose filter refuses the packet
 copy (`m_dup`, `sbappendaddr`). So two sockets on one adapter both receive
 an event that both filters let through.
 
+#### K340. HCI values for `hci_codes.h`, looked up again (2026-12-27, Read)
+For Q3 (review C1). `refs/Core_v7.0.pdf`. Vol 4 Part E: the OGF of the
+Link Control commands is 0x01 (7.1) and of the Controller and Baseband
+commands 0x03 (7.3); OCFs 7.1.33 User Passkey Request Negative Reply
+0x002F, 7.1.35 Remote OOB Data Request Negative Reply 0x0033, 7.3.50
+Write Inquiry Mode 0x0045, 7.3.58 Read Simple Pairing Mode 0x0055; event
+codes 7.7.33 Inquiry Result with RSSI 0x22, 7.7.38 Extended Inquiry Result
+0x2F, 7.7.40 IO Capability Request 0x31, 7.7.41 IO Capability Response
+0x32, 7.7.42 User Confirmation Request 0x33, 7.7.43 User Passkey Request
+0x34, 7.7.44 Remote OOB Data Request 0x35, 7.7.45 Simple Pairing Complete
+0x36. Vol 1 Part F, the error codes: 2.5 Authentication Failure 0x05, 2.6
+PIN or Key Missing 0x06, 2.7 Memory Capacity Exceeded 0x07, 2.11
+Connection Already Exists 0x0B, 2.12 Command Disallowed 0x0C, 2.19 Remote
+User Terminated Connection 0x13, 2.24 Pairing Not Allowed 0x18, 2.31
+Unspecified Error 0x1F, 2.58 Connection Terminated due to MIC Failure
+0x3D. Read in our `sys/netgraph/bluetooth/include/ng_hci.h` (from S1a,
+changed): it names the opcode macro, both OGFs, 14 of the commands
+`classic.c` sends (three SSP replies without the usual `NG_HCI_OCF_`
+prefix) and 8 of its events, but none of the above, nor any error code
+or the LE resolving-list commands that `hci.c` defines.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
