@@ -6455,6 +6455,36 @@ previous build. State 5 is `NG_BTSOCKET_L2CAP_W4_ENC_CHANGE`
 (`ng_btsocket_l2cap.h`): a packet came for a socket still waiting for
 encryption and was dropped. The K580 worked each time.
 
+#### K312. Extended scanning: the rules (2026-12-27, Read)
+Read in Core (S1) Vol 4 Part E, for F6c2. 3.1.1 and its Table 3.2: since
+power-on or reset, after one legacy advertising command an extended one is
+refused with Command Disallowed (0x0C), and the other way round; LE
+Create Connection, LE Set Scan Parameters and Enable and the LE
+Advertising Report event are legacy. 7.8.3: LE Read Local Supported
+Features Page 0, OCF 0x0003, eight octets of features. 7.8.64: LE Set
+Extended Scan Parameters, OCF 0x0041 (Own_Address_Type, Scanning_Filter_Policy,
+Scanning_PHYs bit 0 LE 1M and bit 2 Coded, then Scan_Type, Scan_Interval
+and Scan_Window for each PHY set; Command Disallowed while scanning).
+7.8.65: LE Set Extended Scan Enable, OCF 0x0042 (Enable, Filter_Duplicates,
+Duration in 10 ms, Period in 1.28 s; Duration 0 scans until disabled).
+7.7.65.13: LE Extended Advertising Report, subevent 0x0D, Num_Reports 1 to
+10, the fields given as arrays of Num_Reports elements: Event_Type (2
+octets; bit 0 connectable, 1 scannable, 2 directed, 3 scan response, 4
+legacy PDU, bits 5 and 6 data status, 0b00 complete), Address_Type (0x02
+and 0x03 resolved identities, 0xFF anonymous), Address, Primary_PHY,
+Secondary_PHY, Advertising_SID, TX_Power, RSSI (0x7F not available),
+Periodic_Advertising_Interval (2), Direct_Address_Type, Direct_Address,
+Data_Length (0 to 229), then the data; reported only after LE Set Extended
+Scan Enable, for legacy and extended PDUs alike; data may be split over
+reports marked incomplete. 7.8.1: LE event mask bit 12 for it. 7.8.57:
+advertising data up to 0x0672 (1650) octets. 7.8.66: a connection made on
+a PHY not set in Initiating_PHYs uses the parameters of one that is, so
+LE 1M alone serves a 2M secondary channel. Read in our code: `ng_hci`
+sends no LE command but Create Connection, extended or legacy, and its
+cancel, and frees LE subevents it does not know; base's `rc.d/bluetooth`
+sends no LE command; bluetoothd sets the reconnect list only after its LE
+start sequence ends (`daemon.c`, E_START).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6636,6 +6666,7 @@ for, and are proposals until the owner or a test changes them.
 | D170 | Extended advertising split from F6b1's phone test: F6c1, the kernel connecting with LE Extended Create Connection and handling LE Enhanced Connection Complete; F6c2, bluetoothd scanning with the extended commands. F6c1 first, since the two kinds of command cannot be mixed (Vol 4 Part E 3.1.1). F6b1's phone steps wait for F6c2 | Phase 2b, 4 | K307, K308 |
 | D171 | F6c1 planned in docs/tasks.md and agreed: the kernel handles LE Enhanced Connection Complete and, when a new node message says so, connects with LE Extended Create Connection; bluetoothd probes for it with the message, unmasks the enhanced event, and leaves extended connections off until F6c2 | Phase 2b, 4 | K308, D170 |
 | D172 | F6c1 is done, by the owner's judgement: the tests pass (310 of 311, plain and sanitized, K309) and the laptop steps passed (K311): the kernel connected to the K580 with LE Extended Create Connection and read LE Enhanced Connection Complete; the mouse and K580 reconnected after the restart, a suspend and a restart of `bth`; the speaker played; the K580 paired again. Caveats: the enhanced event in everyday reconnects rests on 7.7.65.10, not seen on the wire; the first pairing try's `unreachable` is unexplained; `No connected socket found ... state=5` at each of the K580's reconnects on this build is unexplained; the mouse lagged and missed clicks at times after the last reconnect, which the owner thinks may be a low battery, unchecked (the mouse answers a read of its Battery Level with ATT error 0x0A, Attribute Not Found) | Phase 2b, 4 | K309, K310, K311, D171 |
+| D173 | F6c2 planned in docs/tasks.md and agreed: bluetoothd chooses extended or legacy once, at the end of its LE start sequence, by LE feature bit 12, the kernel's setting and LE Set Extended Scan Parameters as the test, and then scans with the extended commands and decodes LE Extended Advertising Reports; reports split over several events are dropped, their reassembly left to F6c2b, a draft, to keep the task near 300 lines | Phase 2b, 4 | K308, K312, D170, D172 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
