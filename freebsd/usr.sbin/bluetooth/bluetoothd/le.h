@@ -144,6 +144,19 @@ const struct engine_attr *le_gatt_attrs(const struct le *l, uint32_t dev,
 		    size_t *n, uint32_t *gen);
 int		 le_gatt_read(struct le *l, uint32_t req, uint32_t dev,
 		    uint32_t gen, uint16_t handle);
+/*
+ * le_gatt_write() writes value to handle of generation gen (task F6b2a,
+ * D177): with response, a Write Request, done once the device answers;
+ * without, a Write Command, done at once.  Done: 0; ESTALE; ENOENT (no
+ * such handle, or a service); EPERM (inside a HID Service, a
+ * characteristic without the property needed, a descriptor without a
+ * response, or a Client Characteristic Configuration); EMSGSIZE (more than
+ * ATT_MTU-3 octets); ENOTCONN; ETIMEDOUT; or EIO with the device's ATT
+ * error in reason.  Returns EBUSY when too many reads and writes wait.
+ */
+int		 le_gatt_write(struct le *l, uint32_t req, uint32_t dev,
+		    uint32_t gen, uint16_t handle, const uint8_t *value,
+		    size_t len, bool response);
 
 /*
  * The name the GATT server gives devices (Vol 3 Part C, 12.1), for links

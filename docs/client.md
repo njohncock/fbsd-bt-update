@@ -213,8 +213,8 @@ lists, then apply events.
 | `op` | Level | Keys | Reply |
 | --- | --- | --- | --- |
 | `gatt-list` | Control | `device`, [`from`] | `generation` and attributes |
-| `gatt-read` | Control | `device`, `generation`, `handle` | `value` |
-| `gatt-write` | Control | `device`, `generation`, `handle`, `value`, `response` | |
+| `gatt-read` | Control | `device`, `generation`, `handle` | [`value`] |
+| `gatt-write` | Control | `device`, `generation`, `handle`, [`value`], `response` | |
 | `gatt-watch` | Control | `device`, `generation`, `handle`, `on` | Then `value` events |
 
 - **Nothing here knows about kinds of device.** An attribute is a handle, a
@@ -229,6 +229,17 @@ lists, then apply events.
   give `needs-pairing`, with `code` too. A handle not in the layout is
   `bad-request`; a device not connected is `not-connected`.
 - **A value is at most 512 bytes** (K48), so it always fits in one message.
+  An empty value is sent without the `value` key, in either direction,
+  because libnv does not carry an empty binary (K318).
+- **`gatt-write`** (F6b2a, D177) needs the same `generation` and `handle`
+  as `gatt-read`. With `response` true it sends a Write Request and replies
+  once the device answers; with false a Write Command, replied to at once,
+  with no word from the device. A characteristic must have the Write
+  property for the one and Write Without Response for the other; a
+  descriptor can be written only with a response, and never the Client
+  Characteristic Configuration. Otherwise `not-allowed`. For now a written
+  value is at most ATT_MTU-3 octets, which depends on the device; a longer
+  one is `bad-request`.
 - **`gatt-watch` covers notifications and indications.** `bluetoothd` turns
   them on and off at the device, shares them between clients, and confirms
   indications (K19). Clients cannot write that setting themselves.

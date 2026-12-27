@@ -2429,6 +2429,38 @@ ATF_TC_BODY(gatt_found, tc)
 	if ((e = next(DAEMON_REPLY)) != NULL)
 		ATF_CHECK(e->req == 56 && e->error == EIO && e->code == 0x0a);
 
+	/* A write: its arguments to the engine, its end, its errors (F6b2a) */
+	ATF_CHECK_EQ(0, daemon_gatt_write(D, 61, id, 5, 3,
+	    (const uint8_t *)"xy", 2, true));
+	ATF_REQUIRE_EQ(1, fake.ngatt_write);
+	ATF_CHECK(fake.gatt_write_dev == n && fake.gatt_write_gen == 5 &&
+	    fake.gatt_write_handle == 3 && fake.gatt_write_response);
+	ATF_CHECK(fake.gatt_write_len == 2 &&
+	    memcmp(fake.gatt_write_value, "xy", 2) == 0);
+	ev_done(fake.gatt_write_req, 0);
+	run();
+	if ((e = next(DAEMON_REPLY)) != NULL)
+		ATF_CHECK(e->req == 61 && e->error == 0 && e->value_len == 0);
+	ATF_CHECK_EQ(0, daemon_gatt_write(D, 62, id, 5, 3, NULL, 0, false));
+	ATF_CHECK(fake.gatt_write_len == 0 && !fake.gatt_write_response);
+	ev_done(fake.gatt_write_req, EMSGSIZE);		/* too long */
+	run();
+	check_reply(62, EINVAL);
+	ATF_CHECK_EQ(0, daemon_gatt_write(D, 63, id, 5, 3, NULL, 0, true));
+	ev_done(fake.gatt_write_req, EPERM);
+	run();
+	check_reply(63, EPERM);
+	ATF_CHECK_EQ(0, daemon_gatt_write(D, 64, id, 5, 3, NULL, 0, true));
+	v = mk(ENGINE_DONE, 0);
+	v->req = fake.gatt_write_req;
+	v->error = EIO;
+	v->reason = 0x03;			/* Write Not Permitted */
+	fake_event(v);
+	run();
+	if ((e = next(DAEMON_REPLY)) != NULL)
+		ATF_CHECK(e->req == 64 && e->error == EIO && e->code == 0x03);
+	no_more();
+
 	/* Not connected, or no such device */
 	ATF_CHECK_EQ(0, daemon_gatt_list(D, 57, a.id));
 	run();
@@ -2437,6 +2469,10 @@ ATF_TC_BODY(gatt_found, tc)
 	ATF_CHECK_EQ(0, daemon_gatt_read(D, 58, none, 5, 3));
 	run();
 	check_reply(58, ENOENT);
+	ATF_CHECK_EQ(0, daemon_gatt_write(D, 65, a.id, 5, 3, NULL, 0, true));
+	run();
+	check_reply(65, ENOTCONN);
+	ATF_CHECK_EQ(4, fake.ngatt_write);
 	ATF_CHECK_EQ(1, fake.ngatt_list);
 
 	/* Disconnected at once: it is on no reconnect list */
@@ -2450,6 +2486,31 @@ ATF_TC_BODY(gatt_found, tc)
 	run();
 	check_reply(60, ENOTCONN);
 	no_more();
+	stop();
+}
+
+/* The adapter goes while a write waits: it is answered (F6b2a). */
+ATF_TC_WITHOUT_HEAD(gatt_write_adapter_gone);
+ATF_TC_BODY(gatt_write_adapter_gone, tc)
+{
+	uint8_t id[DAEMON_ID_SIZE];
+	uint32_t n;
+
+	start();
+	find_new(0x66, id);
+	ATF_CHECK_EQ(0, daemon_connect(D, 50, id));
+	n = fake.connect_dev.dev;
+	ev(ENGINE_CONNECTED, n);
+	ev_done(fake.connect_req, 0);
+	run();
+	check_reply(50, 0);
+	ATF_CHECK_EQ(0, daemon_gatt_write(D, 51, id, 5, 3,
+	    (const uint8_t *)"x", 1, true));
+	ATF_REQUIRE_EQ(1, fake.ngatt_write);
+	fake.id_error = fake.new_error = ENXIO;
+	daemon_check(D);
+	run();
+	check_reply(51, ENXIO);
 	stop();
 }
 
@@ -3651,6 +3712,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, conf_name);
 	ATF_TP_ADD_TC(tp, connecting);
 	ATF_TP_ADD_TC(tp, gatt_found);
+	ATF_TP_ADD_TC(tp, gatt_write_adapter_gone);
 	ATF_TP_ADD_TC(tp, disconnecting);
 	ATF_TP_ADD_TC(tp, device_settings);
 	ATF_TP_ADD_TC(tp, adapter_name);

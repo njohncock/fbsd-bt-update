@@ -2056,24 +2056,14 @@ ATF_TC_BODY(hid_waits_for_channel, tc)
 static int	count_done(uint32_t);
 static int	count_kind(enum engine_event_kind);
 
-/* The simulated mouse, unpaired, with a 300-octet readable value. */
+/* The simulated device as it stands, linked, unpaired. */
 static struct le *
-linked_unpaired(uint16_t *long_vh)
+link_unpaired(void)
 {
 	struct engine_device d = nokey();
-	struct sattr *svc;
-	uint8_t big[300];
 	struct le *l;
-	size_t i;
 	int c;
 
-	simmouse();
-	for (i = 0; i < sizeof(big); i++)
-		big[i] = (uint8_t)i;
-	svc = simdev_service("\xf0\xff", 2);
-	*long_vh = simdev_characteristic(GATT_PROP_READ, 0xfff1, NULL, big,
-	    sizeof(big))->handle;
-	simdev_end_service(svc);
 	l = start();
 	CALL(le_connect(l, 2, &d));
 	for (c = nchans - 1; c >= 0; c--)
@@ -2086,6 +2076,24 @@ linked_unpaired(uint16_t *long_vh)
 	ev(ENGINE_CONNECTED);
 	ev_done(2, 0);			/* no key: up is enough */
 	return (l);
+}
+
+/* The simulated mouse, unpaired, with a 300-octet readable value. */
+static struct le *
+linked_unpaired(uint16_t *long_vh)
+{
+	struct sattr *svc;
+	uint8_t big[300];
+	size_t i;
+
+	simmouse();
+	for (i = 0; i < sizeof(big); i++)
+		big[i] = (uint8_t)i;
+	svc = simdev_service("\xf0\xff", 2);
+	*long_vh = simdev_characteristic(GATT_PROP_READ, 0xfff1, NULL, big,
+	    sizeof(big))->handle;
+	simdev_end_service(svc);
+	return (link_unpaired());
 }
 
 static uint16_t
@@ -2215,6 +2223,158 @@ ATF_TC_BODY(gatt_list_read, tc)
 	le_free(l);
 }
 
+/*
+ * Writes (task F6b2a, D177), on the simulated mouse with a service of
+ * values: one taking both kinds of write, one readable only, one that
+ * says it takes writes but refuses them, and a writable descriptor.
+ */
+ATF_TC_WITHOUT_HEAD(gatt_write);
+ATF_TC_BODY(gatt_write, tc)
+{
+	const struct engine_event *e15;
+	const struct engine_attr *a;
+	struct sattr *svc, *w, *ro, *no, *desc;
+	uint8_t big[600];
+	uint32_t gen;
+	size_t n, i, j;
+	struct le *l;
+
+	simmouse();
+	svc = simdev_service("\xf0\xff", 2);
+	w = simdev_characteristic(GATT_PROP_WRITE | GATT_PROP_WRITE_NO_RSP,
+	    0xfff1, NULL, "\0", 1);
+	w->writable = 1;
+	desc = simdev_add(0x2901, "w", 1);	/* User Description */
+	desc->writable = 1;
+	ro = simdev_characteristic(GATT_PROP_READ, 0xfff2, NULL, "\0", 1);
+	ro->writable = 1;			/* the device would take it */
+	no = simdev_characteristic(GATT_PROP_WRITE, 0xfff3, NULL, "\0", 1);
+	simdev_end_service(svc);
+	l = link_unpaired();
+	CALL(le_gatt_list(l, 3, 7));
+	gatt_pump(l, -1);
+	ev_done(3, 0);
+	ATF_REQUIRE((a = le_gatt_attrs(l, 7, &n, &gen)) != NULL);
+
+	/* With a response: done once the device answers */
+	CALL(le_gatt_write(l, 4, 7, gen, w->handle,
+	    (const uint8_t *)"\x0a\x0b", 2, true));
+	run(l);
+	no_more_events();
+	gatt_pump(l, -1);
+	ev_done(4, 0);
+	ATF_CHECK(w->len == 2 && memcmp(w->value, "\x0a\x0b", 2) == 0);
+
+	/* Without: done at once, the device written all the same */
+	CALL(le_gatt_write(l, 5, 7, gen, w->handle,
+	    (const uint8_t *)"\x0c", 1, false));
+	run(l);
+	ev_done(5, 0);
+	gatt_pump(l, -1);
+	ATF_CHECK(w->len == 1 && w->value[0] == 0x0c);
+	no_more_events();
+
+	/* Empty, and the longest that fits (ATT_MTU 23 here: 20) */
+	CALL(le_gatt_write(l, 6, 7, gen, w->handle, NULL, 0, true));
+	gatt_pump(l, -1);
+	ev_done(6, 0);
+	ATF_CHECK_EQ(w->len, 0);
+	memset(big, 0x5a, sizeof(big));
+	CALL(le_gatt_write(l, 7, 7, gen, w->handle, big, 20, true));
+	gatt_pump(l, -1);
+	ev_done(7, 0);
+	ATF_CHECK_EQ(w->len, 20);
+	CALL(le_gatt_write(l, 8, 7, gen, w->handle, big, 21, true));
+	run(l);
+	ev_done(8, EMSGSIZE);
+	CALL(le_gatt_write(l, 9, 7, gen, w->handle, big, 21, false));
+	run(l);
+	ev_done(9, EMSGSIZE);
+
+	/* A descriptor: with a response only */
+	CALL(le_gatt_write(l, 10, 7, gen, desc->handle,
+	    (const uint8_t *)"xyz", 3, true));
+	gatt_pump(l, -1);
+	ev_done(10, 0);
+	ATF_CHECK(desc->len == 3 && memcmp(desc->value, "xyz", 3) == 0);
+	CALL(le_gatt_write(l, 11, 7, gen, desc->handle,
+	    (const uint8_t *)"q", 1, false));
+	run(l);
+	ev_done(11, EPERM);
+
+	/* Not as the characteristic's properties say; the device not asked */
+	CALL(le_gatt_write(l, 12, 7, gen, ro->handle,
+	    (const uint8_t *)"\x01", 1, true));
+	run(l);
+	ev_done(12, EPERM);
+	CALL(le_gatt_write(l, 13, 7, gen, ro->handle,
+	    (const uint8_t *)"\x01", 1, false));
+	run(l);
+	ev_done(13, EPERM);
+	CALL(le_gatt_write(l, 14, 7, gen, no->handle,
+	    (const uint8_t *)"\x01", 1, false));
+	run(l);
+	ev_done(14, EPERM);
+	gatt_pump(l, -1);
+	ATF_CHECK(ro->len == 1 && ro->value[0] == 0);
+
+	/* The device's refusal: Write Not Permitted (Part F 3.4.1.1) */
+	CALL(le_gatt_write(l, 15, 7, gen, no->handle,
+	    (const uint8_t *)"\x01", 1, true));
+	gatt_pump(l, -1);
+	if ((e15 = ev(ENGINE_DONE)) != NULL) {
+		ATF_CHECK_EQ(e15->req, 15);
+		ATF_CHECK_EQ(e15->error, EIO);
+		ATF_CHECK_EQ(e15->reason, 0x03);
+	}
+
+	/* Every CCC is ours; the HID Service is closed; no service */
+	for (i = j = 0; i < n; i++)
+		if (a[i].type == ENGINE_ATTR_DESCRIPTOR &&
+		    a[i].uuid16 == GATT_UUID_CCC) {
+			CALL(le_gatt_write(l, 16, 7, gen, a[i].handle,
+			    (const uint8_t *)"\x01\x00", 2, true));
+			run(l);
+			ev_done(16, EPERM);
+			j++;
+		}
+	ATF_CHECK(j > 0);
+	for (i = 0; i < n && !(a[i].type == ENGINE_ATTR_CHARACTERISTIC &&
+	    a[i].hid && (a[i].props & GATT_PROP_WRITE) != 0); i++)
+		;
+	ATF_REQUIRE(i < n);
+	CALL(le_gatt_write(l, 17, 7, gen, a[i].handle,
+	    (const uint8_t *)"\x01", 1, true));
+	run(l);
+	ev_done(17, EPERM);
+	CALL(le_gatt_write(l, 18, 7, gen, svc->handle,
+	    (const uint8_t *)"\x01", 1, true));
+	run(l);
+	ev_done(18, ENOENT);
+	CALL(le_gatt_write(l, 19, 7, gen, w->handle - 1,	/* declaration */
+	    (const uint8_t *)"\x01", 1, true));
+	run(l);
+	ev_done(19, ENOENT);
+	CALL(le_gatt_write(l, 20, 7, gen + 1, w->handle,
+	    (const uint8_t *)"\x01", 1, true));
+	run(l);
+	ev_done(20, ESTALE);
+	gatt_pump(l, -1);
+	no_more_events();
+
+	/* The link drops while a write waits: it ends with ENOTCONN */
+	CALL(le_gatt_write(l, 21, 7, gen, w->handle,
+	    (const uint8_t *)"\x01", 1, true));
+	run(l);
+	discon(l, 0x40, 0x13);
+	run(l);
+	ATF_CHECK_EQ(count_done(21), 1);
+	for (i = 0; i < (size_t)nevs; i++)
+		if (evs[i].kind == ENGINE_DONE && evs[i].req == 21)
+			ATF_CHECK_EQ(evs[i].error, ENOTCONN);
+	le_free(l);
+}
+
 ATF_TC_WITHOUT_HEAD(gatt_not_connected);
 ATF_TC_BODY(gatt_not_connected, tc)
 {
@@ -2230,6 +2390,9 @@ ATF_TC_BODY(gatt_not_connected, tc)
 	CALL(le_gatt_read(l, 4, 7, 1, 1));
 	run(l);
 	ev_done(4, ENOTCONN);
+	CALL(le_gatt_write(l, 5, 7, 1, 1, (const uint8_t *)"\x01", 1, true));
+	run(l);
+	ev_done(5, ENOTCONN);
 	ATF_CHECK(le_gatt_attrs(l, 7, &n, &gen) == NULL);
 	no_more_events();
 	le_free(l);
@@ -3494,6 +3657,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, gatt_list_read);
 	ATF_TP_ADD_TC(tp, gatt_not_connected);
 	ATF_TP_ADD_TC(tp, gatt_list_dropped);
+	ATF_TP_ADD_TC(tp, gatt_write);
 	ATF_TP_ADD_TC(tp, hid_after_pairing);
 	ATF_TP_ADD_TC(tp, hid_needs_security);
 	ATF_TP_ADD_TC(tp, hid_services);

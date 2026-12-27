@@ -6599,6 +6599,58 @@ checks the generation, the handle and the HID Service. client.md section
 5 gives `gatt-write`, `gatt-watch`, `value` and `gatt-changed`, and says a
 value is at most 512 bytes.
 
+#### K318. F6b2a: GATT writes, the code (2026-12-27, Tested on simulated devices)
+As D177, from K317. `le.c`: `le_gatt_write()` checks as `le_gatt_read()`
+does (connected, the generation, the handle in the layout and not a
+service, the HID Service closed), then the attribute: a characteristic
+needs Write (0x08) for a Write Request and Write Without Response (0x04)
+for a Write Command (Part G 3.3.1.1); a descriptor only with a request
+(Part G 4.12.3) and never a Client Characteristic Configuration (0x2902);
+else EPERM. More than ATT_MTU-3 octets is EMSGSIZE (Part F 3.4.5.1 and
+3.4.5.3). A request shares F6b1's eight waiting slots with reads and ends
+when the device answers, its ATT error as EIO with the code; a command ends
+at once. `daemon.c` gives EMSGSIZE as EINVAL (`bad-request`) and answers a
+waiting write with ENXIO when the adapter goes. `client.c`: `gatt-write`
+at Control, with five keys (the table's limit raised from four); a value
+over 512 octets is `bad-request`; `hello` lists the feature. `btctl gatt
+write DEVICE HANDLE HEX [--no-response]`. Found on the way, read in
+FreeBSD's source (`sys/contrib/libnv/bsd_nvpair.c`: `nvpair_create_binary`
+refuses size 0, and unpacking refuses a binary of size 0): libnv carries no
+empty binary, so F6b1's reply to a read of an empty value could not be
+packed and was never sent, leaving the client waiting; now an empty value
+goes without the `value` key, in a `gatt-read` reply and in `gatt-write`,
+and `btctl` reads it so (client.md corrected). Tests: `le_test`
+`gatt_write` (the simulated mouse plus a service with a value taking both
+writes, a writable descriptor, a read-only value and one the device refuses:
+both kinds written and seen on the device, empty, 20 octets and 21 refused
+at ATT_MTU 23, the descriptor, every property case, the device's 0x03, each
+CCC, a HID value, a service, a declaration, another generation, the link
+dropping with a write waiting); `gatt_not_connected` extended; `daemon_test`
+`gatt_found` extended and `gatt_write_adapter_gone`; `client_test`
+`gatt_requests` extended (an empty read, writes, an empty write, every
+error word, 513 octets, a missing key) and `levels` (`gatt-write` was
+expected unknown; now `not-permitted` for View). Built as K156, no
+warnings: `kyua test` 317 of 318, `sandbox_test:drop` skipped as before;
+the same under ASan and UBSan as K161, no sanitizer report. Sixteen
+deliberate faults, one at a time: all caught, the adapter one only after
+`gatt_write_adapter_gone` was added, and the stale one once written so that
+it compiled. `btctl`'s argument errors checked by hand. `bluetoothd`
+SHA-256 begins `84196ded6ea6d4f5`, `btctl` `eee334851d5be387`. Not run on
+the laptop.
+
+#### K319. F6b2a on the laptop: the plan (2026-12-27)
+Each root step asked first, after this is committed and pushed. (0) Stop
+`bth`, install with `tools/install-bth.sh` (`bluetoothd` and `btctl`
+change), reset the adapter with `service bluetooth restart ubt0`, start
+`bth`; the log should again say extended mode. (1) The mouse and the K580
+reconnect. (2) The phone in nRF Connect, advertising on LE 1M, its GATT
+server with a characteristic that takes both kinds of write: `btctl scan`,
+`connect`, `gatt list`; `gatt write` with a response, and the owner
+compares what nRF Connect shows; the same with `--no-response`; a write to
+a read-only value and to a CCC refused with `not-allowed`; `disconnect`.
+Nothing is written to the mouse or the K580. Way back: the previous
+binaries are in `/var/backups/bth`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

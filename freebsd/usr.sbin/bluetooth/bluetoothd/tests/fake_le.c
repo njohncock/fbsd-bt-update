@@ -276,6 +276,24 @@ le_gatt_read(struct le *l, uint32_t req, uint32_t dev, uint32_t gen,
 }
 
 int
+le_gatt_write(struct le *l, uint32_t req, uint32_t dev, uint32_t gen,
+    uint16_t handle, const uint8_t *value, size_t len, bool response)
+{
+	(void)l;
+	fake.ngatt_write++;
+	fake.gatt_write_req = req;
+	fake.gatt_write_dev = dev;
+	fake.gatt_write_gen = gen;
+	fake.gatt_write_handle = handle;
+	fake.gatt_write_len = len < sizeof(fake.gatt_write_value) ? len :
+	    sizeof(fake.gatt_write_value);
+	if (fake.gatt_write_len > 0)
+		memcpy(fake.gatt_write_value, value, fake.gatt_write_len);
+	fake.gatt_write_response = response;
+	return (0);
+}
+
+int
 le_set_name(struct le *l, const char *name)
 {
 	if (name == NULL || strlen(name) > ENGINE_NAME_MAX)

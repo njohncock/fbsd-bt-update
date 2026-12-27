@@ -107,8 +107,9 @@ minute `btctl` gives up with `unreachable`. Ctrl-C stops waiting.
 
 ## Reading a device's services
 
-**Status: tested on simulated devices only (F6b1); the laptop test is to
-come.** Any connected BLE device can be looked at, paired or not. A device
+**Status: listing and reading tested on the laptop (F6b1, K315); writing
+tested on simulated devices only (F6b2a), the laptop test to come.** Any
+connected BLE device can be looked at, paired or not. A device
 that is only found, such as a sensor that needs no pairing, is connected by
 the ID `btctl scan` shows; nothing is saved for it, and it is forgotten a
 minute after its link ends:
@@ -139,6 +140,21 @@ btctl gatt read "Mouse" 0x0030
 It is shown in hex, and as text if every byte is printable. A device can
 refuse: `device-error` with its ATT error, or `needs-pairing` if it wants a
 paired or encrypted link.
+
+**To write one value,** as hex digits, two for each octet:
+
+```sh
+btctl gatt write "Sensor" 0x002a 0a1b
+btctl gatt write "Sensor" 0x002a 01 --no-response
+```
+
+The first waits for the device to say it took the value; with
+`--no-response` the value is sent and nothing comes back, as for a
+characteristic marked `write-without-response`. `bluetoothd` refuses with
+`not-allowed` a write the characteristic does not allow, one in a HID
+Service, and the descriptors that turn notifications on and off (it keeps
+those for itself). A value can be up to 20 octets on every device, and more
+on one that agrees to a larger ATT_MTU; longer values are not yet sent.
 
 ## A name of your own
 

@@ -131,6 +131,12 @@ struct fake {
 	int			ngatt_read;
 	uint32_t		gatt_read_req, gatt_read_dev, gatt_read_gen;
 	uint16_t		gatt_read_handle;
+	int			ngatt_write;
+	uint32_t		gatt_write_req, gatt_write_dev, gatt_write_gen;
+	uint16_t		gatt_write_handle;
+	uint8_t			gatt_write_value[600];
+	size_t			gatt_write_len;
+	bool			gatt_write_response;
 };
 
 extern struct fake	fake;

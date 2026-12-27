@@ -98,7 +98,8 @@ usage(void)
 	    "       btctl adapter ssp on|off\n"
 	    "       btctl refresh [resume]\n"
 	    "       btctl gatt list device\n"
-	    "       btctl gatt read device handle\n");
+	    "       btctl gatt read device handle\n"
+	    "       btctl gatt write device handle hex [--no-response]\n");
 	exit(2);
 }
 
@@ -862,7 +863,9 @@ cmd_gatt_read(const char *dev, const char *handle)
 		errx(1, "gatt read: %s (ATT error 0x%02jx)", word,
 		    (uintmax_t)nvlist_get_number(r, "code"));
 	check(word, "gatt read");
-	v = nvlist_get_binary(r, "value", &n);
+	n = 0;			/* no key: an empty value */
+	v = nvlist_exists_binary(r, "value") ?
+	    nvlist_get_binary(r, "value", &n) : NULL;
 	text = n > 0;
 	for (i = 0; i < n; i++) {
 		printf("%s%02x", i == 0 ? "" : " ", v[i]);
@@ -872,6 +875,50 @@ cmd_gatt_read(const char *dev, const char *handle)
 	if (text)
 		printf("  \"%.*s\"", (int)n, (const char *)v);
 	printf("%s\n", n == 0 ? "(empty)" : "");
+	nvlist_destroy(r);
+}
+
+/*
+ * A value given as hex digits, two for each octet, such as 0a1b; empty
+ * for none.  At most 512 octets (K48).
+ */
+static void
+cmd_gatt_write(const char *dev, const char *handle, const char *hex,
+    bool response)
+{
+	char id[MATCH_ID_LEN + 1], *end, *word;
+	uint8_t v[512];
+	nvlist_t *req, *r;
+	unsigned long h;
+	uint64_t gen;
+	size_t i, n;
+
+	h = strtoul(handle, &end, 0);
+	if (*handle == '\0' || *end != '\0' || h == 0 || h > 0xffff)
+		errx(1, "%s: not a handle (1 to 0xffff)", handle);
+	n = strlen(hex);
+	if (n % 2 != 0 || n / 2 > sizeof(v) ||
+	    strspn(hex, "0123456789abcdefABCDEF") != n)
+		errx(1, "%s: not a value (hex digits, two for each octet, "
+		    "at most %zu octets)", hex, sizeof(v));
+	for (i = 0; i < n / 2; i++)
+		v[i] = (uint8_t)((digittoint(hex[2 * i]) << 4) |
+		    digittoint(hex[2 * i + 1]));
+	resolve(dev, id);
+	gen = each_attr(id, NULL, NULL);
+	req = request("gatt-write");
+	nvlist_add_string(req, "device", id);
+	nvlist_add_number(req, "generation", gen);
+	nvlist_add_number(req, "handle", h);
+	if (n > 0)		/* no key: an empty value */
+		nvlist_add_binary(req, "value", v, n / 2);
+	nvlist_add_bool(req, "response", response);
+	word = call(req, &r);
+	if (strcmp(word, "device-error") == 0 ||
+	    strcmp(word, "needs-pairing") == 0)
+		errx(1, "gatt write: %s (ATT error 0x%02jx)", word,
+		    (uintmax_t)nvlist_get_number(r, "code"));
+	check(word, "gatt write");
 	nvlist_destroy(r);
 }
 
@@ -1091,6 +1138,10 @@ main(int argc, char *argv[])
 	else if (strcmp(argv[1], "gatt") == 0 && argc == 5 &&
 	    strcmp(argv[2], "read") == 0)
 		cmd_gatt_read(argv[3], argv[4]);
+	else if (strcmp(argv[1], "gatt") == 0 && (argc == 6 || (argc == 7 &&
+	    strcmp(argv[6], "--no-response") == 0)) &&
+	    strcmp(argv[2], "write") == 0)
+		cmd_gatt_write(argv[3], argv[4], argv[5], argc == 6);
 	else if (strcmp(argv[1], "refresh") == 0 && (argc == 2 ||
 	    (argc == 3 && strcmp(argv[2], "resume") == 0)))
 		cmd_refresh(argc == 3 ? "resume" : "adapters");

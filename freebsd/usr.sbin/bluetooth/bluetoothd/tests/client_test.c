@@ -414,8 +414,14 @@ ATF_TC_BODY(levels, tc)
 	ATF_CHECK_EQ(0, fake.nscan);
 	ATF_CHECK_EQ(0, fake.npair);
 	ATF_CHECK_EQ(0, fake.nconnect);
-	put(v, req(40, "gatt-write"));	/* F6b2 */
-	expect_done(v, 40, "unknown-op");
+	r = req(40, "gatt-write");		/* Control (F6b2a) */
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_number(r, "generation", 1);
+	nvlist_add_number(r, "handle", 3);
+	nvlist_add_bool(r, "response", true);
+	put(v, r);
+	expect_done(v, 40, "not-permitted");
+	ATF_CHECK_EQ(0, fake.ngatt_write);
 
 	/* Root: all of them. */
 	a = conn(0);
@@ -742,6 +748,36 @@ ATF_TC_BODY(device_requests, tc)
 	teardown();
 }
 
+/* A GATT write whose engine request ends with this error and code. */
+static void
+gatt_write_fails(int a, uint64_t id, int error, uint8_t code,
+    const char *word)
+{
+	struct engine_event e;
+	nvlist_t *r, *m;
+
+	r = req(id, "gatt-write");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_number(r, "generation", 9);
+	nvlist_add_number(r, "handle", 3);
+	nvlist_add_binary(r, "value", "\x01", 1);
+	nvlist_add_bool(r, "response", true);
+	put(a, r);
+	turn();
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_DONE;
+	e.req = fake.gatt_write_req;
+	e.error = error;
+	e.reason = code;
+	fake_event(&e);
+	if ((m = expect(a, id, word)) != NULL) {
+		ATF_CHECK_EQ(error == EIO, nvlist_exists_number(m, "code"));
+		if (nvlist_exists_number(m, "code"))
+			ATF_CHECK_EQ(code, nvlist_get_number(m, "code"));
+		nvlist_destroy(m);
+	}
+}
+
 /* A GATT read whose engine request ends with this error and code. */
 static void
 gatt_read_fails(int a, uint64_t id, int error, uint8_t code,
@@ -910,6 +946,82 @@ ATF_TC_BODY(gatt_requests, tc)
 	nvlist_add_string(r, "device", "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2");
 	put(a, r);
 	expect_done(a, 15, "no-device");
+	nothing(a);
+
+	/* An empty value read: the reply has no value key (libnv) */
+	r = req(16, "gatt-read");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_number(r, "generation", 9);
+	nvlist_add_number(r, "handle", 3);
+	put(a, r);
+	turn();
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_GATT_VALUE;
+	e.req = fake.gatt_read_req;
+	e.dev = fake.connect_dev.dev;
+	fake_event(&e);
+	ev_done(fake.gatt_read_req, 0);
+	if ((m = expect(a, 16, "ok")) != NULL) {
+		ATF_CHECK(!nvlist_exists(m, "value"));
+		nvlist_destroy(m);
+	}
+
+	/* Writes (task F6b2a, D177) */
+	r = req(17, "gatt-write");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_number(r, "generation", 9);
+	nvlist_add_number(r, "handle", 3);
+	nvlist_add_binary(r, "value", "\x0a\x0b", 2);
+	nvlist_add_bool(r, "response", true);
+	put(a, r);
+	turn();
+	ATF_REQUIRE_EQ(1, fake.ngatt_write);
+	ATF_CHECK(fake.gatt_write_gen == 9 && fake.gatt_write_handle == 3 &&
+	    fake.gatt_write_response && fake.gatt_write_len == 2 &&
+	    memcmp(fake.gatt_write_value, "\x0a\x0b", 2) == 0);
+	nothing(a);
+	ev_done(fake.gatt_write_req, 0);
+	if ((m = expect(a, 17, "ok")) != NULL) {
+		ATF_CHECK(!nvlist_exists(m, "value"));
+		nvlist_destroy(m);
+	}
+	r = req(18, "gatt-write");		/* empty: no value key */
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_number(r, "generation", 9);
+	nvlist_add_number(r, "handle", 3);
+	nvlist_add_bool(r, "response", false);
+	put(a, r);
+	turn();
+	ATF_REQUIRE_EQ(2, fake.ngatt_write);
+	ATF_CHECK(fake.gatt_write_len == 0 && !fake.gatt_write_response);
+	ev_done(fake.gatt_write_req, 0);
+	expect_done(a, 18, "ok");
+	gatt_write_fails(a, 19, EPERM, 0, "not-allowed");
+	gatt_write_fails(a, 20, EMSGSIZE, 0, "bad-request");
+	gatt_write_fails(a, 21, ESTALE, 0, "stale");
+	gatt_write_fails(a, 22, EIO, 0x03, "device-error");
+	gatt_write_fails(a, 23, EIO, 0x05, "needs-pairing");
+	ATF_CHECK_EQ(7, fake.ngatt_write);
+	r = req(24, "gatt-write");		/* 513 octets */
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_number(r, "generation", 9);
+	nvlist_add_number(r, "handle", 3);
+	{
+		uint8_t big[513];
+
+		memset(big, 0x5a, sizeof(big));
+		nvlist_add_binary(r, "value", big, sizeof(big));
+	}
+	nvlist_add_bool(r, "response", true);
+	put(a, r);
+	expect_done(a, 24, "bad-request");
+	r = req(25, "gatt-write");		/* no response key */
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_number(r, "generation", 9);
+	nvlist_add_number(r, "handle", 3);
+	put(a, r);
+	expect_done(a, 25, "bad-request");
+	ATF_CHECK_EQ(7, fake.ngatt_write);
 	nothing(a);
 	close(a);
 	teardown();

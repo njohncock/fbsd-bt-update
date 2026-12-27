@@ -182,7 +182,7 @@ struct conn {
 	int			disc_pending, disc_error, disc_phase;
 	uint32_t		list_req[4];	/* waiting for it */
 	int			nlist;
-	struct gread {
+	struct gread {			/* a read or a write */
 		struct conn	*c;
 		uint32_t	 req;	/* 0: free */
 	}			reads[8];
@@ -1663,6 +1663,27 @@ gatt_read_done(void *arg, int error, const uint8_t *v, size_t len)
 	queue(c->l, &e);
 }
 
+/* A write with a response ends (task F6b2a, D177). */
+static void
+gatt_write_done(void *arg, int error)
+{
+	struct gread *x = arg;
+	struct conn *c = x->c;
+	struct engine_event e;
+
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_DONE;
+	e.req = x->req;
+	e.dev = c->d.dev;
+	x->req = 0;
+	if (error > 0 && error <= 0xff) {
+		e.error = EIO;
+		e.reason = (uint8_t)error;	/* the device's */
+	} else if (error != 0)
+		e.error = error == GATT_ERR_TIMEOUT ? ETIMEDOUT : ENOTCONN;
+	queue(c->l, &e);
+}
+
 /* The link goes: what waits on its GATT client ends with ENOTCONN. */
 static void
 gatt_end(struct conn *c)
@@ -1714,6 +1735,72 @@ le_gatt_read(struct le *l, uint32_t req, uint32_t dev, uint32_t gen,
 	x->c = c;
 	x->req = req;
 	if (gatt_read(c->gc, handle, gatt_read_done, x) != 0) {
+		x->req = 0;
+		done(l, req, ENOTCONN);
+	}
+	return (0);
+}
+
+/*
+ * A client's write (task F6b2a, D177): the checks of le_gatt_read(), then
+ * what the attribute allows.  A characteristic needs Write for a Write
+ * Request and Write Without Response for a Write Command (Vol 3 Part G
+ * 3.3.1.1); a descriptor is written only with a request (Part G 4.12.3),
+ * and never the Client Characteristic Configuration, which is ours.
+ */
+int
+le_gatt_write(struct le *l, uint32_t req, uint32_t dev, uint32_t gen,
+    uint16_t handle, const uint8_t *value, size_t len, bool response)
+{
+	static const uint8_t none[1];
+	const struct engine_attr *a;
+	struct conn *c;
+	struct gread *x;
+	size_t i;
+
+	if ((c = conn_by_dev(l, dev)) == NULL || c->gc == NULL) {
+		done(l, req, ENOTCONN);
+		return (0);
+	}
+	if (c->gen == 0 || c->disc || gen != c->gen) {
+		done(l, req, ESTALE);
+		return (0);
+	}
+	for (i = 0; i < c->nattrs && c->attrs[i].handle != handle; i++)
+		;
+	if (i == c->nattrs || c->attrs[i].type == ENGINE_ATTR_SERVICE) {
+		done(l, req, ENOENT);
+		return (0);
+	}
+	a = &c->attrs[i];
+	if (a->hid || (a->type == ENGINE_ATTR_CHARACTERISTIC &&
+	    (a->props & (response ? GATT_PROP_WRITE :
+	    GATT_PROP_WRITE_NO_RSP)) == 0) ||
+	    (a->type == ENGINE_ATTR_DESCRIPTOR &&
+	    (!response || a->uuid16 == GATT_UUID_CCC))) {
+		done(l, req, EPERM);
+		return (0);
+	}
+	/* Part F 3.4.5.1 and 3.4.5.3: at most ATT_MTU-3 octets */
+	if (len > (size_t)gatt_mtu(c->gc) - 3) {
+		done(l, req, EMSGSIZE);
+		return (0);
+	}
+	if (len == 0)
+		value = none;
+	if (!response) {
+		done(l, req, gatt_write_cmd(c->gc, handle, value, len) == 0 ?
+		    0 : ENOTCONN);
+		return (0);
+	}
+	for (i = 0; i < nitems(c->reads) && c->reads[i].req != 0; i++)
+		;
+	if (i == nitems(c->reads))
+		return (EBUSY);
+	x = &c->reads[i];
+	x->c = c;
+	x->req = req;
+	if (gatt_write(c->gc, handle, value, len, gatt_write_done, x) != 0) {
 		x->req = 0;
 		done(l, req, ENOTCONN);
 	}

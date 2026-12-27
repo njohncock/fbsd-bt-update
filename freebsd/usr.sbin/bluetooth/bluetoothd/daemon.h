@@ -173,10 +173,12 @@ int		 daemon_pin(struct daemon *d, uint32_t req, const char *pin,
  * GATT for clients (task F6b1, D169).  daemon_gatt_list() replies once
  * the connected device's whole layout is known; daemon_gatt_attrs() then
  * gives it, with its generation.  daemon_gatt_read()'s reply carries the
- * value.  Errors: ENOENT (no such device), ENOTCONN (not connected),
- * ESTALE (another generation), EINVAL (no such handle), EPERM (inside a
- * HID Service), ETIMEDOUT, EIO (the device's ATT error in code), and
- * ENXIO and ENETDOWN as for all.
+ * value.  daemon_gatt_write() writes one, with a Write Request or, without
+ * response, a Write Command (task F6b2a, D177).  Errors: ENOENT (no such
+ * device), ENOTCONN (not connected), ESTALE (another generation), EINVAL
+ * (no such handle, or a value too long to write), EPERM (inside a HID
+ * Service, or a write the attribute does not allow), ETIMEDOUT, EIO (the
+ * device's ATT error in code), and ENXIO and ENETDOWN as for all.
  */
 int		 daemon_gatt_list(struct daemon *d, uint32_t req,
 		    const uint8_t id[DAEMON_ID_SIZE]);
@@ -185,6 +187,10 @@ const struct engine_attr *daemon_gatt_attrs(struct daemon *d,
 int		 daemon_gatt_read(struct daemon *d, uint32_t req,
 		    const uint8_t id[DAEMON_ID_SIZE], uint32_t gen,
 		    uint16_t handle);
+int		 daemon_gatt_write(struct daemon *d, uint32_t req,
+		    const uint8_t id[DAEMON_ID_SIZE], uint32_t gen,
+		    uint16_t handle, const uint8_t *value, size_t len,
+		    bool response);
 /* Ends a pairing or a connect not yet replied to; ENOENT if none. */
 int		 daemon_cancel(struct daemon *d, uint32_t req);
 int		 daemon_forget(struct daemon *d, uint32_t req,

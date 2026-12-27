@@ -52,10 +52,11 @@
 #include "log.h"
 
 #define	READS_MAX	64	/* messages from one client in one turn */
+#define	VALUE_MAX	512	/* an ATT value (K48) */
 
 enum level { VIEW, CONTROL };
 enum rkind { R_SCAN, R_PAIR, R_FORGET, R_CONNECT, R_DISCONNECT, R_SET,
-    R_ADAPTER, R_GATT_LIST, R_GATT_READ };
+    R_ADAPTER, R_GATT_LIST, R_GATT_READ, R_GATT_WRITE };
 
 struct msg {
 	STAILQ_ENTRY(msg)	next;
@@ -512,7 +513,7 @@ struct key {
 struct op {
 	const char	*name;
 	enum level	 level;		/* section 3: checked in one place */
-	struct key	 keys[4];
+	struct key	 keys[5];
 };
 
 static const struct op ops[] = {
@@ -548,6 +549,12 @@ static const struct op ops[] = {
 	{ "gatt-read", CONTROL, { { "device", NV_TYPE_STRING, true },
 	    { "generation", NV_TYPE_NUMBER, true },
 	    { "handle", NV_TYPE_NUMBER, true } } },
+	/* Task F6b2a, D177 */
+	{ "gatt-write", CONTROL, { { "device", NV_TYPE_STRING, true },
+	    { "generation", NV_TYPE_NUMBER, true },
+	    { "handle", NV_TYPE_NUMBER, true },
+	    { "value", NV_TYPE_BINARY, false },	/* none: empty */
+	    { "response", NV_TYPE_BOOL, true } } },
 };
 
 /* Every key known and of its type, every required one there. */
@@ -702,7 +709,8 @@ op_hello(struct clients *c, struct client *cl, uint64_t id,
 {
 	static const char *features[] = { "devices", "watch", "scan", "pair",
 	    "forget", "connect", "disconnect", "device-set", "adapters",
-	    "adapter-set", "refresh", "gatt-list", "gatt-read" };
+	    "adapter-set", "refresh", "gatt-list", "gatt-read",
+	    "gatt-write" };
 	nvlist_t *r;
 
 	if (nvlist_get_number(nvl, "version") != CLIENT_VERSION) {
@@ -1071,7 +1079,8 @@ gatt_reply(struct clients *c, struct client *cl, const struct req *r,
 	nvl = reply_new(r->id, gatt_word(ev->error, ev->code));
 	if (ev->error == EIO && ev->code != 0)
 		nvlist_add_number(nvl, "code", ev->code);
-	if (ev->error == 0 && r->kind == R_GATT_READ)
+	/* libnv carries no empty binary, so an empty value has no key */
+	if (ev->error == 0 && r->kind == R_GATT_READ && ev->value_len > 0)
 		nvlist_add_binary(nvl, "value", ev->value, ev->value_len);
 	if (ev->error == 0 && r->kind == R_GATT_LIST) {
 		if ((a = daemon_gatt_attrs(c->d, r->dev, &n, &gen)) == NULL) {
@@ -1100,6 +1109,8 @@ op_gatt(struct clients *c, struct client *cl, uint64_t id,
 {
 	uint8_t dev[DAEMON_ID_SIZE];
 	uint64_t gen = 0, handle = 0;
+	const void *value = NULL;
+	size_t len = 0;
 	struct req *r;
 	int error;
 
@@ -1107,7 +1118,15 @@ op_gatt(struct clients *c, struct client *cl, uint64_t id,
 		reply(c, cl, id, "bad-request");
 		return;
 	}
-	if (kind == R_GATT_READ) {
+	/* libnv carries no empty binary, so an empty value has no key */
+	if (kind == R_GATT_WRITE && nvlist_exists_binary(nvl, "value")) {
+		value = nvlist_get_binary(nvl, "value", &len);
+		if (len > VALUE_MAX) {
+			reply(c, cl, id, "bad-request");
+			return;
+		}
+	}
+	if (kind == R_GATT_READ || kind == R_GATT_WRITE) {
 		gen = nvlist_get_number(nvl, "generation");
 		handle = nvlist_get_number(nvl, "handle");
 		if (gen == 0 || gen > UINT32_MAX || handle == 0 ||
@@ -1124,9 +1143,15 @@ op_gatt(struct clients *c, struct client *cl, uint64_t id,
 	if (nvlist_exists_number(nvl, "from"))
 		r->from = (size_t)MIN(nvlist_get_number(nvl, "from"),
 		    ENGINE_ATTRS_MAX);
-	error = kind == R_GATT_LIST ? daemon_gatt_list(c->d, r->num, dev) :
-	    daemon_gatt_read(c->d, r->num, dev, (uint32_t)gen,
-	    (uint16_t)handle);
+	if (kind == R_GATT_LIST)
+		error = daemon_gatt_list(c->d, r->num, dev);
+	else if (kind == R_GATT_READ)
+		error = daemon_gatt_read(c->d, r->num, dev, (uint32_t)gen,
+		    (uint16_t)handle);
+	else
+		error = daemon_gatt_write(c->d, r->num, dev, (uint32_t)gen,
+		    (uint16_t)handle, value, len,
+		    nvlist_get_bool(nvl, "response"));
 	if (error != 0) {
 		r->used = false;
 		reply(c, cl, id, error == EBUSY ? "limit" : "failed");
@@ -1213,10 +1238,12 @@ request(struct clients *c, struct client *cl, const uint8_t *buf, size_t len)
 		op_adapter_set(c, cl, id, nvl);
 	else if (strcmp(op->name, "refresh") == 0)
 		op_refresh(c, cl, id, nvl);
-	else if (strcmp(op->name, "gatt-list") == 0 ||
-	    strcmp(op->name, "gatt-read") == 0)
-		op_gatt(c, cl, id, nvl, op->name[5] == 'l' ? R_GATT_LIST :
-		    R_GATT_READ);
+	else if (strcmp(op->name, "gatt-list") == 0)
+		op_gatt(c, cl, id, nvl, R_GATT_LIST);
+	else if (strcmp(op->name, "gatt-read") == 0)
+		op_gatt(c, cl, id, nvl, R_GATT_READ);
+	else if (strcmp(op->name, "gatt-write") == 0)
+		op_gatt(c, cl, id, nvl, R_GATT_WRITE);
 	else
 		op_cancel(c, cl, id, nvl);
 out:
@@ -1463,7 +1490,8 @@ clients_event(void *arg, const struct daemon_event *ev)
 		}
 		if ((r = req_by_num(c, ev->req, &cl)) == NULL)
 			break;
-		if (r->kind == R_GATT_LIST || r->kind == R_GATT_READ) {
+		if (r->kind == R_GATT_LIST || r->kind == R_GATT_READ ||
+		    r->kind == R_GATT_WRITE) {
 			gatt_reply(c, cl, r, ev);
 			r->used = false;
 			break;

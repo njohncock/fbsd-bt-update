@@ -88,7 +88,8 @@ struct dev {
 };
 
 enum ekind { E_START, E_SCAN, E_RECONNECT, E_PAIR, E_SEND, E_DISCONNECT,
-    E_CONNECT, E_CLASSIC_START, E_CLASSIC_SCAN, E_GATT_LIST, E_GATT_READ };
+    E_CONNECT, E_CLASSIC_START, E_CLASSIC_SCAN, E_GATT_LIST, E_GATT_READ,
+    E_GATT_WRITE };
 
 struct ereq {
 	bool		used;
@@ -840,7 +841,7 @@ detach(struct daemon *d)
 		copy = *r;
 		r->used = false;
 		if (copy.kind == E_SCAN || copy.kind == E_CONNECT ||
-		    copy.kind == E_GATT_LIST ||
+		    copy.kind == E_GATT_LIST || copy.kind == E_GATT_WRITE ||
 		    (copy.kind == E_GATT_READ && !copy.answered))
 			reply(d, copy.req, ENXIO);
 		else if (copy.kind == E_PAIR && d->p.active &&
@@ -1334,7 +1335,7 @@ gatt_done(struct daemon *d, const struct ereq *r, const struct engine_event *ev)
 	e.error = ev->error;
 	if (d->le == NULL)
 		e.error = ENXIO;
-	else if (e.error == ENOENT)
+	else if (e.error == ENOENT || e.error == EMSGSIZE)
 		e.error = EINVAL;
 	else if (e.error == EIO)
 		e.code = ev->reason;
@@ -1463,6 +1464,7 @@ done(struct daemon *d, const struct engine_event *ev)
 		break;
 	case E_GATT_LIST:
 	case E_GATT_READ:
+	case E_GATT_WRITE:
 		if (!copy.answered)
 			gatt_done(d, &copy, ev);
 		break;
@@ -2110,6 +2112,27 @@ daemon_gatt_read(struct daemon *d, uint32_t req,
 	r->req = req;
 	r->dev = v->num;
 	if ((error = le_gatt_read(d->le, r->num, v->num, gen, handle)) != 0)
+		r->used = false;
+	return (error);
+}
+
+int
+daemon_gatt_write(struct daemon *d, uint32_t req,
+    const uint8_t id[DAEMON_ID_SIZE], uint32_t gen, uint16_t handle,
+    const uint8_t *value, size_t len, bool response)
+{
+	struct ereq *r;
+	struct dev *v;
+	int error;
+
+	if ((v = gatt_dev(d, req, id)) == NULL)
+		return (0);
+	if ((r = ereq_new(d, E_GATT_WRITE)) == NULL)
+		return (ENOMEM);
+	r->req = req;
+	r->dev = v->num;
+	if ((error = le_gatt_write(d->le, r->num, v->num, gen, handle, value,
+	    len, response)) != 0)
 		r->used = false;
 	return (error);
 }
