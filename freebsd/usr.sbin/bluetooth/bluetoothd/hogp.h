@@ -133,6 +133,16 @@ int		 hogp_start_cached(struct hogp *h, const uint8_t *cache,
 		    size_t len);
 int		 hogp_discovered(const struct hogp *h);
 size_t		 hogp_cache(const struct hogp *h, uint8_t *buf, size_t size);
+
+/*
+ * After a setup from the cache, reads the Report Maps and Report
+ * References again (store.md section 5): cb(arg, 1) if they differ, just
+ * before it discovers the device again and calls ready() again, or
+ * cb(arg, 0).  -1 if the last setup was not one from the cache.  The
+ * hogp must not be freed before cb is called.
+ */
+typedef void	hogp_verify_cb(void *arg, int changed);
+int		 hogp_verify(struct hogp *h, hogp_verify_cb *cb, void *arg);
 const struct hogp_info *hogp_info(const struct hogp *h);
 
 /* Service index, or NULL if there is none with that index. */

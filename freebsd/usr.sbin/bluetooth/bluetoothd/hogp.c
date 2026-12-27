@@ -139,6 +139,9 @@ struct hogp {
 	struct gatt_sub		*sc_sub;
 	int			 from_cache;	/* this setup was not discovery */
 	int			 stale;		/* Service Changed came */
+	int			 v_pending, v_differs, v_broken;	/* verify */
+	hogp_verify_cb		*v_cb;
+	void			*v_arg;
 };
 
 static void	next_phase(struct hogp *h);
@@ -841,10 +844,11 @@ rediscover(struct hogp *h)
  * The cache, little-endian: "BTHC", version 1, flags (bit 0: a hash),
  * the hash, the Service Changed value and CCC handles, nservices,
  * have_battery, the PnP ID (have, source, vendor, product, version);
- * nhids, and for each: bcdHID, country, flags, the Report Map's length
- * and bytes; nreports, and for each usable one: its service, value
- * handle, CCC handle, properties, Report ID and type; then FNV-1 of all
- * before it.  Read back only if every part holds.
+ * nhids, and for each: bcdHID, country, flags, the Report Map's value
+ * handle, length and bytes; nreports, and for each usable one: its
+ * service, value handle, CCC handle, Report Reference handle,
+ * properties, Report ID and type; then FNV-1 of all before it.  Read
+ * back only if every part holds.
  */
 #define	CACHE_MAGIC	"BTHC"
 #define	CACHE_VERSION	1
@@ -913,6 +917,7 @@ hogp_cache(const struct hogp *h, uint8_t *buf, size_t size)
 		put16(&b, hid->info.bcd_hid);
 		put8(&b, hid->info.country_code);
 		put8(&b, hid->info.flags);
+		put16(&b, hid->map_vh);
 		put16(&b, hid->map != NULL ?
 		    (uint16_t)hid->info.report_map_len : 0);
 		if (hid->map != NULL)
@@ -928,6 +933,7 @@ hogp_cache(const struct hogp *h, uint8_t *buf, size_t size)
 		put8(&b, (uint8_t)r->hid->index);
 		put16(&b, r->vh);
 		put16(&b, r->cccd);
+		put16(&b, r->ref);
 		put8(&b, r->props);
 		put8(&b, r->id);
 		put8(&b, r->type);
@@ -1015,6 +1021,7 @@ load(struct hogp *h, const uint8_t *cache, size_t len)
 		hid->info.bcd_hid = take16(&c);
 		hid->info.country_code = take8(&c);
 		hid->info.flags = take8(&c);
+		hid->map_vh = take16(&c);
 		ml = take16(&c);
 		if (ml > GATT_MAX_VALUE || (v = take(&c, ml)) == NULL)
 			goto bad;
@@ -1037,6 +1044,7 @@ load(struct hogp *h, const uint8_t *cache, size_t len)
 		r->hid = &h->hids[v[0]];
 		r->vh = take16(&c);
 		r->cccd = take16(&c);
+		r->ref = take16(&c);
 		r->props = take8(&c);
 		r->id = take8(&c);
 		r->type = take8(&c);
@@ -1085,5 +1093,89 @@ hogp_start_cached(struct hogp *h, const uint8_t *cache, size_t len)
 		START(h, gatt_read_uuid(h->gc, 0x0001, 0xffff,
 		    UUID_DATABASE_HASH, on_check, h));
 	done(h, 0);
+	return (0);
+}
+
+/*
+ * The check of a setup from the cache (store.md section 5, D147): the
+ * Database Hash leaves out the Report Map and Report References (K54),
+ * so they are read again, once the device is in use.
+ */
+static void
+verify_one(struct hogp *h)
+{
+
+	if (--h->v_pending > 0)
+		return;
+	if (!h->v_broken && h->v_differs && h->phase == PH_DONE) {
+		h->v_cb(h->v_arg, 1);
+		h->from_cache = 0;
+		rediscover(h);
+	} else
+		h->v_cb(h->v_arg, 0);
+}
+
+static void
+on_verify_map(void *arg, int error, const uint8_t *val, size_t len)
+{
+	struct hhid *hid = arg;
+
+	if (error < 0)
+		hid->h->v_broken = 1;
+	else if (error != 0 || len != hid->info.report_map_len ||
+	    memcmp(val, hid->map, len) != 0)
+		hid->h->v_differs = 1;
+	verify_one(hid->h);
+}
+
+static void
+on_verify_ref(void *arg, int error, const uint8_t *val, size_t len)
+{
+	struct hreport *r = arg;
+
+	if (error < 0)
+		r->hid->h->v_broken = 1;
+	else if (error != 0 || len != 2 || val[0] != r->id ||
+	    val[1] != r->type)
+		r->hid->h->v_differs = 1;
+	verify_one(r->hid->h);
+}
+
+/* One read; a handle the cache lacks counts as a difference. */
+static void
+verify_read(struct hogp *h, uint16_t handle, gatt_read_cb *cb, void *what)
+{
+
+	if (handle == 0) {
+		h->v_differs = 1;
+		return;
+	}
+	h->v_pending++;
+	if (gatt_read(h->gc, handle, cb, what) != 0) {
+		h->v_pending--;
+		h->v_broken = 1;
+	}
+}
+
+int
+hogp_verify(struct hogp *h, hogp_verify_cb *cb, void *arg)
+{
+	int i;
+
+	if (h->phase != PH_DONE || !h->from_cache ||
+	    h->ended_in != PH_NOTIFICATIONS || h->v_pending > 0)
+		return (-1);
+	h->v_cb = cb;
+	h->v_arg = arg;
+	h->v_differs = h->v_broken = 0;
+	h->v_pending = 1;		/* held until all are started */
+	for (i = 0; i < h->nhids; i++)
+		if (h->hids[i].map != NULL)
+			verify_read(h, h->hids[i].map_vh, on_verify_map,
+			    &h->hids[i]);
+	for (i = 0; i < h->nreports; i++)
+		verify_read(h, h->reports[i].ref, on_verify_ref,
+		    &h->reports[i]);
+	verify_one(h);
 	return (0);
 }

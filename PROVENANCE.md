@@ -5410,6 +5410,33 @@ too small). The tests' simulated device first had to answer what
 plain and under ASan and UBSan with no reports. Not yet used by the
 engine or the daemon.
 
+#### K268. F4b, part 2: the cache in the engine (2026-12-27, Tested with the simulated device)
+As D147. The cache does not travel in events, which are copied whole
+into the engine's queue: `le.c` keeps one cache for each paired device
+(at most `HCI_RECONNECT_MAX`), `le_cache_set()` gives or takes one, and
+`ENGINE_CACHE` says one changed, the daemon then fetching it with
+`le_cache_get()` (engine.md section 4 reworded). At "secured", a paired
+device's cache is used if `hogp_start_cached()` accepts it; one it
+refuses is dropped and told. After a setup that worked, a discovery's
+cache is kept and told; a setup from a cache the daemon gave, not yet
+checked in this run of the engine, is checked by `hogp_verify()` (new in
+`hogp.c`): every Report Map and Report Reference read again and compared
+(store.md section 5, K54), a difference making HOGP discover the device
+again and call `ready()` again. The engine is made anew each time the
+adapter attaches, so the check also follows each resume. For the check
+the cache also holds each Report Map's and Report Reference's handle;
+nothing had been saved in the format before. Unpaired devices get no
+cache (D146). Tests: `hogp_test:cache_verify` (unchanged; another map;
+another Report ID; not after a discovery, nor twice at once);
+`le_test:hid_cache` (made and told after discovery; next connection 5
+requests, all writes; a cache given by the daemon checked once with
+reads, then trusted; one that is not a cache dropped, told, discovered,
+made again the same; taken away; bad arguments) and
+`le_test:hid_cache_unpaired`. `le_test`'s event helpers pass over
+`ENGINE_CACHE` unless asked for it. 241 of 242 pass, plain and under
+ASan and UBSan with no reports. The daemon does not yet save or give
+caches.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

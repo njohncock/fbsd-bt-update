@@ -188,7 +188,17 @@ struct le {
 
 	struct engine_event	*ev;
 	size_t			 nev, evcap;
+
+	/* GATT caches, one for each paired device (F4b) */
+	struct lcache {
+		uint32_t	 dev;		/* 0: free */
+		bool		 checked;	/* this run, or made in it */
+		size_t		 len;
+		uint8_t		*buf;
+	}			 caches[HCI_RECONNECT_MAX];
 };
+
+_Static_assert(ENGINE_CACHE_MAX == HOGP_CACHE_MAX, "cache sizes");
 
 static void	on_le_connected(void *, const struct hci_le_conn *);
 static void	on_disconnected(void *, uint16_t, uint8_t, uint8_t);
@@ -1241,6 +1251,123 @@ hid_error(int error, uint8_t *reason)
 	}
 }
 
+/* --- The GATT cache (task F4b, D147) --- */
+
+static struct lcache *
+cache_of(struct le *l, uint32_t dev)
+{
+	int i;
+
+	for (i = 0; i < HCI_RECONNECT_MAX; i++)
+		if (l->caches[i].dev == dev && dev != 0)
+			return (&l->caches[i]);
+	return (NULL);
+}
+
+static void
+cache_drop(struct lcache *k)
+{
+
+	free(k->buf);
+	memset(k, 0, sizeof(*k));
+}
+
+static int
+cache_put(struct le *l, uint32_t dev, const uint8_t *buf, size_t len,
+    bool checked)
+{
+	struct lcache *k;
+	uint8_t *copy;
+	int i;
+
+	if (dev == 0 || len > ENGINE_CACHE_MAX) {
+		errno = EINVAL;
+		return (-1);
+	}
+	k = cache_of(l, dev);
+	if (len == 0) {
+		if (k != NULL)
+			cache_drop(k);
+		return (0);
+	}
+	for (i = 0; i < HCI_RECONNECT_MAX && k == NULL; i++)
+		if (l->caches[i].dev == 0)
+			k = &l->caches[i];
+	if (k == NULL) {
+		errno = ENOSPC;
+		return (-1);
+	}
+	if ((copy = malloc(len)) == NULL)
+		return (-1);
+	memcpy(copy, buf, len);
+	free(k->buf);
+	k->dev = dev;
+	k->buf = copy;
+	k->len = len;
+	k->checked = checked;
+	return (0);
+}
+
+int
+le_cache_set(struct le *l, uint32_t dev, const uint8_t *cache, size_t len)
+{
+
+	return (cache_put(l, dev, cache, len, false));
+}
+
+size_t
+le_cache_get(struct le *l, uint32_t dev, uint8_t *buf)
+{
+	struct lcache *k;
+
+	if ((k = cache_of(l, dev)) == NULL)
+		return (0);
+	memcpy(buf, k->buf, k->len);
+	return (k->len);
+}
+
+static void
+cache_told(struct le *l, uint32_t dev)
+{
+	struct engine_event e;
+
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_CACHE;
+	e.dev = dev;
+	queue(l, &e);
+}
+
+/* The check of a cache given by the daemon: unchanged, or found again. */
+static void
+h_verified(void *arg, int changed)
+{
+	struct conn *c = arg;
+	struct lcache *k;
+
+	if (!changed && (k = cache_of(c->l, c->d.dev)) != NULL)
+		k->checked = true;
+}
+
+/* After a setup that worked: a new cache kept, or one to check. */
+static void
+cache_after(struct conn *c)
+{
+	uint8_t buf[ENGINE_CACHE_MAX];
+	struct lcache *k;
+	size_t len;
+
+	if (!c->d.key.present)
+		return;		/* paired devices only (D146) */
+	if (hogp_discovered(c->hp)) {
+		if ((len = hogp_cache(c->hp, buf, sizeof(buf))) > 0 &&
+		    cache_put(c->l, c->d.dev, buf, len, true) == 0)
+			cache_told(c->l, c->d.dev);
+		return;
+	}
+	if ((k = cache_of(c->l, c->d.dev)) != NULL && !k->checked)
+		(void)hogp_verify(c->hp, h_verified, c);
+}
+
 /* Setup is over: each usable service, then ready. */
 static void
 h_ready(void *arg, int error)
@@ -1288,6 +1415,8 @@ h_ready(void *arg, int error)
 	e.error = hid_error(error, &e.reason);
 	queue(c->l, &e);
 	c->hid_ready = error == 0;
+	if (error == 0)
+		cache_after(c);
 }
 
 static void
@@ -1309,6 +1438,21 @@ h_input(void *arg, int index, const uint8_t *report, size_t len)
 
 static const struct hogp_ops hogp_ops = { h_ready, h_input };
 
+/* From the cache if there is one that holds together (D147). */
+static int
+hogp_begin(struct conn *c)
+{
+	struct lcache *k;
+
+	if (c->d.key.present && (k = cache_of(c->l, c->d.dev)) != NULL) {
+		if (hogp_start_cached(c->hp, k->buf, k->len) == 0)
+			return (0);
+		cache_drop(k);		/* not one: the daemon deletes it */
+		cache_told(c->l, c->d.dev);
+	}
+	return (hogp_start(c->hp));
+}
+
 /* The link is secured: HID over GATT, once per link (engine.md, 5). */
 static void
 hid_start(struct le *l, struct conn *c)
@@ -1323,7 +1467,7 @@ hid_start(struct le *l, struct conn *c)
 		e.dev = c->d.dev;
 		e.error = ENOMEM;
 		queue(l, &e);
-	} else if (hogp_start(c->hp) != 0)
+	} else if (hogp_begin(c) != 0)
 		h_ready(c, GATT_ERR_CLOSED);
 }
 
@@ -1878,6 +2022,8 @@ le_free(struct le *l)
 	}
 	hci_free(l->hci);
 	explicit_bzero(l->list, sizeof(l->list));
+	for (i = 0; i < HCI_RECONNECT_MAX; i++)
+		cache_drop(&l->caches[i]);
 	close(l->kq);
 	if (l->ev != NULL)
 		explicit_bzero(l->ev, l->evcap * sizeof(l->ev[0]));

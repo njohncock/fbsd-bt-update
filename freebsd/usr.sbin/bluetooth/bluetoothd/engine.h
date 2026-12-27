@@ -46,6 +46,7 @@
 #define	ENGINE_ADDR_SIZE	6
 #define	ENGINE_KEY_SIZE		16
 #define	ENGINE_NAME_MAX		248	/* Device Name, Vol 3 Part C, 12.1 */
+#define	ENGINE_CACHE_MAX	8192	/* one device's GATT cache (F4b) */
 #define	ENGINE_HID_MAX		512	/* a Report Map or report: an ATT
 					   value (Vol 3 Part F, 3.2.9) */
 
@@ -94,6 +95,7 @@ enum engine_event_kind {
 	ENGINE_HID_SERVICE,	/* dev, hid */
 	ENGINE_HID_REPORT,	/* dev, report */
 	ENGINE_HID_READY,	/* dev, error, reason: services announced */
+	ENGINE_CACHE,		/* dev: its cache changed; le_cache_get() */
 };
 
 /* docs/client.md, section 6; only show-code for now. */

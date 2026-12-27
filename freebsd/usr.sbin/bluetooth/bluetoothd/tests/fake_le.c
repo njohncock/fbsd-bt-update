@@ -264,6 +264,48 @@ le_cancel(struct le *l, uint32_t req)
 }
 
 int
+le_cache_set(struct le *l, uint32_t dev, const uint8_t *cache, size_t len)
+{
+	int i, f = -1;
+
+	(void)l;
+	if (dev == 0 || len > ENGINE_CACHE_MAX) {
+		errno = EINVAL;
+		return (-1);
+	}
+	fake.ncache_set++;
+	for (i = 0; i < 8; i++) {
+		if (fake.caches[i].dev == dev)
+			break;
+		if (fake.caches[i].dev == 0 && f < 0)
+			f = i;
+	}
+	if (i == 8 && (i = f) < 0) {
+		errno = ENOSPC;
+		return (-1);
+	}
+	fake.caches[i].dev = len > 0 ? dev : 0;
+	fake.caches[i].len = len;
+	if (len > 0)
+		memcpy(fake.caches[i].buf, cache, len);
+	return (0);
+}
+
+size_t
+le_cache_get(struct le *l, uint32_t dev, uint8_t *buf)
+{
+	int i;
+
+	(void)l;
+	for (i = 0; i < 8; i++)
+		if (fake.caches[i].dev == dev && dev != 0) {
+			memcpy(buf, fake.caches[i].buf, fake.caches[i].len);
+			return (fake.caches[i].len);
+		}
+	return (0);
+}
+
+int
 le_disconnect(struct le *l, uint32_t req, uint32_t dev)
 {
 	(void)l;

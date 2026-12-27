@@ -151,6 +151,20 @@ int		 le_cancel(struct le *l, uint32_t req);
  */
 int		 le_disconnect(struct le *l, uint32_t req, uint32_t dev);
 
+/*
+ * The GATT cache of each paired device (task F4b, D147), bytes the
+ * daemon keeps without looking into them.  le_cache_set() gives the
+ * engine a device's cache, or with len 0 takes it away: 0, or -1 with
+ * EINVAL (too long, dev 0), ENOSPC or ENOMEM.  A cache given this way is
+ * checked once against the device (store.md section 5).  ENGINE_CACHE
+ * says that a device's cache changed: le_cache_get() then copies it into
+ * buf, of ENGINE_CACHE_MAX bytes, and returns its length, 0 if it has
+ * none any more.
+ */
+int		 le_cache_set(struct le *l, uint32_t dev, const uint8_t *cache,
+		    size_t len);
+size_t		 le_cache_get(struct le *l, uint32_t dev, uint8_t *buf);
+
 #ifdef LE_TESTING
 extern int	(*le_attach)(const char *adapter, int *hci, bool *created,
 		    uint32_t *id);

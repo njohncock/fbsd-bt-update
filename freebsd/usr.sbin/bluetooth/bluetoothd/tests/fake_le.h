@@ -92,6 +92,13 @@ struct fake {
 	/* le_hid_send */
 	int			nsend;
 	struct fake_send	send[FAKE_MAX];
+	/* GATT caches the daemon gave (task F4b) */
+	struct {
+		uint32_t	dev;
+		size_t		len;
+		uint8_t		buf[ENGINE_CACHE_MAX];
+	}			caches[8];
+	int			ncache_set;
 };
 
 extern struct fake	fake;

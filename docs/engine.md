@@ -97,7 +97,7 @@ track of after an error or a restart.
 | `hid_report` | One input report, exactly as `/dev/bthid` wants it |
 | `hid_answer` | The result of a feature request |
 | `hid_ready` | All services announced: input devices may be created |
-| `cache` | A new layout to save, as bytes the daemon does not look into |
+| `cache` | A device's layout changed: the daemon fetches the bytes with `le_cache_get()`, and saves them without looking into them, or deletes its copy if there are none (D147) |
 | `value`, `gatt_changed` | For GATT watchers |
 | `battery` | Percentage |
 | `done` | One request has ended, with its error |

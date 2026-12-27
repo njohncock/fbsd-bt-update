@@ -679,6 +679,72 @@ ATF_TC_BODY(service_changed, tc)
 	end_conn();
 }
 
+static int	verified, verify_changed;
+
+static void
+on_verified(void *arg __unused, int changed)
+{
+	verified++;
+	verify_changed = changed;
+}
+
+/* store.md section 5: the Report Map and References read again */
+ATF_TC_WITHOUT_HEAD(cache_verify);
+ATF_TC_BODY(cache_verify, tc)
+{
+	const struct hogp_service *svc;
+
+	simmouse();
+	discover_and_keep();
+	/* Not after a discovery */
+	setup();
+	ATF_CHECK_EQ(-1, hogp_verify(hp, on_verified, NULL));
+	end_conn();
+	/* The same: nothing changes */
+	ATF_REQUIRE_EQ(0, start_cached());
+	simdev_run(gc);
+	ATF_REQUIRE_EQ(1, R.ready);
+	verified = 0;
+	S.requests = 0;
+	ATF_REQUIRE_EQ(0, hogp_verify(hp, on_verified, NULL));
+	ATF_CHECK_EQ(-1, hogp_verify(hp, on_verified, NULL));	/* running */
+	simdev_run(gc);
+	ATF_CHECK_EQ(1, verified);
+	ATF_CHECK_EQ(0, verify_changed);
+	ATF_CHECK_EQ(1, R.ready);
+	ATF_CHECK(S.requests >= 6);	/* the map in parts, 5 references */
+	end_conn();
+	/* Another Report Map: discovered again, and ready again */
+	S.db[h_map - 1].value[10] ^= 0xff;
+	ATF_REQUIRE_EQ(0, start_cached());
+	simdev_run(gc);
+	ATF_REQUIRE_EQ(1, R.ready);
+	verified = 0;
+	ATF_REQUIRE_EQ(0, hogp_verify(hp, on_verified, NULL));
+	simdev_run(gc);
+	ATF_CHECK_EQ(1, verified);
+	ATF_CHECK_EQ(1, verify_changed);
+	ATF_CHECK_EQ(2, R.ready);
+	ATF_CHECK_EQ(0, R.error);
+	ATF_CHECK(hogp_discovered(hp));
+	ATF_REQUIRE((svc = hogp_service(hp, 0)) != NULL);
+	ATF_CHECK(memcmp(svc->report_map, S.db[h_map - 1].value,
+	    svc->report_map_len) == 0);
+	cache_len = hogp_cache(hp, cache, sizeof(cache));
+	ATF_CHECK(cache_len > 0);
+	end_conn();
+	/* Another Report ID */
+	S.db[h_ref[1] - 1].value[0] = 9;
+	ATF_REQUIRE_EQ(0, start_cached());
+	simdev_run(gc);
+	verified = 0;
+	ATF_REQUIRE_EQ(0, hogp_verify(hp, on_verified, NULL));
+	simdev_run(gc);
+	ATF_CHECK_EQ(1, verify_changed);
+	ATF_CHECK_EQ(2, R.ready);
+	end_conn();
+}
+
 /* Anything that is not a whole cache is refused, and nothing is left. */
 ATF_TC_WITHOUT_HEAD(cache_damaged);
 ATF_TC_BODY(cache_damaged, tc)
@@ -757,6 +823,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, cache_hash);
 	ATF_TP_ADD_TC(tp, service_changed);
 	ATF_TP_ADD_TC(tp, cache_damaged);
+	ATF_TP_ADD_TC(tp, cache_verify);
 
 	return (atf_no_error());
 }

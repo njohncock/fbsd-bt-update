@@ -249,6 +249,10 @@ ev(enum engine_event_kind kind)
 {
 	const struct engine_event *e;
 
+	/* ENGINE_CACHE (F4b) is looked at only by tests that ask for it. */
+	while (kind != ENGINE_CACHE && ev_next < nevs &&
+	    evs[ev_next].kind == ENGINE_CACHE)
+		ev_next++;
 	if (ev_next >= nevs) {
 		ATF_CHECK_MSG(0, "no event %d", kind);
 		return (NULL);
@@ -273,6 +277,8 @@ ev_done(uint32_t req, int error)
 static void
 no_more_events(void)
 {
+	while (ev_next < nevs && evs[ev_next].kind == ENGINE_CACHE)
+		ev_next++;
 	ATF_CHECK_EQ_MSG(ev_next, nevs, "%d events left", nevs - ev_next);
 }
 
@@ -1776,6 +1782,142 @@ ATF_TC_BODY(hid_mouse, tc)
 	le_free(l);
 }
 
+static int	count_kind(enum engine_event_kind kind);
+
+/* The same mouse again on link handle, secured from its key. */
+static void
+secured_again(struct le *l, uint32_t req, uint16_t handle)
+{
+	int i;
+
+	CALL(le_connect(l, req, &mouse));
+	for (i = nchans - 1; i >= 0; i--)
+		if (chans[i].channel == PRIV_CHANNEL_ATT)
+			break;
+	ATF_REQUIRE(i >= 0);
+	att_peer = chans[i].other;
+	nanswered = 0;
+	le_conn(l, handle, 0, 1, mouse.addr, 0);
+	ev(ENGINE_CONNECTED);
+	cmd(OP_ENC, NULL);
+	status_ev(l, OP_ENC, 0);
+	enc_change(l, handle, 0, 1);
+	ev(ENGINE_SECURED);
+	ev_done(req, 0);
+}
+
+/*
+ * Task F4b (D147): the cache made after the first discovery and told;
+ * used at the next connection with nothing read; one the daemon gives
+ * checked once against the device; one that is not a cache dropped,
+ * told, and made again.
+ */
+ATF_TC_WITHOUT_HEAD(hid_cache);
+ATF_TC_BODY(hid_cache, tc)
+{
+	static uint8_t buf[ENGINE_CACHE_MAX], got[ENGINE_CACHE_MAX];
+	const struct engine_event *e;
+	struct le *l;
+	size_t len;
+	int full;
+
+	simmouse();
+	l = secured_mouse();
+	gatt_pump(l, -1);
+	full = nanswered;
+	ev(ENGINE_HID_SERVICE);
+	ev(ENGINE_HID_READY);
+	ATF_CHECK_EQ(1, count_kind(ENGINE_CACHE));
+	if ((e = ev(ENGINE_CACHE)) != NULL)
+		ATF_CHECK_EQ(7, e->dev);
+	ATF_REQUIRE((len = le_cache_get(l, 7, buf)) > 0);
+	ATF_CHECK_EQ(0, le_cache_get(l, 8, got));
+	discon(l, 0x40, 0x13);
+	ev(ENGINE_DISCONNECTED);
+	no_more_events();
+	/* Made in this run: used, not checked; only the writes */
+	secured_again(l, 3, 0x41);
+	gatt_pump(l, -1);
+	ATF_CHECK_MSG(nanswered == 5, "%d requests, %d at first", nanswered,
+	    full);
+	if ((e = ev(ENGINE_HID_SERVICE)) != NULL)
+		ATF_CHECK(e->hid.map_len == sizeof(map) &&
+		    memcmp(e->hid.map, map, sizeof(map)) == 0 &&
+		    e->hid.ninput == 4 && e->hid.vendor == 0x1235);
+	if ((e = ev(ENGINE_HID_READY)) != NULL)
+		ATF_CHECK_EQ(0, e->error);
+	ATF_CHECK_EQ(1, count_kind(ENGINE_CACHE));
+	discon(l, 0x41, 0x13);
+	ev(ENGINE_DISCONNECTED);
+	no_more_events();
+	/* Given by the daemon: checked once, then trusted */
+	ATF_CHECK_EQ(0, le_cache_set(l, 7, buf, len));
+	secured_again(l, 4, 0x42);
+	gatt_pump(l, -1);
+	ATF_CHECK_MSG(nanswered > 5, "%d requests", nanswered);
+	ev(ENGINE_HID_SERVICE);
+	ev(ENGINE_HID_READY);
+	ATF_CHECK_EQ(1, count_kind(ENGINE_CACHE));
+	discon(l, 0x42, 0x13);
+	ev(ENGINE_DISCONNECTED);
+	secured_again(l, 5, 0x43);
+	gatt_pump(l, -1);
+	ATF_CHECK_MSG(nanswered == 5, "%d requests", nanswered);
+	ev(ENGINE_HID_SERVICE);
+	ev(ENGINE_HID_READY);
+	discon(l, 0x43, 0x13);
+	ev(ENGINE_DISCONNECTED);
+	no_more_events();
+	/* Not a cache: dropped and told, discovered, made and told again */
+	ATF_CHECK_EQ(0, le_cache_set(l, 7, (const uint8_t *)"junk", 4));
+	secured_again(l, 6, 0x44);
+	gatt_pump(l, -1);
+	/* The first, at "secured", was passed over by secured_again() */
+	ATF_CHECK_EQ(3, count_kind(ENGINE_CACHE));
+	ATF_CHECK(nanswered > 10);
+	ev(ENGINE_HID_SERVICE);
+	ev(ENGINE_HID_READY);
+	ev(ENGINE_CACHE);
+	ATF_CHECK_EQ(len, le_cache_get(l, 7, got));
+	ATF_CHECK(memcmp(buf, got, len) == 0);
+	/* Taken away; what cannot be given */
+	ATF_CHECK_EQ(0, le_cache_set(l, 7, NULL, 0));
+	ATF_CHECK_EQ(0, le_cache_get(l, 7, got));
+	ATF_CHECK_EQ(-1, le_cache_set(l, 0, buf, len));
+	ATF_CHECK_EQ(-1, le_cache_set(l, 7, buf, ENGINE_CACHE_MAX + 1));
+	discon(l, 0x44, 0x13);
+	ev(ENGINE_DISCONNECTED);
+	no_more_events();
+	le_free(l);
+}
+
+/* A device without a key gets no cache (D146). */
+ATF_TC_WITHOUT_HEAD(hid_cache_unpaired);
+ATF_TC_BODY(hid_cache_unpaired, tc)
+{
+	uint8_t got[ENGINE_CACHE_MAX];
+	struct engine_device d = nokey();
+	struct le *l;
+
+	simmouse();
+	l = start();
+	CALL(le_connect(l, 2, &d));
+	{
+		int i;
+
+		for (i = nchans - 1; i >= 0; i--)
+			if (chans[i].channel == PRIV_CHANNEL_ATT)
+				break;
+		ATF_REQUIRE(i >= 0);
+		att_peer = chans[i].other;
+	}
+	le_conn(l, 0x40, 0, 1, d.addr, 0);
+	gatt_pump(l, -1);
+	ATF_CHECK_EQ(0, count_kind(ENGINE_CACHE));
+	ATF_CHECK_EQ(0, le_cache_get(l, d.dev, got));
+	le_free(l);
+}
+
 /* Paired, then HID, with no reconnect in between. */
 ATF_TC_WITHOUT_HEAD(hid_after_pairing);
 ATF_TC_BODY(hid_after_pairing, tc)
@@ -2792,6 +2934,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, security_request);
 	ATF_TP_ADD_TC(tp, pair_free);
 	ATF_TP_ADD_TC(tp, hid_mouse);
+	ATF_TP_ADD_TC(tp, hid_cache);
+	ATF_TP_ADD_TC(tp, hid_cache_unpaired);
 	ATF_TP_ADD_TC(tp, hid_waits_for_channel);
 	ATF_TP_ADD_TC(tp, hid_after_pairing);
 	ATF_TP_ADD_TC(tp, hid_needs_security);
