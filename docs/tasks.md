@@ -278,6 +278,15 @@ the existing tests pass unchanged, plain and under ASan and UBSan.
 | R1 | **`le.c` split (D183, agreed; done, D184).** `le.c`: set-up, the event queue, commands, the start sequence, scanning and advertising reports; `le_conn.c`: connections, `le_connect`, `le_disconnect`, `le_reconnect_set`; `le_pair.c`: the pairing glue, `le_pair`, `le_answer`; `le_hid.c`: HID set-up, the GATT cache, `le_hid_send`; `le_browse.c`: GATT for clients; `le_impl.h`: the shared structures and helpers. The Makefiles of `bluetoothd` and its tests list the new files. On the laptop, each root step asked: install, restart `bth`, both devices reconnect | The script finds every function after both commits; the tests pass unchanged; the devices reconnect; the owner agrees |
 | R2 | **`daemon.c` split (D183, agreed; grouping changed, D185; done, D186).** `daemon.c`: the core (telling and replying to clients, the device and request tables, the reconnect list, `daemon_new`, `daemon_free`, the event loop, `done()`, `handle()`); `daemon_attach.c`: the adapter appearing and going, saved devices and caches given to the engines, `daemon_check`, `daemon_refresh`; `daemon_pair.c`: pairing and saving keys; `daemon_devices.c`: found devices, scanning, connect, disconnect, forget, `device-set`, links going down, HID set-up, the device lists, the words that describe a device; `daemon_gatt.c`; `daemon_adapter.c`: adapter settings; `daemon_impl.h`. As R1 otherwise, with its third commit (the includes), after it | As R1 |
 
+### Track Q: other items from the code review (D187)
+
+The review's own letters (A1, B3 and so on) are kept in each task's title;
+the Q numbers only avoid a clash with the older tracks B and C.
+
+| Task | What | Done when |
+| --- | --- | --- |
+| Q1 | **Review B4: a smaller `struct engine_event` (D187, agreed).** In `engine.h`, `found`, `keys`, `hid` and `report` go into an anonymous union, each kind using at most one of them (FOUND, KEYS, HID_SERVICE, HID_REPORT and GATT_VALUE), so no use elsewhere changes; the small fields stay outside it. 1,444 bytes become about 576. A `_Static_assert` keeps the struct under 1 KB. Checked first by reading: every producer and reader in the program uses only its kind's part, and every wipe of an event covers the whole struct. A test that fills two parts of one event is put right. Laptop: install, the mouse and K580 reconnect, typing and the mouse work | The tests pass unchanged, plain and under ASan and UBSan; the laptop check passes; the owner agrees |
+
 ## 6. Suggested start
 
 Tasks 1 to 3, then **A2 to A4**. They give something to see early, a fake
