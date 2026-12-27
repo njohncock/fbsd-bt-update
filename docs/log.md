@@ -5539,6 +5539,30 @@ owner sending values from the phone. (4) Watching one, the phone's
 Bluetooth turned off: `btctl` says the link ended. To go back: the copies
 in `/var/backups/bth/` reinstalled, then `service bth restart`.
 
+#### K355. F6b2b on the laptop: steps 0 to 2, the phone's deferred (2026-12-28, Tested)
+As K354. Asked first, as root: `tools/install-bth.sh` replaced
+`bluetoothd` (`74a3fc0ab54e1057` with `e0fafd7ef74bdbc9`) and `btctl`
+(`eee334851d5be387` with `8e1d1cb4d20d5f48`), the old ones in
+`/var/backups/bth/`, then `service bth restart` at 00:08:40; the mouse and
+K580 back at once over links that stayed up. (1) The K580's layout listed;
+`btctl gatt watch` of its Battery Level (0x001D) for 5 s printed
+`watching` and ended with exit status 0; no value, the level staying at
+90 %; afterwards `btctl devices` still showed the battery, so HOGP's
+subscription was kept, and the owner found typing working. (2) A watch on
+an Input Report (0x002A) refused with `not-allowed`. (3) The phone in nRF
+Connect, found by name once the owner had its advertising carry the name;
+the first `connect` was followed by `not-connected` for `gatt list`, with
+nothing logged, the second worked. Its server had a notify value (0x0090,
+CCC 0x0091) and an indicate value (0x0096, CCC 0x0097). Both watched:
+`watching` for each, and reading the CCCs back from the phone gave
+`01 00` and `02 00`, so both writes reached its server, and the watches
+ended after `-t` with exit status 0. No value arrived. The owner sent
+010203 from nRF Connect, but reading 0x0090 still gave its old `1e 00`,
+and whether the phone sent anything was not seen: nRF Connect's way of
+sending is still to be worked out. Steps 3's values and (4) are deferred,
+by the owner. The phone disconnected with `btctl disconnect`. No warning
+from `bluetoothd`. The new programs stay installed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -5737,3 +5761,4 @@ for, and are proposals until the owner or a test changes them.
 | D200 | Task S1 (the battery and Service Changed after ready) done, by the owner (K349 to K351): `ready` waits only for the Input Report CCC writes, and the battery and Service Changed procedures end after it without touching the count; 325 of 326 tests pass, plain and under ASan and UBSan, three deliberate faults caught; on the laptop the HID services are read about 60 to 115 ms sooner for the mouse and 140 to 160 ms for the K580, the battery still shown. Caveat: the times before are one reconnect each (K348). Still open from D198: not waiting for the Input Report CCC writes, a shorter interval during setup, and whether a report sent before setup ends is dropped. Decided by the owner | | K348, K349, K350, K351, D198, D199 |
 | D201 | Task F6b2b (`gatt-watch` and `value` events) planned in full in docs/tasks.md, proposed to the owner. Two choices in it: watchers are counted in the daemon for each device and handle, so the engine holds one subscription for each handle (D177); and a new `gatt-ended` event, since a device without a record, such as the phone, gets no `device` event when its link goes, and a client would not otherwise know that its watches ended. Not chosen: one subscription for each client watch, which would send each value once for each. |
 | D202 | Task F6b2b agreed by the owner as written in docs/tasks.md, with the watchers counted in the daemon and the new `gatt-ended` event. |
+| D203 | F6b2b changed, agreed by the owner (2026-12-28): the daemon passes every client's `gatt-watch` on to the engine, not only the first for a handle, so that each `generation` and handle is checked; off still only from the last watcher. docs/tasks.md's F6b2b row corrected | 2.4 | K353 |
