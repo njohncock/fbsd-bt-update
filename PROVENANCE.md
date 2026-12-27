@@ -6582,6 +6582,23 @@ requires is wanted, as the Battery and HID Services need it; a
 notification needs no answer, so ATT does not time out (Core Vol 3 Part F
 3.3.3).
 
+#### K317. GATT writes: the rules (2026-12-27, Read)
+For F6b2. Core (S1) Vol 3 Part F: 3.4.5.1, ATT_WRITE_REQ, opcode 0x12, a
+handle and a value of 0 to ATT_MTU-3 octets, answered by ATT_WRITE_RSP
+(3.4.5.2, 0x13); 3.4.5.3, ATT_WRITE_CMD, 0x52, the same fields, no answer.
+Part G: 4.9.1, Write Without Response, uses the command and writes only the
+first ATT_MTU-3 octets; 4.9.3, Write Characteristic Value, uses the request,
+likewise; 4.9.4, Write Long Characteristic Value, uses Prepare and Execute
+Write; 4.12.3, Write Characteristic Descriptor, uses the request. Read in
+our code: `gatt.c` (S2, adapted) has `gatt_write()`, refusing more than
+ATT_MTU-3 octets with EMSGSIZE, `gatt_write_cmd()`, shared subscriptions
+writing the CCC only when the subscribers' bits change, confirmed
+indications, `gatt_watch_changed()` and `gatt_forget()`; HOGP already
+watches Service Changed for HID devices (`hogp.c`); F6b1's `le_gatt_read()`
+checks the generation, the handle and the HID Service. client.md section
+5 gives `gatt-write`, `gatt-watch`, `value` and `gatt-changed`, and says a
+value is at most 512 bytes.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6767,6 +6784,7 @@ for, and are proposals until the owner or a test changes them.
 | D174 | F6c2 is done, by the owner's judgement: the tests pass (315 of 316, plain and sanitized, K313) and the laptop steps passed (K315): bluetoothd chose extended mode on the AX201, both devices reconnected through the kernel's extended background connection, the speaker played, and the owner's phone was found by name through an extended advertisement and its value read correctly. Caveats: scanning is on LE 1M only, so advertising on LE Coded is not seen; scans found fewer devices than the earlier legacy ones, not because of the decoder, cause unknown; data split over reports waits for F6c2b, a draft; the K580's `state=5` message (D172) still unexplained | Phase 2b, 4 | K312, K313, K314, K315, D173 |
 | D175 | F6b1 is done, by the owner's judgement: its tests passed (K305), the K580's Battery Level read and a read in its HID Service refused (K307), and the owner's phone connected, listed and its value read correctly (K315), once F6c2 could see its extended advertising | Phase 2b, 4 | K305, K306, K307, K315, D169, D170 |
 | D176 | The K580's `state=5` message is explained (K316) and nothing is changed, by the owner's choice: it is the K580's Battery Level notification sent before encryption, which the kernel rightly drops, since F6a turned those notifications on; it does not come from F6c1 as D172 and D174 left open. Not chosen: logging it at a lower level in the kernel, a kernel change for a log line | Phase 2b | K311, K315, K316, D172, D174 |
+| D177 | F6b2 split, by the owner, as it came to about 1000 lines: F6b2a `gatt-write`, planned in docs/tasks.md and agreed; F6b2b `gatt-watch` with `value` events, and F6b2c `gatt-changed`, drafts, each tested on the phone before the next. Writes are limited to ATT_MTU-3 octets for now, correcting client.md's 512 for them; watches end with the link | Phase 2b, 4; client.md 5 | K317, D169, D175 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
