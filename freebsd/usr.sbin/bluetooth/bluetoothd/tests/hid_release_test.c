@@ -148,7 +148,7 @@ static const uint8_t TWO_IDS[] = {
  * wheel and horizontal scrolling), 2 (a keyboard), 3 (consumer keys) and
  * 4 (system keys); and the Logitech K580 keyboard, report IDs 1 (a
  * keyboard), 3 (consumer keys), 4 (system keys) and 0x11 (a vendor
- * report of 19 bytes, an array by its flags).
+ * report of 19 bytes, usage page 0xFF43, an array by its flags).
  */
 static const uint8_t KM_MOUSE[] = {
 	0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x01,
@@ -362,8 +362,8 @@ ATF_TC_BODY(k580, tc)
 	/* A system key, two bits, the padding bits set and kept. */
 	const uint8_t sy[] = { 0x04, 0xfd };
 	const uint8_t sy_want[] = { 0x04, 0xfc };
-	/* The vendor report is an array too, so it is set to 0. */
-	uint8_t v[20], v_want[20];
+	/* The vendor report is left alone (D142): nothing to write. */
+	uint8_t v[20];
 
 	ATF_REQUIRE_EQ(0, hid_release_check(K580, sizeof(K580), &info));
 	ATF_CHECK(info.ids);
@@ -375,9 +375,7 @@ ATF_TC_BODY(k580, tc)
 	CHECK_REPORT(K580, sy, sy_want, true);
 	memset(v, 0x33, sizeof(v));
 	v[0] = 0x11;
-	memset(v_want, 0, sizeof(v_want));
-	v_want[0] = 0x11;
-	CHECK_REPORT(K580, v, v_want, true);
+	CHECK_REPORT(K580, v, v, false);
 }
 
 /* What libusbhid cannot lay out, or no field can be, is refused. */

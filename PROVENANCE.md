@@ -5145,6 +5145,20 @@ case each, and to its random rounds. Every report ID of each is let go
 and padding kept; the K580's vendor report, being an array, is set to 0.
 Built as K156, no warnings; `hid_release_test` 11 of 11.
 
+#### K255. F3a, part 4: vendor pages left alone (2026-12-27, Tested)
+As D142. `hid_release_report()` skips a field whose usage page, from its
+usage's top 16 bits (`parse.c:435`) or, without a usage, the current
+page, is 0xFF00 or above. FreeBSD's source names pages from 0xFF00
+"Vendor Defined": `HUP_VENDOR_00` 0xff00 and `HUP_VENDOR_01` 0xff01
+(`sys/dev/hid/hid.h:62`, 63), and descriptors in `ps4dshock.c` (lines
+102, 428, 437 and 445: 0xFF00, 0xFF02, 0xFF05, 0xFF80). That every page
+up to 0xFFFF is the vendor's is not stated there: Judgement, the
+USB-IF's documents not being used (D140). bthid.md section 6's table
+gains the row. The K580 case now expects nothing written for report
+0x11. Built as K156, no warnings: `kyua test` 227 of 228,
+`sandbox_test:drop` skipped; under ASan and UBSan as K161, the same, no
+sanitizer report. `bluetoothd` SHA-256 begins `856b636ac5a527b6`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -5295,6 +5309,7 @@ for, and are proposals until the owner or a test changes them.
 | D139 | Task F2 is done, by the owner's decision (K246, K248 to K251): after `acpiconf -s 3` and the power button, `ubt0` left and returned, `bluetoothd` logged it going and back with the same pid, and both devices came back without pairing, with the same input devices, `hms1` kept while the mouse was off; 17 s and 19 s from "resumed at" to "is back", 12 s of it `rc.d/bluetooth`'s. Two suspends in a row with D138's workaround are enough for "several", by the owner; long runs stay with Phase 3, step 3. Not shown: that the `rc.resume` line rescued a parked timer in either run. No code changed, so no tests. The 12 s noted in docs/tasks.md, section 7, for after F2. The checklist box "Both survive laptop suspend and resume" ticked. Decided by the owner | 3.7 | K246, K248, K249, K250, K251, D137, D138 |
 | D140 | Task F3 split into F3a, held keys released when a device drops out (D86, bthid.md section 6), planned in full in docs/tasks.md, and F3b, E6c's abilities, planned after it. The Report Map is read with base's `libusbhid`, not a parser of our own: BSD-2-Clause in every file, written by Lennart Augustsson for NetBSD in 1999 to 2001 and imported into FreeBSD on 2000-06-11 (`9e2046dfecbb`), maintained in FreeBSD since; base's `bthidd` links it; the kernel's `sys/dev/hid/hid.c` comes from the same NetBSD code. Read in S1, not yet checked in detail (F3a's reading). HID constants are cited from `sys/dev/hid/hid.h`; the USB-IF's HID specification and Usage Tables are not added. `keyboard-without-code` goes by the advertised `kind`, since ordinary mice declare a keyboard in their Report Map (K17). The tests may hold the owner's two devices' Report Maps, which carry no addresses or keys. Decided by the owner | client.md 6; bthid.md 6 | K17, K236, D86, D120, D133 |
 | D141 | A Report Map that `libusbhid` cannot lay out (K252 (3) and (2): a variable item of more than 255 fields, more than 63 report IDs) releases nothing: the device works as before and `bluetoothd` logs one warning. Found by counting report IDs and by a walk of the item headers of our own for any Report Count above 255. Not chosen: patching `libusbhid` as the kernel was (`7d5c3cf5c4aa`), which would make `bluetoothd` on 15.1 depend on a changed base library; ignoring it. Releasing at wrong positions could move a stick or touch point, which bthid.md section 6 forbids. Decided by the owner | bthid.md 6 | K252, K253, D140 |
+| D142 | Release reports leave fields on a vendor's usage page, 0xFF00 to 0xFFFF, unchanged, so a report holding only vendor fields is never written: their meaning is not known, and an all-zero message made up by `bluetoothd` could mislead a program reading `hidraw`. Seen on the K580, report ID 0x11, page 0xFF43, an array by its flags (K254). Not chosen: bthid.md's table read literally, arrays to 0 whatever their page. bthid.md section 6 gains the row. Decided by the owner | bthid.md 6 | K254, K255, D141 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

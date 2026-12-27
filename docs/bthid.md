@@ -343,9 +343,12 @@ received**, change only these fields, and write the result:
 | Relative movement and wheels | 0 |
 | Absolute value with a "no position" state, such as a hat switch | A value outside its range |
 | Any other absolute value, such as a stick or touch position | **Unchanged** |
+| Anything on a vendor's usage page, 0xFF00 to 0xFFFF | **Unchanged** |
 
 Starting from the last report is what keeps a stick or a touch point from
-jumping to 0, which is usually a corner and not the centre. If the last report
+jumping to 0, which is usually a corner and not the centre. Vendor fields
+are left alone because what they mean is not known: a made-up all-zero
+message could mislead a program reading `hidraw` (D142). If the last report
 held nothing, none is written.
 
 If `bluetoothd` crashes it cannot do this, but then the device goes away.

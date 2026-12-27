@@ -29,7 +29,7 @@
  * Releasing what is held when a device drops out (docs/bthid.md,
  * section 6): from the last input report of each report ID, the report
  * that lets go of buttons, keys and movement and leaves positions where
- * they were.
+ * they were.  Fields on a vendor's usage page are left alone.
  *
  * The Report Map is parsed with base's libusbhid (D140), which does not
  * check what it reads (K252, K253): every field is checked here before

@@ -43,6 +43,8 @@
 
 /* Bits an input item may span: a whole /dev/bthid report (bthid.h). */
 #define	ITEM_BITS_MAX	(8 * 1024)
+/* Usage pages from here on are the vendor's: left alone (D142). */
+#define	VENDOR_PAGE	0xff00
 
 /*
  * libusbhid returns at most 255 fields of a variable item and then
@@ -249,6 +251,13 @@ hid_release_report(const uint8_t *map, size_t map_len,
 		if (h.kind != hid_input || (h.flags & HIO_CONST) != 0 ||
 		    h.report_size < 1 || h.report_size > 32 ||
 		    h.report_count < 1)
+			continue;
+		/*
+		 * The field's usage carries its page in the top 16 bits
+		 * (parse.c:435); without a usage, the current page.
+		 */
+		if ((h.usage != 0 ? HID_PAGE(h.usage) :
+		    HID_PAGE(h._usage_page)) >= VENDOR_PAGE)
 			continue;
 		start = base + h.pos;
 		n = (size_t)h.report_size * (size_t)h.report_count;
