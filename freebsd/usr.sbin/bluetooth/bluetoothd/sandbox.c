@@ -76,10 +76,13 @@ sandbox_prepare(void)
 int
 sandbox_drop(uid_t uid, gid_t gid)
 {
+	/* A _bluetooth of uid or gid 0 would leave it root. */
+	if (uid == 0 || gid == 0)
+		return (EINVAL);
 	if (setgroups(1, &gid) != 0 || setgid(gid) != 0 || setuid(uid) != 0)
 		return (errno);
 	/* That it cannot be undone. */
-	if (uid != 0 && setuid(0) == 0)
+	if (setuid(0) == 0)
 		return (EPERM);
 	return (0);
 }
@@ -136,7 +139,15 @@ sandbox_limit(const struct sandbox *sb)
 int
 sandbox_enter(void)
 {
-	if (caph_enter() != 0)
+	u_int mode;
+
+	/*
+	 * Not caph_enter(), which reports success on a kernel without
+	 * capability mode (capsicum_helpers.h); and checked afterwards.
+	 */
+	if (cap_enter() != 0)
 		return (errno);
-	return (0);
+	if (cap_getmode(&mode) != 0)
+		return (errno);
+	return (mode != 0 ? 0 : ENOTCAPABLE);
 }

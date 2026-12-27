@@ -59,14 +59,17 @@ int	sandbox_prepare(void);
 /*
  * Becomes uid and gid, with no other groups.  The groups go first:
  * setgroups(2) is refused in capability mode (K38).  0 or an errno; on
- * success, becoming root again fails.
+ * success, becoming root again fails.  EINVAL for uid or gid 0.
  */
 int	sandbox_drop(uid_t uid, gid_t gid);
 
 /* Limits each descriptor, and standard input, output and error. */
 int	sandbox_limit(const struct sandbox *sb);
 
-/* Capability mode.  0 or an errno. */
+/*
+ * Capability mode.  0 or an errno, ENOSYS where the kernel has none: never
+ * 0 unless the process is in it.
+ */
 int	sandbox_enter(void);
 
 #endif /* !_SANDBOX_H_ */

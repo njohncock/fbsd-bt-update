@@ -281,6 +281,21 @@ ATF_TC_BODY(works_inside, tc)
 	    "client: step %d", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
 }
 
+/* A user or group of 0 is refused before anything is changed. */
+ATF_TC_WITHOUT_HEAD(drop_zero);
+ATF_TC_BODY(drop_zero, tc)
+{
+	uid_t uid;
+	gid_t gid;
+
+	uid = getuid();
+	gid = getgid();
+	ATF_CHECK_EQ(sandbox_drop(0, 27), EINVAL);
+	ATF_CHECK_EQ(sandbox_drop(27, 0), EINVAL);
+	ATF_CHECK_EQ(sandbox_drop(0, 0), EINVAL);
+	ATF_CHECK(getuid() == uid && getgid() == gid);
+}
+
 /* Dropping to another user, which only root can do. */
 ATF_TC_WITHOUT_HEAD(drop);
 ATF_TC_BODY(drop, tc)
@@ -314,6 +329,7 @@ ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, rights);
 	ATF_TP_ADD_TC(tp, works_inside);
+	ATF_TP_ADD_TC(tp, drop_zero);
 	ATF_TP_ADD_TC(tp, drop);
 	return (atf_no_error());
 }

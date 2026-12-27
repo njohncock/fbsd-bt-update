@@ -216,6 +216,8 @@ main(int argc, char *argv[])
 	int ch, kq, n, i, opts, status;
 	bool done, named;
 
+	/* Nothing from whoever started it goes into the sandbox. */
+	closefrom(STDERR_FILENO + 1);
 	opts = LOG_PID;
 	while ((ch = getopt(argc, argv, "d")) != -1) {
 		switch (ch) {

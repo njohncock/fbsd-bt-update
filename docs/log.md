@@ -5612,6 +5612,47 @@ rebuilt (the weekly periodic run does, or `makewhatis /usr/local/share/man`
 as root); not run, as it was not part of the step. The owner's reading of
 the pages is still to come.
 
+#### K359. Sandbox review, and items 1 to 3 as a small fix (2026-12-28)
+
+A read-only security review of the sandbox code (`sandbox.c`, `priv.c`,
+`bluetoothd.c`'s start, `log.c`), at the owner's request. No way out of
+the sandbox was found. Seven findings, all low or for information:
+
+1. `caph_enter()` reports success on a kernel without capability mode
+   (`capsicum_helpers.h`), so `bluetoothd` could run unsandboxed unawares.
+   Not so on GENERIC, which has both Capsicum options.
+2. A `_bluetooth` of uid or gid 0 would have left it root.
+3. Descriptors inherited from whoever started it went into the sandbox
+   with every right.
+4. No resource limits: in capability mode it can still fork, and fill
+   `/var` through the store.
+5. The store directory's mode is not checked, only its owner (each file
+   is checked on loading).
+6. The adapter name is only checked for length before it goes into a
+   settings path; only root starts `bluetoothd`.
+7. Not linked with `-z now` (partial RELRO), as FreeBSD's default.
+
+The running daemon's descriptors, listed as root with `procstat -f -C`
+(the owner agreed): every descriptor limited except the two Casper
+channels and the kqueues it made inside; nothing inherited under
+`rc.d/bth`, so item 3 did not happen in practice; the two Casper
+processes held only `/dev/null`, their process descriptor and channel
+(and `system.syslog` its log socket). The adapter's directory has
+`CAP_MKDIRAT`, inherited from the store, which it does not need.
+
+The owner agreed items 1 to 3 as a small fix: `sandbox_enter()` calls
+`cap_enter()` and checks `cap_getmode()`; `sandbox_drop()` refuses uid or
+gid 0 with EINVAL before changing anything; `main()` starts with
+`closefrom(3)`. New test `sandbox_test:drop_zero`. `kyua test` 332 of
+333, `sandbox_test:drop` skipped (needs root); under ASan and UBSan the
+same, no reports. A deliberate fault (the uid and gid check removed) was
+caught by `drop_zero`. Restoring it first gave a stale pass of the fault:
+the object is `sandbox.pieo`, not `sandbox.o`, and the restore fell in the
+same second (K356); rebuilt and rerun after removing the right object.
+Items 1 and 3 are not tested by the suite: 1 needs a kernel without
+capability mode, 3 is checked on the laptop. `bluetoothd` built,
+`821fdf96dac8fd9c`, not yet installed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
