@@ -145,12 +145,15 @@ here.
 - [ ] During SSP pairing, `ng_ubt`'s input error count (`ngctl msg ubt0:
       get_stat`) stays still: D3's events are accepted (D118, K211).
 - [ ] A Classic keyboard or mouse works through `/dev/bthid`.
-- [ ] Classic and LE devices work at the same time.
-- [ ] Unmodified `virtual_oss` plays music to paired headphones.
+- [x] Classic and LE devices work at the same time.
+  *K295 (D160): the speaker playing while the K580 and the mouse were used.*
+- [x] Unmodified `virtual_oss` plays music to paired headphones.
+  *K295 (D160): the UE BOOM 2 standing in, a generated tune.*
 - [ ] A device with both Classic and LE has one entry, one connection and one set
       of input devices (needs such a device).
 - [ ] Play, pause and volume buttons work.
-- [ ] When headphones drop out, sound stays silent, and returns with them.
+- [x] When headphones drop out, sound stays silent, and returns with them.
+  *K295 (D160): the speaker switched off and on during play.*
 - [ ] Two adapters each keep their own devices.
 - [ ] Repeated suspends and resumes, with devices connected, never need a
       restart of the daemon.

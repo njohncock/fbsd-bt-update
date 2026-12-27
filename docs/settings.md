@@ -175,7 +175,8 @@ btctl refresh
 
 ## Playing sound
 
-**Status: a tone shown in G2b2a (K294); music and drop-outs are task G3.**
+**Status: works since tasks G2b2a and G3 (K294, K295):** music plays,
+and comes back by itself after the speaker drops out.
 A Classic speaker or headphones, paired with `btctl pair`, play through
 the base system's `virtual_oss(8)`, unmodified. Its Bluetooth backend is
 not in the base system: install the package `virtual_oss_bluetooth`.
