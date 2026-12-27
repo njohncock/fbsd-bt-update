@@ -797,11 +797,11 @@ cmd_adapter_ssp(bool on)
 	req = request("adapter-set");
 	nvlist_add_bool(req, "ssp", on);
 	check(call(req, NULL), "adapter");
-	printf("Secure Simple Pairing set %s. It takes effect when "
+	printf("Secure Simple Pairing set %s. It takes effect when the "
+	    "adapter is reset\n(service bluetooth restart ubt0) or "
 	    "bluetoothd restarts;\n", on ? "on" : "off");
 	printf("the adapter %s.\n", on ? "turns it on then, if it allows" :
-	    "keeps it on until it is reset (service bluetooth restart "
-	    "ubt0)");
+	    "keeps it on until it is reset");
 }
 
 static void

@@ -6206,6 +6206,31 @@ expected, then a combination key (type 0x00); (4) a tone through
 paired again by Secure Simple Pairing with `-y`, as K290, so that it is
 left as it was.
 
+#### K300. G2b2b on the laptop: the results (2026-12-27, Tested)
+As K299. (0) Installed and `bth` restarted: "Secure Simple Pairing is on
+in the adapter", both HID devices back. (1) `btctl adapter ssp off`:
+saved, logged, and `btctl adapters` showed "(Secure Simple Pairing off)".
+(2) `service bluetooth restart ubt0`: `bluetoothd` attached again 4 s
+later, "Secure Simple Pairing left off, as set: PIN pairing"; both HID
+devices came back. (3) The speaker forgotten; in pairing mode it asked
+for a PIN before our pairing started, declined as "an unknown device
+asked for a PIN outside a pairing" (K292). `btctl pair "UE BOOM 2" --pin
+0000 -y`: "paired" in about 9 s, shown as paired Classic. Its record, read
+as root with the key hidden: `key link ... authenticated no sc no`; the
+adapter file `bluetooth-adapter 1`, `ssp off`, `end`. The store keeps no
+key type, so the record does not tell a PIN key from an older SSP key;
+the PIN path follows from the adapter's mode being off, which leaves
+only legacy pairing, but no PIN Code Request was seen directly.
+(4) `virtual_oss` as K294: "a paired device asked for its link key:
+given", "a link to a paired device encrypted", and the tone, heard by the
+owner. (5) `btctl adapter ssp on`; an adapter reset (base's first reset
+failed and the retry worked, as K286; back in 10 s): "Secure Simple
+Pairing turned on"; the speaker forgotten and paired again by SSP with
+`-y` in about 15 s; both HID devices connected throughout or back after
+each reset. Found: `btctl adapter ssp`'s message named only a restart of
+`bluetoothd`, though an adapter reset starts the Classic engine too;
+corrected, compiled only.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
