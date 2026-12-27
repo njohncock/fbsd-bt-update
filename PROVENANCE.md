@@ -6556,6 +6556,32 @@ random, 17 octets of data, the size of flags and the phone's name, while
 the scan listed the phone: an extended PDU read by F6c2. With this,
 F6b1's phone steps are done. Not done: scanning on LE Coded.
 
+#### K316. The K580's `state=5` message explained (2026-12-27, Tested and Read)
+The message of K311 and K315. Read: `bluetoothd` opens the ATT channel to a
+paired device with "encrypted" (`le.c`, `open_channels`), so the kernel
+holds the socket in `NG_BTSOCKET_L2CAP_W4_ENC_CHANGE` (5) once the channel
+opens on an unencrypted link (`ng_btsocket_l2cap.c`, the L2CA_Connect
+response) and drops, with this message, anything that comes before
+encryption; the `dcid` printed is the connection handle. Tested: a
+read-only tap of the session's, as root, not in the repository (incoming
+ACL on CIDs 4 and 6 and the link events, opcodes, handles and lengths
+only, never values), while the owner switched the K580 off and on and
+pressed a letter, which appeared: LE Enhanced Connection Complete, 0.13 s
+later one ATT Handle Value Notification (0x1B) of attribute 0x001D with
+one octet, 0.29 s before Encryption Change; then the usual setup and the
+key reports. `btctl gatt list`: 0x001D is the K580's Battery Level
+(0x2A19). The kernel message came at the same moment. Why only since the
+evening: F6a's bluetoothd, from 16:59, turned the K580's battery
+notifications on, which a bonded device keeps; its reconnects at 16:59 and
+17:34 joined links already encrypted ("encrypted in 0 ms"), and its first
+fresh link after F6a was at 18:26, after the F6c1 reboot; the last fresh
+link before F6a, at 16:44, had no message. Effect: that notification is
+lost; F6a reads the level itself once the device is ready, and the key
+press is not lost. Dropping data before the encryption the channel
+requires is wanted, as the Battery and HID Services need it; a
+notification needs no answer, so ATT does not time out (Core Vol 3 Part F
+3.3.3).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6740,6 +6766,7 @@ for, and are proposals until the owner or a test changes them.
 | D173 | F6c2 planned in docs/tasks.md and agreed: bluetoothd chooses extended or legacy once, at the end of its LE start sequence, by LE feature bit 12, the kernel's setting and LE Set Extended Scan Parameters as the test, and then scans with the extended commands and decodes LE Extended Advertising Reports; reports split over several events are dropped, their reassembly left to F6c2b, a draft, to keep the task near 300 lines | Phase 2b, 4 | K308, K312, D170, D172 |
 | D174 | F6c2 is done, by the owner's judgement: the tests pass (315 of 316, plain and sanitized, K313) and the laptop steps passed (K315): bluetoothd chose extended mode on the AX201, both devices reconnected through the kernel's extended background connection, the speaker played, and the owner's phone was found by name through an extended advertisement and its value read correctly. Caveats: scanning is on LE 1M only, so advertising on LE Coded is not seen; scans found fewer devices than the earlier legacy ones, not because of the decoder, cause unknown; data split over reports waits for F6c2b, a draft; the K580's `state=5` message (D172) still unexplained | Phase 2b, 4 | K312, K313, K314, K315, D173 |
 | D175 | F6b1 is done, by the owner's judgement: its tests passed (K305), the K580's Battery Level read and a read in its HID Service refused (K307), and the owner's phone connected, listed and its value read correctly (K315), once F6c2 could see its extended advertising | Phase 2b, 4 | K305, K306, K307, K315, D169, D170 |
+| D176 | The K580's `state=5` message is explained (K316) and nothing is changed, by the owner's choice: it is the K580's Battery Level notification sent before encryption, which the kernel rightly drops, since F6a turned those notifications on; it does not come from F6c1 as D172 and D174 left open. Not chosen: logging it at a lower level in the kernel, a kernel change for a log line | Phase 2b | K311, K315, K316, D172, D174 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
