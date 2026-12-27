@@ -106,7 +106,8 @@ This may be done before or after the mouse, but before Phase 2b ends.
 - [ ] A mouse and a keyboard work at once, and sleep and wake separately.
 - [ ] A keyboard is paired with a 6-digit code.
 - [ ] No key stays held down when a keyboard drops out while typing.
-- [ ] Both survive laptop suspend and resume.
+- [x] Both survive laptop suspend and resume.
+  *K248, K250, K251 (D139). On 15.1 with the `/etc/rc.resume` line of D138; long runs stay with Phase 3.*
 - [ ] The mouse stays smooth while another device is slow to answer, out of
       range, or being read by a program.
 - [ ] Pulling out a USB adapter in use, and putting it back, needs no restart
