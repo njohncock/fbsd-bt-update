@@ -285,7 +285,7 @@ the Q numbers only avoid a clash with the older tracks B and C.
 
 | Task | What | Done when |
 | --- | --- | --- |
-| Q1 | **Review B4: a smaller `struct engine_event` (D187, agreed).** In `engine.h`, `found`, `keys`, `hid` and `report` go into an anonymous union, each kind using at most one of them (FOUND, KEYS, HID_SERVICE, HID_REPORT and GATT_VALUE), so no use elsewhere changes; the small fields stay outside it. 1,444 bytes become about 576. A `_Static_assert` keeps the struct under 1 KB. Checked first by reading: every producer and reader in the program uses only its kind's part, and every wipe of an event covers the whole struct. A test that fills two parts of one event is put right. Laptop: install, the mouse and K580 reconnect, typing and the mouse work | The tests pass unchanged, plain and under ASan and UBSan; the laptop check passes; the owner agrees |
+| Q1 | **Review B4: a smaller `struct engine_event` (D187, agreed; done, D188).** In `engine.h`, `found`, `keys`, `hid` and `report` go into an anonymous union, each kind using at most one of them (FOUND, KEYS, HID_SERVICE, HID_REPORT and GATT_VALUE), so no use elsewhere changes; the small fields stay outside it. 1,444 bytes become about 576. A `_Static_assert` keeps the struct under 1 KB. Checked first by reading: every producer and reader in the program uses only its kind's part, and every wipe of an event covers the whole struct. A test that fills two parts of one event is put right. Laptop: install, the mouse and K580 reconnect, typing and the mouse work | The tests pass unchanged, plain and under ASan and UBSan; the laptop check passes; the owner agrees |
 
 ## 6. Suggested start
 
