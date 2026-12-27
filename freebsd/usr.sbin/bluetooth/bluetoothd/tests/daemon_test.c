@@ -2490,6 +2490,28 @@ ATF_TC_BODY(gatt_found, tc)
 }
 
 /* The adapter goes while a write waits: it is answered (F6b2a). */
+/*
+ * A daemon_new() that fails early closes nothing it did not open: once
+ * it closed descriptor 0, its kqueue not yet made (review, A2).
+ */
+ATF_TC_WITHOUT_HEAD(new_fails_early);
+ATF_TC_BODY(new_fails_early, tc)
+{
+	char adapter[64];
+	int fd;
+
+	if (fcntl(0, F_GETFD) < 0) {
+		ATF_REQUIRE((fd = open("/dev/null", O_RDONLY)) >= 0);
+		ATF_REQUIRE_EQ(0, fd);
+	}
+	memset(adapter, 'u', sizeof(adapter) - 1);
+	adapter[sizeof(adapter) - 1] = '\0';	/* too long a name */
+	errno = 0;
+	ATF_CHECK(daemon_new(adapter, -1, NULL, collect, NULL) == NULL);
+	ATF_CHECK_EQ(EINVAL, errno);
+	ATF_CHECK(fcntl(0, F_GETFD) >= 0);
+}
+
 ATF_TC_WITHOUT_HEAD(gatt_write_adapter_gone);
 ATF_TC_BODY(gatt_write_adapter_gone, tc)
 {
@@ -3713,6 +3735,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, connecting);
 	ATF_TP_ADD_TC(tp, gatt_found);
 	ATF_TP_ADD_TC(tp, gatt_write_adapter_gone);
+	ATF_TP_ADD_TC(tp, new_fails_early);
 	ATF_TP_ADD_TC(tp, disconnecting);
 	ATF_TP_ADD_TC(tp, device_settings);
 	ATF_TP_ADD_TC(tp, adapter_name);

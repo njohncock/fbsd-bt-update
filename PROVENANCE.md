@@ -6668,6 +6668,23 @@ response (0x008D), a CCC (0x0089) and a descriptor without a response
 (0x0093), each `not-allowed`; 21 octets, `bad-request`, the ATT_MTU with
 the phone being 23. `disconnect`; no warning logged.
 
+#### K321. Two small fixes from a code review: A2 and A3 (2026-12-27, Tested on simulated devices)
+From a read-only code review the owner supplied, kept outside the
+repository, items A2 and A3, each confirmed by reading first; agreed by the
+owner in the session as small fixes (D179). A2: `daemon_new()` set `dirfd`
+and `storefd` to -1 but left `kq` at 0 from `calloc`, so a failure before
+`kqueue()` (an adapter name too long for its 16 octets) made
+`daemon_free()` close descriptor 0; `bluetoothd.c` checks the length first,
+so it could not happen there. Now `kq` starts at -1 too. New `daemon_test`
+case `new_fails_early`: it failed without the fix (descriptor 0 closed) and
+passes with it. A3: `classic.c`'s `queue()` freed the old event array
+without wiping it, though Classic events can carry link keys; now it is
+wiped with `explicit_bzero` first, as `le.c` does (rule 6). Checked by
+reading only: a test cannot look at freed memory. Built as K156, no
+warnings: 318 of 319, `sandbox_test:drop` skipped; the same under ASan and
+UBSan as K161, no report. Not installed on the laptop; neither path runs in
+normal use.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

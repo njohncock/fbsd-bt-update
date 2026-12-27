@@ -260,8 +260,11 @@ queue(struct classic *c, const struct engine_event *e)
 			log_msg(LOG_CRIT, "classic: out of memory for an event");
 			abort();	/* a request would never end */
 		}
-		if (c->nev > 0)
+		/* The old copy may hold keys (rule 6). */
+		if (c->nev > 0) {
 			memcpy(n, c->ev, c->nev * sizeof(*n));
+			explicit_bzero(c->ev, c->nev * sizeof(*n));
+		}
 		free(c->ev);
 		c->ev = n;
 		c->evcap = cap;

@@ -921,7 +921,7 @@ daemon_new(const char *adapter, int storefd, const char *name,
 		return (NULL);
 	d->fn = fn;
 	d->arg = arg;
-	d->dirfd = d->storefd = -1;
+	d->kq = d->dirfd = d->storefd = -1;	/* nothing to close yet */
 	d->next_num = d->next_ereq = 1;
 	d->on = true;
 	if (strlcpy(d->adapter, adapter, sizeof(d->adapter)) >=
