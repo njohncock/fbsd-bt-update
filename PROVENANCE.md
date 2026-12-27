@@ -5018,6 +5018,60 @@ before the readings; it was so shown before the suspend.
 The 12 s in `rc.d/bluetooth` left for now, by the owner; noted in
 docs/tasks.md, section 7. No addresses recorded.
 
+#### K252. F3a, part 1: `libusbhid` read (2026-12-27, Read)
+Read in full: `lib/libusbhid/parse.c`, `data.c` and `descr.c`, and the
+headers `usbhid.h` and `usbvar.h`, identical in S1 and S1a. Each carries
+an SPDX BSD-2-Clause line and the full two-clause notice, copyright
+Lennart Augustsson (D140). `hid_use_report_desc()` copies the bytes into
+memory it allocates (`descr.c:155` to 168), so parsing needs no
+descriptor or `ioctl` and works in capability mode; `hid_init()` and the
+usage names are not needed. The `HIO_*` flags come from
+`sys/dev/hid/hid.h:185` to 193, through `dev/usb/usbhid.h:33`, as do the
+usage pages and usages (`HUP_GENERIC_DESKTOP` 0x0001, `HUP_KEYBOARD`
+0x0007, `HUP_BUTTON` 0x0009, `HUG_HAT_SWITCH` 0x0039, lines 35 to 87).
+
+(1) What is bounded. Reading never passes the end: `hid_get_byte()`
+returns 0 at the end and moves at most to it (`parse.c:182` to 207). Long
+items are skipped (269 to 274, 306 to 308). Push and Pop are checked
+against `MAXPUSH` 4 and stop the parse when wrong (403 to 426). Usages
+beyond `MAXUSAGE` 100 are dropped (440 to 445, 470 to 479). An End
+Collection at level 0 ends the parse (357 to 360), which a caller cannot
+tell from the real end.
+
+(2) What is not checked. `hid_start_parse()` uses `malloc()` without
+checking it (157, 158). Report Size and Report Count are taken as any
+32-bit value (394, 401); `report_size` is an `int32_t` and may be
+negative or over 32; bit positions are `uint32_t` sums that can wrap
+(251). A Report ID may be any 32-bit value (397), while `hid_set_data()`
+writes only its low byte (`data.c:97`). Past `MAXID` 64 report IDs,
+positions start again at 0 (`parse.c:139` to 146).
+
+(3) More than 255 variable fields in one main item: only 255 are
+returned (321 to 327), and since the position moves only as each is
+returned (251), every later field of that report is placed too early.
+The kernel's copy of this parser had the same fault at `MAXLOCCNT`; S1
+fixed it there on 2026-12-06 (`7d5c3cf5c4aa`, "hid: Account for
+truncated variable items in the report layout", PR 300050), which S1a
+lacks (`MAXLOCCNT` 2048, no `nskip`). `libusbhid` is fixed in neither.
+
+(4) `data.c`. `hid_get_data()` and `hid_set_data()` take no length.
+Both skip or write the ID byte when `report_ID` is above 0 (51, 52; 96,
+97). `hid_get_data()` limits the size to 32 bits (60, 61) but not the
+offset; `hid_set_data()` limits neither, and for a size over 32,
+`1 << hsize` (103) is undefined in C. `hid_get_data()` sign-extends only
+if the logical minimum or maximum is negative (74 to 77).
+
+(5) Items. A variable item is returned once for each field with
+`report_count` 1 (321 to 333); an array item once, with its count
+(335, 336). `flags` holds the Main item's bits (316, 342, 353).
+
+So F3a's module checks, before touching a field: `report_size` from 1 to
+32; the field inside the report, after the ID byte; a Report ID from 1
+to 255 when IDs are used; the `malloc()`. A descriptor with more than 64
+report IDs, or a variable item of more than 255 fields, cannot be laid
+out by `libusbhid`; what then is decided before the code. No fault in
+`libusbhid` is fixed here.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
