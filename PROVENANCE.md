@@ -5801,6 +5801,29 @@ with base's set-up taking about 12 s (K250). (2) The owner: mouse and
 keyboard work. If `bluetoothd` does not attach again, `service bth
 restart` brings it back.
 
+#### K284. G2b1 on the laptop: page scan, not links, blocks the write (2026-12-27, Tested)
+As K283, each root step asked. (0) `tools/install-bth.sh`, `service bth
+restart` at 14:09:03 (pid 82209): the write refused (0x0C), logged with
+K282's warning, the set-up going on; the K580 back at once, the mouse
+later. (1) `service bluetooth restart ubt0` at 14:09:47: `bluetoothd`
+logged "ubt0 was set up again; attaching again" and "ubt0 is back" at
+14:09:48 and the write was refused again, with no link up (the mouse
+reconnected at 14:10:07, the K580 at 14:10:10, both by themselves, as
+fresh links: encrypted in 286 and 352 ms). So K281's guess, links being
+up, was wrong. Read in S1a: base's `rc.d/bluetooth` defaults to
+`bluetooth_device_connectable="1"` and `discoverable="0"` (lines
+263-272) and, after its reset, sends `write_scan_enable 2`, page scan on
+(lines 151-167), before `bluetoothd` has the adapter; the laptop has no
+`/etc/bluetooth/ubt0.conf`. GAP asks for the mode "prior to entering
+Connectable Mode", which page scan is. Test: `hccontrol read_scan_enable`
+gave 0x2; `write_scan_enable 0` (then 0x00); `service bth restart` at
+14:12:09 (pid 83346): "Secure Simple Pairing turned on", with both LE
+links up through the restart; both HID devices back; no failed command.
+Then `write_scan_enable 2` (0x2 again). So the AX201 refuses Write
+Simple Pairing Mode while page scan is on, and accepts it with page scan
+off whatever the LE links. The mode stays on until the adapter is next
+reset.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
