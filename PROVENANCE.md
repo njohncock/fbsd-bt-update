@@ -5345,6 +5345,38 @@ services read in 1220, 982 and 978 ms. K580: usable after 2432, 2418 and
 time from link to usable. Not measured: the time from switching on to
 the link, and why the K580 takes twice as long as the mouse.
 
+#### K266. F4b: the readings (2026-12-27, Read)
+(1) Core v7.0, Vol 3, Part G. 2.5.2: with a bond the attribute cache is
+valid across connections, and a bonded client not connected when a
+service changes is sent a Service Changed indication when it reconnects;
+the client "shall" cache "the Attribute Handles of all server attributes
+and the GATT service characteristics values"; a Database Hash different
+from the one last read makes the whole cache invalid until discovery; an
+indicated range is invalid, and requests inside it are void. A server
+whose services cannot change has no Service Changed characteristic, and
+its client need never discover again. 2.5.2.1: Robust Caching, with the
+error Database Out Of Sync (0x12), is used only with a client that sets
+its bit in Client Supported Features (7.2, Table 7.6: octet 0, bit 0);
+a server shall not use a feature whose bit the client did not set (7.2).
+7.1: Service Changed (0x2A05) is indicated; its value is two handles,
+start and end of the affected range. 7.3: Database Hash (0x2B2A), 128
+bits, read with Read Using Characteristic UUID over 0x0001 to 0xFFFF.
+3.3.3.3 (line 71382 of the text): a Client Characteristic Configuration
+is kept across connections for bonded devices. (2) HOGP v1.2: 7.3.1,
+"The GATT database should be cached for fast reconnection"; 4.8, the
+Report Host shall enable notifications of every Input Report; 4.16, the
+PnP ID is read on first connection "and may be cached afterwards".
+(3) In this tree: `hogp.c` keeps, for each connection, the services, HID
+services with their Report Maps, characteristics, reports (value handle,
+CCCD, Report Reference ID and type) and PnP ID (`hogp.c:73` to 128), and
+discovers only HID, Device Information and Battery services: not the
+GATT service, so neither Service Changed nor the Database Hash.
+`gatt_watch_changed()` (`gatt.h:161`) exists and is unused. `hogp_free()`
+turns notifications off at the device when it can (`hogp.h`), as when
+`bluetoothd` stops. engine.md section 4 already has a `cache` event,
+store.md sections 4 to 6 the file `<id>.cache`, its limit of 65536
+bytes, deletion when damaged, and deletion by `forget`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
