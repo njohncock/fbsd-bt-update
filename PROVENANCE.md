@@ -6282,6 +6282,20 @@ the mouse and the K580 once they are connected; if one refuses the read,
 its level shows only once it notifies one. (2) If time allows,
 `btctl watch` for a change.
 
+#### K304. F6a on the laptop: the results (2026-12-27, Tested)
+As K303. (0) Installed and `bth` restarted: both devices read their
+layouts in full once (801 ms and 2480 ms), their caches being version 1.
+(1) `btctl devices`: the K580 showed `battery 90%`, which the owner judged
+plausible; the mouse showed none. (2) A fourth read-only monitor, as
+root for 60 s, printing ATT operations, handles, error codes and lengths,
+and values only of one octet, never a notification's: when the mouse
+reconnected, its Battery Level read (handle 0x0030) was answered with an
+Error Response, code 0x0A, Attribute Not Found (Core Vol 3 Part F
+3.4.1.1), though the device declares that characteristic readable; the
+write of 0x0001 to its CCC (0x0031) was accepted, so its level shows once
+it notifies one. This is what the simulated mouse from `fbsd-ble` does
+(K302), so that detail is now confirmed on this mouse.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
