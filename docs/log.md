@@ -5434,6 +5434,22 @@ each; the "usable ... HID services read in" lines are read from
 and the mouse work. To go back: `/var/backups/bth/bluetoothd` reinstalled,
 then `service bth restart`.
 
+#### K351. S1 on the laptop: the result (2026-12-27, Tested)
+As K350. Asked first, as root: `tools/install-bth.sh` replaced only
+`bluetoothd` (`bad1971a0d278420` with `74a3fc0ab54e1057`, the old one in
+`/var/backups/bth/`), then `service bth restart` at 23:36:19. Both
+devices came back over links that stayed up ("encrypted in 0 ms"; mouse
+159 ms, K580 463 ms), not comparable with a reconnect. Then the owner
+turned each device off and on. "HID services read in": the mouse 359,
+359 and 412 ms (K348: 473 ms), usable 664 to 763 ms after its link came
+up; the K580 514, 494, 494 and 495 ms (K348: 653 ms), usable 863 to
+924 ms (K348: 1023 ms). Encryption took 305 to 429 ms, as before. The
+saving, about 60 to 115 ms for the mouse and 140 to 160 ms for the K580,
+is about three round trips at the 30 to 50 ms interval. K348's times are
+one reconnect each, so the comparison is rough. `btctl devices` showed
+the K580's battery (90 %); the owner found typing and the mouse working.
+No warnings from `bluetoothd`.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
