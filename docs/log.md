@@ -5357,6 +5357,25 @@ checked by reading only. Next, the boot test of docs/testing.md section 6:
 `ng_hci.ko` and `ng_btsocket.ko` replaced in `/boot/kernel.btupdate`,
 the old ones kept beside them, then a restart into `kernel.btupdate`.
 
+#### K348. K347's modules booted on the laptop (2026-12-27, Tested)
+The boot test of docs/testing.md section 6 for K347. `ng_hci.ko` and
+`ng_btsocket.ko` were put in `/boot/kernel.btupdate` at 23:01, the old
+ones kept as `.prev`, and the laptop restarted into `kernel.btupdate` at
+23:02. The loaded modules are byte for byte the ones built (SHA-256
+`ng_hci.ko` begins `4b65af04e9235cea`, `ng_btsocket.ko` `8bc85960ee5fbd38`).
+`bth` started `bluetoothd` on `ubt0` by itself at boot, with `hcsecd`
+and `bthidd` not running, so step 5 was not needed. The mouse was usable
+781 ms after its link came up, the K580 1023 ms after a key press woke
+it; the owner found typing and the mouse working. No panic and no new
+kernel errors. The K580's `state=5` error line did not appear this boot
+(the last in `/var/log/messages` was at 22:28, before the restart), and
+neither did the new "Data before encryption dropped" line, which is
+hidden at the default `debug_level` of 3 (`NG_BTSOCKET_INFO_LEVEL` is 4,
+`ng_btsocket.h`). Whether a packet was dropped on this connection was
+therefore not seen; the line itself was not checked at level 4. The
+out-of-memory alerts in `ng_hci_ulpi.c` remain checked by reading only.
+The speaker was not tried.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
