@@ -177,8 +177,10 @@ lists, then apply events.
 | `cancel` | Control | `request` | Ends one of this client's own requests, which replies `cancelled` |
 
 - **Scans are shared.** The adapter scans while at least one client wants it.
-- **`connect` works without pairing,** which many sensors never need. It makes
-  a record without keys. *From Phase 2b, with the `gatt-` requests (D121);
+- **`connect` works without pairing,** which many sensors never need. It
+  makes no record (D169): a device with a private address, such as a phone,
+  cannot be found again by a saved one. Records for unpaired sensors with
+  fixed addresses, and reconnecting them, are left for later. *From Phase 2b, with the `gatt-` requests (D121);
   until then `connect` takes known devices only, and a device only found by
   a scan gets `no-device`.*
 - **`connect`** uses the saved key, and its reply comes once the link is
