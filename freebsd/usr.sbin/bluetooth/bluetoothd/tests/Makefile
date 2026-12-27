@@ -4,6 +4,9 @@
 
 CFLAGS+=	-I${.CURDIR:H}
 
+# A source used by several programs here is compiled once, so its
+# CFLAGS.<file>.c hold for all of them: they must all want the same.
+
 ATF_TESTS_C=	gatt_test
 SRCS.gatt_test=	gatt_test.c simdev.c gatt.c att.c clock.c
 ATF_TESTS_C+=	hogp_test
@@ -62,23 +65,6 @@ CFLAGS.client.c+=	-DCLIENT_TESTING -I${SRCTOP}/sys
 CFLAGS.client_test.c+=	-DCLIENT_TESTING -DDAEMON_TESTING -DCLOCK_TESTING \
 		-I${SRCTOP}/sys
 LIBADD.client_test+=	bluetooth nv casper usbhid
-.if ${MK_OPENSSL} != "no"
-# The engine pairs through le_pairing.c, so it needs OpenSSL too.
-ATF_TESTS_C+=	le_test
-SRCS.le_test=	le_test.c smp_peer.c simdev.c simmouse.c le.c le_conn.c \
-		le_pair.c le_hid.c le_browse.c hci.c log.c priv.c le_pairing.c \
-		le_crypto.c hogp.c gatt.c att.c ad.c clock.c evq.c
-# The engine's files, as one (le_impl.h); flags per file, as below.
-.for f in le le_conn le_pair le_hid le_browse
-CFLAGS.${f}.c+=	-DLE_TESTING -DHCI_TESTING -DLE_PAIRING_TESTING \
-		-DATT_TESTING -I${SRCTOP}/sys
-.endfor
-CFLAGS.le_test.c+=	-DLE_TESTING -DHCI_TESTING -DLE_PAIRING_TESTING \
-		-DATT_TESTING -DCLOCK_TESTING -I${SRCTOP}/sys \
-		-DOPENSSL_API_COMPAT=0x30000000L
-CFLAGS.le_pairing.c+=	-DLE_PAIRING_TESTING
-CFLAGS.att.c+=	-DATT_TESTING
-LIBADD.le_test+=	bluetooth nv crypto casper
 # The Classic engine, with hci.c underneath (task G2a).
 ATF_TESTS_C+=	classic_test
 SRCS.classic_test=	classic_test.c classic.c ad.c hci.c log.c priv.c \
@@ -87,25 +73,39 @@ CFLAGS.classic.c+=	-DCLASSIC_TESTING -DHCI_TESTING -I${SRCTOP}/sys
 CFLAGS.classic_test.c+=	-DCLASSIC_TESTING -DHCI_TESTING -DCLOCK_TESTING \
 		-I${SRCTOP}/sys
 LIBADD.classic_test+=	bluetooth nv casper
-ATF_TESTS_C+=	le_crypto_test
-SRCS.le_crypto_test=	le_crypto_test.c le_crypto.c
-ATF_TESTS_C+=	le_pairing_test
-SRCS.le_pairing_test=	le_pairing_test.c smp_peer.c le_pairing.c le_crypto.c \
-			clock.c
-CFLAGS.le_crypto.c+=	-DOPENSSL_API_COMPAT=0x30000000L
-CFLAGS.le_crypto_test.c+=	-DOPENSSL_API_COMPAT=0x30000000L
-CFLAGS.le_pairing_test.c+=	-DOPENSSL_API_COMPAT=0x30000000L
-LIBADD.le_crypto_test+=	crypto
 # The other stack's daemons in the process list (task E4a).
 ATF_TESTS_C+=	stack_test
 SRCS.stack_test=	stack_test.c stack.c
 LIBADD.stack_test+=	util
 
+# Below, only the tests that need OpenSSL.
+.if ${MK_OPENSSL} != "no"
+# The engine pairs through le_pairing.c, so it needs OpenSSL too.
+ATF_TESTS_C+=	le_test
+SRCS.le_test=	le_test.c smp_peer.c simdev.c simmouse.c le.c le_conn.c \
+		le_pair.c le_hid.c le_browse.c hci.c log.c priv.c le_pairing.c \
+		le_crypto.c hogp.c gatt.c att.c ad.c clock.c evq.c
+# The engine's files, as one (le_impl.h); flags per file, as below.
+.for f in le le_conn le_pair le_hid le_browse
+CFLAGS.${f}.c+=	-DLE_TESTING -DHCI_TESTING -I${SRCTOP}/sys
+.endfor
+CFLAGS.le_test.c+=	-DLE_TESTING -DHCI_TESTING -DCLOCK_TESTING \
+		-I${SRCTOP}/sys -DOPENSSL_API_COMPAT=0x30000000L
+LIBADD.le_test+=	bluetooth nv crypto casper
+ATF_TESTS_C+=	le_crypto_test
+SRCS.le_crypto_test=	le_crypto_test.c le_crypto.c
+ATF_TESTS_C+=	le_pairing_test
+SRCS.le_pairing_test=	le_pairing_test.c smp_peer.c le_pairing.c le_crypto.c \
+			clock.c
+LIBADD.le_pairing_test+=	crypto
+CFLAGS.le_crypto.c+=	-DOPENSSL_API_COMPAT=0x30000000L
+CFLAGS.le_crypto_test.c+=	-DOPENSSL_API_COMPAT=0x30000000L
+CFLAGS.le_pairing_test.c+=	-DOPENSSL_API_COMPAT=0x30000000L
+LIBADD.le_crypto_test+=	crypto
 # The sandbox (task E2b), with the store and pairing's cryptography.
 ATF_TESTS_C+=	sandbox_test
 SRCS.sandbox_test=	sandbox_test.c sandbox.c device_store.c le_crypto.c
 LIBADD.sandbox_test+=	crypto
-LIBADD.le_pairing_test+=	crypto
 .endif
 
 WARNS?=		6

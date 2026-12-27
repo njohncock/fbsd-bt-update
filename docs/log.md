@@ -5318,6 +5318,19 @@ the three devices, the speaker marked `classic`; `btctl scan 5` printed
 seven lines; `btctl gatt list` on the K580 gave its layout, 45 lines,
 from GAP onwards.
 
+#### K346. Review C6: the test Makefile tidied (2026-12-27, Tested on simulated devices)
+A small fix (D179), agreed in the session. `tests/Makefile`:
+`classic_test` and `stack_test`, which need no OpenSSL, moved out of the
+`.if ${MK_OPENSSL} != "no"` block; `LIBADD.le_pairing_test` put beside
+its test; a comment at the top says why the flags are per file (one
+object per source, so all its programs share them). `-DATT_TESTING` and
+`-DLE_PAIRING_TESTING` dropped: nothing reads them since Q4 removed
+their hooks, and the first was set inside the OpenSSL block though
+`gatt_test` and `hogp_test` use `att.c` outside it. Built from clean:
+324 of 325, plain and under ASan and UBSan, no report. Built
+`WITHOUT_OPENSSL`: 12 programs, now with `classic_test` and
+`stack_test` (10 before the change), 235 of 235 pass.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
