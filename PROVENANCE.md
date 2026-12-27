@@ -1790,6 +1790,15 @@ guessed to depend on its source only. Our `tests/Makefile` names
 `_PROGS_COMMON_OBJS` and `_RECURSING_PROGS`, internal names of
 `bsd.progs.mk`, and no code of it.
 
+#### K338. Several raw HCI sockets on one adapter: who gets each event (2026-12-27, Read)
+For docs/engine.md, rule 8. FreeBSD `releng/15.1` (S1a),
+`sys/netgraph/bluetooth/socket/ng_btsocket_hci_raw.c:499-532`: for each
+packet from a node, the kernel walks every raw HCI socket, skips one bound
+to another node or whose filter refuses the packet
+(`ng_btsocket_hci_raw_filter()`), and gives each of the others its own
+copy (`m_dup`, `sbappendaddr`). So two sockets on one adapter both receive
+an event that both filters let through.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

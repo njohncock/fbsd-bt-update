@@ -5224,6 +5224,22 @@ the header (`gatt_test` reads neither `engine.h` nor `fake_le.h`;
 UBSan, no report. The rule of K332, to build the tests clean after a
 header change, is no longer needed. The reading of `share/mk` is K337 in PROVENANCE.md.
 
+#### K339. Review C5: comments and docs brought up to date (2026-12-27, Compiled and tested on simulated devices)
+A small fix (D179), agreed in the session. docs/engine.md: the status says
+the design is built, and that sections 3 and 4 are not yet one set of
+calls for both engines (review B1); the diagram names today's files and
+`evq.c`; rule 8, which said only `hci.c` reads one shared control socket,
+now says each engine reads its own socket and both get the events both
+listen for (K338), each ignoring links not its own (read in `le_conn.c`
+and `classic.c`: `on_disconnected` and `on_encryption` look the number up
+in their own tables). `engine.h`: "the part needed for the first working
+mouse" replaced. `client.h`: lists the 17 requests `client.c`'s table
+has, not 8. `daemon.h`: "The adapter's address" moved back above
+`daemon_addr()`. The stacked comments in `daemon.c` were already fixed
+(K328). Comments only in code: built, 322 of 323 tests pass. The header
+changes rebuilt the shared test objects without a clean build, the first
+use of K336.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

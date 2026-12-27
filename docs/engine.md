@@ -1,7 +1,11 @@
 # Inside `bluetoothd`: the daemon and its engines
 
-**Status: a design, version 0.** Nothing here has been built. This is internal
-to one program, so it can change at any time. Marks such as **K54** refer to
+**Status: built.** The daemon and both engines exist; this describes them as
+they are, apart from what is said otherwise below. Sections 3 and 4 are not
+yet one set of calls that both engines provide: the daemon calls `le_*` and
+`classic_*` separately (code review, B1). Section 9 is the order the parts
+were planned in. This is internal to one program, so it can change at any
+time. Marks such as **K54** refer to
 [PROVENANCE.md](../PROVENANCE.md) or [docs/log.md](log.md).
 
 ## 1. The split
@@ -10,11 +14,14 @@ to one program, so it can change at any time. Marks such as **K54** refer to
         client.c          device_store.c          hid.c -> /dev/bthid
             \                   |                   /
              +------- the daemon: decides ---------+
-                     adapter.c device.c pairing.c
+             daemon.c daemon_attach.c daemon_devices.c
+             daemon_pair.c daemon_gatt.c daemon_adapter.c
                                 |
                       engine.h: section 3 and 4
                         /                 \
                LE engine: does        Classic engine: does
+          le.c le_conn.c le_pair.c         classic.c
+            le_hid.c le_browse.c
                         \                 /
                  hci.c: a raw HCI socket for each engine
 ```
@@ -22,7 +29,8 @@ to one program, so it can change at any time. Marks such as **K54** refer to
 Each engine has its own socket on the adapter (D153); the kernel queues their
 commands in one queue and sends them as the adapter has room
 (`ng_hci_main.c:1080-1096`, K277). The adapter has one event mask, which
-`le.c` sets for both.
+`le.c` sets for both. The daemon and each engine queue their events with
+`evq.c`.
 
 **The daemon decides, an engine does.** Whether to pair, reconnect or refuse
 is decided once, in the daemon, for every kind of device. An engine knows how
@@ -57,10 +65,15 @@ that is done over the air, and nothing about clients, files or permissions.
    store. They are never logged, and are wiped from memory after use.
 7. **All scan and connect commands for LE go through one place** in `le.c`,
    because adapters refuse a mix of old and new ones (K19).
-8. **Only `hci.c` reads the control socket.** It hands each event to the right
-   engine. *Why: both engines share one adapter.* Events about an open link go
-   by its number. Classic also has events that come before there is a number,
-   such as a request for a key or PIN; they go by the kind of event.
+8. **Each engine reads only its own socket,** through its own `hci.c`. The
+   kernel gives every raw socket a copy of each event its filter lets through
+   (`ng_btsocket_hci_raw.c:499-532`, K338), so both engines see the events
+   they both listen for, such as Disconnection Complete and Encryption Change.
+   *Why: both engines share one adapter.* Events about an open link go by its
+   number, and an engine ignores the numbers of links that are not its own.
+   Classic also has events that come before there is a number, such as a
+   request for a key or PIN; only the Classic engine listens for those
+   (`hci_listen()`).
 9. **No input or audio control passes on an unencrypted Classic link.** The
    kernel does not check this (K56), so the engine starts encryption itself and
    ignores what arrives before it is on. An old device that cannot encrypt is

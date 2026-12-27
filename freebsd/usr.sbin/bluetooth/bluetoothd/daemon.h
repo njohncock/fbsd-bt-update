@@ -238,7 +238,6 @@ int		 daemon_refresh(struct daemon *d, uint32_t req,
 		    const char *reason);
 bool		 daemon_adapter(const struct daemon *d,
 		    struct daemon_adapter *out);
-/* The adapter's address, LSB first. */
 /*
  * The word for what a device advertises itself as, from its Appearance
  * (Assigned Numbers, 2.6.2 and 2.6.3: the HID category, 0x00F), or
@@ -247,6 +246,7 @@ bool		 daemon_adapter(const struct daemon *d,
 const char	*daemon_kind_word(bool has_appearance, uint16_t appearance);
 /* The kind a Class of Device claims, or "unknown" (task G2a). */
 const char	*daemon_class_word(uint32_t class_of_device);
+/* The adapter's address, LSB first. */
 void		 daemon_addr(const struct daemon *d,
 		    uint8_t addr[ENGINE_ADDR_SIZE]);
 /* The known devices, at most max; how many there are. */

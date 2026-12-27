@@ -33,8 +33,8 @@
  * a number chosen by the daemon and ends with exactly one ENGINE_DONE
  * (rule 3), on a later turn than the call (rule 2).
  *
- * This is the part needed for the first working mouse; the rest of
- * sections 3 and 4 comes with the tasks that need it.
+ * Not yet one set of calls for both engines: the daemon calls le.h and
+ * classic.h separately (docs/engine.md, status).
  */
 
 #ifndef _ENGINE_H_

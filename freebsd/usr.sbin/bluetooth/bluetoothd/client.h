@@ -27,8 +27,9 @@
 
 
 /*
- * The client socket (docs/client.md), for the first working mouse:
- * hello, devices, watch, scan, pair, answer, forget and cancel.
+ * The client socket (docs/client.md): hello, devices, watch, scan, pair,
+ * answer, forget, cancel, connect, disconnect, device-set, adapters,
+ * adapter-set, refresh, gatt-list, gatt-read and gatt-write.
  *
  * A message is one packed nvlist ended with MSG_EOR, collected in pieces
  * and sent in pieces without waiting (section 2; K46, K11).  Each key of
