@@ -6006,6 +6006,22 @@ failed (status ...)", without the address or the key. Test:
 each root step asked: install and restart `bth`, then the PSM 25 test
 again.
 
+#### K292. G2b2a: the PSM 25 test with K291, and declined pairing requests logged (2026-12-27, Tested; Tested with the simulated adapter)
+As K291, each root step asked: `tools/install-bth.sh`, `service bth
+restart` at 14:55:23 (pid 98936); both HID devices back. The PSM 25 test
+as the user at 14:55:29: EACCES after 5.3 s, and `bluetoothd` logged
+neither a Link Key Request nor a failed authentication: the speaker did
+not ask for the saved key. Not confirmed: that it asked to pair afresh
+(an IO Capability Request, which G2b2a declines outside a pairing with
+0x18, Pairing Not Allowed, one of the codes that give EACCES, K290).
+`classic.c` now also logs at `info`, outside a pairing, "a paired device"
+or "an unknown device" (by the keys `classic_keys()` gave) "asked to
+pair", "asked for a PIN", "a passkey" or "out-of-band data", and "a
+confirmation outside a pairing", each "declined", without the address.
+`classic_test:pair_logged` extended; 287 of 288 pass, plain and under
+ASan and UBSan with no reports. On the laptop, each root step asked:
+install, restart `bth`, the PSM 25 test again.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

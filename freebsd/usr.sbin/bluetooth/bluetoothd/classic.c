@@ -904,6 +904,18 @@ on_auth(struct classic *c, const uint8_t *p, size_t len)
 		pair_close(c, c->perror != 0 ? c->perror : EAUTH);
 }
 
+/* A device whose link key was given by classic_keys(). */
+static bool
+known(const struct classic *c, const uint8_t *addr)
+{
+	size_t i;
+
+	for (i = 0; i < c->nkeys; i++)
+		if (memcmp(c->keys[i].addr, addr, 6) == 0)
+			return (true);
+	return (false);
+}
+
 /* Link Key Request (7.7.23): a fresh key while pairing, else the store. */
 static void
 on_key_req(struct classic *c, const uint8_t *p, size_t len)
@@ -949,6 +961,9 @@ on_io_req(struct classic *c, const uint8_t *p, size_t len)
 		q[8] = AUTH_DEDICATED;
 		(void)hci_cmd(c->hci, OP_IO_REPLY, q, 9, ignored, c);
 	} else {
+		log_msg(LOG_INFO, "classic: %s device asked to pair "
+		    "outside a pairing: declined", known(c, p) ? "a paired" :
+		    "an unknown");
 		q[6] = ERR_NOT_ALLOWED;
 		(void)hci_cmd(c->hci, OP_IO_NEG, q, 7, ignored, c);
 	}
@@ -963,6 +978,8 @@ on_confirm_req(struct classic *c, const uint8_t *p, size_t len)
 	if (len != 10)
 		return;
 	if (c->ps != P_AUTH || memcmp(c->paddr, p, 6) != 0 || c->asking) {
+		log_msg(LOG_INFO, "classic: a confirmation outside a "
+		    "pairing: declined");
 		send_addr(c, OP_CONFIRM_NEG, p);
 		return;
 	}
@@ -987,7 +1004,10 @@ on_refused(struct classic *c, uint16_t op, const uint8_t *p, size_t len,
 		log_msg(LOG_WARNING, "classic: the device asked for %s, which "
 		    "is not supported yet", what);
 		fail_once(c, ENOTSUP);
-	}
+	} else
+		log_msg(LOG_INFO, "classic: %s device asked for %s outside "
+		    "a pairing: declined", known(c, p) ? "a paired" :
+		    "an unknown", what);
 	send_addr(c, op, p);
 }
 

@@ -1295,7 +1295,26 @@ ATF_TC_BODY(pair_logged, tc)
 	reply_cmd(c, OP_KEY_NEG, tv, 6);
 	auth_ev(c, 0x06);			/* not ours: told only */
 	auth_ev(c, 0);				/* success: not told */
+	addr_ev(c, EV_IO_REQ, spk);
+	ATF_CHECK_EQ(cmd(OP_IO_NEG, NULL), 7);
+	complete(c, OP_IO_NEG, 0);
+	addr_ev(c, EV_PIN, tv);
+	reply_cmd(c, OP_PIN_NEG, tv, 6);
+	{
+		uint8_t p[10];
+
+		memcpy(p, tv, 6);
+		le32enc(p + 6, 1);
+		event(c, EV_CONFIRM, p, 10);
+		reply_cmd(c, OP_CONFIRM_NEG, tv, 6);
+	}
 	log_end(buf, sizeof(buf));
+	ATF_CHECK(strstr(buf, "a paired device asked to pair outside a "
+	    "pairing: declined") != NULL);
+	ATF_CHECK(strstr(buf, "an unknown device asked for a PIN outside "
+	    "a pairing: declined") != NULL);
+	ATF_CHECK(strstr(buf, "a confirmation outside a pairing: "
+	    "declined") != NULL);
 	ATF_CHECK(strstr(buf, "a paired device asked for its link key: "
 	    "given") != NULL);
 	ATF_CHECK(strstr(buf, "an unknown device asked for a link key: "
