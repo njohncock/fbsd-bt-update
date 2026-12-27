@@ -5183,6 +5183,29 @@ mouse off while holding it: the drag must end. Switched on, it moves.
 Anything unexpected stops the test there. Way back: the copy in
 `/var/backups/bth/bluetoothd` installed again and `bth` restarted.
 
+#### K257. F3a on the laptop: the results (2026-12-27, Tested)
+As K256. (0) As root with the owner's permission, `tools/install-bth.sh`
+replaced only `bluetoothd` (now `dc17827e3375ccab`, the old copy in
+`/var/backups/bth/`) and `service bth restart` stopped pid 5604 and
+started 26680 at 11:35:20. The keyboard was back at 11:35:23 (`bthid0`:
+`hkbd2`, `hcons1`, `hsctrl0`), the mouse once moved at 11:35:51
+(`bthid1`: `hms1`, `hkbd3`, `hcons2`, `hsctrl1`), and `daemon.log` held
+no "held keys will not be released": both Report Maps passed the check,
+as in K254. The owner said both worked.
+
+(1) The owner held a letter key in a text field and switched the K580
+off while holding it: the key stopped repeating "about 2 seconds" later,
+by the owner; `btctl devices` then showed it "paired", not connected,
+and its input devices stayed. Switched on, it typed. (2) The owner held
+the left mouse button in a drag and switched the mouse off: the drag
+ended "about 2 seconds" later. Switched on, it moved. `bluetoothd`
+logged nothing in either step: drops are not logged at this level.
+
+The 2 seconds are taken to be the time until the link dropped, which
+was not measured. Not tried: the same with the `bluetoothd` from before,
+so that a key kept repeating without F3a rests on D86's reading, not on
+a test here. No addresses recorded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
