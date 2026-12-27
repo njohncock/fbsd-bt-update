@@ -6057,6 +6057,26 @@ unknown devices, LE links and failed connections are left alone. Tests
 with no reports. On the laptop, each root step asked: install, restart
 `bth`, the PSM 25 test with the monitor.
 
+#### K294. G2b2a on the laptop: links secured, and a tone on the speaker (2026-12-27, Tested)
+As K293, each root step asked. `tools/install-bth.sh`, `service bth
+restart` at 15:16:39 (pid 6286); both HID devices back. The monitor of
+K293 as root for 20 s during the PSM 25 test as the user (15:16:46):
+Connection Complete (handle 256, encryption off), Authentication
+Requested (0x0411) sent by `bluetoothd`, Link Key Request answered with
+Link Key Request Reply (0x040b), Authentication Complete status 0, Set
+Connection Encryption (0x0413), Encryption Change status 0, on; "PSM 25
+opened after 1.7 s"; the link closed 3.6 s later, reason 0x13, after the
+test let go. Logged: "a paired device asked for its link key: given", "a
+link to a paired device encrypted". So the speaker drops a link the side
+that connected has not authenticated and encrypted (K293's guess), and
+answers the saved key from the SSP pairing (K290). Then as root
+`virtual_oss -B -C 2 -c 2 -r 48000 -b 16 -s 4ms -R /dev/null -P
+/dev/bluetooth/ueboom2 -d dsp.bt` at 15:18:42 (the hosts name of K290);
+the link secured at 15:18:44, as logged; a 3 s 440 Hz tone written to
+`/dev/dsp.bt` as the user with Python's `ossaudiodev`, 15:18:45-48; the
+owner heard it. `virtual_oss` stopped with `kill`. Unmodified base
+`virtual_oss` with the `virtual_oss_bluetooth` package's backend.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
