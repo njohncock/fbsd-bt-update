@@ -28,8 +28,8 @@
 /*
  * The Classic (BR/EDR) engine, task G2a (D153): its own raw HCI socket on
  * the adapter, beside le.c's, and the same kind of events.  So far it sets
- * the adapter up for Secure Simple Pairing and extended inquiry, and
- * finds devices by inquiry.  Requests end with ENGINE_DONE, as le.c's do.
+ * the adapter up for extended inquiry and finds devices by inquiry.
+ * Requests end with ENGINE_DONE, as le.c's do.
  */
 
 #ifndef _CLASSIC_H_
@@ -43,10 +43,11 @@
 struct classic;
 
 /*
- * Attaches to adapter and sets it up: Write Simple Pairing Mode on, Write
- * Inquiry Mode extended (Vol 4 Part E 7.3.59, 7.3.50).  req ends when that
- * is done, with an error if the adapter refused, scanning then refused
- * with ENOTSUP.  NULL with errno if the adapter cannot be attached.
+ * Attaches to adapter and sets it up: Read Simple Pairing Mode, only to
+ * log it, then Write Inquiry Mode extended (Vol 4 Part E 7.3.58, 7.3.50).
+ * req ends when that is done, with an error if the adapter refused the
+ * inquiry mode, scanning then refused with ENOTSUP.  NULL with errno if
+ * the adapter cannot be attached.
  */
 struct classic	*classic_new(const char *adapter, uint32_t req,
 		    engine_event_fn *fn, void *arg);

@@ -55,7 +55,7 @@
 #define	OP_CANCEL	OP(0x01, 0x0002)	/* 7.1.2 */
 #define	OP_NAME		OP(0x01, 0x0019)	/* 7.1.19 */
 #define	OP_INQ_MODE	OP(0x03, 0x0045)	/* 7.3.50 */
-#define	OP_SSP		OP(0x03, 0x0056)	/* 7.3.59 */
+#define	OP_SSP_READ	OP(0x03, 0x0055)	/* 7.3.58 */
 #define	EV_COMPL	0x0e			/* 7.7.14 */
 #define	EV_STATUS	0x0f			/* 7.7.15 */
 #define	EV_INQ_DONE	0x01			/* 7.7.1 */
@@ -164,6 +164,18 @@ complete(struct classic *c, uint16_t op, uint8_t status)
 	event(c, EV_COMPL, p, 4);
 }
 
+/* Command Complete with Status and one more return parameter. */
+static void
+complete2(struct classic *c, uint16_t op, uint8_t status, uint8_t value)
+{
+	uint8_t p[5] = { 1 };
+
+	le16enc(p + 1, op);
+	p[3] = status;
+	p[4] = value;
+	event(c, EV_COMPL, p, 5);
+}
+
 static void
 status_ev(struct classic *c, uint16_t op, uint8_t status)
 {
@@ -214,20 +226,31 @@ start_only(void)
 	c = classic_new("ubt0", 1, on_event, NULL);
 	ATF_REQUIRE(c != NULL);
 	ATF_REQUIRE(classic_fd(c) >= 0);
-	/* 7.3.59: Simple_Pairing_Mode 0x01, enabled */
-	ATF_CHECK_EQ(cmd(OP_SSP, p), 1);
-	ATF_CHECK_EQ(p[0], 0x01);
+	/* 7.3.58: read only, no parameters (K279) */
+	ATF_CHECK_EQ(cmd(OP_SSP_READ, p), 0);
 	return (c);
 }
 
-/* Set up: Secure Simple Pairing on, then the inquiry mode. */
+/* The inquiry mode, after the Simple Pairing Mode was read. */
+static void
+inquiry_mode(struct classic *c)
+{
+	uint8_t p[8];
+
+	/* 7.3.50: Inquiry_Mode 0x02, with RSSI or extended */
+	ATF_CHECK_EQ(cmd(OP_INQ_MODE, p), 1);
+	ATF_CHECK_EQ(p[0], 0x02);
+	(void)c;
+}
+
+/* Set up: Simple Pairing Mode read, then the inquiry mode. */
 static struct classic *
 start(void)
 {
 	struct classic *c = start_only();
 	uint8_t p[8];
 
-	complete(c, OP_SSP, 0);
+	complete2(c, OP_SSP_READ, 0, 0x00);
 	/* 7.3.50: Inquiry_Mode 0x02, with RSSI or extended */
 	ATF_CHECK_EQ(cmd(OP_INQ_MODE, p), 1);
 	ATF_CHECK_EQ(p[0], 0x02);
@@ -291,13 +314,54 @@ ATF_TC_BODY(setup_refused, tc)
 {
 	struct classic *c = start_only();
 
-	complete(c, OP_SSP, 0x01);	/* Unknown HCI Command */
+	/* The mode not read: only noted, the set-up goes on. */
+	complete(c, OP_SSP_READ, 0x01);	/* Unknown HCI Command */
+	inquiry_mode(c);
+	no_more_events();
+	/* The inquiry mode refused: no Classic devices. */
+	complete(c, OP_INQ_MODE, 0x12);	/* Invalid Parameters */
 	done_ev(1, EIO);
 	no_command();
 	/* Without the set-up, no inquiry. */
 	ATF_CHECK_EQ(classic_scan(c, 2, true), 0);
 	classic_run(c);
 	done_ev(2, ENOTSUP);
+	no_command();
+	classic_free(c);
+	no_more_events();
+}
+
+/* Either answer to the read, even on: never a write (K279). */
+ATF_TC_WITHOUT_HEAD(setup_ssp_on);
+ATF_TC_BODY(setup_ssp_on, tc)
+{
+	struct classic *c = start_only();
+
+	complete2(c, OP_SSP_READ, 0, 0x01);
+	inquiry_mode(c);
+	complete(c, OP_INQ_MODE, 0);
+	done_ev(1, 0);
+	no_command();
+	classic_free(c);
+	no_more_events();
+}
+
+/* A short answer, or a mode not 0 or 1: noted as not read. */
+ATF_TC_WITHOUT_HEAD(setup_ssp_odd);
+ATF_TC_BODY(setup_ssp_odd, tc)
+{
+	struct classic *c = start_only();
+
+	complete(c, OP_SSP_READ, 0);		/* no mode at all */
+	inquiry_mode(c);
+	complete(c, OP_INQ_MODE, 0);
+	done_ev(1, 0);
+	classic_free(c);
+	c = start_only();
+	complete2(c, OP_SSP_READ, 0, 0x07);	/* reserved */
+	inquiry_mode(c);
+	complete(c, OP_INQ_MODE, 0);
+	done_ev(1, 0);
 	no_command();
 	classic_free(c);
 	no_more_events();
@@ -579,6 +643,8 @@ ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, setup);
 	ATF_TP_ADD_TC(tp, setup_refused);
+	ATF_TP_ADD_TC(tp, setup_ssp_on);
+	ATF_TP_ADD_TC(tp, setup_ssp_odd);
 	ATF_TP_ADD_TC(tp, attach_fails);
 	ATF_TP_ADD_TC(tp, free_cancels);
 	ATF_TP_ADD_TC(tp, scan_eir_name);

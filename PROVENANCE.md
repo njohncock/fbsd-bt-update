@@ -5687,6 +5687,37 @@ class, K276), with its name if it gives one; the mouse and keyboard
 working during the inquiry. (2) Both HID devices type and move. Device
 addresses are not recorded.
 
+#### K279. G2a on the laptop, step 0: Simple Pairing Mode refused; base read; the set-up changed (2026-12-27, Tested; Read)
+As K278. (0) As root, `tools/install-bth.sh`, then at 13:35:09
+`service bth restart`: the new `bluetoothd` (pid 72990) started, address
+resolution on for 1 device, both HID devices back by themselves (mouse
+73 ms, K580 881 ms) with no warnings; but the AX201 answered Write Simple
+Pairing Mode with status 0x0C, Command Disallowed (the kernel logged it
+too: OGF 0x3, OCF 0x56), and the Classic engine stopped, as written, with
+one warning. Core 7.3.59 names no case for refusing it; whether the mode
+was already on, or links being up forbade it, is not known. The test
+stopped there, as K278 says. Read in S1 and S1a, 15.1 and `main`: no
+program in base writes or reads Simple Pairing Mode; `hccontrol` has
+only the commands' names in its list of supported commands
+(`util.c:2611-2612`); `rc.d/bluetooth` and the kernel do not touch it.
+Base's Classic pairing is legacy PIN pairing by `hcsecd` (BSD-2-Clause,
+Maksim Yevmenkin), which listens for PIN Code Request, Link Key Request
+and Link Key Notification only (`hcsecd.c:125-127`) and answers them
+from `hcsecd.conf` and its key file. Also seen: 15.1's `ng_hci.h`
+gives the SSP event mask constants one bit high
+(`NG_HCI_EVMSK_IO_CAPABILITY_REQ` 0x0002000000000000, where Core 7.3.1
+puts bit 48, 0x0001000000000000); `main`'s are right; this tree does not
+use them. Changed, as base, with the owner's agreement: `classic.c` no
+longer writes Simple Pairing Mode; it reads it (7.3.58, OCF 0x0055;
+Status, Simple_Pairing_Mode 0x00 or 0x01) and logs "on" or "off", or
+that it was not read, and goes on either way; only a refused Write
+Inquiry Mode stops the engine. K278's note that the mode stays on no
+longer applies. How G2b pairs, SSP as D153 says or legacy PIN as base
+does, is left until the laptop shows the mode. Tests: `classic_test`
+13 (`setup_ssp_on`, `setup_ssp_odd` new; the set-up and refusal tests
+changed); 268 of 269 pass, plain and under ASan and UBSan with no
+reports, `sandbox_test:drop` skipped as always.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

@@ -61,7 +61,7 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	OP_INQUIRY_CANCEL	OPCODE(OGF_LINK, 0x0002)	/* 7.1.2 */
 #define	OP_NAME			OPCODE(OGF_LINK, 0x0019)	/* 7.1.19 */
 #define	OP_INQUIRY_MODE		OPCODE(OGF_BASEBAND, 0x0045)	/* 7.3.50 */
-#define	OP_SSP_MODE		OPCODE(OGF_BASEBAND, 0x0056)	/* 7.3.59 */
+#define	OP_SSP_READ		OPCODE(OGF_BASEBAND, 0x0055)	/* 7.3.58 */
 
 #define	EV_INQUIRY_DONE		0x01	/* 7.7.1 */
 #define	EV_NAME			0x07	/* 7.7.7 */
@@ -211,16 +211,27 @@ setup_done(void *arg, int error, uint8_t status, const uint8_t *ret,
 {
 	struct classic *c = arg;
 
-	(void)ret;
-	(void)len;
 	if (c->freeing)
 		return;
+	if (c->step == S_SSP) {
+		/*
+		 * Only read, and only told: base FreeBSD never writes it
+		 * (K279), and an inquiry does not need it.
+		 */
+		if (error == 0 && status == 0 && len >= 2 && ret[1] <= 1)
+			log_msg(LOG_INFO, "classic: Secure Simple Pairing is "
+			    "%s in the adapter", ret[1] ? "on" : "off");
+		else
+			log_msg(LOG_NOTICE, "classic: Secure Simple Pairing "
+			    "mode not read (status %#x)", status);
+		next_step(c);
+		return;
+	}
 	if (error == 0 && status != 0)
 		error = EIO;
 	if (error != 0) {
-		log_msg(LOG_WARNING, "classic: the adapter refused %s "
-		    "(status %#x): no Classic devices", c->step == S_SSP ?
-		    "Secure Simple Pairing" : "extended inquiry", status);
+		log_msg(LOG_WARNING, "classic: the adapter refused extended "
+		    "inquiry (status %#x): no Classic devices", status);
 		c->step = S_NONE;
 		done(c, c->start_req, error);
 		return;
@@ -233,18 +244,20 @@ next_step(struct classic *c)
 {
 	uint8_t p[1];
 	uint16_t op;
+	size_t n;
 	int error;
 
 	switch (c->step) {
 	case S_NONE:
 		c->step = S_SSP;
-		op = OP_SSP_MODE;
-		p[0] = 1;			/* enabled */
+		op = OP_SSP_READ;
+		n = 0;
 		break;
 	case S_SSP:
 		c->step = S_MODE;
 		op = OP_INQUIRY_MODE;
 		p[0] = INQUIRY_MODE_EIR;
+		n = 1;
 		break;
 	default:
 		c->step = S_NONE;
@@ -252,7 +265,8 @@ next_step(struct classic *c)
 		done(c, c->start_req, 0);
 		return;
 	}
-	if ((error = hci_cmd(c->hci, op, p, 1, setup_done, c)) != 0) {
+	if ((error = hci_cmd(c->hci, op, n > 0 ? p : NULL, n, setup_done,
+	    c)) != 0) {
 		c->step = S_NONE;
 		done(c, c->start_req, error);
 	}
