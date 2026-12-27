@@ -4994,6 +4994,30 @@ until its graph was ready, 3 s until the check. Only the last is
 `bluetoothd`'s, at most 5 s (D107); settings.md's optional `devd` rule
 (D134) would remove it, not the rest. No addresses recorded.
 
+#### K251. F2 on the laptop, step 2: the results (2026-12-27, Tested)
+The owner switched the mouse off. Before, 10:41:32: `kern.boottime`
+1798329322.279163; pid 5604; `btctl devices`, run as the user, showed
+"KM BT5.0" "paired" and "Logi K580 Keyboard" "paired, connected"; the
+mouse's `bthid0` kept `hms1`, `hkbd2`, `hcons1`, `hsctrl0` while it was
+off (O2), `bthid1` its devices as in K248.
+
+`acpiconf -s 3` at 10:41:48; "suspend at 10:41:49", "resumed at
+10:42:07". 10:42:07, `ubt0` detached; one "le: device 2: ATT send
+failed: Broken pipe", the keyboard's only, the mouse having no link.
+10:42:09 `ubt0` attached; 10:42:11 "ubt0 has gone; waiting for it";
+10:42:21 one `ng_hci_drv_rcvdata` line (state 0x1), 12 s after the
+attach, as in K250; 10:42:26 "ubt0 is back", 19 s after "resumed at".
+`kern.boottime` after: 1798329332.153659, 9.87 s later, across about
+18 s asleep. The owner switched the mouse on after waking; at 10:42:40
+`btctl devices` showed both "paired, connected"; pid 5604, the same
+input devices under the same `bthid`s, `hms1` among them. The owner
+said both worked, without pairing. Not seen: the mouse shown not
+connected after waking, as K247 expected, since it was switched on
+before the readings; it was so shown before the suspend.
+
+The 12 s in `rc.d/bluetooth` left for now, by the owner; noted in
+docs/tasks.md, section 7. No addresses recorded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

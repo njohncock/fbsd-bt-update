@@ -239,3 +239,7 @@ Bluetooth. Track B fills the days when the laptop is needed for other things.
 
 - A `main` branch: suggested once the first mouse works, so that `main` always
   holds something that runs.
+- After a resume, the stock `rc.d/bluetooth` takes 12 s from `ubt0`
+  returning to its graph being ready, most of the time before the devices
+  are back (K250). Where the time goes: a possible task after F2, left
+  for now by the owner.
