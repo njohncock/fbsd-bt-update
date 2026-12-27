@@ -90,6 +90,9 @@
 #define	EV_PASSKEY	0x34			/* 7.7.43 */
 #define	EV_OOB		0x35			/* 7.7.44 */
 #define	EV_SSP_DONE	0x36			/* 7.7.45 */
+/* Links to paired devices, secured (K293) */
+#define	OP_ENCRYPT	OP(0x01, 0x0013)	/* 7.1.16 */
+#define	EV_ENC		0x08			/* 7.7.8 */
 
 static uint64_t now_ms = 5000;
 static uint64_t fake_clock(void) { return (now_ms); }
@@ -1331,8 +1334,160 @@ ATF_TC_BODY(pair_logged, tc)
 	classic_free(c);
 }
 
+/* --- Links to paired devices, secured (K293) --- */
+
+static struct classic *
+start_keyed(void)
+{
+	struct classic *c = start();
+	struct classic_key k;
+
+	memcpy(k.addr, spk, 6);
+	memset(k.key, 0x5a, 16);
+	classic_keys(c, &k, 1);
+	return (c);
+}
+
+/* Encryption Change: Status, handle, Encryption_Enabled. */
+static void
+enc_ev(struct classic *c, uint8_t status, uint8_t on)
+{
+	uint8_t p[4];
+
+	p[0] = status;
+	le16enc(p + 1, HANDLE);
+	p[3] = on;
+	event(c, EV_ENC, p, sizeof(p));
+}
+
+/* Authentication Requested on HANDLE, accepted. */
+static void
+auth_sent(struct classic *c)
+{
+	uint8_t p[8];
+
+	ATF_REQUIRE_EQ(cmd(OP_AUTH, p), 2);
+	ATF_CHECK_EQ(le16dec(p), HANDLE);
+	status_ev(c, OP_AUTH, 0);
+}
+
+/* A paired device's link, opened by another: authenticated, encrypted. */
+ATF_TC_WITHOUT_HEAD(secure_ok);
+ATF_TC_BODY(secure_ok, tc)
+{
+	struct classic *c = start_keyed();
+	uint8_t p[8];
+	char buf[2048];
+
+	log_begin();
+	conn_ev(c, 0, spk);
+	auth_sent(c);
+	addr_ev(c, EV_KEY_REQ, spk);		/* answered from the keys */
+	ATF_CHECK_EQ(cmd(OP_KEY_REPLY, NULL), 22);
+	complete(c, OP_KEY_REPLY, 0);
+	auth_ev(c, 0);
+	ATF_REQUIRE_EQ(cmd(OP_ENCRYPT, p), 3);
+	ATF_CHECK_EQ(le16dec(p), HANDLE);
+	ATF_CHECK_EQ(p[2], 0x01);
+	status_ev(c, OP_ENCRYPT, 0);
+	enc_ev(c, 0, 1);
+	enc_ev(c, 0, 1);			/* again: not ours now */
+	log_end(buf, sizeof(buf));
+	ATF_CHECK(strstr(buf, "a link to a paired device encrypted") !=
+	    NULL);
+	ATF_CHECK(strstr(buf, "not ") == NULL);
+	no_command();
+	no_more_events();
+	classic_free(c);
+}
+
+/* Links to unknown devices, failed links and other links: left alone. */
+ATF_TC_WITHOUT_HEAD(secure_none);
+ATF_TC_BODY(secure_none, tc)
+{
+	struct classic *c = start_keyed();
+	uint8_t p[11];
+
+	conn_ev(c, 0, tv);			/* not paired */
+	conn_ev(c, 0x04, spk);			/* not connected */
+	memset(p, 0, sizeof(p));
+	le16enc(p + 1, HANDLE);
+	memcpy(p + 3, spk, 6);
+	p[9] = 0x00;				/* SCO */
+	event(c, EV_CONN, p, sizeof(p));
+	enc_ev(c, 0, 1);
+	auth_ev(c, 0);
+	no_command();
+	no_more_events();
+	classic_free(c);
+}
+
+/* Each failure: told, and the link forgotten; nothing sent after. */
+ATF_TC_WITHOUT_HEAD(secure_failed);
+ATF_TC_BODY(secure_failed, tc)
+{
+	struct classic *c = start_keyed();
+	char buf[2048];
+
+	log_begin();
+	/* Authentication refused at once */
+	conn_ev(c, 0, spk);
+	ATF_CHECK_EQ(cmd(OP_AUTH, NULL), 2);
+	status_ev(c, OP_AUTH, 0x12);		/* 0x0c is retried by hci.c */
+	auth_ev(c, 0);
+	no_command();
+	/* Authentication failed */
+	conn_ev(c, 0, spk);
+	auth_sent(c);
+	auth_ev(c, 0x05);
+	no_command();
+	/* Encryption refused, then failed */
+	conn_ev(c, 0, spk);
+	auth_sent(c);
+	auth_ev(c, 0);
+	ATF_CHECK_EQ(cmd(OP_ENCRYPT, NULL), 3);
+	status_ev(c, OP_ENCRYPT, 0x12);
+	enc_ev(c, 0, 1);
+	conn_ev(c, 0, spk);
+	auth_sent(c);
+	auth_ev(c, 0);
+	ATF_CHECK_EQ(cmd(OP_ENCRYPT, NULL), 3);
+	status_ev(c, OP_ENCRYPT, 0);
+	enc_ev(c, 0x25, 0);
+	/* Dropped while authenticating: forgotten */
+	conn_ev(c, 0, spk);
+	auth_sent(c);
+	disconn_ev(c);
+	auth_ev(c, 0);
+	no_command();
+	log_end(buf, sizeof(buf));
+	ATF_CHECK(strstr(buf, "not authenticated (status 0x12)") != NULL);
+	ATF_CHECK(strstr(buf, "not authenticated (status 0x5)") != NULL);
+	ATF_CHECK(strstr(buf, "not encrypted (status 0x12)") != NULL);
+	ATF_CHECK(strstr(buf, "not encrypted (status 0x25)") != NULL);
+	ATF_CHECK(strstr(buf, "paired device encrypted") == NULL);
+	no_more_events();
+	classic_free(c);
+}
+
+/* A pairing's own link is not secured twice. */
+ATF_TC_WITHOUT_HEAD(secure_not_pairing);
+ATF_TC_BODY(secure_not_pairing, tc)
+{
+	struct classic *c = start_keyed();
+
+	to_auth(c, 5, 0x01, 0);			/* pairing with spk */
+	auth_ev(c, 0x05);			/* the pairing's: ends it */
+	ATF_CHECK_EQ(cmd(OP_DISCONNECT, NULL), 3);
+	classic_free(c);
+}
+
 ATF_TP_ADD_TCS(tp)
 {
+	ATF_TP_ADD_TC(tp, secure_ok);
+	ATF_TP_ADD_TC(tp, secure_none);
+	ATF_TP_ADD_TC(tp, secure_failed);
+	ATF_TP_ADD_TC(tp, secure_not_pairing);
 	ATF_TP_ADD_TC(tp, pair_logged);
 	ATF_TP_ADD_TC(tp, pair_ok);
 	ATF_TP_ADD_TC(tp, pair_scan_paused);

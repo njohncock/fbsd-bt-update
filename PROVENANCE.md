@@ -6022,6 +6022,41 @@ confirmation outside a pairing", each "declined", without the address.
 ASan and UBSan with no reports. On the laptop, each root step asked:
 install, restart `bth`, the PSM 25 test again.
 
+#### K293. G2b2a: the speaker drops the link; links to paired devices secured (2026-12-27, Tested; Tested with the simulated adapter)
+After K292, the speaker on, as the user: the PSM 25 test at 15:01:23
+gave EHOSTDOWN (the speaker off again: Page Timeout, 0x04, in
+`result2errno`); switched on, at 15:08:25 EACCES after 4.9 s, and
+`bluetoothd` logged no request of any kind. Then, the owner agreeing, a
+read-only monitor as root for 20 s during one more test (15:09:55): a
+program in the scratch folder, not in the repository, on a raw HCI
+socket on `ubt0hci` with every event let through (`SOL_HCI_RAW`,
+`SO_HCI_RAW_FILTER`, `struct ng_btsocket_hci_raw_filter`,
+`ng_btsocket.h`), printing only event codes, statuses and handles. It
+showed Command Status for Create Connection (0x0405), a Role Change,
+Connection Complete (status 0, handle 256, ACL, encryption off), Max
+Slots Change, and 2.1 s later Disconnection Complete, reason 0x05,
+Authentication Failure; no Link Key Request, IO Capability Request, PIN
+or confirmation between. The kernel does not authenticate a Classic
+L2CAP channel itself: `SO_L2CAP_ENCRYPTED` acts only on ATT and SMP
+channels (`ng_btsocket_l2cap.c:478-485`, 728-742), and `virtual_oss`
+asks for neither (K276). Not confirmed: that the speaker, holding a
+bond, drops a link the other side has not authenticated and encrypted.
+
+So, the owner agreeing, `classic.c` now secures each ACL link to a
+device with a saved link key that it did not open for a pairing: at its
+Connection Complete, Authentication Requested (7.1.15), answered from
+the saved keys at the Link Key Request, then at Authentication Complete
+Set Connection Encryption (7.1.16, OCF 0x0013, Connection_Handle and
+Encryption_Enable 0x01, looked up), and at Encryption Change (7.7.8,
+decoded by `hci.c`) "a link to a paired device encrypted" at `info`, or
+"... not authenticated" or "not encrypted (status ...)" at `notice`; up
+to 4 links at once; a link dropped on the way is forgotten. Links to
+unknown devices, LE links and failed connections are left alone. Tests
+`classic_test:secure_ok`, `secure_none`, `secure_failed`,
+`secure_not_pairing`; 291 of 292 pass, plain and under ASan and UBSan
+with no reports. On the laptop, each root step asked: install, restart
+`bth`, the PSM 25 test with the monitor.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

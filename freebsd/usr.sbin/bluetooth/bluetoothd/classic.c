@@ -68,6 +68,7 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	OP_KEY_NEG		OPCODE(OGF_LINK, 0x000c)	/* 7.1.11 */
 #define	OP_PIN_NEG		OPCODE(OGF_LINK, 0x000e)	/* 7.1.13 */
 #define	OP_AUTH			OPCODE(OGF_LINK, 0x0011)	/* 7.1.15 */
+#define	OP_ENCRYPT		OPCODE(OGF_LINK, 0x0013)	/* 7.1.16 */
 #define	OP_IO_REPLY		OPCODE(OGF_LINK, 0x002b)	/* 7.1.29 */
 #define	OP_CONFIRM		OPCODE(OGF_LINK, 0x002c)	/* 7.1.30 */
 #define	OP_CONFIRM_NEG		OPCODE(OGF_LINK, 0x002d)	/* 7.1.31 */
@@ -119,6 +120,7 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	ERR_NOT_ALLOWED		0x18	/* Pairing Not Allowed */
 #define	ANSWER_SECONDS		25	/* within the LMP response timeout */
 #define	PAIR_MS			60000	/* from the link to its end */
+#define	SECURE_MAX	4	/* links being secured at once */
 #define	KEYS_MAX		64
 
 #ifdef CLASSIC_TESTING
@@ -205,6 +207,13 @@ struct classic {
 	bool			 stray;		/* cancelled while connecting */
 	uint8_t			 stray_addr[6];
 
+	/* Links to paired devices being secured (K293) */
+	struct secure {
+		struct classic	*c;
+		uint16_t	 handle;
+		enum { SEC_FREE, SEC_AUTH, SEC_ENCRYPT } step;
+	}			 sec[SECURE_MAX];
+
 	/* Link keys to answer Link Key Request with */
 	struct classic_key	 keys[KEYS_MAX];
 	size_t			 nkeys;
@@ -214,6 +223,9 @@ struct classic {
 };
 
 static void	next_step(struct classic *);
+static bool	known(const struct classic *, const uint8_t *);
+static void	secure(struct classic *, uint16_t);
+static void	sec_drop(struct classic *, uint16_t);
 static void	inquire(struct classic *);
 static void	name_next(struct classic *);
 static void	pair_go(struct classic *);
@@ -855,8 +867,11 @@ on_conn(struct classic *c, const uint8_t *p, size_t len)
 		}
 		return;
 	}
-	if (c->ps != P_CONNECT || memcmp(c->paddr, p + 3, 6) != 0)
+	if (c->ps != P_CONNECT || memcmp(c->paddr, p + 3, 6) != 0) {
+		if (p[0] == 0 && known(c, p + 3))
+			secure(c, le16dec(p + 1) & 0x0fff);
 		return;
+	}
 	if (p[0] != 0) {
 		log_msg(LOG_NOTICE, "classic: not connected (status %#x)",
 		    p[0]);
@@ -877,6 +892,8 @@ on_disconnected(void *arg, uint16_t handle, uint8_t status, uint8_t reason)
 	struct classic *c = arg;
 
 	(void)reason;
+	if (!c->freeing && status == 0)
+		sec_drop(c, handle);
 	if (c->freeing || status != 0 || handle != c->handle ||
 	    (c->ps != P_AUTH && c->ps != P_CLOSE))
 		return;
@@ -885,12 +902,119 @@ on_disconnected(void *arg, uint16_t handle, uint8_t status, uint8_t reason)
 	pair_end(c, c->perror);
 }
 
+/* --- Links to paired devices, secured (K293) --- */
+
+/*
+ * A device that has a bond with us may expect the side that connected to
+ * authenticate and encrypt (GAP, security mode 4); the kernel does not
+ * for a Classic L2CAP channel, nor virtual_oss.  So each link to a
+ * paired device that we did not open for a pairing is authenticated
+ * (7.1.15), answered from the saved keys, then encrypted (7.1.16).
+ */
+static struct secure *
+sec_find(struct classic *c, uint16_t handle, int step)
+{
+	size_t i;
+
+	for (i = 0; i < SECURE_MAX; i++)
+		if (c->sec[i].step != SEC_FREE && c->sec[i].handle == handle &&
+		    (step < 0 || (int)c->sec[i].step == step))
+			return (&c->sec[i]);
+	return (NULL);
+}
+
+static void
+sec_drop(struct classic *c, uint16_t handle)
+{
+	struct secure *s;
+
+	if ((s = sec_find(c, handle, -1)) != NULL)
+		s->step = SEC_FREE;
+}
+
+/* Command Status of 7.1.15 or 7.1.16: only a refusal matters. */
+static void
+sec_started(void *arg, int error, uint8_t status, const uint8_t *ret,
+    size_t len)
+{
+	struct secure *s = arg;
+
+	(void)ret;
+	(void)len;
+	if (s->c->freeing || s->step == SEC_FREE ||
+	    (error == 0 && status == 0))
+		return;
+	log_msg(LOG_NOTICE, "classic: a link to a paired device not %s "
+	    "(status %#x)", s->step == SEC_AUTH ? "authenticated" :
+	    "encrypted", status);
+	s->step = SEC_FREE;
+}
+
+static void
+secure(struct classic *c, uint16_t handle)
+{
+	struct secure *s = NULL;
+	uint8_t q[2];
+	size_t i;
+
+	if (sec_find(c, handle, -1) != NULL)
+		return;
+	for (i = 0; i < SECURE_MAX && s == NULL; i++)
+		if (c->sec[i].step == SEC_FREE)
+			s = &c->sec[i];
+	if (s == NULL) {
+		log_msg(LOG_NOTICE, "classic: too many links being secured");
+		return;
+	}
+	s->c = c;
+	s->handle = handle;
+	s->step = SEC_AUTH;
+	le16enc(q, handle);
+	if (hci_cmd(c->hci, OP_AUTH, q, 2, sec_started, s) != 0)
+		s->step = SEC_FREE;
+}
+
+/* Encryption Change (7.7.8), decoded by hci.c. */
+static void
+on_encryption(void *arg, uint16_t handle, uint8_t status, bool on)
+{
+	struct classic *c = arg;
+	struct secure *s;
+
+	if (c->freeing || (s = sec_find(c, handle, SEC_ENCRYPT)) == NULL)
+		return;
+	if (status == 0 && on)
+		log_msg(LOG_INFO, "classic: a link to a paired device "
+		    "encrypted");
+	else
+		log_msg(LOG_NOTICE, "classic: a link to a paired device not "
+		    "encrypted (status %#x)", status);
+	s->step = SEC_FREE;
+}
+
 /* Authentication Complete (7.7.6): Status, handle. */
 static void
 on_auth(struct classic *c, const uint8_t *p, size_t len)
 {
+	struct secure *s;
+	uint8_t q[3];
+
 	if (len != 3)
 		return;
+	if ((s = sec_find(c, le16dec(p + 1) & 0x0fff, SEC_AUTH)) != NULL) {
+		if (p[0] != 0) {
+			log_msg(LOG_NOTICE, "classic: a link to a paired "
+			    "device not authenticated (status %#x)", p[0]);
+			s->step = SEC_FREE;
+			return;
+		}
+		le16enc(q, s->handle);
+		q[2] = 0x01;			/* on */
+		s->step = SEC_ENCRYPT;
+		if (hci_cmd(c->hci, OP_ENCRYPT, q, 3, sec_started, s) != 0)
+			s->step = SEC_FREE;
+		return;
+	}
 	if (c->ps != P_AUTH || (le16dec(p + 1) & 0x0fff) != c->handle) {
 		/* Not our pairing's: only told (G2b2a, K290). */
 		if (p[0] != 0)
@@ -1128,8 +1252,8 @@ on_event(void *arg, uint8_t code, const uint8_t *p, size_t len)
 	}
 }
 
-static const struct hci_ops ops = { NULL, on_disconnected, NULL, NULL,
-    on_event };
+static const struct hci_ops ops = { NULL, on_disconnected, on_encryption,
+    NULL, on_event };
 
 /* --- Calls --- */
 
