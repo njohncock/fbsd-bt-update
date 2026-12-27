@@ -5206,6 +5206,24 @@ encrypted, those events going through the Classic engine's new queue;
 the 15 s the owner chose), then `virtual_oss` stopped. The owner heard it
 play without stutters. No other kernel message.
 
+#### K336. The tests' shared objects rebuilt when a header changes (2026-12-27, Tested on simulated devices)
+A small fix (D179), agreed in the session; the gap of K332. Read in
+`share/mk` of `releng/15.1`: `bsd.progs.mk` builds the objects that
+several programs share (`_PROGS_COMMON_OBJS`) in the top-level make before
+it recurses into each program, and there, with no program chosen,
+`bsd.dep.mk`'s `DEPENDOBJS` is empty, so they are compiled without `-MD`,
+get no dependency file and depend only on their source. `tests/Makefile`
+now makes them, in the top-level make only, depend on every header they
+may read: `bluetoothd`'s, the tests', `sys/netgraph/bluetooth/include` and
+`sys/dev/hid/bthid.h`, more than each needs. Checked from a clean build:
+a second build compiled nothing; touching `engine.h`, `tests/fake_le.h`
+and `ng_hci.h` in turn rebuilt every shared object each time, and the
+objects of a single program only where their own dependency files name
+the header (`gatt_test` reads neither `engine.h` nor `fake_le.h`;
+`le_test` reads `engine.h` only). 322 of 323, plain and under ASan and
+UBSan, no report. The rule of K332, to build the tests clean after a
+header change, is no longer needed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

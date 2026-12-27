@@ -100,3 +100,13 @@ LIBADD.le_pairing_test+=	crypto
 WARNS?=		6
 
 .include <bsd.test.mk>
+
+# bsd.progs.mk builds the objects that several programs here share once,
+# before it builds each program, and without dependency files: a changed
+# header would leave them stale (docs/log.md, K332).  Every header they
+# may read rebuilds them; more than they need, but none is missed.
+.if !defined(_RECURSING_PROGS) && !empty(_PROGS_COMMON_OBJS)
+${_PROGS_COMMON_OBJS}: ${.CURDIR:H}/*.h ${.CURDIR}/*.h \
+	${SRCTOP}/sys/netgraph/bluetooth/include/*.h \
+	${SRCTOP}/sys/dev/hid/bthid.h
+.endif
