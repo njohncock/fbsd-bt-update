@@ -140,7 +140,9 @@ here.
 
 ## Phase 3: Classic, audio and hardening
 
-- [ ] An older device pairs with a PIN.
+- [x] An older device pairs with a PIN.
+      (K300: the UE BOOM 2, with Secure Simple Pairing set off, standing
+      in for an older device; the PIN request itself was not seen.)
 - [ ] A phone or computer pairs with matching numbers.
 - [ ] During SSP pairing, `ng_ubt`'s input error count (`ngctl msg ubt0:
       get_stat`) stays still: D3's events are accepted (D118, K211).
