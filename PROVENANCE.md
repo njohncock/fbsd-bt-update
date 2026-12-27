@@ -6527,6 +6527,35 @@ nRF Connect advertising a readable value; found by name; `btctl
 connect`, `gatt list`, `gatt read`. Way back: the old bluetoothd from
 `/var/backups/bth`, an adapter reset and `service bth start`.
 
+#### K315. F6c2 on the laptop: the results (2026-12-27, Tested)
+As K314, each root step asked. (1) `bth` stopped, bluetoothd installed
+(f4ce4ed733a60041, the old one in `/var/backups/bth`), the adapter reset
+(base's first reset failed and its retry worked, as K286), `bth` started
+at 19:05:07: "le: extended scanning and connections". (2) The mouse usable
+789 ms after its link came up and the K580 976 ms after, through the
+kernel's extended background connection; the K580's `state=5` message of
+K311 again. The speaker: `virtual_oss` as before, the tune 24 s (30 s
+chosen by the owner, whole loops): fine, no stutters, by the owner.
+`btctl scan` found about 7 LE advertisers in 30 s, fewer than the dozen of
+the afternoon's legacy scans. A read-only tap of the session's (as root,
+not in the repository, sending nothing, no addresses printed) showed
+every LE Extended Advertising Report well formed, one report each,
+complete, all legacy PDUs (Event_Type 0x0010, 0x0012, 0x0013, 0x001A,
+0x001B; Table 7.1): the decoder dropped nothing, so the smaller count is
+the surroundings' or the adapter's, not known which. (3) The owner's phone
+in nRF Connect, advertising without "Legacy": not found, and the tap saw
+no extended PDU; its primary PHY was LE Coded, which a scan on LE 1M alone
+(D173) cannot see. Set to LE 1M, it was found by name at once; `btctl
+connect`, `gatt list` (GATT, GAP, two Heart Rate services, a 128-bit
+service, User Data) and `gatt read` of Body Sensor Location (0x2A38) in
+both Heart Rate services gave 0x01, Chest (GSS 3.38.1, Table 3.63), the
+value the owner set; Heart Rate Measurement, notify only, refused with
+Read Not Permitted (0x02, Core Vol 3 Part F); disconnected. The tap again:
+one report of Event_Type 0x0001 (connectable, not legacy, complete),
+random, 17 octets of data, the size of flags and the phone's name, while
+the scan listed the phone: an extended PDU read by F6c2. With this,
+F6b1's phone steps are done. Not done: scanning on LE Coded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
