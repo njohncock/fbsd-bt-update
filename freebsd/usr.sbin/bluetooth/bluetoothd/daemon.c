@@ -88,7 +88,7 @@ struct dev {
 };
 
 enum ekind { E_START, E_SCAN, E_RECONNECT, E_PAIR, E_SEND, E_DISCONNECT,
-    E_CONNECT, E_CLASSIC_START, E_CLASSIC_SCAN };
+    E_CONNECT, E_CLASSIC_START, E_CLASSIC_SCAN, E_GATT_LIST, E_GATT_READ };
 
 struct ereq {
 	bool		used;
@@ -97,6 +97,7 @@ struct ereq {
 	uint32_t	req;		/* the client's, for scan and connect */
 	uint32_t	dev;		/* connect, disconnect: the device */
 	bool		on;
+	bool		answered;	/* gatt read: the value was told */
 };
 
 struct pairing {
@@ -397,7 +398,7 @@ by_num(struct daemon *d, uint32_t num)
 static bool
 expired(const struct daemon *d, const struct dev *v)
 {
-	return (!v->known && v->found_until != 0 &&
+	return (!v->known && !v->connected && v->found_until != 0 &&
 	    v->found_until <= NOW() && (!d->p.active || v->num != d->p.num));
 }
 
@@ -838,7 +839,9 @@ detach(struct daemon *d)
 			continue;
 		copy = *r;
 		r->used = false;
-		if (copy.kind == E_SCAN || copy.kind == E_CONNECT)
+		if (copy.kind == E_SCAN || copy.kind == E_CONNECT ||
+		    copy.kind == E_GATT_LIST ||
+		    (copy.kind == E_GATT_READ && !copy.answered))
 			reply(d, copy.req, ENXIO);
 		else if (copy.kind == E_PAIR && d->p.active &&
 		    d->p.ereq == copy.num)
@@ -1305,12 +1308,56 @@ pair_done(struct daemon *d, int error)
 static void
 link_down(struct daemon *d, struct dev *v)
 {
+	if (!v->known && v->connected)	/* found, as after a scan (F6b1) */
+		v->found_until = NOW() + DAEMON_FOUND_KEEP;
 	v->connected = v->secured = false;
 	v->battery = -1;		/* not saved: it would mislead */
 	services_free(v);
 	hid_link_down(d->hid, v->num);
 	if (v->known)
 		tell_device(d, v, false, DAEMON_W_NONE);
+}
+
+/*
+ * A GATT request's end (task F6b1, D169).  The engine's ENOENT, a handle
+ * not in the layout, is the client's mistake: EINVAL.  A device's own
+ * ATT error is EIO, with the error in code.
+ */
+static void
+gatt_done(struct daemon *d, const struct ereq *r, const struct engine_event *ev)
+{
+	struct daemon_event e;
+
+	memset(&e, 0, sizeof(e));
+	e.kind = DAEMON_REPLY;
+	e.req = r->req;
+	e.error = ev->error;
+	if (d->le == NULL)
+		e.error = ENXIO;
+	else if (e.error == ENOENT)
+		e.error = EINVAL;
+	else if (e.error == EIO)
+		e.code = ev->reason;
+	tell(d, &e);
+}
+
+static void
+gatt_value(struct daemon *d, const struct engine_event *ev)
+{
+	struct daemon_event e;
+	struct ereq *r;
+
+	if ((r = ereq_find(d, ev->req)) == NULL || r->kind != E_GATT_READ ||
+	    r->answered)
+		return;
+	r->answered = true;
+	memset(&e, 0, sizeof(e));
+	e.kind = DAEMON_REPLY;
+	e.req = r->req;
+	e.value_len = ev->report.len < sizeof(e.value) ? ev->report.len :
+	    sizeof(e.value);
+	memcpy(e.value, ev->report.data, e.value_len);
+	tell(d, &e);
 }
 
 /*
@@ -1351,6 +1398,10 @@ connect_done(struct daemon *d, const struct ereq *r, int error)
 		error = ENOTCONN;
 		break;
 	}
+	/* A found device not linked goes as after a scan (F6b1). */
+	if (error != 0 && (v = by_num(d, r->dev)) != NULL && !v->known &&
+	    !v->connected && v->found_until == 0)
+		v->found_until = NOW() + DAEMON_FOUND_KEEP;
 	reply(d, r->req, error);
 }
 
@@ -1409,6 +1460,11 @@ done(struct daemon *d, const struct engine_event *ev)
 		break;
 	case E_CONNECT:
 		connect_done(d, &copy, ev->error);
+		break;
+	case E_GATT_LIST:
+	case E_GATT_READ:
+		if (!copy.answered)
+			gatt_done(d, &copy, ev);
 		break;
 	case E_PAIR:
 		if (d->p.active && d->p.ereq == copy.num)
@@ -1558,6 +1614,10 @@ handle(struct daemon *d, const struct engine_event *ev)
 	}
 	if (ev->kind == ENGINE_FOUND) {
 		found(d, &ev->found);
+		return;
+	}
+	if (ev->kind == ENGINE_GATT_VALUE) {
+		gatt_value(d, ev);
 		return;
 	}
 	if ((v = by_num(d, ev->dev)) == NULL)
@@ -1933,8 +1993,11 @@ daemon_connect(struct daemon *d, uint32_t req,
 	struct dev *v;
 	int error;
 
-	/* Only known devices until Phase 2b (D121). */
-	if ((v = by_id(d, id)) == NULL || !v->known) {
+	/*
+	 * A known device, or one found advertising, which is kept while
+	 * its link is up (F6b1, D169; no record is made).
+	 */
+	if ((v = by_id(d, id)) == NULL || (!v->known && !v->seen_le)) {
 		reply(d, req, ENOENT);
 		return (0);
 	}
@@ -1954,7 +2017,7 @@ daemon_connect(struct daemon *d, uint32_t req,
 		reply(d, req, EBUSY);
 		return (0);
 	}
-	if (v->connected && v->secured) {
+	if (v->connected && (v->secured || !v->known)) {
 		reply(d, req, 0);
 		return (0);
 	}
@@ -1969,17 +2032,97 @@ daemon_connect(struct daemon *d, uint32_t req,
 		r->used = false;
 		return (error);
 	}
+	if (!v->known)
+		v->found_until = 0;	/* kept while it connects */
 	return (0);
+}
+
+/*
+ * The whole layout of a connected device (task F6b1, D169).  The HID
+ * Service's attributes are listed, marked; they cannot be read.
+ */
+static struct dev *
+gatt_dev(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE])
+{
+	struct dev *v;
+
+	if (!d->on) {
+		reply(d, req, ENETDOWN);
+		return (NULL);
+	}
+	if (d->le == NULL) {
+		reply(d, req, ENXIO);
+		return (NULL);
+	}
+	if ((v = by_id(d, id)) == NULL) {
+		reply(d, req, ENOENT);
+		return (NULL);
+	}
+	if (!v->connected) {
+		reply(d, req, ENOTCONN);
+		return (NULL);
+	}
+	return (v);
+}
+
+int
+daemon_gatt_list(struct daemon *d, uint32_t req,
+    const uint8_t id[DAEMON_ID_SIZE])
+{
+	struct ereq *r;
+	struct dev *v;
+	int error;
+
+	if ((v = gatt_dev(d, req, id)) == NULL)
+		return (0);
+	if ((r = ereq_new(d, E_GATT_LIST)) == NULL)
+		return (ENOMEM);
+	r->req = req;
+	r->dev = v->num;
+	if ((error = le_gatt_list(d->le, r->num, v->num)) != 0)
+		r->used = false;
+	return (error);
+}
+
+const struct engine_attr *
+daemon_gatt_attrs(struct daemon *d, const uint8_t id[DAEMON_ID_SIZE],
+    size_t *n, uint32_t *gen)
+{
+	struct dev *v;
+
+	if (d->le == NULL || (v = by_id(d, id)) == NULL || !v->connected)
+		return (NULL);
+	return (le_gatt_attrs(d->le, v->num, n, gen));
+}
+
+int
+daemon_gatt_read(struct daemon *d, uint32_t req,
+    const uint8_t id[DAEMON_ID_SIZE], uint32_t gen, uint16_t handle)
+{
+	struct ereq *r;
+	struct dev *v;
+	int error;
+
+	if ((v = gatt_dev(d, req, id)) == NULL)
+		return (0);
+	if ((r = ereq_new(d, E_GATT_READ)) == NULL)
+		return (ENOMEM);
+	r->req = req;
+	r->dev = v->num;
+	if ((error = le_gatt_read(d->le, r->num, v->num, gen, handle)) != 0)
+		r->used = false;
+	return (error);
 }
 
 int
 daemon_disconnect(struct daemon *d, uint32_t req,
     const uint8_t id[DAEMON_ID_SIZE])
 {
+	struct ereq *r;
 	struct dev *v;
 	int i;
 
-	if ((v = by_id(d, id)) == NULL || !v->known) {
+	if ((v = by_id(d, id)) == NULL || (!v->known && !v->seen_le)) {
 		reply(d, req, ENOENT);
 		return (0);
 	}
@@ -1988,6 +2131,16 @@ daemon_disconnect(struct daemon *d, uint32_t req,
 		if (d->ereqs[i].used && d->ereqs[i].kind == E_CONNECT &&
 		    d->ereqs[i].dev == v->num)
 			(void)le_cancel(d->le, d->ereqs[i].num);
+	if (!v->known) {
+		/* Not on the reconnect list: its link is ended at once. */
+		if (v->connected && (r = ereq_new(d, E_DISCONNECT)) != NULL &&
+		    le_disconnect(d->le, r->num, v->num) != 0)
+			r->used = false;
+		if (v->found_until == 0)
+			v->found_until = NOW() + DAEMON_FOUND_KEEP;
+		reply(d, req, 0);
+		return (0);
+	}
 	v->held = true;
 	v->drop = true;
 	reconnect(d);		/* the link ends once the list is set */

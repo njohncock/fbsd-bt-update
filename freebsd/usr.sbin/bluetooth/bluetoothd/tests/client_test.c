@@ -343,7 +343,7 @@ ATF_TC_BODY(levels, tc)
 {
 	static const char *control[] = { "scan", "pair", "answer", "forget",
 	    "cancel", "connect", "disconnect", "device-set", "adapter-set",
-	    "refresh" };
+	    "refresh", "gatt-list", "gatt-read" };
 	nvlist_t *r, *m;
 	size_t i;
 	int v, a;
@@ -383,7 +383,13 @@ ATF_TC_BODY(levels, tc)
 			    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
 			nvlist_add_bool(r, "can-show", true);
 			nvlist_add_bool(r, "can-enter", true);
+		} else if (strcmp(control[i], "gatt-read") == 0) {
+			nvlist_add_string(r, "device",
+			    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+			nvlist_add_number(r, "generation", 1);
+			nvlist_add_number(r, "handle", 1);
 		} else if (strcmp(control[i], "forget") == 0 ||
+		    strcmp(control[i], "gatt-list") == 0 ||
 		    strcmp(control[i], "connect") == 0 ||
 		    strcmp(control[i], "disconnect") == 0)
 			nvlist_add_string(r, "device",
@@ -408,7 +414,7 @@ ATF_TC_BODY(levels, tc)
 	ATF_CHECK_EQ(0, fake.nscan);
 	ATF_CHECK_EQ(0, fake.npair);
 	ATF_CHECK_EQ(0, fake.nconnect);
-	put(v, req(40, "gatt-list"));
+	put(v, req(40, "gatt-write"));	/* F6b2 */
 	expect_done(v, 40, "unknown-op");
 
 	/* Root: all of them. */
@@ -731,6 +737,179 @@ ATF_TC_BODY(device_requests, tc)
 	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
 	put(a, r);
 	expect_done(a, 8, "ok");
+	nothing(a);
+	close(a);
+	teardown();
+}
+
+/* A GATT read whose engine request ends with this error and code. */
+static void
+gatt_read_fails(int a, uint64_t id, int error, uint8_t code,
+    const char *word)
+{
+	struct engine_event e;
+	nvlist_t *r, *m;
+
+	r = req(id, "gatt-read");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_number(r, "generation", 9);
+	nvlist_add_number(r, "handle", 3);
+	put(a, r);
+	turn();
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_DONE;
+	e.req = fake.gatt_read_req;
+	e.error = error;
+	e.reason = code;
+	fake_event(&e);
+	if ((m = expect(a, id, word)) != NULL) {
+		ATF_CHECK_EQ(error == EIO, nvlist_exists_number(m, "code"));
+		if (nvlist_exists_number(m, "code"))
+			ATF_CHECK_EQ(code, nvlist_get_number(m, "code"));
+		ATF_CHECK(!nvlist_exists(m, "value"));
+		nvlist_destroy(m);
+	}
+}
+
+/*
+ * gatt-list in pages, with the attributes as section 4 gives them, and
+ * gatt-read with its value and errors (task F6b1, D169).  The rules are
+ * daemon_test's and le_test's.
+ */
+ATF_TC_WITHOUT_HEAD(gatt_requests);
+ATF_TC_BODY(gatt_requests, tc)
+{
+	struct device_store_device d;
+	const nvlist_t * const *items;
+	struct engine_event e;
+	const void *v;
+	nvlist_t *r, *m;
+	size_t n, i;
+	int a;
+
+	mkrec(&d, 0xa1, "Mouse");
+	preload(&d);
+	setup();
+	a = conn(0);
+	hello(a);
+	/* Not connected yet */
+	r = req(2, "gatt-list");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(a, r);
+	expect_done(a, 2, "not-connected");
+	r = req(3, "connect");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(a, r);
+	turn();
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_CONNECTED;
+	e.dev = fake.connect_dev.dev;
+	fake_event(&e);
+	ev_done(fake.connect_req, 0);
+	expect_done(a, 3, "ok");
+
+	/* 20 attributes: 16, then the rest */
+	fake.gen = 9;
+	fake.nattrs = 20;
+	for (i = 0; i < 20; i++) {
+		fake.attrs[i].handle = (uint16_t)(i + 1);
+		fake.attrs[i].type = ENGINE_ATTR_DESCRIPTOR;
+		fake.attrs[i].uuid16 = 0x2902;
+	}
+	fake.attrs[0].type = ENGINE_ATTR_SERVICE;
+	fake.attrs[0].uuid16 = 0x180f;
+	fake.attrs[0].end = 2;
+	fake.attrs[1].type = ENGINE_ATTR_CHARACTERISTIC;
+	fake.attrs[1].uuid16 = 0;
+	for (i = 0; i < 16; i++)
+		fake.attrs[1].uuid[i] = (uint8_t)i;
+	fake.attrs[1].props = 0x12;
+	fake.attrs[2].hid = true;
+	r = req(4, "gatt-list");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	put(a, r);
+	turn();
+	ATF_REQUIRE_EQ(1, fake.ngatt_list);
+	nothing(a);
+	ev_done(fake.gatt_list_req, 0);
+	if ((m = expect(a, 4, "ok")) != NULL) {
+		ATF_CHECK_EQ(9, nvlist_get_number(m, "generation"));
+		ATF_CHECK_EQ(16, nvlist_get_number(m, "next"));
+		items = nvlist_get_nvlist_array(m, "items", &n);
+		ATF_REQUIRE_EQ(16, n);
+		ATF_CHECK_EQ(1, nvlist_get_number(items[0], "handle"));
+		ATF_CHECK_STREQ("service", nvlist_get_string(items[0],
+		    "type"));
+		ATF_CHECK_STREQ("180f", nvlist_get_string(items[0], "uuid"));
+		ATF_CHECK_EQ(2, nvlist_get_number(items[0], "end"));
+		ATF_CHECK(!nvlist_exists(items[0], "properties"));
+		ATF_CHECK_STREQ("characteristic", nvlist_get_string(items[1],
+		    "type"));
+		ATF_CHECK_STREQ("0f0e0d0c-0b0a-0908-0706-050403020100",
+		    nvlist_get_string(items[1], "uuid"));
+		ATF_CHECK_EQ(0x12, nvlist_get_number(items[1], "properties"));
+		ATF_CHECK(!nvlist_exists(items[1], "closed"));
+		ATF_CHECK_STREQ("descriptor", nvlist_get_string(items[2],
+		    "type"));
+		ATF_CHECK(nvlist_get_bool(items[2], "closed"));
+		nvlist_destroy(m);
+	}
+	r = req(5, "gatt-list");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_number(r, "from", 16);
+	put(a, r);
+	turn();
+	ev_done(fake.gatt_list_req, 0);
+	if ((m = expect(a, 5, "ok")) != NULL) {
+		items = nvlist_get_nvlist_array(m, "items", &n);
+		ATF_REQUIRE_EQ(4, n);
+		ATF_CHECK_EQ(17, nvlist_get_number(items[0], "handle"));
+		ATF_CHECK(!nvlist_exists(m, "next"));
+		nvlist_destroy(m);
+	}
+
+	/* A read, with its value */
+	r = req(6, "gatt-read");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_number(r, "generation", 9);
+	nvlist_add_number(r, "handle", 3);
+	put(a, r);
+	turn();
+	ATF_REQUIRE_EQ(1, fake.ngatt_read);
+	ATF_CHECK(fake.gatt_read_gen == 9 && fake.gatt_read_handle == 3);
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_GATT_VALUE;
+	e.req = fake.gatt_read_req;
+	e.dev = fake.connect_dev.dev;
+	e.report.len = 2;
+	e.report.data[0] = 0x55;
+	fake_event(&e);
+	ev_done(fake.gatt_read_req, 0);
+	if ((m = expect(a, 6, "ok")) != NULL) {
+		v = nvlist_get_binary(m, "value", &n);
+		ATF_CHECK(n == 2 && ((const uint8_t *)v)[0] == 0x55);
+		nvlist_destroy(m);
+	}
+	nothing(a);
+
+	/* Errors */
+	gatt_read_fails(a, 7, ESTALE, 0, "stale");
+	gatt_read_fails(a, 8, EPERM, 0, "not-allowed");
+	gatt_read_fails(a, 9, ENOENT, 0, "bad-request");
+	gatt_read_fails(a, 10, EIO, 0x0a, "device-error");
+	gatt_read_fails(a, 11, EIO, 0x0f, "needs-pairing");
+	gatt_read_fails(a, 12, EIO, 0x05, "needs-pairing");
+	gatt_read_fails(a, 13, ETIMEDOUT, 0, "timed-out");
+	r = req(14, "gatt-read");
+	nvlist_add_string(r, "device", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
+	nvlist_add_number(r, "generation", 9);
+	nvlist_add_number(r, "handle", 0x10000);
+	put(a, r);
+	expect_done(a, 14, "bad-request");
+	r = req(15, "gatt-list");
+	nvlist_add_string(r, "device", "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2");
+	put(a, r);
+	expect_done(a, 15, "no-device");
 	nothing(a);
 	close(a);
 	teardown();
@@ -2001,6 +2180,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, levels);
 	ATF_TP_ADD_TC(tp, devices);
 	ATF_TP_ADD_TC(tp, device_requests);
+	ATF_TP_ADD_TC(tp, gatt_requests);
 	ATF_TP_ADD_TC(tp, adapter_requests);
 	ATF_TP_ADD_TC(tp, scanning);
 	ATF_TP_ADD_TC(tp, client_gone);

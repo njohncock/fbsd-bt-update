@@ -50,7 +50,7 @@
  * time.
  */
 
-#include <sys/types.h>
+#include <sys/param.h>
 #include <sys/nv.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -96,7 +96,9 @@ usage(void)
 	    "       btctl adapter on|off\n"
 	    "       btctl adapter name text\n"
 	    "       btctl adapter ssp on|off\n"
-	    "       btctl refresh [resume]\n");
+	    "       btctl refresh [resume]\n"
+	    "       btctl gatt list device\n"
+	    "       btctl gatt read device handle\n");
 	exit(2);
 }
 
@@ -707,6 +709,172 @@ cmd_connect(const char *dev)
 	printf("connected\n");
 }
 
+/* --- GATT (client.md, section 4; task F6b1, D169) --- */
+
+/* Names from Assigned Numbers (S6), 3.4, 3.7 and 3.8. */
+static const struct {
+	uint16_t	 uuid;
+	const char	*name;
+} uuid_names[] = {
+	{ 0x1800, "GAP" },
+	{ 0x1801, "GATT" },
+	{ 0x180a, "Device Information" },
+	{ 0x180d, "Heart Rate" },
+	{ 0x180f, "Battery" },
+	{ 0x1812, "Human Interface Device" },
+	{ 0x2901, "Characteristic User Description" },
+	{ 0x2902, "Client Characteristic Configuration" },
+	{ 0x2904, "Characteristic Presentation Format" },
+	{ 0x2908, "Report Reference" },
+	{ 0x2a00, "Device Name" },
+	{ 0x2a01, "Appearance" },
+	{ 0x2a05, "Service Changed" },
+	{ 0x2a19, "Battery Level" },
+	{ 0x2a24, "Model Number String" },
+	{ 0x2a25, "Serial Number String" },
+	{ 0x2a26, "Firmware Revision String" },
+	{ 0x2a27, "Hardware Revision String" },
+	{ 0x2a28, "Software Revision String" },
+	{ 0x2a29, "Manufacturer Name String" },
+	{ 0x2a37, "Heart Rate Measurement" },
+	{ 0x2a50, "PnP ID" },
+};
+
+static const char *
+uuid_name(const char *uuid)
+{
+	unsigned long v;
+	char *end;
+	size_t i;
+
+	if (strlen(uuid) != 4)
+		return (NULL);
+	v = strtoul(uuid, &end, 16);
+	if (*end != '\0')
+		return (NULL);
+	for (i = 0; i < nitems(uuid_names); i++)
+		if (uuid_names[i].uuid == v)
+			return (uuid_names[i].name);
+	return (NULL);
+}
+
+/* Core Vol 3 Part G, 3.3.1.1 */
+static void
+print_props(uint64_t p)
+{
+	static const struct {
+		unsigned	 bit;
+		const char	*word;
+	} props[] = { { 0x01, "broadcast" }, { 0x02, "read" },
+	    { 0x04, "write-without-response" }, { 0x08, "write" },
+	    { 0x10, "notify" }, { 0x20, "indicate" }, { 0x80, "extended" } };
+	size_t i;
+
+	for (i = 0; i < nitems(props); i++)
+		if (p & props[i].bit)
+			printf(" %s", props[i].word);
+	if (p & 0x40)
+		printf(" 0x40");
+}
+
+/* The layout, every page of it, each attribute given to fn. */
+static uint64_t
+each_attr(const char *id, void (*fn)(const nvlist_t *, void *), void *arg)
+{
+	const nvlist_t * const *items;
+	nvlist_t *req, *r;
+	uint64_t from, gen = 0;
+	size_t i, n;
+
+	for (from = 0;;) {
+		req = request("gatt-list");
+		nvlist_add_string(req, "device", id);
+		nvlist_add_number(req, "from", from);
+		check(call(req, &r), "gatt list");
+		if (from > 0 && nvlist_get_number(r, "generation") != gen)
+			errx(1, "gatt list: the layout changed; try again");
+		gen = nvlist_get_number(r, "generation");
+		if (nvlist_exists_nvlist_array(r, "items") && fn != NULL) {
+			items = nvlist_get_nvlist_array(r, "items", &n);
+			for (i = 0; i < n; i++)
+				fn(items[i], arg);
+		}
+		if (!nvlist_exists_number(r, "next")) {
+			nvlist_destroy(r);
+			return (gen);
+		}
+		from = nvlist_get_number(r, "next");
+		nvlist_destroy(r);
+	}
+}
+
+static void
+print_attr(const nvlist_t *a, void *arg)
+{
+	const char *type = nvlist_get_string(a, "type");
+	const char *uuid = nvlist_get_string(a, "uuid");
+	const char *name = uuid_name(uuid);
+
+	(void)arg;
+	printf("%s0x%04jx  %-14s  %s", strcmp(type, "service") == 0 ? "" :
+	    "  ", (uintmax_t)nvlist_get_number(a, "handle"), type, uuid);
+	if (name != NULL)
+		printf(" (%s)", name);
+	if (nvlist_exists_number(a, "properties"))
+		print_props(nvlist_get_number(a, "properties"));
+	if (nvlist_exists_bool(a, "closed"))
+		printf("  [closed]");
+	printf("\n");
+}
+
+static void
+cmd_gatt_list(const char *dev)
+{
+	char id[MATCH_ID_LEN + 1];
+
+	resolve(dev, id);
+	(void)each_attr(id, print_attr, NULL);
+}
+
+static void
+cmd_gatt_read(const char *dev, const char *handle)
+{
+	char id[MATCH_ID_LEN + 1], *end, *word;
+	const uint8_t *v;
+	nvlist_t *req, *r;
+	unsigned long h;
+	uint64_t gen;
+	size_t i, n;
+	bool text;
+
+	h = strtoul(handle, &end, 0);
+	if (*handle == '\0' || *end != '\0' || h == 0 || h > 0xffff)
+		errx(1, "%s: not a handle (1 to 0xffff)", handle);
+	resolve(dev, id);
+	gen = each_attr(id, NULL, NULL);
+	req = request("gatt-read");
+	nvlist_add_string(req, "device", id);
+	nvlist_add_number(req, "generation", gen);
+	nvlist_add_number(req, "handle", h);
+	word = call(req, &r);
+	if (strcmp(word, "device-error") == 0 ||
+	    strcmp(word, "needs-pairing") == 0)
+		errx(1, "gatt read: %s (ATT error 0x%02jx)", word,
+		    (uintmax_t)nvlist_get_number(r, "code"));
+	check(word, "gatt read");
+	v = nvlist_get_binary(r, "value", &n);
+	text = n > 0;
+	for (i = 0; i < n; i++) {
+		printf("%s%02x", i == 0 ? "" : " ", v[i]);
+		if (v[i] < 0x20 || v[i] > 0x7e)
+			text = false;
+	}
+	if (text)
+		printf("  \"%.*s\"", (int)n, (const char *)v);
+	printf("%s\n", n == 0 ? "(empty)" : "");
+	nvlist_destroy(r);
+}
+
 static void
 cmd_disconnect(const char *dev)
 {
@@ -917,6 +1085,12 @@ main(int argc, char *argv[])
 	    strcmp(argv[2], "ssp") == 0 && (strcmp(argv[3], "on") == 0 ||
 	    strcmp(argv[3], "off") == 0))
 		cmd_adapter_ssp(strcmp(argv[3], "on") == 0);
+	else if (strcmp(argv[1], "gatt") == 0 && argc == 4 &&
+	    strcmp(argv[2], "list") == 0)
+		cmd_gatt_list(argv[3]);
+	else if (strcmp(argv[1], "gatt") == 0 && argc == 5 &&
+	    strcmp(argv[2], "read") == 0)
+		cmd_gatt_read(argv[3], argv[4]);
 	else if (strcmp(argv[1], "refresh") == 0 && (argc == 2 ||
 	    (argc == 3 && strcmp(argv[2], "resume") == 0)))
 		cmd_refresh(argc == 3 ? "resume" : "adapters");

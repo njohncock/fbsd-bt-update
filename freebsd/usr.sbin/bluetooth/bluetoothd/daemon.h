@@ -119,8 +119,10 @@ struct daemon_event {
 	bool			removed;
 	enum daemon_warning	warning;
 	enum engine_question	question;
-	uint32_t		code;
+	uint32_t		code;	/* gatt: the device's ATT error */
 	int			seconds;
+	uint8_t			value[ENGINE_HID_MAX];	/* a gatt read's */
+	size_t			value_len;
 };
 
 typedef void	daemon_event_fn(void *arg, const struct daemon_event *ev);
@@ -167,6 +169,22 @@ int		 daemon_pair_entering(struct daemon *d, uint32_t req,
  */
 int		 daemon_pin(struct daemon *d, uint32_t req, const char *pin,
 		    size_t len);
+/*
+ * GATT for clients (task F6b1, D169).  daemon_gatt_list() replies once
+ * the connected device's whole layout is known; daemon_gatt_attrs() then
+ * gives it, with its generation.  daemon_gatt_read()'s reply carries the
+ * value.  Errors: ENOENT (no such device), ENOTCONN (not connected),
+ * ESTALE (another generation), EINVAL (no such handle), EPERM (inside a
+ * HID Service), ETIMEDOUT, EIO (the device's ATT error in code), and
+ * ENXIO and ENETDOWN as for all.
+ */
+int		 daemon_gatt_list(struct daemon *d, uint32_t req,
+		    const uint8_t id[DAEMON_ID_SIZE]);
+const struct engine_attr *daemon_gatt_attrs(struct daemon *d,
+		    const uint8_t id[DAEMON_ID_SIZE], size_t *n, uint32_t *gen);
+int		 daemon_gatt_read(struct daemon *d, uint32_t req,
+		    const uint8_t id[DAEMON_ID_SIZE], uint32_t gen,
+		    uint16_t handle);
 /* Ends a pairing or a connect not yet replied to; ENOENT if none. */
 int		 daemon_cancel(struct daemon *d, uint32_t req);
 int		 daemon_forget(struct daemon *d, uint32_t req,

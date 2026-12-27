@@ -127,6 +127,25 @@ int		 le_hid_send(struct le *l, uint32_t req, uint32_t dev,
 		    int index, const uint8_t *report, size_t len);
 
 /*
+ * The whole layout of a connected device, for clients (task F6b1,
+ * D169).  le_gatt_list() discovers it the first time on a connection,
+ * once the ATT channel is up; its done is 0, ENOTCONN, ETIMEDOUT or EIO.
+ * le_gatt_attrs() then gives it, in handle order, with its generation
+ * (never 0, new for each discovery); NULL if there is none.
+ *
+ * le_gatt_read() reads handle of generation gen: ENGINE_GATT_VALUE
+ * with the value, up to 512 octets, then the done: 0; ESTALE (another
+ * generation, or none); ENOENT (no such handle in the layout); EPERM
+ * (inside a HID Service); ENOTCONN; ETIMEDOUT; or EIO with the device's
+ * ATT error in reason.
+ */
+int		 le_gatt_list(struct le *l, uint32_t req, uint32_t dev);
+const struct engine_attr *le_gatt_attrs(const struct le *l, uint32_t dev,
+		    size_t *n, uint32_t *gen);
+int		 le_gatt_read(struct le *l, uint32_t req, uint32_t dev,
+		    uint32_t gen, uint16_t handle);
+
+/*
  * The name the GATT server gives devices (Vol 3 Part C, 12.1), for links
  * made from now on.  At most ENGINE_NAME_MAX octets.  By default the host
  * name and the adapter, such as "host (ubt0)", as /etc/rc.d/bluetooth

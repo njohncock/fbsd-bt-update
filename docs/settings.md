@@ -105,6 +105,41 @@ btctl connect "Mouse"
 A device that is asleep or out of range may need waking first; after about a
 minute `btctl` gives up with `unreachable`. Ctrl-C stops waiting.
 
+## Reading a device's services
+
+**Status: tested on simulated devices only (F6b1); the laptop test is to
+come.** Any connected BLE device can be looked at, paired or not. A device
+that is only found, such as a sensor that needs no pairing, is connected by
+the ID `btctl scan` shows; nothing is saved for it, and it is forgotten a
+minute after its link ends:
+
+```sh
+btctl scan 10
+btctl connect 0123456789abcdef0123456789abcdef
+```
+
+**To list everything the device offers** (its GATT layout):
+
+```sh
+btctl gatt list "Mouse"
+```
+
+Each service is followed by its characteristics and their descriptors, with
+handle, UUID, a name for well-known ones, and what a characteristic allows
+(`read`, `notify`, and so on). Those of a HID Service are marked `[closed]`:
+nobody can read them through `bluetoothd`, root included, since a keyboard's
+reports show everything typed.
+
+**To read one value:**
+
+```sh
+btctl gatt read "Mouse" 0x0030
+```
+
+It is shown in hex, and as text if every byte is printable. A device can
+refuse: `device-error` with its ATT error, or `needs-pairing` if it wants a
+paired or encrypted link.
+
 ## A name of your own
 
 **To give a device a name** that `btctl devices` shows beside its own, and

@@ -103,6 +103,23 @@ enum engine_event_kind {
 	ENGINE_HID_READY,	/* dev, error, reason: services announced */
 	ENGINE_CACHE,		/* dev: its cache changed; le_cache_get() */
 	ENGINE_BATTERY,		/* dev, code: battery level, 0 to 100 (F6a) */
+	ENGINE_GATT_VALUE,	/* req, dev, report.data/len: a value read */
+};
+
+/* One attribute of a device's layout, for clients (task F6b1, D169). */
+#define	ENGINE_ATTR_SERVICE		1
+#define	ENGINE_ATTR_CHARACTERISTIC	2
+#define	ENGINE_ATTR_DESCRIPTOR		3
+#define	ENGINE_ATTRS_MAX		512
+
+struct engine_attr {
+	uint16_t	handle;		/* a characteristic's value handle */
+	uint16_t	end;		/* a service's last handle */
+	uint8_t		type;		/* ENGINE_ATTR_* */
+	uint8_t		props;		/* a characteristic's, Part G 3.3.1.1 */
+	uint8_t		uuid[16];	/* least significant octet first */
+	uint16_t	uuid16;		/* its 16-bit form, or 0 */
+	bool		hid;		/* inside a HID Service: closed */
 };
 
 /* docs/client.md, section 6; show-code and enter-pin for now. */

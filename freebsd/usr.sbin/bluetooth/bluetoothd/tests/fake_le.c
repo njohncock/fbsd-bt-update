@@ -241,6 +241,41 @@ le_hid_send(struct le *l, uint32_t req, uint32_t dev, int index,
 }
 
 int
+le_gatt_list(struct le *l, uint32_t req, uint32_t dev)
+{
+	(void)l;
+	fake.ngatt_list++;
+	fake.gatt_list_req = req;
+	fake.gatt_list_dev = dev;
+	return (0);
+}
+
+const struct engine_attr *
+le_gatt_attrs(const struct le *l, uint32_t dev, size_t *n, uint32_t *gen)
+{
+	(void)l;
+	(void)dev;
+	if (fake.gen == 0)
+		return (NULL);
+	*n = fake.nattrs;
+	*gen = fake.gen;
+	return (fake.attrs);
+}
+
+int
+le_gatt_read(struct le *l, uint32_t req, uint32_t dev, uint32_t gen,
+    uint16_t handle)
+{
+	(void)l;
+	fake.ngatt_read++;
+	fake.gatt_read_req = req;
+	fake.gatt_read_dev = dev;
+	fake.gatt_read_gen = gen;
+	fake.gatt_read_handle = handle;
+	return (0);
+}
+
+int
 le_set_name(struct le *l, const char *name)
 {
 	if (name == NULL || strlen(name) > ENGINE_NAME_MAX)

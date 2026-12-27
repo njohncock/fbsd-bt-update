@@ -6296,6 +6296,43 @@ write of 0x0001 to its CCC (0x0031) was accepted, so its level shows once
 it notifies one. This is what the simulated mouse from `fbsd-ble` does
 (K302), so that detail is now confirmed on this mouse.
 
+#### K305. F6b1: connect, list, read (2026-12-27, Tested on simulated devices)
+As D169. Looked up: Core Vol 3 Part F 3.4.4.5 and 3.4.4.6 (Read Blob,
+opcodes 0x0C and 0x0D, Value Offset from zero; Invalid Offset 0x07 and
+Attribute Not Long 0x0B), Part G 4.8.3 (Read Long Characteristic Value:
+Read, then Read Blob until a part is shorter than ATT_MTU - 1), Part G
+3.3.1.1 (the property bits 0x01 to 0x80, 0x40 "previously used"), Part F
+3.4.1.1 (the error codes 0x05, 0x0C, 0x0F given as `needs-pairing`), and
+the names `btctl` shows in S6, 3.4, 3.7 and 3.8. `gatt.c` already read long
+values with Read Blob; nothing was added there. `le.c`: on the first
+`gatt-list` of a connection, once its ATT channel is up, the primary
+services, each one's characteristics, and the descriptors between each
+value and the next declaration or the service's end (Part G 4.4.1, 4.6.1,
+4.7.1), up to 512 attributes, with a generation that changes with each
+discovery; everything inside a HID Service (0x1812) is marked, and a read
+of it refused. Reads go through the existing ATT queue; a list or read
+waiting when the link drops ends with ENOTCONN (`gatt_free()` tells
+nobody). `daemon.c`: `connect` takes a device found advertising, without a
+key or a record, kept while linked and for `DAEMON_FOUND_KEEP` after;
+`disconnect` ends such a link at once. `client.c`: `gatt-list` and
+`gatt-read`, in the features list. `btctl gatt list|read`. Tests: le_test
+gatt_list_read, gatt_not_connected, gatt_list_dropped; daemon_test
+gatt_found; client_test gatt_requests; the old checks that a found device
+could not connect (D121) changed. 307 of 308 pass, plain and under ASan and
+UBSan with no reports; `sandbox_test:drop` skipped as always. `btctl` only
+compiled. Not handled: secondary and included services; a layout with more
+than 512 attributes is cut short.
+
+#### K306. F6b1 on the laptop: the plan (2026-12-27)
+On `kernel.btupdate`, with K305's build; each root step asked. (0) As root,
+`tools/install-bth.sh`, then `service bth restart`. (1) On the owner's
+Android phone, nRF Connect's GATT server with a service holding a readable
+characteristic of a value the owner sets, advertising. (2) `btctl scan`,
+`btctl connect` with the phone's ID, `btctl gatt list` and `gatt read` of
+that characteristic, compared with what the owner set. (3) On the K580,
+`gatt read` of its Battery Level against `btctl devices`, and a read
+inside its HID Service, which should be refused with `not-allowed`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

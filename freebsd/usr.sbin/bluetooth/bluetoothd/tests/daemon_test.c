@@ -2339,6 +2339,120 @@ ATF_TC_BODY(conf_name, tc)
  * secured; what the engine's errors become; cancel; and a key that was
  * refused, accepted again.
  */
+/*
+ * A device only found by a scan: connected without a key or a record,
+ * its layout listed and read; the engine's errors as the client's
+ * (task F6b1, D169).
+ */
+ATF_TC_WITHOUT_HEAD(gatt_found);
+ATF_TC_BODY(gatt_found, tc)
+{
+	struct device_store_device a;
+	const struct daemon_event *e;
+	const struct engine_attr *at;
+	uint8_t id[DAEMON_ID_SIZE], none[DAEMON_ID_SIZE];
+	struct engine_event *v;
+	uint32_t n, gen;
+	size_t na;
+
+	mkrec(&a, 0xa1, true, false, "Mouse");
+	preload(&a);
+	start();
+	find_new(0x66, id);
+	ATF_CHECK_EQ(0, daemon_connect(D, 50, id));
+	ATF_REQUIRE_EQ(1, fake.nconnect);
+	ATF_CHECK(!fake.connect_dev.key.present);
+	n = fake.connect_dev.dev;
+	ev(ENGINE_CONNECTED, n);
+	ev_done(fake.connect_req, 0);
+	run();
+	check_reply(50, 0);
+	no_more();			/* not known: no device event */
+
+	/* The layout: asked of the engine, given once it is known */
+	ATF_CHECK(daemon_gatt_attrs(D, id, &na, &gen) == NULL);
+	ATF_CHECK_EQ(0, daemon_gatt_list(D, 51, id));
+	ATF_REQUIRE_EQ(1, fake.ngatt_list);
+	ATF_CHECK_EQ(n, fake.gatt_list_dev);
+	fake.gen = 5;
+	fake.nattrs = 2;
+	fake.attrs[0].type = ENGINE_ATTR_SERVICE;
+	fake.attrs[0].handle = 1;
+	fake.attrs[1].type = ENGINE_ATTR_CHARACTERISTIC;
+	fake.attrs[1].handle = 3;
+	ev_done(fake.gatt_list_req, 0);
+	run();
+	check_reply(51, 0);
+	at = daemon_gatt_attrs(D, id, &na, &gen);
+	ATF_REQUIRE(at != NULL);
+	ATF_CHECK(na == 2 && gen == 5 && at[1].handle == 3);
+
+	/* A read: one reply, with the value */
+	ATF_CHECK_EQ(0, daemon_gatt_read(D, 52, id, 5, 3));
+	ATF_REQUIRE_EQ(1, fake.ngatt_read);
+	ATF_CHECK(fake.gatt_read_dev == n && fake.gatt_read_gen == 5 &&
+	    fake.gatt_read_handle == 3);
+	v = mk(ENGINE_GATT_VALUE, n);
+	v->req = fake.gatt_read_req;
+	v->report.len = 3;
+	memcpy(v->report.data, "abc", 3);
+	fake_event(v);
+	ev_done(fake.gatt_read_req, 0);
+	run();
+	if ((e = next(DAEMON_REPLY)) != NULL) {
+		ATF_CHECK(e->req == 52 && e->error == 0);
+		ATF_CHECK(e->value_len == 3 &&
+		    memcmp(e->value, "abc", 3) == 0);
+	}
+	no_more();
+
+	/* The engine's errors */
+	ATF_CHECK_EQ(0, daemon_gatt_read(D, 53, id, 5, 2));
+	ev_done(fake.gatt_read_req, ENOENT);		/* no such handle */
+	run();
+	check_reply(53, EINVAL);
+	ATF_CHECK_EQ(0, daemon_gatt_read(D, 54, id, 4, 3));
+	ev_done(fake.gatt_read_req, ESTALE);
+	run();
+	check_reply(54, ESTALE);
+	ATF_CHECK_EQ(0, daemon_gatt_read(D, 55, id, 5, 3));
+	ev_done(fake.gatt_read_req, EPERM);		/* HID */
+	run();
+	check_reply(55, EPERM);
+	ATF_CHECK_EQ(0, daemon_gatt_read(D, 56, id, 5, 3));
+	v = mk(ENGINE_DONE, 0);
+	v->req = fake.gatt_read_req;
+	v->error = EIO;
+	v->reason = 0x0a;			/* the device's */
+	fake_event(v);
+	run();
+	if ((e = next(DAEMON_REPLY)) != NULL)
+		ATF_CHECK(e->req == 56 && e->error == EIO && e->code == 0x0a);
+
+	/* Not connected, or no such device */
+	ATF_CHECK_EQ(0, daemon_gatt_list(D, 57, a.id));
+	run();
+	check_reply(57, ENOTCONN);
+	memset(none, 0x99, sizeof(none));
+	ATF_CHECK_EQ(0, daemon_gatt_read(D, 58, none, 5, 3));
+	run();
+	check_reply(58, ENOENT);
+	ATF_CHECK_EQ(1, fake.ngatt_list);
+
+	/* Disconnected at once: it is on no reconnect list */
+	ATF_CHECK_EQ(0, daemon_disconnect(D, 59, id));
+	ATF_CHECK_EQ(1, fake.ndisconnect);
+	ATF_CHECK_EQ(n, fake.disconnect_dev);
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	check_reply(59, 0);
+	ATF_CHECK_EQ(0, daemon_gatt_list(D, 60, id));	/* still found */
+	run();
+	check_reply(60, ENOTCONN);
+	no_more();
+	stop();
+}
+
 ATF_TC_WITHOUT_HEAD(connecting);
 ATF_TC_BODY(connecting, tc)
 {
@@ -2411,15 +2525,11 @@ ATF_TC_BODY(connecting, tc)
 	check_reply(45, ECANCELED);
 	ATF_CHECK_EQ(ENOENT, daemon_cancel(D, 45));
 	ATF_CHECK_EQ(5, fake.nconnect);
-	/* Unknown, or only found by a scan (D121): no-device. */
+	/* Unknown: no-device.  A found one connects: gatt_found (F6b1). */
 	memset(id, 0x99, sizeof(id));
 	ATF_CHECK_EQ(0, daemon_connect(D, 46, id));
 	run();
 	check_reply(46, ENOENT);
-	find_new(0x66, id);
-	ATF_CHECK_EQ(0, daemon_connect(D, 47, id));
-	run();
-	check_reply(47, ENOENT);
 	ATF_CHECK_EQ(5, fake.nconnect);
 	no_more();
 	stop();
@@ -3540,6 +3650,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, any_order);
 	ATF_TP_ADD_TC(tp, conf_name);
 	ATF_TP_ADD_TC(tp, connecting);
+	ATF_TP_ADD_TC(tp, gatt_found);
 	ATF_TP_ADD_TC(tp, disconnecting);
 	ATF_TP_ADD_TC(tp, device_settings);
 	ATF_TP_ADD_TC(tp, adapter_name);

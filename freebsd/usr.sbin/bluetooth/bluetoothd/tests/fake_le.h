@@ -122,6 +122,15 @@ struct fake {
 	size_t			classic_nkeys;
 	uint8_t			classic_key_addr[6];	/* the first */
 	uint8_t			classic_key[16];
+	/* GATT for clients (task F6b1): the layout a test sets */
+	int			ngatt_list;
+	uint32_t		gatt_list_req, gatt_list_dev;
+	struct engine_attr	attrs[20];
+	size_t			nattrs;
+	uint32_t		gen;	/* 0: no layout */
+	int			ngatt_read;
+	uint32_t		gatt_read_req, gatt_read_dev, gatt_read_gen;
+	uint16_t		gatt_read_handle;
 };
 
 extern struct fake	fake;

@@ -1795,6 +1795,211 @@ ATF_TC_BODY(hid_waits_for_channel, tc)
 	le_free(l);
 }
 
+/* --- The whole layout, for clients (task F6b1, D169) --- */
+
+static int	count_done(uint32_t);
+static int	count_kind(enum engine_event_kind);
+
+/* The simulated mouse, unpaired, with a 300-octet readable value. */
+static struct le *
+linked_unpaired(uint16_t *long_vh)
+{
+	struct engine_device d = nokey();
+	struct sattr *svc;
+	uint8_t big[300];
+	struct le *l;
+	size_t i;
+	int c;
+
+	simmouse();
+	for (i = 0; i < sizeof(big); i++)
+		big[i] = (uint8_t)i;
+	svc = simdev_service("\xf0\xff", 2);
+	*long_vh = simdev_characteristic(GATT_PROP_READ, 0xfff1, NULL, big,
+	    sizeof(big))->handle;
+	simdev_end_service(svc);
+	l = start();
+	CALL(le_connect(l, 2, &d));
+	for (c = nchans - 1; c >= 0; c--)
+		if (chans[c].channel == PRIV_CHANNEL_ATT)
+			break;
+	ATF_REQUIRE(c >= 0);
+	att_peer = chans[c].other;
+	nanswered = 0;
+	le_conn(l, 0x40, 0, 1, mouse.addr, 0);
+	ev(ENGINE_CONNECTED);
+	ev_done(2, 0);			/* no key: up is enough */
+	return (l);
+}
+
+static uint16_t
+uuid16_of(const struct engine_attr *a)
+{
+	struct gatt_uuid u;
+	uint16_t v;
+
+	memcpy(u.b, a->uuid, sizeof(u.b));
+	return (gatt_uuid_get16(&u, &v) ? v : 0);
+}
+
+static const struct engine_attr *
+attr_at(const struct engine_attr *a, size_t n, uint16_t h)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++)
+		if (a[i].handle == h)
+			return (&a[i]);
+	return (NULL);
+}
+
+ATF_TC_WITHOUT_HEAD(gatt_list_read);
+ATF_TC_BODY(gatt_list_read, tc)
+{
+	const struct engine_event *e;
+	const struct engine_attr *a, *x;
+	struct sattr *sa;
+	uint16_t long_vh;
+	uint32_t gen;
+	size_t n, i, nsvc, nchr, ndsc;
+	struct le *l;
+
+	l = linked_unpaired(&long_vh);
+	ATF_CHECK(le_gatt_attrs(l, 7, &n, &gen) == NULL);  /* not yet */
+	CALL(le_gatt_list(l, 3, 7));
+	CALL(le_gatt_list(l, 4, 7));		/* waits for the same */
+	gatt_pump(l, -1);
+	ev_done(3, 0);
+	ev_done(4, 0);
+	no_more_events();			/* no HID: not secured */
+	a = le_gatt_attrs(l, 7, &n, &gen);
+	ATF_REQUIRE(a != NULL);
+	ATF_CHECK(gen != 0);
+
+	/* Every service, value and descriptor of the device, in order */
+	nsvc = nchr = ndsc = 0;
+	for (i = 0; i < (size_t)S.n; i++) {
+		sa = &S.db[i];
+		if (sa->type == GATT_UUID_PRIMARY_SERVICE)
+			nsvc++;
+		else if (sa->type == GATT_UUID_CHARACTERISTIC) {
+			nchr++;
+			i++;		/* its value */
+		} else
+			ndsc++;
+	}
+	ATF_CHECK_EQ(n, nsvc + nchr + ndsc);
+	for (i = 1; i < n; i++)
+		ATF_CHECK(a[i - 1].handle < a[i].handle);
+	ATF_REQUIRE((x = attr_at(a, n, 1)) != NULL);
+	ATF_CHECK_EQ(x->type, ENGINE_ATTR_SERVICE);
+	ATF_CHECK_EQ(uuid16_of(x), 0x1800);
+	ATF_REQUIRE((x = attr_at(a, n, long_vh)) != NULL);
+	ATF_CHECK_EQ(x->type, ENGINE_ATTR_CHARACTERISTIC);
+	ATF_CHECK_EQ(x->props, GATT_PROP_READ);
+	ATF_CHECK(!x->hid);
+
+	/* Each descriptor's UUID is the device's type */
+	for (i = 0; i < n; i++)
+		if (a[i].type == ENGINE_ATTR_DESCRIPTOR) {
+			ATF_REQUIRE((sa = simdev_find(a[i].handle)) != NULL);
+			ATF_CHECK_EQ(uuid16_of(&a[i]), sa->type);
+		}
+
+	/* Inside the HID Service, and only there, closed */
+	for (i = 0; i < n && !(a[i].type == ENGINE_ATTR_SERVICE &&
+	    uuid16_of(&a[i]) == 0x1812); i++)
+		;
+	ATF_REQUIRE(i < n);
+	ATF_CHECK(a[i].hid);
+	ATF_CHECK(i + 1 < n && a[i + 1].hid);
+	ATF_CHECK(!attr_at(a, n, a[i].end + 1)->hid);
+
+	/* A long value, read whole */
+	CALL(le_gatt_read(l, 5, 7, gen, long_vh));
+	gatt_pump(l, -1);
+	if ((e = ev(ENGINE_GATT_VALUE)) != NULL) {
+		ATF_CHECK_EQ(e->req, 5);
+		ATF_CHECK_EQ(e->report.len, 300);
+		ATF_CHECK(memcmp(e->report.data, simdev_find(long_vh)->value,
+		    300) == 0);
+	}
+	ev_done(5, 0);
+
+	/* Refused: HID, another generation, no such handle */
+	CALL(le_gatt_read(l, 6, 7, gen, a[i + 1].handle));
+	run(l);
+	ev_done(6, EPERM);
+	CALL(le_gatt_read(l, 7, 7, gen + 1, long_vh));
+	run(l);
+	ev_done(7, ESTALE);
+	CALL(le_gatt_read(l, 8, 7, gen, long_vh - 1));	/* a declaration */
+	run(l);
+	ev_done(8, ENOENT);
+
+	/* The device's own error: the Battery Level (0x0A, K304) */
+	for (i = 0; i < n && !(a[i].type == ENGINE_ATTR_CHARACTERISTIC &&
+	    uuid16_of(&a[i]) == 0x2a19); i++)
+		;
+	ATF_REQUIRE(i < n);
+	CALL(le_gatt_read(l, 9, 7, gen, a[i].handle));
+	gatt_pump(l, -1);
+	if ((e = ev(ENGINE_DONE)) != NULL) {
+		ATF_CHECK_EQ(e->req, 9);
+		ATF_CHECK_EQ(e->error, EIO);
+		ATF_CHECK_EQ(e->reason, 0x0a);
+	}
+
+	/* Listed again: the same generation, nothing asked */
+	CALL(le_gatt_list(l, 10, 7));
+	run(l);
+	ev_done(10, 0);
+	ATF_CHECK(le_gatt_attrs(l, 7, &n, &gen) != NULL);
+	no_more_events();
+	le_free(l);
+}
+
+ATF_TC_WITHOUT_HEAD(gatt_not_connected);
+ATF_TC_BODY(gatt_not_connected, tc)
+{
+	struct le *l;
+	size_t n;
+	uint32_t gen;
+
+	simmouse();
+	l = start();
+	CALL(le_gatt_list(l, 3, 7));
+	run(l);
+	ev_done(3, ENOTCONN);
+	CALL(le_gatt_read(l, 4, 7, 1, 1));
+	run(l);
+	ev_done(4, ENOTCONN);
+	ATF_CHECK(le_gatt_attrs(l, 7, &n, &gen) == NULL);
+	no_more_events();
+	le_free(l);
+}
+
+/* The link drops during the discovery: the list ends, nothing kept. */
+ATF_TC_WITHOUT_HEAD(gatt_list_dropped);
+ATF_TC_BODY(gatt_list_dropped, tc)
+{
+	struct le *l;
+	uint16_t long_vh;
+	int i;
+
+	l = linked_unpaired(&long_vh);
+	CALL(le_gatt_list(l, 3, 7));
+	gatt_pump(l, 3);			/* part of the way */
+	discon(l, 0x40, 0x13);
+	run(l);
+	ATF_CHECK_EQ(count_done(3), 1);
+	ATF_CHECK_EQ(count_kind(ENGINE_DISCONNECTED), 1);
+	for (i = 0; i < nevs; i++)
+		if (evs[i].kind == ENGINE_DONE && evs[i].req == 3)
+			ATF_CHECK_EQ(evs[i].error, ENOTCONN);
+	le_free(l);
+}
+
 static void
 notify_le(uint16_t handle, const uint8_t *v, size_t len)
 {
@@ -3026,6 +3231,9 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, hid_cache);
 	ATF_TP_ADD_TC(tp, hid_cache_unpaired);
 	ATF_TP_ADD_TC(tp, hid_waits_for_channel);
+	ATF_TP_ADD_TC(tp, gatt_list_read);
+	ATF_TP_ADD_TC(tp, gatt_not_connected);
+	ATF_TP_ADD_TC(tp, gatt_list_dropped);
 	ATF_TP_ADD_TC(tp, hid_after_pairing);
 	ATF_TP_ADD_TC(tp, hid_needs_security);
 	ATF_TP_ADD_TC(tp, hid_services);

@@ -55,7 +55,7 @@
 
 enum level { VIEW, CONTROL };
 enum rkind { R_SCAN, R_PAIR, R_FORGET, R_CONNECT, R_DISCONNECT, R_SET,
-    R_ADAPTER };
+    R_ADAPTER, R_GATT_LIST, R_GATT_READ };
 
 struct msg {
 	STAILQ_ENTRY(msg)	next;
@@ -71,6 +71,8 @@ struct req {
 	uint32_t	num;		/* the daemon's */
 	enum rkind	kind;
 	bool		active;		/* scan: the adapter scans for it */
+	uint8_t		dev[DAEMON_ID_SIZE];	/* gatt-list: its page */
+	size_t		from;
 };
 
 struct client {
@@ -540,6 +542,12 @@ static const struct op ops[] = {
 	    { "name", NV_TYPE_STRING, false },
 	    { "ssp", NV_TYPE_BOOL, false } } },
 	{ "refresh", CONTROL, { { "reason", NV_TYPE_STRING, true } } },
+	/* Task F6b1, D169 */
+	{ "gatt-list", CONTROL, { { "device", NV_TYPE_STRING, true },
+	    { "from", NV_TYPE_NUMBER, false } } },
+	{ "gatt-read", CONTROL, { { "device", NV_TYPE_STRING, true },
+	    { "generation", NV_TYPE_NUMBER, true },
+	    { "handle", NV_TYPE_NUMBER, true } } },
 };
 
 /* Every key known and of its type, every required one there. */
@@ -694,7 +702,7 @@ op_hello(struct clients *c, struct client *cl, uint64_t id,
 {
 	static const char *features[] = { "devices", "watch", "scan", "pair",
 	    "forget", "connect", "disconnect", "device-set", "adapters",
-	    "adapter-set", "refresh" };
+	    "adapter-set", "refresh", "gatt-list", "gatt-read" };
 	nvlist_t *r;
 
 	if (nvlist_get_number(nvl, "version") != CLIENT_VERSION) {
@@ -969,6 +977,162 @@ op_cancel(struct clients *c, struct client *cl, uint64_t id,
 	reply(c, cl, id, "ok");
 }
 
+/* --- GATT for clients (section 4, task F6b1, D169) --- */
+
+/*
+ * A GATT request's error.  The device's own ATT error is device-error,
+ * with its code; those that ask for a stronger link are needs-pairing
+ * (Vol 3 Part F, 3.4.1.1: Insufficient Authentication 0x05, Encryption
+ * Key Size Too Short 0x0C, Insufficient Encryption 0x0F).
+ */
+static const char *
+gatt_word(int error, uint32_t code)
+{
+	switch (error) {
+	case 0:
+		return ("ok");
+	case ENOENT:
+		return ("no-device");
+	case ENOTCONN:
+		return ("not-connected");
+	case ESTALE:
+		return ("stale");
+	case EINVAL:
+		return ("bad-request");
+	case EPERM:
+		return ("not-allowed");
+	case ETIMEDOUT:
+		return ("timed-out");
+	case ENXIO:
+		return ("no-adapter");
+	case ENETDOWN:
+		return ("adapter-off");
+	case EIO:
+		if (code == 0x05 || code == 0x0c || code == 0x0f)
+			return ("needs-pairing");
+		return ("device-error");
+	default:
+		return ("failed");
+	}
+}
+
+/* A 16-bit UUID as four hex digits, any other as 8-4-4-4-12 (Vol 3 B). */
+static void
+uuid_text(const struct engine_attr *a, char out[37])
+{
+	const uint8_t *b = a->uuid;
+	char *p;
+	int i;
+
+	if (a->uuid16 != 0) {
+		snprintf(out, 37, "%04x", a->uuid16);
+		return;
+	}
+	for (i = 15, p = out; i >= 0; i--) {
+		p += sprintf(p, "%02x", b[i]);
+		if (i == 12 || i == 10 || i == 8 || i == 6)
+			*p++ = '-';
+	}
+	*p = '\0';
+}
+
+static nvlist_t *
+attr_nvl(const struct engine_attr *a)
+{
+	static const char *const types[] = { "", "service", "characteristic",
+	    "descriptor" };
+	char uuid[37];
+	nvlist_t *nvl;
+
+	nvl = nvlist_create(0);
+	nvlist_add_number(nvl, "handle", a->handle);
+	nvlist_add_string(nvl, "type", a->type < nitems(types) ?
+	    types[a->type] : "");
+	uuid_text(a, uuid);
+	nvlist_add_string(nvl, "uuid", uuid);
+	if (a->type == ENGINE_ATTR_SERVICE)
+		nvlist_add_number(nvl, "end", a->end);
+	if (a->type == ENGINE_ATTR_CHARACTERISTIC)
+		nvlist_add_number(nvl, "properties", a->props);
+	if (a->hid)
+		nvlist_add_bool(nvl, "closed", true);
+	return (nvl);
+}
+
+static void
+gatt_reply(struct clients *c, struct client *cl, const struct req *r,
+    const struct daemon_event *ev)
+{
+	const struct engine_attr *a;
+	nvlist_t *items[CLIENT_ITEMS_MAX], *nvl;
+	size_t i, k, n;
+	uint32_t gen;
+
+	nvl = reply_new(r->id, gatt_word(ev->error, ev->code));
+	if (ev->error == EIO && ev->code != 0)
+		nvlist_add_number(nvl, "code", ev->code);
+	if (ev->error == 0 && r->kind == R_GATT_READ)
+		nvlist_add_binary(nvl, "value", ev->value, ev->value_len);
+	if (ev->error == 0 && r->kind == R_GATT_LIST) {
+		if ((a = daemon_gatt_attrs(c->d, r->dev, &n, &gen)) == NULL) {
+			nvlist_destroy(nvl);
+			nvl = reply_new(r->id, "not-connected");
+		} else {
+			nvlist_add_number(nvl, "generation", gen);
+			for (i = r->from, k = 0; i < n &&
+			    k < CLIENT_ITEMS_MAX; i++, k++)
+				items[k] = attr_nvl(&a[i]);
+			if (k > 0)
+				nvlist_add_nvlist_array(nvl, "items",
+				    (const nvlist_t * const *)items, k);
+			while (k > 0)
+				nvlist_destroy(items[--k]);
+			if (i < n)
+				nvlist_add_number(nvl, "next", i);
+		}
+	}
+	queue(c, cl, nvl, false);
+}
+
+static void
+op_gatt(struct clients *c, struct client *cl, uint64_t id,
+    const nvlist_t *nvl, enum rkind kind)
+{
+	uint8_t dev[DAEMON_ID_SIZE];
+	uint64_t gen = 0, handle = 0;
+	struct req *r;
+	int error;
+
+	if (id_parse(nvlist_get_string(nvl, "device"), dev) != 0) {
+		reply(c, cl, id, "bad-request");
+		return;
+	}
+	if (kind == R_GATT_READ) {
+		gen = nvlist_get_number(nvl, "generation");
+		handle = nvlist_get_number(nvl, "handle");
+		if (gen == 0 || gen > UINT32_MAX || handle == 0 ||
+		    handle > UINT16_MAX) {
+			reply(c, cl, id, "bad-request");
+			return;
+		}
+	}
+	if ((r = req_new(c, cl, id, kind)) == NULL) {
+		reply(c, cl, id, "limit");
+		return;
+	}
+	memcpy(r->dev, dev, sizeof(r->dev));
+	if (nvlist_exists_number(nvl, "from"))
+		r->from = (size_t)MIN(nvlist_get_number(nvl, "from"),
+		    ENGINE_ATTRS_MAX);
+	error = kind == R_GATT_LIST ? daemon_gatt_list(c->d, r->num, dev) :
+	    daemon_gatt_read(c->d, r->num, dev, (uint32_t)gen,
+	    (uint16_t)handle);
+	if (error != 0) {
+		r->used = false;
+		reply(c, cl, id, error == EBUSY ? "limit" : "failed");
+	}
+}
+
 /* One message from a client. */
 static void
 request(struct clients *c, struct client *cl, const uint8_t *buf, size_t len)
@@ -1049,6 +1213,10 @@ request(struct clients *c, struct client *cl, const uint8_t *buf, size_t len)
 		op_adapter_set(c, cl, id, nvl);
 	else if (strcmp(op->name, "refresh") == 0)
 		op_refresh(c, cl, id, nvl);
+	else if (strcmp(op->name, "gatt-list") == 0 ||
+	    strcmp(op->name, "gatt-read") == 0)
+		op_gatt(c, cl, id, nvl, op->name[5] == 'l' ? R_GATT_LIST :
+		    R_GATT_READ);
 	else
 		op_cancel(c, cl, id, nvl);
 out:
@@ -1295,6 +1463,11 @@ clients_event(void *arg, const struct daemon_event *ev)
 		}
 		if ((r = req_by_num(c, ev->req, &cl)) == NULL)
 			break;
+		if (r->kind == R_GATT_LIST || r->kind == R_GATT_READ) {
+			gatt_reply(c, cl, r, ev);
+			r->used = false;
+			break;
+		}
 		if (ev->warning == DAEMON_W_KEYBOARD_WITHOUT_CODE) {
 			const char *w[] = { "keyboard-without-code" };
 

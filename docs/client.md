@@ -219,6 +219,15 @@ lists, then apply events.
 
 - **Nothing here knows about kinds of device.** An attribute is a handle, a
   UUID, a type (service, characteristic or descriptor) and its properties.
+  In `gatt-list`'s `items`: `handle`; `type`; `uuid`, four hex digits for a
+  16-bit UUID, otherwise 8-4-4-4-12; `end` for a service, its last handle;
+  `properties` for a characteristic, as Vol 3 Part G, 3.3.1.1; `closed` for
+  one inside a HID Service. A characteristic's `handle` is its value's. In
+  pages, with `next`, as `devices` (F6b1, D169).
+- **A device's ATT error** gives `device-error` with `code`; Insufficient
+  Authentication, Insufficient Encryption and Encryption Key Size Too Short
+  give `needs-pairing`, with `code` too. A handle not in the layout is
+  `bad-request`; a device not connected is `not-connected`.
 - **A value is at most 512 bytes** (K48), so it always fits in one message.
 - **`gatt-watch` covers notifications and indications.** `bluetoothd` turns
   them on and off at the device, shares them between clients, and confirms

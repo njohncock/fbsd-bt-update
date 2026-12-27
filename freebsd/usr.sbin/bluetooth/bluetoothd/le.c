@@ -157,6 +157,19 @@ struct conn {
 	 * connecting when the link is already secured (K180).
 	 */
 	bool			att_up;
+
+	/* The whole layout, for clients (task F6b1, D169) */
+	struct engine_attr	*attrs;		/* ENGINE_ATTRS_MAX of them */
+	size_t			nattrs;
+	uint32_t		gen;		/* 0: not discovered */
+	bool			disc;		/* a discovery runs */
+	int			disc_pending, disc_error, disc_phase;
+	uint32_t		list_req[4];	/* waiting for it */
+	int			nlist;
+	struct gread {
+		struct conn	*c;
+		uint32_t	 req;	/* 0: free */
+	}			reads[8];
 };
 
 /* What an hci_cmd() or hci_reconnect_set() callback needs to find. */
@@ -178,6 +191,7 @@ struct le {
 	int			 kq;
 	uint8_t			 addr[ENGINE_ADDR_SIZE];
 	uint32_t		 node_id;	/* the graph's (D108) */
+	uint32_t		 next_gen;	/* layouts, for clients (F6b1) */
 	char			 name[ENGINE_NAME_MAX + 1];	/* GAP */
 	bool			 freeing;
 	uint32_t		 next_id;
@@ -417,6 +431,8 @@ conn_by_fd(struct le *l, int fd)
 	return (NULL);
 }
 
+static void	gatt_end(struct conn *);
+
 /*
  * The channels are closed first, so that hogp.c and gatt.c find the
  * bearer dead and send nothing more; hogp.c is freed before gatt.c, as
@@ -430,9 +446,11 @@ conn_free(struct conn *c)
 	if (c->att >= 0)
 		close(c->att);
 	c->smp = c->att = -1;
+	gatt_end(c);			/* gatt_free() tells nobody */
 	hogp_free(c->hp);
 	gatt_free(c->gc);
 	le_pairing_conn_free(c->pc);
+	free(c->attrs);
 	explicit_bzero(c, sizeof(*c));
 	c->smp = c->att = -1;
 }
@@ -703,6 +721,7 @@ secured(struct le *l, struct conn *c)
 }
 
 static void	gatt_link(struct le *, struct conn *);
+static void	disc_start(struct le *, struct conn *);
 
 /* c has a link: tell, then pair it, or secure it if there is a key. */
 static void
@@ -847,6 +866,8 @@ channel_ready(struct le *l, int fd)
 			c->att_up = true;
 			if (c->state == C_SECURED)
 				hid_start(l, c);	/* it waited */
+			if (c->nlist > 0 && !c->disc)
+				disc_start(l, c);	/* so did a list */
 		}
 		return;
 	}
@@ -1258,6 +1279,316 @@ hid_error(int error, uint8_t *reason)
 			*reason = (uint8_t)error;	/* the device's */
 		return (EIO);
 	}
+}
+
+/* --- The whole layout, for clients (task F6b1, D169) --- */
+
+static void
+disc_end(struct le *l, struct conn *c, int error)
+{
+	int i;
+
+	c->disc = false;
+	if (error == 0) {
+		if (++l->next_gen == 0)
+			l->next_gen = 1;
+		c->gen = l->next_gen;
+	} else
+		c->nattrs = 0;
+	for (i = 0; i < c->nlist; i++)
+		done(l, c->list_req[i], error);
+	c->nlist = 0;
+}
+
+static int
+attr_cmp(const void *a, const void *b)
+{
+	const struct engine_attr *x = a, *y = b;
+
+	return ((int)x->handle - (int)y->handle);
+}
+
+static struct engine_attr *
+attr_add(struct conn *c, uint8_t type, uint16_t handle,
+    const struct gatt_uuid *uuid)
+{
+	struct engine_attr *a;
+
+	if (c->nattrs == ENGINE_ATTRS_MAX)
+		return (NULL);
+	a = &c->attrs[c->nattrs++];
+	memset(a, 0, sizeof(*a));
+	a->type = type;
+	a->handle = handle;
+	memcpy(a->uuid, uuid->b, sizeof(a->uuid));
+	if (!gatt_uuid_get16(uuid, &a->uuid16))
+		a->uuid16 = 0;
+	return (a);
+}
+
+static void	disc_next(struct le *l, struct conn *c);
+
+static void
+disc_step_done(void *arg, int error)
+{
+	struct conn *c = arg;
+
+	if (error != 0 && c->disc_error == 0)
+		c->disc_error = error;
+	if (--c->disc_pending > 0)
+		return;
+	if (c->disc_error != 0) {
+		disc_end(c->l, c, c->disc_error == GATT_ERR_TIMEOUT ?
+		    ETIMEDOUT : c->disc_error < 0 ? ENOTCONN : EIO);
+		return;
+	}
+	disc_next(c->l, c);
+}
+
+static void
+disc_service(void *arg, uint16_t start, uint16_t end,
+    const struct gatt_uuid *uuid)
+{
+	struct conn *c = arg;
+	struct engine_attr *a;
+
+	if ((a = attr_add(c, ENGINE_ATTR_SERVICE, start, uuid)) != NULL) {
+		a->end = end;
+		a->hid = gatt_uuid_is16(uuid, 0x1812);	/* HID Service */
+	}
+}
+
+static void
+disc_char(void *arg, uint16_t decl, uint8_t props, uint16_t vh,
+    const struct gatt_uuid *uuid)
+{
+	struct conn *c = arg;
+	struct engine_attr *a;
+
+	(void)decl;
+	if ((a = attr_add(c, ENGINE_ATTR_CHARACTERISTIC, vh, uuid)) != NULL)
+		a->props = props;
+}
+
+static void
+disc_desc(void *arg, uint16_t handle, const struct gatt_uuid *uuid)
+{
+	struct conn *c = arg;
+
+	(void)attr_add(c, ENGINE_ATTR_DESCRIPTOR, handle, uuid);
+}
+
+/*
+ * Part G 4.4.1, 4.6.1, 4.7.1: the primary services, then each one's
+ * characteristics, then each characteristic's descriptors, between its
+ * value handle and the next declaration or its service's end.
+ */
+static void
+disc_next(struct le *l, struct conn *c)
+{
+	struct engine_attr *a;
+	size_t i, j, n;
+	uint16_t end;
+
+	qsort(c->attrs, c->nattrs, sizeof(c->attrs[0]), attr_cmp);
+	n = c->nattrs;
+	c->disc_pending = 1;		/* held while starting */
+	switch (c->disc_phase++) {
+	case 0:				/* the services are in */
+		for (i = 0; i < n; i++) {
+			a = &c->attrs[i];
+			c->disc_pending++;
+			if (gatt_discover_characteristics(c->gc, a->handle,
+			    a->end, disc_char, disc_step_done, c) != 0) {
+				c->disc_pending--;
+				c->disc_error = GATT_ERR_CLOSED;
+			}
+		}
+		break;
+	case 1:				/* and their characteristics */
+		for (i = 0; i < n; i++) {
+			a = &c->attrs[i];
+			if (a->type != ENGINE_ATTR_CHARACTERISTIC)
+				continue;
+			end = 0;
+			for (j = i; j-- > 0; )
+				if (c->attrs[j].type == ENGINE_ATTR_SERVICE) {
+					end = c->attrs[j].end;
+					break;
+				}
+			/* The next characteristic's declaration, before it */
+			if (i + 1 < n && c->attrs[i + 1].type ==
+			    ENGINE_ATTR_CHARACTERISTIC &&
+			    c->attrs[i + 1].handle - 2 < end)
+				end = c->attrs[i + 1].handle - 2;
+			if (end <= a->handle)
+				continue;
+			c->disc_pending++;
+			if (gatt_discover_descriptors(c->gc, a->handle + 1,
+			    end, disc_desc, disc_step_done, c) != 0) {
+				c->disc_pending--;
+				c->disc_error = GATT_ERR_CLOSED;
+			}
+		}
+		break;
+	default:			/* all in: mark the HID Services' */
+		for (i = 0; i < n; i++) {
+			a = &c->attrs[i];
+			if (a->type != ENGINE_ATTR_SERVICE || !a->hid)
+				continue;
+			for (j = 0; j < n; j++)
+				if (c->attrs[j].handle >= a->handle &&
+				    c->attrs[j].handle <= a->end)
+					c->attrs[j].hid = true;
+		}
+		c->disc_pending = 0;
+		disc_end(l, c, 0);
+		return;
+	}
+	disc_step_done(c, 0);
+}
+
+static void
+disc_start(struct le *l, struct conn *c)
+{
+
+	if (c->attrs == NULL && (c->attrs = calloc(ENGINE_ATTRS_MAX,
+	    sizeof(*c->attrs))) == NULL) {
+		disc_end(l, c, ENOMEM);
+		return;
+	}
+	c->disc = true;
+	c->nattrs = 0;
+	c->gen = 0;
+	c->disc_error = 0;
+	c->disc_phase = 0;
+	c->disc_pending = 2;		/* held while starting */
+	if (gatt_discover_services(c->gc, disc_service, disc_step_done,
+	    c) != 0) {
+		c->disc_pending--;
+		c->disc_error = GATT_ERR_CLOSED;
+	}
+	disc_step_done(c, 0);
+}
+
+int
+le_gatt_list(struct le *l, uint32_t req, uint32_t dev)
+{
+	struct conn *c;
+
+	if ((c = conn_by_dev(l, dev)) == NULL || c->gc == NULL ||
+	    c->state == C_CONNECTING) {
+		done(l, req, ENOTCONN);
+		return (0);
+	}
+	if (c->gen != 0 && !c->disc) {
+		done(l, req, 0);
+		return (0);
+	}
+	if (c->nlist == (int)nitems(c->list_req))
+		return (EBUSY);
+	c->list_req[c->nlist++] = req;
+	if (!c->disc && c->att_up)
+		disc_start(l, c);
+	return (0);
+}
+
+const struct engine_attr *
+le_gatt_attrs(const struct le *l, uint32_t dev, size_t *n, uint32_t *gen)
+{
+	const struct conn *c;
+
+	if ((c = conn_by_dev((struct le *)(uintptr_t)l, dev)) == NULL ||
+	    c->gen == 0 || c->disc)
+		return (NULL);
+	*n = c->nattrs;
+	*gen = c->gen;
+	return (c->attrs);
+}
+
+static void
+gatt_read_done(void *arg, int error, const uint8_t *v, size_t len)
+{
+	struct gread *x = arg;
+	struct conn *c = x->c;
+	struct engine_event e;
+
+	memset(&e, 0, sizeof(e));
+	e.req = x->req;
+	e.dev = c->d.dev;
+	x->req = 0;
+	if (error == 0) {
+		e.kind = ENGINE_GATT_VALUE;
+		e.report.len = (uint16_t)MIN(len, sizeof(e.report.data));
+		memcpy(e.report.data, v, e.report.len);
+		queue(c->l, &e);
+		done(c->l, e.req, 0);
+		return;
+	}
+	e.kind = ENGINE_DONE;
+	if (error > 0 && error <= 0xff) {
+		e.error = EIO;
+		e.reason = (uint8_t)error;	/* the device's */
+	} else
+		e.error = error == GATT_ERR_TIMEOUT ? ETIMEDOUT : ENOTCONN;
+	queue(c->l, &e);
+}
+
+/* The link goes: what waits on its GATT client ends with ENOTCONN. */
+static void
+gatt_end(struct conn *c)
+{
+	size_t i;
+
+	if (c->l == NULL)
+		return;
+	if (c->disc || c->nlist > 0)
+		disc_end(c->l, c, ENOTCONN);
+	for (i = 0; i < nitems(c->reads); i++)
+		if (c->reads[i].req != 0) {
+			done(c->l, c->reads[i].req, ENOTCONN);
+			c->reads[i].req = 0;
+		}
+}
+
+int
+le_gatt_read(struct le *l, uint32_t req, uint32_t dev, uint32_t gen,
+    uint16_t handle)
+{
+	struct conn *c;
+	struct gread *x;
+	size_t i;
+
+	if ((c = conn_by_dev(l, dev)) == NULL || c->gc == NULL) {
+		done(l, req, ENOTCONN);
+		return (0);
+	}
+	if (c->gen == 0 || c->disc || gen != c->gen) {
+		done(l, req, ESTALE);
+		return (0);
+	}
+	for (i = 0; i < c->nattrs && c->attrs[i].handle != handle; i++)
+		;
+	if (i == c->nattrs) {
+		done(l, req, ENOENT);
+		return (0);
+	}
+	if (c->attrs[i].hid) {
+		done(l, req, EPERM);	/* closed to clients (client.md) */
+		return (0);
+	}
+	for (i = 0; i < nitems(c->reads) && c->reads[i].req != 0; i++)
+		;
+	if (i == nitems(c->reads))
+		return (EBUSY);
+	x = &c->reads[i];
+	x->c = c;
+	x->req = req;
+	if (gatt_read(c->gc, handle, gatt_read_done, x) != 0) {
+		x->req = 0;
+		done(l, req, ENOTCONN);
+	}
+	return (0);
 }
 
 /* --- The GATT cache (task F4b, D147) --- */
