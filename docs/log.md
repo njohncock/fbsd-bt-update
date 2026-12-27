@@ -5272,6 +5272,20 @@ in `clock.c` (seconds one late, the milliseconds hook ignored) were each
 caught by its case. 324 of 325, plain and under ASan and UBSan, no
 report. `btctl` keeps its own clock (D193). Laptop check after Q6.
 
+#### K343. Q5 (review C3): table dispatch in `client.c` (2026-12-27, Tested on simulated devices)
+As D193. `struct op` gains a handler (`op_fn *run`) and, for `op_device()`
+and `op_gatt()`, a kind; the 17 entries name them with designated
+initializers, which `-Wmissing-field-initializers` accepts where it
+refused positional ones. `request()` calls `op->run(..., op->kind)` in
+place of the chain of 17 `strcmp`s, and "hello first" compares the
+handler with `op_hello`. `watch` and `scan`, written inline before, are
+now `op_watch()` and `op_scan()`; `cancel`, the old fall-through, is
+named. Every handler takes the kind, unused ones marked `__unused`.
+Deliberate faults: `forget` with `R_CONNECT` and "hello first" not
+checked were each caught by a `client_test` case; `scan` given
+`op_watch` did not build (`op_scan` unused). 324 of 325, plain and under
+ASan and UBSan, no report. Laptop check after Q6.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
