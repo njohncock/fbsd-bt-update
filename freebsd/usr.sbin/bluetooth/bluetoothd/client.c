@@ -967,28 +967,32 @@ op_answer(struct clients *c, struct client *cl, uint64_t id,
     const nvlist_t *nvl, enum rkind kind __unused)
 {
 	struct req *r;
-	const char *pin = NULL;
-	size_t len = 0;
+	const char *pin;
+	size_t len;
+	int error;
 
 	r = req_by_id(cl, nvlist_get_number(nvl, "request"));
-	if (r == NULL || r->kind != R_PAIR) {
+	if (r == NULL || r->kind != R_PAIR ||
+	    nvlist_exists_string(nvl, "code") ==
+	    nvlist_exists_bool(nvl, "accept")) {
 		reply(c, cl, id, "bad-request");
 		return;
 	}
 	if (nvlist_exists_string(nvl, "code")) {
+		/* enter-pin */
 		pin = nvlist_get_string(nvl, "code");
 		len = strlen(pin);
-		if (len < 1 || len > 16) {
-			reply(c, cl, id, "bad-request");
-			return;
-		}
-	} else if (!nvlist_exists_bool(nvl, "accept") ||
-	    nvlist_get_bool(nvl, "accept")) {
-		reply(c, cl, id, "bad-request");
-		return;
+		error = len < 1 || len > 16 ? EINVAL :
+		    daemon_pin(c->d, r->num, pin, len);
+	} else if (nvlist_get_bool(nvl, "accept")) {
+		/* compare: the same number (G2b2c) */
+		error = daemon_compare(c->d, r->num, true);
+	} else {
+		/* compare: not the same; or enter-pin refused */
+		if ((error = daemon_compare(c->d, r->num, false)) == ENOENT)
+			error = daemon_pin(c->d, r->num, NULL, 0);
 	}
-	reply(c, cl, id, daemon_pin(c->d, r->num, pin, len) == 0 ? CLIENT_W_OK :
-	    "bad-request");
+	reply(c, cl, id, error == 0 ? CLIENT_W_OK : "bad-request");
 }
 
 static void
@@ -1666,7 +1670,8 @@ clients_event(void *arg, const struct daemon_event *ev)
 			queue(c, cl, nvl, false);	/* never dropped */
 			break;
 		}
-		if (ev->question != ENGINE_Q_SHOW_CODE)
+		if (ev->question != ENGINE_Q_SHOW_CODE &&
+		    ev->question != ENGINE_Q_COMPARE)
 			break;
 		{
 			char code[8];
@@ -1674,7 +1679,9 @@ clients_event(void *arg, const struct daemon_event *ev)
 			nvl = nvlist_create(0);
 			nvlist_add_string(nvl, "event", CLIENT_EV_QUESTION);
 			nvlist_add_number(nvl, "id", r->id);
-			nvlist_add_string(nvl, "kind", CLIENT_Q_SHOW_CODE);
+			nvlist_add_string(nvl, "kind",
+			    ev->question == ENGINE_Q_COMPARE ?
+			    CLIENT_Q_COMPARE : CLIENT_Q_SHOW_CODE);
 			(void)snprintf(code, sizeof(code), "%06u",
 			    ev->code % 1000000);
 			nvlist_add_string(nvl, "code", code);

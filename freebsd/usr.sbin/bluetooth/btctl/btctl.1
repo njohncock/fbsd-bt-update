@@ -155,8 +155,19 @@ type those six digits on the keyboard and press Enter.
 The code is new for each pairing.
 A program that cannot show a code can still pair a keyboard, and is then
 warned that the device calls itself a keyboard but used no code.
-A Classic keyboard that uses Secure Simple Pairing cannot be paired yet;
-one that asks for a PIN can, as below.
+A Classic keyboard pairs the same way, or asks for a PIN, as below.
+.Pp
+A phone or computer paired over Classic compares a number:
+.Nm
+asks, for example,
+.Ql Does the device show 042917? Type y if it does, n if not: .
+Type
+.Ql y
+only if the device shows the same six digits, and confirm on the device
+too.
+A different number means that something else is answering in its place.
+.Fl y
+does not answer this question.
 .Pp
 Without
 .Fl -pin ,

@@ -5741,6 +5741,45 @@ using Secure Simple Pairing cannot be paired yet (G2b2c). Checked against
 `le_pair.c`. `mandoc -Tlint -Wwarning` quiet. The installed page is
 replaced at the next `install-bth.sh`.
 
+#### K365. G2b2c written and tested (2026-12-28, Tested with the simulated adapter; Read)
+
+As planned in docs/tasks.md (D208, D209, D210), with K364's reading.
+`classic.c`: listens for the IO Capability Response and keeps it for our
+pairing (`on_io_resp`). A User Confirmation Request from a device that
+is DisplayYesNo and sets a MITM bit (0x01, 0x03, 0x05; reserved values
+not) becomes ENGINE_QUESTION ENGINE_Q_COMPARE with the number, answered
+by `classic_answer()`; a number above 999999 is declined, EAUTH. Any other
+stays the agreement. The IO Capability Reply is DisplayYesNo only if the
+client can show a code, otherwise NoInputNoOutput; `classic_pair()` takes
+`can_show`. A User Passkey Notification in our pairing becomes the
+show-code question (D210); out of range, from another device or outside
+a pairing, it is ignored. `le_impl.h`: the event mask gains bit 58 (User
+Passkey Notification), which it lacked; the IO Capability Response,
+bit 49, was in it. Daemon: `daemon_compare()`. `client.c`: the question
+goes out as `compare`, code as six digits; `answer` takes exactly one of
+`code` and `accept`, and `accept` false refuses a comparison or a PIN.
+`btctl`: "Does the device show 042917? Type y if it does, n if not:",
+only `y` or `yes` a yes; `-y` does not answer it. settings.md,
+`btctl.1` and client.md say so; "A Classic keyboard ... cannot be
+paired yet" (K363) replaced.
+
+Tests: `classic_test` `pair_compare`, `pair_compare_not` (seven cases
+and another device's response), `pair_compare_range`,
+`pair_passkey_note`; `daemon_test:classic_compare`;
+`client_test:pair_compare`; `le_test:start_masks` checks the new mask,
+`0x243f5fffffffffff`. 340 of 341 pass, plain and under ASan and UBSan,
+with no report; `sandbox_test:drop` skipped, as it needs root. `btctl`'s
+5 pass. Faults, one at a time, each caught: never comparing
+(`pair_compare`); `can_show` ignored, and the MITM bit not checked
+(`pair_compare_not`); a notification from any device
+(`pair_passkey_note`); compare sent as show-code
+(`client_test:pair_compare`); bit 58 left out (`le_test:start_masks`).
+The first run of `le_test` after the mask change failed on that check,
+which an earlier search had missed; its value and comment were
+corrected. `btctl`'s question is only read: its tests cover matching
+only. Built: `bluetoothd` `d05f43fe4b1930f6`, `btctl` `4c978676b477b465`;
+not installed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

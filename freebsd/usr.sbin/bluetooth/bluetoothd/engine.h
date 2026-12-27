@@ -127,6 +127,8 @@ struct engine_attr {
 enum engine_question {
 	ENGINE_Q_SHOW_CODE,	/* the user types code on the device */
 	ENGINE_Q_ENTER_PIN,	/* the user gives a PIN, Classic (G2b2b) */
+	ENGINE_Q_COMPARE,	/* the user compares code with the device's,
+				   Classic (G2b2c) */
 };
 
 struct engine_found {

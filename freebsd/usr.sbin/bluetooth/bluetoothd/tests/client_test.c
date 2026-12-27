@@ -2624,9 +2624,105 @@ ATF_TC_BODY(found_classic, tc)
 	teardown();
 }
 
+/*
+ * G2b2c: a Classic device's compare question, as "compare" with the
+ * number as six digits; the answers yes and no, and wrong ones.
+ */
+ATF_TC_WITHOUT_HEAD(pair_compare);
+ATF_TC_BODY(pair_compare, tc)
+{
+	struct engine_event e;
+	nvlist_t *r, *m;
+	char id[64];
+	int a, i;
+
+	setup();
+	ev_done(fake.classic_start_req, 0);
+	turn();
+	a = conn(0);
+	hello(a);
+	put(a, req(2, "scan"));
+	turn();
+	ev_done(fake.scan_req, 0);
+	ev_done(fake.classic_scan_req, 0);
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_FOUND;
+	e.found.classic = true;
+	e.found.has_class = true;
+	e.found.class_of_device = 0x5a020c;	/* a phone */
+	e.found.addr[0] = 0x79;
+	e.found.rssi = -60;
+	fake_event(&e);
+	turn();
+	while ((m = get(a)) != NULL && !(nvlist_exists_string(m, "event") &&
+	    strcmp(nvlist_get_string(m, "event"), "found") == 0))
+		nvlist_destroy(m);
+	ATF_REQUIRE(m != NULL);
+	strlcpy(id, nvlist_get_string(m, "device"), sizeof(id));
+	nvlist_destroy(m);
+	for (i = 0; i < 2; i++) {
+		r = req(3, "pair");
+		nvlist_add_string(r, "device", id);
+		nvlist_add_bool(r, "can-show", true);
+		nvlist_add_bool(r, "can-enter", false);
+		put(a, r);
+		turn();
+		ATF_CHECK_EQ(i + 1, fake.nclassic_pair);
+		ATF_CHECK(fake.classic_pair_can_show);
+		memset(&e, 0, sizeof(e));
+		e.kind = ENGINE_QUESTION;
+		e.req = fake.classic_pair_req;
+		e.dev = fake.classic_pair_dev;
+		e.question = ENGINE_Q_COMPARE;
+		e.code = 4217;
+		e.seconds = 25;
+		fake_event(&e);
+		turn();
+		while ((m = get(a)) != NULL &&
+		    !nvlist_exists_string(m, "kind"))
+			nvlist_destroy(m);	/* the scan's end */
+		if (m != NULL) {
+			ATF_CHECK_STREQ("question",
+			    nvlist_get_string(m, "event"));
+			ATF_CHECK_EQ(3, nvlist_get_number(m, "id"));
+			ATF_CHECK_STREQ("compare",
+			    nvlist_get_string(m, "kind"));
+			ATF_CHECK_STREQ("004217",
+			    nvlist_get_string(m, "code"));
+			ATF_CHECK_EQ(25, nvlist_get_number(m, "seconds"));
+			nvlist_destroy(m);
+		} else
+			ATF_CHECK_MSG(false, "no question");
+		/* Both, or neither: refused. */
+		r = req(4, "answer");
+		nvlist_add_number(r, "request", 3);
+		nvlist_add_bool(r, "accept", true);
+		nvlist_add_string(r, "code", "1234");
+		put(a, r);
+		expect_done(a, 4, "bad-request");
+		r = req(5, "answer");
+		nvlist_add_number(r, "request", 3);
+		put(a, r);
+		expect_done(a, 5, "bad-request");
+		r = req(6, "answer");
+		nvlist_add_number(r, "request", 3);
+		nvlist_add_bool(r, "accept", i == 0);
+		put(a, r);
+		expect_done(a, 6, "ok");
+		ATF_CHECK_EQ(i + 1, fake.nclassic_answer);
+		ATF_CHECK_EQ(i == 0, fake.classic_answer_yes);
+		ATF_CHECK_EQ(0, fake.nclassic_pin);	/* not a PIN */
+		ev_done(fake.classic_pair_req, EAUTH);
+		expect_done(a, 3, "rejected");
+	}
+	close(a);
+	teardown();
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, found_classic);
+	ATF_TP_ADD_TC(tp, pair_compare);
 	ATF_TP_ADD_TC(tp, levels);
 	ATF_TP_ADD_TC(tp, devices);
 	ATF_TP_ADD_TC(tp, device_requests);

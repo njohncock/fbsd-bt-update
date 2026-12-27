@@ -54,6 +54,7 @@
 #define	HCI_EVENT_USER_PASSKEY_REQ	0x34	/* 7.7.43 */
 #define	HCI_EVENT_REMOTE_OOB_REQ	0x35	/* 7.7.44 */
 #define	HCI_EVENT_SIMPLE_PAIRING_COMPL	0x36	/* 7.7.45 */
+#define	HCI_EVENT_USER_PASSKEY_NOTIFY	0x3b	/* 7.7.48 */
 
 /* Controller error codes (Vol 1 Part F) */
 #define	ERR_AUTH_FAILURE	0x05	/* Authentication Failure, 2.5 */

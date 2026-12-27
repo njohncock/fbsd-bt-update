@@ -96,6 +96,8 @@
 #define	EV_PASSKEY	0x34			/* 7.7.43 */
 #define	EV_OOB		0x35			/* 7.7.44 */
 #define	EV_SSP_DONE	0x36			/* 7.7.45 */
+#define	EV_IO_RESP	0x32			/* 7.7.41 */
+#define	EV_PASSKEY_NOTE	0x3b			/* 7.7.48 */
 /* Links to paired devices, secured (K293) */
 #define	OP_ENCRYPT	OP(0x01, 0x0013)	/* 7.1.16 */
 #define	EV_ENC		0x08			/* 7.7.8 */
@@ -895,7 +897,7 @@ to_auth(struct classic *c, uint32_t req, uint8_t psrm, uint16_t clock)
 {
 	uint8_t p[16];
 
-	ATF_CHECK_EQ(classic_pair(c, req, PDEV, spk), 0);
+	ATF_CHECK_EQ(classic_pair(c, req, PDEV, spk, true), 0);
 	ATF_REQUIRE_EQ(cmd(OP_CONNECT, p), 13);
 	ATF_CHECK(memcmp(p, spk, 6) == 0);
 	ATF_CHECK_EQ(le16dec(p + 6), 0xcc18);	/* DM1 DH1 DM3 DH3 DM5 DH5 */
@@ -1030,7 +1032,7 @@ ATF_TC_BODY(pair_scan_paused, tc)
 	scan_on(c, 2);
 	eir_ev(c, spk, COD_SPEAKER, -50, name, sizeof(name));
 	(void)ev(ENGINE_FOUND);
-	ATF_CHECK_EQ(classic_pair(c, 5, PDEV, spk), 0);
+	ATF_CHECK_EQ(classic_pair(c, 5, PDEV, spk, true), 0);
 	ATF_CHECK_EQ(cmd(OP_CANCEL, NULL), 0);
 	complete(c, OP_CANCEL, 0);
 	/* eir_ev: R1, clock 0x1234, made valid */
@@ -1066,6 +1068,204 @@ ATF_TC_BODY(pair_user_no, tc)
 	auth_ev(c, 0x05);
 	closed(c);
 	done_ev(5, EPERM);
+	no_more_events();
+	classic_free(c);
+}
+
+/*
+ * G2b2c: pairing req started (can_show), the Link Key Request declined,
+ * the IO Capability Reply checked to be io_ours, then the device's IO
+ * Capability Response (7.7.41) with io and auth, unless io is 0xff.
+ */
+static void
+to_io(struct classic *c, uint32_t req, bool can_show, uint8_t io_ours,
+    uint8_t io, uint8_t auth)
+{
+	uint8_t p[16];
+
+	ATF_CHECK_EQ(classic_pair(c, req, PDEV, spk, can_show), 0);
+	ATF_REQUIRE_EQ(cmd(OP_CONNECT, p), 13);
+	status_ev(c, OP_CONNECT, 0);
+	conn_ev(c, 0, spk);
+	ATF_REQUIRE_EQ(cmd(OP_AUTH, p), 2);
+	status_ev(c, OP_AUTH, 0);
+	addr_ev(c, EV_KEY_REQ, spk);
+	reply_cmd(c, OP_KEY_NEG, spk, 6);
+	addr_ev(c, EV_IO_REQ, spk);
+	ATF_REQUIRE_EQ(cmd(OP_IO_REPLY, p), 9);
+	ATF_CHECK_EQ(p[6], io_ours);
+	ATF_CHECK_EQ(p[8], 0x02);		/* no MITM, dedicated bonding */
+	complete(c, OP_IO_REPLY, 0);
+	if (io != 0xff) {
+		memcpy(p, spk, 6);
+		p[6] = io;
+		p[7] = 0x00;
+		p[8] = auth;
+		event(c, EV_IO_RESP, p, 9);
+	}
+}
+
+static void
+value_ev(struct classic *c, uint8_t code, const uint8_t addr[6],
+    uint32_t value)
+{
+	uint8_t p[10];
+
+	memcpy(p, addr, 6);
+	le32enc(p + 6, value);
+	event(c, code, p, sizeof(p));
+}
+
+/* The rest of a pairing that succeeds, with a key of type key_type. */
+static void
+paired(struct classic *c, uint32_t req, uint8_t key_type)
+{
+	const struct engine_event *e;
+
+	ssp_done_ev(c, 0);
+	key_ev(c, 0x5a, key_type);
+	if ((e = ev(ENGINE_KEYS)) != NULL)
+		ATF_CHECK_EQ(e->keys.link_type, key_type);
+	auth_ev(c, 0);
+	closed(c);
+	done_ev(req, 0);
+}
+
+/*
+ * Numeric Comparison (G2b2c, Vol 3 Part C Table 5.7): a device with a
+ * display that asks for MITM protection; the number asked, the same.
+ */
+ATF_TC_WITHOUT_HEAD(pair_compare);
+ATF_TC_BODY(pair_compare, tc)
+{
+	struct classic *c = start();
+	const struct engine_event *e;
+
+	to_io(c, 5, true, 0x01, 0x01, 0x03);	/* DisplayYesNo, MITM */
+	value_ev(c, EV_CONFIRM, spk, 42917);
+	if ((e = ev(ENGINE_QUESTION)) != NULL) {
+		ATF_CHECK_EQ(e->req, 5);
+		ATF_CHECK_EQ(e->dev, PDEV);
+		ATF_CHECK_EQ(e->question, ENGINE_Q_COMPARE);
+		ATF_CHECK_EQ(e->code, 42917);
+		ATF_CHECK(e->seconds > 0 && e->seconds < 30);
+	}
+	no_command();				/* waits for the user */
+	ATF_CHECK_EQ(classic_answer(c, 4, true), ENOENT);
+	ATF_CHECK_EQ(classic_answer(c, 5, true), 0);
+	reply_cmd(c, OP_CONFIRM, spk, 6);
+	ATF_CHECK_EQ(classic_pin(c, 5, "0000", 4), ENOENT);
+	paired(c, 5, 0x08);			/* authenticated, P-256 */
+	/* Not the same: refused, EPERM. */
+	to_io(c, 6, true, 0x01, 0x01, 0x05);	/* general bonding, MITM */
+	value_ev(c, EV_CONFIRM, spk, 0);
+	if ((e = ev(ENGINE_QUESTION)) != NULL)
+		ATF_CHECK_EQ(e->code, 0);
+	ATF_CHECK_EQ(classic_answer(c, 6, false), 0);
+	reply_cmd(c, OP_CONFIRM_NEG, spk, 6);
+	ssp_done_ev(c, 0x05);
+	auth_ev(c, 0x05);
+	closed(c);
+	done_ev(6, EPERM);
+	no_more_events();
+	classic_free(c);
+}
+
+/*
+ * Not a comparison, so agreement is asked: a device without MITM, one
+ * without a display, a reserved requirement, no IO Capability Response,
+ * one from another device; and a client that cannot show a code, which
+ * says NoInputNoOutput.
+ */
+ATF_TC_WITHOUT_HEAD(pair_compare_not);
+ATF_TC_BODY(pair_compare_not, tc)
+{
+	struct classic *c = start();
+	static const struct { bool show; uint8_t ours, io, auth; } m[] = {
+		{ true, 0x01, 0x01, 0x02 },	/* no MITM */
+		{ true, 0x01, 0x01, 0x00 },
+		{ true, 0x01, 0x00, 0x03 },	/* DisplayOnly */
+		{ true, 0x01, 0x03, 0x03 },	/* NoInputNoOutput */
+		{ true, 0x01, 0x01, 0x07 },	/* reserved */
+		{ true, 0x01, 0xff, 0 },	/* no response */
+		{ false, 0x03, 0x01, 0x03 },	/* we cannot show */
+	};
+	const struct engine_event *e;
+	uint8_t p[9];
+	size_t i;
+
+	for (i = 0; i < nitems(m); i++) {
+		to_io(c, 5, m[i].show, m[i].ours, m[i].io, m[i].auth);
+		value_ev(c, EV_CONFIRM, spk, 123456);
+		if ((e = ev(ENGINE_NEEDS_AGREEMENT)) != NULL)
+			ATF_CHECK_EQ(e->req, 5);
+		ATF_CHECK_EQ(classic_answer(c, 5, true), 0);
+		reply_cmd(c, OP_CONFIRM, spk, 6);
+		paired(c, 5, 0x07);
+	}
+	/* Another device's response is not kept. */
+	to_io(c, 5, true, 0x01, 0xff, 0);
+	memcpy(p, tv, 6);
+	p[6] = 0x01;
+	p[7] = 0x00;
+	p[8] = 0x03;
+	event(c, EV_IO_RESP, p, 9);
+	event(c, EV_IO_RESP, p, 8);		/* too short: ignored */
+	value_ev(c, EV_CONFIRM, spk, 123456);
+	(void)ev(ENGINE_NEEDS_AGREEMENT);
+	ATF_CHECK_EQ(classic_answer(c, 5, true), 0);
+	reply_cmd(c, OP_CONFIRM, spk, 6);
+	paired(c, 5, 0x07);
+	no_more_events();
+	classic_free(c);
+}
+
+/* A number out of range in a comparison: declined, EAUTH. */
+ATF_TC_WITHOUT_HEAD(pair_compare_range);
+ATF_TC_BODY(pair_compare_range, tc)
+{
+	struct classic *c = start();
+
+	to_io(c, 5, true, 0x01, 0x01, 0x03);
+	value_ev(c, EV_CONFIRM, spk, 1000000);
+	reply_cmd(c, OP_CONFIRM_NEG, spk, 6);
+	ATF_CHECK_EQ(classic_answer(c, 5, true), ENOENT);
+	ssp_done_ev(c, 0x05);
+	auth_ev(c, 0x05);
+	closed(c);
+	done_ev(5, EAUTH);
+	no_more_events();
+	classic_free(c);
+}
+
+/*
+ * A keyboard (D210, Table 5.7): User Passkey Notification shown as
+ * show-code, nothing answered; out of range, or outside our pairing,
+ * ignored.
+ */
+ATF_TC_WITHOUT_HEAD(pair_passkey_note);
+ATF_TC_BODY(pair_passkey_note, tc)
+{
+	struct classic *c = start();
+	const struct engine_event *e;
+
+	to_io(c, 5, true, 0x01, 0x02, 0x03);	/* KeyboardOnly, MITM */
+	value_ev(c, EV_PASSKEY_NOTE, tv, 111111);
+	value_ev(c, EV_PASSKEY_NOTE, spk, 1000000);
+	no_more_events();
+	value_ev(c, EV_PASSKEY_NOTE, spk, 4217);
+	if ((e = ev(ENGINE_QUESTION)) != NULL) {
+		ATF_CHECK_EQ(e->req, 5);
+		ATF_CHECK_EQ(e->dev, PDEV);
+		ATF_CHECK_EQ(e->question, ENGINE_Q_SHOW_CODE);
+		ATF_CHECK_EQ(e->code, 4217);
+	}
+	no_command();
+	ATF_CHECK_EQ(classic_answer(c, 5, true), ENOENT);
+	paired(c, 5, 0x08);
+	/* Outside a pairing. */
+	value_ev(c, EV_PASSKEY_NOTE, spk, 4217);
+	no_command();
 	no_more_events();
 	classic_free(c);
 }
@@ -1152,20 +1352,20 @@ ATF_TC_BODY(pair_errors, tc)
 {
 	struct classic *c = start_only();
 
-	ATF_CHECK_EQ(classic_pair(c, 4, PDEV, spk), 0);
+	ATF_CHECK_EQ(classic_pair(c, 4, PDEV, spk, true), 0);
 	classic_run(c);
 	done_ev(4, ENOTSUP);			/* not set up yet */
 	classic_free(c);
 	(void)ev(ENGINE_DONE);			/* the start, cancelled */
 	c = start();
-	ATF_CHECK_EQ(classic_pair(c, 5, PDEV, spk), 0);
+	ATF_CHECK_EQ(classic_pair(c, 5, PDEV, spk, true), 0);
 	ATF_CHECK_EQ(cmd(OP_CONNECT, NULL), 13);
-	ATF_CHECK_EQ(classic_pair(c, 6, PDEV, tv), 0);
+	ATF_CHECK_EQ(classic_pair(c, 6, PDEV, tv, true), 0);
 	classic_run(c);
 	done_ev(6, EBUSY);
 	status_ev(c, OP_CONNECT, 0x0b);		/* Connection Already Exists */
 	done_ev(5, EALREADY);
-	ATF_CHECK_EQ(classic_pair(c, 7, PDEV, spk), 0);
+	ATF_CHECK_EQ(classic_pair(c, 7, PDEV, spk, true), 0);
 	ATF_CHECK_EQ(cmd(OP_CONNECT, NULL), 13);
 	status_ev(c, OP_CONNECT, 0x0c);
 	done_ev(7, ENOTCONN);
@@ -1203,7 +1403,7 @@ ATF_TC_BODY(pair_cancel, tc)
 	closed(c);
 	done_ev(5, ECANCELED);
 	/* While connecting: ended at once, the link closed when it comes. */
-	ATF_CHECK_EQ(classic_pair(c, 6, PDEV, spk), 0);
+	ATF_CHECK_EQ(classic_pair(c, 6, PDEV, spk, true), 0);
 	ATF_CHECK_EQ(cmd(OP_CONNECT, NULL), 13);
 	ATF_CHECK_EQ(classic_cancel(c, 6), 0);
 	classic_run(c);
@@ -1626,6 +1826,10 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, pair_ok);
 	ATF_TP_ADD_TC(tp, pair_scan_paused);
 	ATF_TP_ADD_TC(tp, pair_user_no);
+	ATF_TP_ADD_TC(tp, pair_compare);
+	ATF_TP_ADD_TC(tp, pair_compare_not);
+	ATF_TP_ADD_TC(tp, pair_compare_range);
+	ATF_TP_ADD_TC(tp, pair_passkey_note);
 	ATF_TP_ADD_TC(tp, pair_unsupported);
 	ATF_TP_ADD_TC(tp, pair_debug_key);
 	ATF_TP_ADD_TC(tp, pair_timeouts);

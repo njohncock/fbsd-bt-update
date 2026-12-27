@@ -1853,6 +1853,29 @@ K349 and K353 did. K332's other problem, shared test objects left stale
 by a changed header, was already mended in K336. A small fix as D179,
 agreed in the session; only read and written, nothing built.
 
+#### K364. G2b2c: Numeric Comparison and the passkey notification (2026-12-28, Read)
+Read in `refs/Core_v7.0.pdf`. Vol 3 Part C 5.2.2.6 (pages 1271 to
+1272), Table 5.7, with the initiator DisplayYesNo: a DisplayYesNo
+responder gives "Numeric Comparison: Both Display, Both Confirm",
+authenticated; a KeyboardOnly responder "Passkey Entry: Initiator
+Display, Responder Input", authenticated; DisplayOnly and NoInputNoOutput
+responders automatic confirmation, unauthenticated. The table applies
+only if one or both devices set an Authentication_Requirements value
+with MITM Protection Required; if neither does, stage 1 works as if
+both were DisplayOnly (numeric comparison with automatic confirmation).
+Vol 4 Part E: 7.7.48 User Passkey Notification (0x3B; BD_ADDR, 6
+octets; Passkey, 4 octets, 0x00000000 to 0x000F423F; given when the
+local device is DisplayOnly or DisplayYesNo and the remote KeyboardOnly,
+only with Simple Pairing enabled); 7.3.1 Set Event Mask: bit 49 IO
+Capability Response, 50 User Confirmation Request, 58 User Passkey
+Notification, 59 Keypress Notification, "All other bits Reserved for
+future use" (54 and 57 among them); Key_Type 0x05 and 0x08
+authenticated, as K276. Read in this tree: `ng_hci_evnt.c:129` passes
+0x3B on; a stock kernel drops it (K211). Read in releng/15.1's
+`sys/netgraph/bluetooth/include/ng_hci.h:283`:
+`NG_HCI_EVMSK_USER_PASSKEY_NOTIFICATION` is `0x0200000000000000`, bit
+57, where 7.3.1 gives bit 58; not used here.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

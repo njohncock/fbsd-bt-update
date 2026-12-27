@@ -3897,6 +3897,52 @@ ATF_TC_BODY(classic_pin, tc)
 	stop();
 }
 
+/*
+ * G2b2c: can_show given to the engine; a compare question passed on
+ * with its number, and the answer back.
+ */
+ATF_TC_WITHOUT_HEAD(classic_compare);
+ATF_TC_BODY(classic_compare, tc)
+{
+	struct engine_event *q;
+	const struct daemon_event *e;
+	uint8_t id[DAEMON_ID_SIZE];
+
+	classic_found(0x78, id);
+	ATF_CHECK_EQ(0, daemon_pair_entering(D, 41, id, true, false, false));
+	ATF_CHECK(fake.classic_pair_can_show);
+	ATF_CHECK_EQ(ENOENT, daemon_compare(D, 40, true));
+	q = mk(ENGINE_QUESTION, fake.classic_pair_dev);
+	q->req = fake.classic_pair_req;
+	q->question = ENGINE_Q_COMPARE;
+	q->code = 42917;
+	q->seconds = 25;
+	fake_event(q);
+	run();
+	if ((e = next(DAEMON_QUESTION)) != NULL) {
+		ATF_CHECK_EQ(41, e->req);
+		ATF_CHECK_EQ(ENGINE_Q_COMPARE, e->question);
+		ATF_CHECK_EQ(42917, e->code);
+		ATF_CHECK_EQ(25, e->seconds);
+	}
+	no_more();
+	ATF_CHECK_EQ(0, fake.nclassic_answer);	/* not answered for it */
+	ATF_CHECK_EQ(0, daemon_compare(D, 41, false));
+	ATF_CHECK_EQ(1, fake.nclassic_answer);
+	ATF_CHECK(!fake.classic_answer_yes);
+	ev_done(fake.classic_pair_req, EPERM);
+	run();
+	check_reply(41, EPERM);
+	ATF_CHECK_EQ(ENOENT, daemon_compare(D, 41, true));	/* over */
+	/* A client that cannot show one: said to the engine. */
+	ATF_CHECK_EQ(0, daemon_pair_entering(D, 42, id, false, false, true));
+	ATF_CHECK(!fake.classic_pair_can_show);
+	ev_done(fake.classic_pair_req, EAUTH);
+	run();
+	check_reply(42, EAUTH);
+	stop();
+}
+
 /* G2b2b: the SSP setting saved, kept with the name, and given. */
 ATF_TC_WITHOUT_HEAD(adapter_ssp);
 ATF_TC_BODY(adapter_ssp, tc)
@@ -3993,6 +4039,7 @@ ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, battery);
 	ATF_TP_ADD_TC(tp, classic_pin);
+	ATF_TP_ADD_TC(tp, classic_compare);
 	ATF_TP_ADD_TC(tp, adapter_ssp);
 	ATF_TP_ADD_TC(tp, classic_pair_saved);
 	ATF_TP_ADD_TC(tp, classic_pair_agreement);

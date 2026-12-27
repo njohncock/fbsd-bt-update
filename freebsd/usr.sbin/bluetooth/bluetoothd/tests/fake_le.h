@@ -112,6 +112,7 @@ struct fake {
 	int			nclassic_pair;
 	uint32_t		classic_pair_req, classic_pair_dev;
 	uint8_t			classic_pair_addr[6];
+	bool			classic_pair_can_show;	/* G2b2c */
 	int			nclassic_answer;
 	bool			classic_answer_yes;
 	int			nclassic_pin;		/* G2b2b */

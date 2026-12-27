@@ -73,6 +73,7 @@
 /* The kinds of a question */
 #define	CLIENT_Q_SHOW_CODE	"show-code"
 #define	CLIENT_Q_ENTER_PIN	"enter-pin"
+#define	CLIENT_Q_COMPARE	"compare"
 
 /* Reply words */
 #define	CLIENT_W_OK		"ok"

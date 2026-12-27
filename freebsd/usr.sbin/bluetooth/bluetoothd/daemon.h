@@ -174,6 +174,11 @@ int		 daemon_pair_entering(struct daemon *d, uint32_t req,
 int		 daemon_pin(struct daemon *d, uint32_t req, const char *pin,
 		    size_t len);
 /*
+ * The answer to a compare question of pairing req (G2b2c): whether the
+ * device shows the same number.  ENOENT if no such question waits.
+ */
+int		 daemon_compare(struct daemon *d, uint32_t req, bool same);
+/*
  * GATT for clients (task F6b1, D169).  daemon_gatt_list() replies once
  * the connected device's whole layout is known; daemon_gatt_attrs() then
  * gives it, with its generation.  daemon_gatt_read()'s reply carries the

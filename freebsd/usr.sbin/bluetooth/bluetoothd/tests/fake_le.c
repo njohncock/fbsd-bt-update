@@ -465,10 +465,11 @@ classic_scan(struct classic *c, uint32_t req, bool on)
 
 int
 classic_pair(struct classic *c, uint32_t req, uint32_t dev,
-    const uint8_t addr[6])
+    const uint8_t addr[6], bool can_show)
 {
 	(void)c;
 	fake.nclassic_pair++;
+	fake.classic_pair_can_show = can_show;
 	fake.classic_pair_req = req;
 	fake.classic_pair_dev = dev;
 	memcpy(fake.classic_pair_addr, addr, 6);

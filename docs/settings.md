@@ -26,9 +26,14 @@ agrees in advance for a device that pairs without a code; without it,
 `Type 042917 on the device, then Enter.`: type those six digits on the
 keyboard and press Enter. The code is new for each pairing. A program that
 cannot show a code can still pair a keyboard, and is then warned that the
-device calls itself a keyboard but used no code. A Classic keyboard that
-uses Secure Simple Pairing cannot be paired yet (task G2b2c); one that asks
-for a PIN can, as below.
+device calls itself a keyboard but used no code. A Classic keyboard pairs
+the same way, or asks for a PIN, as below.
+
+**A phone or computer paired over Classic compares a number.** `btctl` asks, for example,
+`Does the device show 042917? Type y if it does, n if not:`. Type `y` only
+if the device shows the same six digits, and confirm on the device too. A
+different number means that something else is answering in its place. `-y`
+does not answer this question.
 
 **Or scan, then pair by ID:**
 

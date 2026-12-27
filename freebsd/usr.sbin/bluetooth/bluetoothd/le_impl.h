@@ -65,10 +65,11 @@
  * The adapter's one event mask (7.3.1), for both engines: the default
  * (bits 0 to 44), Extended Inquiry Result (46), the Secure Simple Pairing
  * events IO Capability Request to Simple Pairing Complete (48 to 53),
- * and LE Meta (61).  Task G2a, K276.
+ * User Passkey Notification (58; G2b2c, D210), and LE Meta (61).  Task
+ * G2a, K276.
  */
 #define	EVENT_MASK		(0x00001fffffffffffULL | (1ULL << 46) | \
-				    (0x3fULL << 48) | (1ULL << 61))
+				    (0x3fULL << 48) | (1ULL << 58) | (1ULL << 61))
 /*
  * The LE default (7.8.1, bits 0 to 4).  Bit 9, LE Enhanced Connection
  * Complete, sent in place of LE Connection Complete (7.7.65.10), only if

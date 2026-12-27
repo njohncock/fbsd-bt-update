@@ -280,6 +280,32 @@ answer_pin(const nvlist_t *q)
 	put(req);
 }
 
+/*
+ * A compare question (G2b2c): whether the device shows the same number.
+ * Only "y" or "yes" is a yes; -y does not answer it.  The reply to the
+ * answer is not waited for.
+ */
+static void
+answer_compare(const nvlist_t *q)
+{
+	nvlist_t *req;
+	char line[16];
+	size_t n;
+
+	printf("Does the device show %s? Type y if it does, n if not: ",
+	    str(q, "code"));
+	fflush(stdout);
+	if (fgets(line, sizeof(line), stdin) == NULL)
+		line[0] = '\0';
+	n = strcspn(line, "\r\n");
+	line[n] = '\0';
+	req = request(CLIENT_OP_ANSWER);
+	nvlist_add_number(req, "request", nvlist_get_number(q, "id"));
+	nvlist_add_bool(req, "accept", strcmp(line, "y") == 0 ||
+	    strcmp(line, "yes") == 0);
+	put(req);
+}
+
 /* Events are shown as they come; the reply to id is returned. */
 /*
  * A value, as hex octets, and as text too if every octet is printable;
@@ -341,6 +367,10 @@ wait_reply(uint64_t id, int timeout_ms)
 			    strcmp(str(m, "kind"), CLIENT_Q_ENTER_PIN) == 0 &&
 			    nvlist_exists_number(m, "id"))
 				answer_pin(m);
+			else if (strcmp(e, CLIENT_EV_QUESTION) == 0 &&
+			    strcmp(str(m, "kind"), CLIENT_Q_COMPARE) == 0 &&
+			    nvlist_exists_number(m, "id"))
+				answer_compare(m);
 			else if (strcmp(e, CLIENT_EV_DEVICE) == 0) {
 				if (nvlist_exists_bool(m, "removed"))
 					printf("removed %s\n",

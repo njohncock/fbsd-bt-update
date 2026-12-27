@@ -57,11 +57,15 @@ struct classic	*classic_new(const char *adapter, uint32_t req,
 void		 classic_free(struct classic *c);
 /*
  * Pairs with the device at addr, dev in its events (G2b2a, D157): Secure Simple Pairing
- * with IO capability DisplayYesNo, no MITM protection, dedicated bonding
- * (Vol 4 Part E 7.1.29); the inquiry pauses meanwhile.  On the way
- * ENGINE_NEEDS_AGREEMENT, which waits for classic_answer(), or for a
- * device without Secure Simple Pairing ENGINE_QUESTION ENGINE_Q_ENTER_PIN,
- * which waits for classic_pin() (G2b2b); then
+ * with IO capability DisplayYesNo if can_show, else NoInputNoOutput, no
+ * MITM protection, dedicated bonding (Vol 4 Part E 7.1.29); the inquiry
+ * pauses meanwhile.  On the way ENGINE_NEEDS_AGREEMENT, or for a device
+ * with a display that asks for MITM protection ENGINE_QUESTION
+ * ENGINE_Q_COMPARE with the number (G2b2c), either waiting for
+ * classic_answer(); for a keyboard ENGINE_QUESTION ENGINE_Q_SHOW_CODE,
+ * not answered (D210); or for a device without Secure Simple Pairing
+ * ENGINE_QUESTION ENGINE_Q_ENTER_PIN, which waits for classic_pin()
+ * (G2b2b); then
  * ENGINE_KEYS with the link key, and the done once the link is closed.
  * A failure ends it with EAUTH (the device or the pairing failed, or a
  * debug key was made), EPERM (the user said no, or gave no PIN), ENOTSUP
@@ -71,8 +75,11 @@ void		 classic_free(struct classic *c);
  * ECANCELED or EBUSY.
  */
 int		 classic_pair(struct classic *c, uint32_t req, uint32_t dev,
-		    const uint8_t addr[6]);
-/* The user's answer to the ENGINE_NEEDS_AGREEMENT of pairing req. */
+		    const uint8_t addr[6], bool can_show);
+/*
+ * The user's answer to the ENGINE_NEEDS_AGREEMENT or ENGINE_Q_COMPARE of
+ * pairing req.
+ */
 int		 classic_answer(struct classic *c, uint32_t req, bool yes);
 /*
  * The answer to ENGINE_QUESTION ENGINE_Q_ENTER_PIN (G2b2b, D165): a PIN of

@@ -233,7 +233,7 @@ pair_done(struct daemon *d, int error)
 /* A Classic pairing, through classic.c (G2b2a). */
 static int
 pair_classic(struct daemon *d, uint32_t req, struct dev *v, bool agreed,
-    bool can_enter)
+    bool can_show, bool can_enter)
 {
 	struct ereq *r;
 	int error;
@@ -245,7 +245,7 @@ pair_classic(struct daemon *d, uint32_t req, struct dev *v, bool agreed,
 	if ((r = ereq_new(d, E_PAIR)) == NULL)
 		return (ENOMEM);
 	if ((error = classic_pair(d->classic, r->num, v->num,
-	    v->rec.addr)) != 0) {
+	    v->rec.addr, can_show)) != 0) {
 		r->used = false;
 		return (error);
 	}
@@ -298,7 +298,7 @@ daemon_pair_entering(struct daemon *d, uint32_t req,
 	if ((v->seen_classic && !v->seen_le && !(v->known &&
 	    (v->rec.transport & DEVICE_STORE_LE) != 0)) || (v->known &&
 	    v->rec.transport == DEVICE_STORE_CLASSIC))
-		return (pair_classic(d, req, v, agreed, can_enter));
+		return (pair_classic(d, req, v, agreed, can_show, can_enter));
 	if ((r = ereq_new(d, E_PAIR)) == NULL)
 		return (ENOMEM);
 	memset(&e, 0, sizeof(e));
@@ -325,6 +325,15 @@ daemon_pin(struct daemon *d, uint32_t req, const char *pin, size_t len)
 	    d->classic == NULL)
 		return (ENOENT);
 	return (classic_pin(d->classic, d->p.ereq, pin, len));
+}
+
+int
+daemon_compare(struct daemon *d, uint32_t req, bool same)
+{
+	if (!d->p.active || !d->p.classic || req != d->p.req ||
+	    d->classic == NULL)
+		return (ENOENT);
+	return (classic_answer(d->classic, d->p.ereq, same));
 }
 
 int

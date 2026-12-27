@@ -106,6 +106,7 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	EV_PASSKEY_REQ		HCI_EVENT_USER_PASSKEY_REQ
 #define	EV_OOB_REQ		HCI_EVENT_REMOTE_OOB_REQ
 #define	EV_SSP_DONE		HCI_EVENT_SIMPLE_PAIRING_COMPL
+#define	EV_PASSKEY_NOTE		HCI_EVENT_USER_PASSKEY_NOTIFY
 #define	EV_INQUIRY_RSSI		HCI_EVENT_INQUIRY_RESULT_RSSI
 #define	EV_INQUIRY_EIR		HCI_EVENT_EXT_INQUIRY_RESULT
 
@@ -122,7 +123,11 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 /* Pairing (G2b2a, D157) */
 #define	PACKET_TYPES		0xcc18	/* 7.1.5: DM1 DH1 DM3 DH3 DM5 DH5 */
 #define	PSRM_R1			0x01	/* when not seen in an inquiry */
-#define	IO_DISPLAY_YES_NO	0x01	/* 7.1.29 */
+#define	IO_DISPLAY_YES_NO	0x01	/* 7.1.29, 7.7.41 */
+#define	IO_NO_INPUT_OUTPUT	0x03	/* 7.1.29, 7.7.41 */
+#define	AUTH_MITM		0x01	/* 7.7.41: set in 0x01, 0x03, 0x05 */
+#define	AUTH_MAX		0x05	/* 7.7.41: the rest are reserved */
+#define	PASSKEY_MAX		999999	/* 7.7.42, 7.7.48 */
 #define	AUTH_DEDICATED		0x02	/* no MITM, dedicated bonding */
 #define	KEY_DEBUG		0x03	/* 7.7.24: Debug Combination Key */
 #define	ANSWER_SECONDS		25	/* within the LMP response timeout */
@@ -195,6 +200,9 @@ struct classic {
 	uint32_t		 preq, pdev;
 	uint8_t			 paddr[6];
 	uint16_t		 handle;	/* in P_AUTH and P_CLOSE */
+	bool			 can_show;	/* the client shows a code */
+	bool			 peer_known;	/* its IO Capability Response */
+	uint8_t			 peer_io, peer_auth;
 	bool			 asking;	/* a question unanswered */
 	uint16_t		 ask_neg;	/* its Negative Reply */
 	bool			 keyed;		/* the key was given */
@@ -1076,7 +1084,12 @@ on_io_req(struct classic *c, const uint8_t *p, size_t len)
 		return;
 	memcpy(q, p, 6);
 	if (c->ps == P_AUTH && memcmp(c->paddr, p, 6) == 0) {
-		q[6] = IO_DISPLAY_YES_NO;
+		/*
+		 * A display only when the client can show a code (G2b2c): a
+		 * device that needs a comparison then fails the pairing
+		 * rather than getting an authenticated key nobody compared.
+		 */
+		q[6] = c->can_show ? IO_DISPLAY_YES_NO : IO_NO_INPUT_OUTPUT;
 		q[7] = 0x00;			/* no OOB data */
 		q[8] = AUTH_DEDICATED;
 		(void)hci_cmd(c->hci, OP_IO_REPLY, q, 9, ignored, c);
@@ -1089,11 +1102,44 @@ on_io_req(struct classic *c, const uint8_t *p, size_t len)
 	}
 }
 
-/* User Confirmation Request (7.7.42): the user's agreement. */
+/*
+ * IO Capability Response (7.7.41): BD_ADDR, IO_Capability,
+ * OOB_Data_Present, Authentication_Requirements; kept for our pairing.
+ */
+static void
+on_io_resp(struct classic *c, const uint8_t *p, size_t len)
+{
+	if (len != 9 || c->ps != P_AUTH || memcmp(c->paddr, p, 6) != 0)
+		return;
+	c->peer_known = true;
+	c->peer_io = p[6];
+	c->peer_auth = p[8];
+}
+
+/*
+ * Whether this pairing is Numeric Comparison with both displaying and
+ * confirming (Vol 3 Part C 5.2.2.6, Table 5.7): we say DisplayYesNo, and
+ * the device has a display and asks for MITM protection.  Otherwise it
+ * is Just Works, the number meaningless.
+ */
+static bool
+comparing(const struct classic *c)
+{
+	return (c->can_show && c->peer_known &&
+	    c->peer_io == IO_DISPLAY_YES_NO && c->peer_auth <= AUTH_MAX &&
+	    (c->peer_auth & AUTH_MITM) != 0);
+}
+
+/*
+ * User Confirmation Request (7.7.42): BD_ADDR, Numeric_Value.  A host
+ * with a display "shall display the Numeric_Value": in a comparison it
+ * is asked as ENGINE_Q_COMPARE (G2b2c), otherwise agreement is asked.
+ */
 static void
 on_confirm_req(struct classic *c, const uint8_t *p, size_t len)
 {
 	struct engine_event e;
+	uint32_t value;
 
 	if (len != 10)
 		return;
@@ -1103,13 +1149,53 @@ on_confirm_req(struct classic *c, const uint8_t *p, size_t len)
 		send_addr(c, OP_CONFIRM_NEG, p);
 		return;
 	}
+	memset(&e, 0, sizeof(e));
+	e.req = c->preq;
+	e.dev = c->pdev;
+	e.seconds = ANSWER_SECONDS;
+	if (comparing(c)) {
+		if ((value = le32dec(p + 6)) > PASSKEY_MAX) {
+			log_msg(LOG_WARNING, "classic: a number to compare "
+			    "out of range: declined");
+			send_addr(c, OP_CONFIRM_NEG, p);
+			fail_once(c, EAUTH);
+			return;
+		}
+		e.kind = ENGINE_QUESTION;
+		e.question = ENGINE_Q_COMPARE;
+		e.code = value;
+	} else
+		e.kind = ENGINE_NEEDS_AGREEMENT;
 	c->asking = true;
 	c->ask_neg = OP_CONFIRM_NEG;
 	c->ask_until = NOW() + ANSWER_SECONDS * 1000;
+	queue(c, &e);
+	rearm(c);
+}
+
+/*
+ * User Passkey Notification (7.7.48): BD_ADDR, Passkey.  We display, a
+ * keyboard types it (Table 5.7): shown as ENGINE_Q_SHOW_CODE, as in LE
+ * pairing (G2b2c, D210).  Nothing is answered.
+ */
+static void
+on_passkey_note(struct classic *c, const uint8_t *p, size_t len)
+{
+	struct engine_event e;
+	uint32_t value;
+
+	if (len != 10 || c->ps != P_AUTH || memcmp(c->paddr, p, 6) != 0)
+		return;
+	if ((value = le32dec(p + 6)) > PASSKEY_MAX) {
+		log_msg(LOG_WARNING, "classic: a passkey out of range");
+		return;
+	}
 	memset(&e, 0, sizeof(e));
-	e.kind = ENGINE_NEEDS_AGREEMENT;
+	e.kind = ENGINE_QUESTION;
 	e.req = c->preq;
 	e.dev = c->pdev;
+	e.question = ENGINE_Q_SHOW_CODE;
+	e.code = value;
 	e.seconds = ANSWER_SECONDS;
 	queue(c, &e);
 }
@@ -1274,6 +1360,12 @@ on_event(void *arg, uint8_t code, const uint8_t *p, size_t len)
 	case EV_SSP_DONE:
 		on_ssp_done(c, p, len);
 		break;
+	case EV_IO_RESP:
+		on_io_resp(c, p, len);
+		break;
+	case EV_PASSKEY_NOTE:
+		on_passkey_note(c, p, len);
+		break;
 	}
 }
 
@@ -1290,7 +1382,7 @@ classic_new(const char *adapter, uint32_t req, engine_event_fn *fn,
 		EV_INQUIRY_DONE, EV_NAME, EV_INQUIRY_RSSI, EV_INQUIRY_EIR,
 		EV_CONN_DONE, EV_AUTH_DONE, EV_PIN_REQ, EV_KEY_REQ,
 		EV_KEY_NOTE, EV_IO_REQ, EV_CONFIRM_REQ, EV_PASSKEY_REQ,
-		EV_OOB_REQ, EV_SSP_DONE
+		EV_OOB_REQ, EV_SSP_DONE, EV_IO_RESP, EV_PASSKEY_NOTE
 	};
 	struct classic *c;
 	struct kevent k;
@@ -1433,7 +1525,7 @@ classic_scan(struct classic *c, uint32_t req, bool on)
 
 int
 classic_pair(struct classic *c, uint32_t req, uint32_t dev,
-    const uint8_t addr[6])
+    const uint8_t addr[6], bool can_show)
 {
 
 	if (!c->ready) {
@@ -1451,6 +1543,8 @@ classic_pair(struct classic *c, uint32_t req, uint32_t dev,
 	c->perror = 0;
 	c->keyed = false;
 	c->asking = false;
+	c->can_show = can_show;
+	c->peer_known = false;
 	if (c->stray && memcmp(c->stray_addr, addr, 6) == 0)
 		c->stray = false;
 	/* Paging and inquiry together are not asked of the adapter. */
