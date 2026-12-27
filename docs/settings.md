@@ -173,6 +173,28 @@ seconds, for instance after plugging one in:
 btctl refresh
 ```
 
+## Playing sound
+
+**Status: a tone shown in G2b2a (K294); music and drop-outs are task G3.**
+A Classic speaker or headphones, paired with `btctl pair`, play through
+the base system's `virtual_oss(8)`, unmodified. Its Bluetooth backend is
+not in the base system: install the package `virtual_oss_bluetooth`.
+
+`virtual_oss` takes device names of at most 26 characters, so
+`/dev/bluetooth/` followed by an address is too long (K290). Give the
+device a name in `/etc/bluetooth/hosts` first, one line with its address
+and the name, for example `ueboom2`. Then, as root:
+
+```sh
+virtual_oss -B -C 2 -c 2 -r 48000 -b 16 -s 4ms -R /dev/null \
+    -P /dev/bluetooth/ueboom2 -d dsp.bt -D /var/run/virtual_oss.bt.pid
+```
+
+This makes `/dev/dsp.bt`, open to every user. Play to it, for example
+`mpg123 -a /dev/dsp.bt song.mp3`. `bluetoothd` gives the speaker its link
+key and encrypts the link, which the speaker requires (K293). Stop it with
+`kill $(cat /var/run/virtual_oss.bt.pid)`.
+
 ## Starting at boot
 
 Only one Bluetooth stack runs at a time: this one, or the base system's
