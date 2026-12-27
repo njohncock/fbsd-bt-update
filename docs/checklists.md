@@ -117,7 +117,9 @@ This may be done before or after the mouse, but before Phase 2b ends.
   *K271 (D148): from the cache, only the notification writes.*
 - [x] A device that changes its private address is still recognised.
   *K273, K275 (D151). On simulated tests only: neither device used changes its address (D149). On the laptop the adapter resolves, and a device with an IRK that keeps its own address still reconnects.*
-- [ ] `btctl` shows the battery level of a device that reports it.
+- [x] `btctl` shows the battery level of a device that reports it.
+      (K304: the K580, 90%. The mouse refuses the read and shows a level
+      only once it notifies one.)
 - [ ] A BLE device that is not HID can be read with `btctl`.
 - [ ] Input devices reconnect by themselves, others do not, and
       `btctl set` changes this for one device and lasts across a restart.
