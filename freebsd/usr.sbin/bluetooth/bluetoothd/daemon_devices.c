@@ -33,27 +33,19 @@
  */
 
 #include <sys/types.h>
-#include <sys/event.h>
-#include <sys/stat.h>
 
-#include <ctype.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <syslog.h>
-#include <time.h>
-#include <unistd.h>
 
+#include "classic.h"
 #include "daemon.h"
+#include "daemon_impl.h"
 #include "hid.h"
 #include "hid_abilities.h"
-#include "classic.h"
 #include "le.h"
 #include "log.h"
-#include "daemon_impl.h"
 
 /* --- Found devices and scanning --- */
 

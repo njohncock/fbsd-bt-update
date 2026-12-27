@@ -5092,6 +5092,20 @@ to be its original with the stray comment above it (and `attach` without
 and UBSan, no report. `bluetoothd` SHA-256 begins `aedc55db1f68bc4d`. Not
 run on the laptop.
 
+#### K329. R2, commit 3: the daemon's files include what they use (2026-12-27, Tested on simulated devices)
+As K325 for the engine. Each of the six files had kept all of `daemon.c`'s
+includes; a script chose each one's headers by the names it uses, in
+style(9) order, with `<sys/types.h>` first and `daemon.h` and
+`daemon_impl.h` always. `<strings.h>` went from all of them: in the
+original only a variable named `index` matched anything of it. Checks:
+`daemon_impl.h` compiles alone; with each kept include removed in turn,
+the file failed to build or, where it still built, uses the header's names
+itself (`clock_gettime` in `daemon.c`, `snprintf`, which `daemon.h` also
+brings) or it is `<sys/types.h>`, kept first as style(9) asks. The K327
+check: 78 functions unchanged, `attach` and `classic_attach_now` as K328.
+318 of 319, plain and under ASan and UBSan, no report. `bluetoothd`
+SHA-256 begins `6c635438930ff633`. Not run on the laptop.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
