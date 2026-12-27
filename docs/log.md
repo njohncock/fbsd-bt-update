@@ -5028,6 +5028,16 @@ kept (style(9)); a scan found no name used without its header but those
 problems. 318 of 319, plain and under ASan and UBSan, no report.
 `bluetoothd` SHA-256 begins `8f74e4d7d8fc0e9a`. Not run on the laptop.
 
+#### K326. R1 on the laptop (2026-12-27, Tested)
+As usual, each root step asked first: `bth` stopped, `install-bth.sh`
+(`bluetoothd` SHA-256 begins `8f74e4d7d8fc0e9a`, as K325), `service
+bluetooth restart ubt0` (worked first time, state 0x3), `bth` started at
+20:50:50. Its start was as before: the enhanced event, Secure Simple
+Pairing, extended scanning and connections, address resolution for 1
+device. The mouse was usable 812 ms after its link came up, the K580 1006
+ms, both as before; the K580's `state=5` line came with its reconnect, as
+K316. No other kernel message. The owner found both working.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
