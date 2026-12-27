@@ -5265,6 +5265,21 @@ and without a code, mouse, nothing advertised, a non-HID Appearance);
 231 of 232 pass, plain and under ASan and UBSan with no reports,
 `sandbox_test:drop` skipped as always. `btctl` only compiled.
 
+#### K260. F3b on the laptop: the plan (2026-12-27)
+On `kernel.btupdate`, with K259's build (`tools/install-bth.sh -n`
+lists `bluetoothd` and `btctl`; `rc.d/bth` and `bthid.ko` unchanged).
+Each root step asked first. (0) Install, restart `bth`, both devices
+woken. (1) `btctl devices`: the mouse shows
+`[pointer,keyboard,system-keys,consumer-keys]`, the K580
+`[keyboard,system-keys,consumer-keys]`; no warning in `daemon.log`. Both
+still show kind `unknown`: they were paired before K259, and the kind is
+saved only at pairing. (2) The owner chose to pair the K580 again:
+`btctl forget`, then `btctl pair`, typing the code shown. Expected: no
+`keyboard-without-code`, and its kind `keyboard` if it advertises that
+Appearance; then a restart of `bth`, after which kind and abilities are
+still shown. Its record in `/var/db/bluetooth` is rewritten and it gets
+a new `bthid`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
