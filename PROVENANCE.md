@@ -5159,6 +5159,30 @@ gains the row. The K580 case now expects nothing written for report
 `sandbox_test:drop` skipped; under ASan and UBSan as K161, the same, no
 sanitizer report. `bluetoothd` SHA-256 begins `856b636ac5a527b6`.
 
+#### K256. F3a on the laptop: the plan (2026-12-27, Plan)
+Written down, committed and pushed before anything starts; the owner is
+at the laptop, on `kernel.btupdate` with both devices connected. Each
+root step is asked first. No addresses recorded.
+
+Built with settings.md's command for `bluetoothd` and `btctl`, as the
+user, from `8731ea6`: `bluetoothd` SHA-256 begins `dc17827e3375ccab`,
+`btctl` unchanged (`9cffef5e7429167c`). settings.md's relative
+`-m ../freebsd-src-15.1/share/mk` failed here with `make -C`, which
+changes directory first ("cannot open .../share/mk/sys.mk"); an absolute
+path worked. Not yet corrected in settings.md.
+
+(0) As root: `tools/install-bth.sh`, which replaces only `bluetoothd`
+and keeps the old one in `/var/backups/bth/`; then `service bth
+restart`. Checked: `bluetoothd` running under `bth`, both devices back,
+and no "held keys will not be released" in `daemon.log`. (1) The owner
+holds a letter key in a text field and, still holding it, switches the
+K580 off: the key must stop repeating once the link has dropped; the
+time it takes is noted. Switched on, it types. (2) The owner holds the
+left mouse button in a drag, such as selecting text, and switches the
+mouse off while holding it: the drag must end. Switched on, it moves.
+Anything unexpected stops the test there. Way back: the copy in
+`/var/backups/bth/bluetoothd` installed again and `bth` restarted.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
