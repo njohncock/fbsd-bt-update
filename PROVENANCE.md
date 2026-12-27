@@ -1775,6 +1775,21 @@ checks the generation, the handle and the HID Service. client.md section
 5 gives `gatt-write`, `gatt-watch`, `value` and `gatt-changed`, and says a
 value is at most 512 bytes.
 
+#### K337. How FreeBSD's makefiles build objects that several programs share (2026-12-27, Read)
+For K336 (docs/log.md). FreeBSD `releng/15.1` (S1a), `share/mk`:
+`bsd.progs.mk` gathers the sources that more than one of `PROGS` names
+into `_PROGS_COMMON_SRCS` and their objects into `_PROGS_COMMON_OBJS`,
+makes each program's target depend on those objects, and builds each
+program in a sub-make with `_RECURSING_PROGS` and `PROG` set and
+`DEPENDFILE=.depend.<program>`. `bsd.dep.mk` adds `-MD -MF` to the compile
+of an object only when it is in `DEPENDOBJS`, made from `OBJS` or `SRCS`,
+and reads back only the dependency files of `DEPENDOBJS`; in the top-level
+make, where no program is chosen, these are empty, so the shared objects
+are compiled there without dependency files. Without one, an object is
+guessed to depend on its source only. Our `tests/Makefile` names
+`_PROGS_COMMON_OBJS` and `_RECURSING_PROGS`, internal names of
+`bsd.progs.mk`, and no code of it.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

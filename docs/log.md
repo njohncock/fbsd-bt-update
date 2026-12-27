@@ -5222,7 +5222,7 @@ objects of a single program only where their own dependency files name
 the header (`gatt_test` reads neither `engine.h` nor `fake_le.h`;
 `le_test` reads `engine.h` only). 322 of 323, plain and under ASan and
 UBSan, no report. The rule of K332, to build the tests clean after a
-header change, is no longer needed.
+header change, is no longer needed. The reading of `share/mk` is K337 in PROVENANCE.md.
 
 ## Decisions
 
