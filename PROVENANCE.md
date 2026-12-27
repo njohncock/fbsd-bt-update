@@ -5735,6 +5735,42 @@ inquiry data or a later name request is not known. No failed command,
 no new log line. (2) The owner: mouse and keyboard work, during the
 scan and after. Addresses were hidden and are not recorded.
 
+#### K281. G2b: what decides Secure Simple Pairing on this adapter (2026-12-27, Read; Tested, read-only)
+The "pending FreeBSD work on SSP" that roadmap Phase 3 step 1 asks to
+check first is `4ae0fa8a2f8b` (PR 265066), already in 15.1 and `main`
+(K200): nothing pending. Base's `hcsecd.conf` defaults to `pin nopin`
+and gives no PIN of its own (`hcsecd.c:228-234`). On the laptop, as
+root, read-only, the owner agreeing, addresses and keys hidden:
+`/etc/bluetooth/hcsecd.conf` has an entry "UE BOOM 2" with `pin "0000"`
+and no key, and entries for the mouse and keyboard with neither;
+`/var/db/hcsecd.keys` exists (102 octets, 2026-12-25 23:04), not read;
+`rc.conf` has `hcsecd_enable` and `bthidd_enable` "NO". So base paired
+the speaker by PIN "0000". `hccontrol read_local_supported_commands`
+lists Read and Write Simple Pairing Mode, IO Capability Request Reply
+and Negative Reply, User Confirmation Request Reply and Negative Reply,
+Write Simple Pairing Debug Mode and Read Local Simple Pairing Options;
+`read_local_supported_features` gives byte 6 0x7b, bit 51 "Secure Simple
+Pairing (Controller Support)" set. So the AX201 supports SSP, and K279's
+refusal (Command Disallowed, not Unknown HCI Command) came from its
+state. Read in `refs/Core_v7.0.pdf`: SSP is BR/EDR pairing; with the mode
+off the Link Manager rejects SSP procedures with 0x37 (Vol 2 Part C,
+after Table 4.23); LE pairing is SMP (Vol 3 Part H), apart; GAP, Vol 3
+Part C, security mode 4: "When the device is in Bondable Mode, it shall
+enable Secure Simple Pairing mode prior to entering Connectable Mode or
+establishing a link", and a device in security mode 4 still answers a
+legacy device's requests; 7.1.15: with the mode on, Link Key Request
+comes first and SSP starts only after a negative reply. K279's write
+came after two LE links had been taken over: not the order GAP asks for;
+whether the AX201 counts LE links is not known. Read in S1a: base's
+`rc.d/bluetooth` resets the adapter each time `ubt0` attaches (line 132)
+and can be run as `service bluetooth restart ubt0`, which shuts the graph
+down and builds it again (lines 224-317); after a bare `hccontrol reset`
+`ng_hci` ends every connection and drops its initialized flag
+(`ng_hci_cmds.c:628-655`), so the node must be set up again, as that
+script does. Simple Pairing Mode therefore lasts until the next reset:
+boot, resume, replug or that restart. With the mode on, base's `hcsecd`
+cannot pair SSP devices; it does not run beside `bth` (D105).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -5898,6 +5934,7 @@ for, and are proposals until the owner or a test changes them.
 | D152 | Phase 3 begins before Phase 2b's F6 to F8, which wait, by the owner's choice: a Classic speaker (UE BOOM 2, unpaired) is the first device. Track G: G1 finds out (no code), G2 the smallest Classic engine (inquiry, Just Works SSP, link keys saved and answered), G3 unmodified `virtual_oss` plays to it (roadmap 3.4, "Music First"). The letter C was taken by the first tasks. Also: the checklist box for waking without reading the GATT layout, met by K271, ticked now; it was missed at D148 | Phase 3, 1 and 2; 3.4 | D118, D133, D148 |
 | D153 | G2 split: G2a, `classic.c` as a second engine with its own raw HCI socket, the adapter set up for SSP and extended inquiry, and a Classic scan; G2b, Just Works SSP pairing with the owner's agreement and link keys saved and answered. Planned in full in docs/tasks.md | Phase 3, 1; 3.13 | K276, D152 |
 | D154 | G2a done, by the owner's decision: the tests pass (268 of 269, plain and sanitized) and the laptop test passed (K280). Changed from D153 on the way, as base: Simple Pairing Mode only read, not written (K279); it is off on the AX201, and why the write was refused is not known. Not known: whether the speaker's name came from its inquiry data. G2b's pairing method, legacy PIN as base or SSP as D153, is open | Phase 3, 1; 3.13 | K277 to K280, D153 |
+| D155 | G2b split, by the owner's choice to get SSP working first: G2b1, Simple Pairing Mode written on by `bluetoothd` at each attach, after reading it, before LE's reconnect list, tested on the laptop after `service bluetooth restart ubt0`; G2b2, SSP Just Works pairing with legacy PIN pairing as the fallback (the PIN given to `btctl pair`, no default), planned in full after G2b1. Changes D153's G2b | Phase 3, 1; 3.13 | K279, K281, D153 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
