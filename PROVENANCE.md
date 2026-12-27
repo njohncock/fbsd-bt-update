@@ -5331,6 +5331,20 @@ device switched off, then on after a few seconds, and woken with a key or
 a click, three times each, the number chosen by the owner. The times are
 read from `daemon.log`.
 
+#### K265. F4a on the laptop: the results (2026-12-27, Tested)
+As K264. (0) As root, `tools/install-bth.sh` installed `bluetoothd`
+(`5f2ac46495e8e27e`) and `bth` was restarted at 12:13:32. Both links
+stayed up across the restart, already encrypted, and were taken over as
+they were (`le.c:700`), so encryption shows 0 ms and the readings are
+HID discovery alone: the mouse 841 ms, the K580 2095 ms. (1) Each device
+switched off and on three times, 12:16:12 to 12:17:15. Mouse: usable
+after 1520, 1274 and 1295 ms; encrypted in 300, 292 and 317 ms; HID
+services read in 1220, 982 and 978 ms. K580: usable after 2432, 2418 and
+2418 ms; encrypted in 321, 327 and 325 ms; HID services read in 2111,
+2091 and 2093 ms. So reading the HID services is 75 to 87 percent of the
+time from link to usable. Not measured: the time from switching on to
+the link, and why the K580 takes twice as long as the mouse.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
