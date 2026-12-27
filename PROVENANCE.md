@@ -6096,6 +6096,34 @@ at 15:39:27-28, as the first; `virtual_oss` was not restarted; no
 warning. (3) `virtual_oss` stopped with `kill`; `/dev/dsp.bt` gone. The
 speaker stands in for headphones in the checklist boxes.
 
+#### K296. G4a: the speaker opens AVCTP to us (2026-12-27, Tested)
+As D161, each root step asked, the speaker on. A second read-only
+monitor in the scratch folder, not in the repository, on a raw HCI
+socket on `ubt0hci`: every event and ACL packet let through, the
+direction from `SO_HCI_RAW_DIRECTION` (`ng_btsocket.h`; incoming and
+outgoing ACL are both copied to raw sockets, `ng_hci_main.c:817`,
+`ng_hci_evnt.c:335`); it prints connection events and the L2CAP
+signalling (Core Vol 3 Part A 4.2, 4.3: L2CAP_CONNECTION_REQ code 0x02,
+PSM and Source CID; L2CAP_CONNECTION_RSP code 0x03, Destination CID,
+Source CID, Result, Status; Result 0x0002 "PSM not supported"; the
+signalling channel CID 0x0001; the ACL header, Vol 4 Part E 5.4.2,
+Packet_Boundary_Flag 0b01 a continuing fragment), without addresses.
+AVCTP's PSM is 0x0017 (Assigned Numbers). (1) With `virtual_oss` as in
+K294 at 15:50:34: SDP and two AVDTP channels (PSM 0x0019) opened by us;
+the speaker opened an SDP channel to us (answered by base `sdpd`); 2.3 s
+after the audio channels, at 15:50:41.0 and 41.6, it asked twice for
+PSM 0x0017, refused by the kernel with 0x0002, each followed by a short
+SDP channel to us; then no signalling at all until 15:52:04, while the
+owner pressed volume down twice and up three times. (2) Listening on a
+Classic L2CAP PSM needs no privilege: only LE fixed channels are checked
+(`ng_btsocket_l2cap.c:2201-2203`); so a Python listener on PSM 0x0017 as
+the user, the scratch folder, printing each message's bytes. With
+`virtual_oss` again at 15:53:50: the speaker's AVCTP channel accepted at
+15:53:53.041, one 34-byte message at 53.043 beginning `10 11 0e 01 48 00
+00 19 58 20`, not answered; then nothing until 15:55:29, the channel
+open. Not yet decoded; not known whether buttons were pressed in that
+time. `virtual_oss` stopped with `kill` each time.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
