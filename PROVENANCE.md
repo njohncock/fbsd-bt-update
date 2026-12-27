@@ -6191,6 +6191,21 @@ no reports (`sandbox_test:drop` skipped as always); `btctl` only
 compiled. Not yet run on the laptop. Not handled: the packed message that
 carries the PIN to `bluetoothd` is freed without being wiped.
 
+#### K299. G2b2b on the laptop: the plan (2026-12-27)
+On `kernel.btupdate`, with K298's build, each root step asked first:
+(0) `tools/install-bth.sh` (`bluetoothd` and `btctl`), then `service bth
+restart`; (1) `btctl adapter ssp off`, which saves the setting in the
+adapter file under `/var/db/bluetooth`; (2) `service bluetooth restart
+ubt0`, an adapter reset as K286, after which "left off, as set" is
+expected and the HID devices come back by themselves; (3) the speaker
+forgotten with `btctl forget`, put in pairing mode by the owner, and
+paired with `btctl pair "UE BOOM 2" --pin 0000 -y`: a PIN Code Request is
+expected, then a combination key (type 0x00); (4) a tone through
+`virtual_oss`, as K294, to show the PIN key secures later links; (5)
+`btctl adapter ssp on`, another adapter reset, the speaker forgotten and
+paired again by Secure Simple Pairing with `-y`, as K290, so that it is
+left as it was.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
