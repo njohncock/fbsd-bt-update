@@ -105,7 +105,8 @@ This may be done before or after the mouse, but before Phase 2b ends.
 **Devices**
 - [ ] A mouse and a keyboard work at once, and sleep and wake separately.
 - [ ] A keyboard is paired with a 6-digit code.
-- [ ] No key stays held down when a keyboard drops out while typing.
+- [x] No key stays held down when a keyboard drops out while typing.
+  *K257 (D143). The key stopped repeating about 2 s after the keyboard was switched off; the mouse's drag ended the same way.*
 - [x] Both survive laptop suspend and resume.
   *K248, K250, K251 (D139). On 15.1 with the `/etc/rc.resume` line of D138; long runs stay with Phase 3.*
 - [ ] The mouse stays smooth while another device is slow to answer, out of
