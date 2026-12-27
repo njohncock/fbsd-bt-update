@@ -33,6 +33,7 @@
 #include <sys/types.h>
 
 #include <errno.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "daemon.h"
@@ -182,3 +183,132 @@ daemon_gatt_write(struct daemon *d, uint32_t req,
 		r->used = false;
 	return (error);
 }
+
+/* --- Watches (task F6b2b, D201) --- */
+
+/* v's watch of handle, or a free one to take if make. */
+static struct dwatch *
+watch_of(struct dev *v, uint16_t handle, bool make)
+{
+	struct dwatch *spare = NULL;
+	int i;
+
+	for (i = 0; i < DAEMON_WATCHES_MAX; i++) {
+		if (v->watch[i].count > 0 && v->watch[i].handle == handle)
+			return (&v->watch[i]);
+		if (v->watch[i].count == 0 && spare == NULL)
+			spare = &v->watch[i];
+	}
+	if (!make || spare == NULL)
+		return (NULL);
+	spare->handle = handle;
+	return (spare);
+}
+
+/* One watch of v's handle taken back; the last one stops the engine's. */
+static void
+unwatch(struct daemon *d, struct dev *v, uint16_t handle)
+{
+	struct dwatch *w;
+
+	if ((w = watch_of(v, handle, false)) == NULL || --w->count > 0)
+		return;
+	if (d->le != NULL && v->connected)
+		(void)le_gatt_watch(d->le, 0, v->num, 0, handle, false);
+}
+
+void
+gatt_watch_done(struct daemon *d, const struct ereq *r,
+    const struct engine_event *ev)
+{
+	struct dev *v;
+
+	/* Failed, or its client went: taken back, unless the link went. */
+	if ((ev->error != 0 || r->cancelled) && !r->ended && r->on &&
+	    (v = by_num(d, r->dev)) != NULL)
+		unwatch(d, v, r->handle);
+	if (!r->cancelled)
+		gatt_done(d, r, ev);
+}
+
+void
+gatt_notify(struct daemon *d, struct dev *v, const struct engine_event *ev)
+{
+	struct daemon_event e;
+
+	if (ev->code > UINT16_MAX || watch_of(v, (uint16_t)ev->code,
+	    false) == NULL)
+		return;			/* nobody watches it now */
+	memset(&e, 0, sizeof(e));
+	e.kind = DAEMON_VALUE;
+	memcpy(e.device.id, v->rec.id, sizeof(e.device.id));
+	e.handle = (uint16_t)ev->code;
+	e.value_len = ev->report.len < sizeof(e.value) ? ev->report.len :
+	    sizeof(e.value);
+	memcpy(e.value, ev->report.data, e.value_len);
+	tell(d, &e);
+}
+
+/*
+ * v's link has gone, and with it every watch on it: the counts go, and
+ * the answers still to come for its watches leave them alone.
+ */
+void
+gatt_watches_end(struct daemon *d, struct dev *v)
+{
+	struct daemon_event e;
+	bool any = false;
+	int i;
+
+	for (i = 0; i < DAEMON_WATCHES_MAX; i++) {
+		if (v->watch[i].count > 0)
+			any = true;
+		v->watch[i].count = 0;
+	}
+	for (i = 0; i < EREQS_MAX; i++)
+		if (d->ereqs[i].used && d->ereqs[i].kind == E_GATT_WATCH &&
+		    d->ereqs[i].dev == v->num)
+			d->ereqs[i].ended = true;
+	if (!any)
+		return;
+	memset(&e, 0, sizeof(e));
+	e.kind = DAEMON_GATT_ENDED;
+	memcpy(e.device.id, v->rec.id, sizeof(e.device.id));
+	tell(d, &e);
+}
+
+int
+daemon_gatt_watch(struct daemon *d, uint32_t req,
+    const uint8_t id[DAEMON_ID_SIZE], uint32_t gen, uint16_t handle, bool on)
+{
+	struct dwatch *w;
+	struct ereq *r;
+	struct dev *v;
+	int error;
+
+	if (!on) {
+		if ((v = by_id(d, id)) != NULL)
+			unwatch(d, v, handle);
+		if (req != 0)
+			daemon_reply(d, req, 0);
+		return (0);
+	}
+	if ((v = gatt_dev(d, req, id)) == NULL)
+		return (0);
+	if ((w = watch_of(v, handle, true)) == NULL)
+		return (EBUSY);
+	if ((r = ereq_new(d, E_GATT_WATCH)) == NULL)
+		return (ENOMEM);
+	r->req = req;
+	r->dev = v->num;
+	r->handle = handle;
+	r->on = true;
+	w->count++;
+	if ((error = le_gatt_watch(d->le, r->num, v->num, gen, handle,
+	    true)) != 0) {
+		r->used = false;
+		w->count--;
+	}
+	return (error);
+}
+

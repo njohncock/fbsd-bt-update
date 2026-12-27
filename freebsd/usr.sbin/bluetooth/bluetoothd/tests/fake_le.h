@@ -137,6 +137,11 @@ struct fake {
 	uint8_t			gatt_write_value[600];
 	size_t			gatt_write_len;
 	bool			gatt_write_response;
+	/* le_gatt_watch() (F6b2b): counts, the last call, and its answer */
+	int			ngatt_watch_on, ngatt_watch_off;
+	uint32_t		gatt_watch_req, gatt_watch_dev, gatt_watch_gen;
+	uint16_t		gatt_watch_handle;
+	int			gatt_watch_ret;	/* returned by an on */
 };
 
 extern struct fake	fake;

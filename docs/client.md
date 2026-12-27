@@ -241,9 +241,21 @@ lists, then apply events.
   Characteristic Configuration. Otherwise `not-allowed`. For now a written
   value is at most ATT_MTU-3 octets, which depends on the device; a longer
   one is `bad-request`.
-- **`gatt-watch` covers notifications and indications.** `bluetoothd` turns
-  them on and off at the device, shares them between clients, and confirms
-  indications (K19). Clients cannot write that setting themselves.
+- **`gatt-watch` covers notifications and indications** (F6b2b, D201).
+  `bluetoothd` turns them on and off at the device, shares them between
+  clients, and confirms indications (K19). Clients cannot write that
+  setting themselves. It needs the same `generation` and `handle` as
+  `gatt-read`, and a characteristic with Notify or Indicate and a Client
+  Characteristic Configuration (Vol 3 Part G 3.3.1.1, 3.3.3.3), otherwise
+  `not-allowed`; Notify is used when it has both. `on` true is replied to
+  once the device has taken the setting, or at once if the value is
+  watched already; `on` false at once. On for a handle the client already
+  watches, or off for one it does not, is `ok` with nothing done; a second
+  request on a handle whose first is not answered is `busy`. Each value
+  then comes as a `value` event, to the clients watching it only. Watches
+  end with the client's connection and with the device's link; when the
+  link goes, each client that watched the device gets one `gatt-ended`,
+  also for a device without a record, which has no `device` events.
 - **`generation` guards against old handles.** If the device's layout
   changes, requests with the old number get `stale` instead of reaching the
   wrong attribute.
@@ -312,7 +324,8 @@ the user has to start; it must never do that by itself.
 | `device` | Watchers | One device, or its ID and `removed`; [`warnings`] |
 | `found` | Scanning clients | `device`, `adapter`, `name`, `address`, `kind`, `transport`, [`class`], `signal`, `paired` |
 | `question` | The pairing client | Section 6 |
-| `value` | GATT watchers | `device`, `handle`, `value` |
+| `value` | GATT watchers | `device`, `handle`, [`value`] |
+| `gatt-ended` | GATT watchers | `device`: its link went, and their watches with it |
 | `gatt-changed` | GATT watchers | `device`; list again |
 | `lost` | A slow client | `count` |
 
@@ -345,7 +358,8 @@ An **adapter** is `address`, `unit` (such as `ubt0`), `name`, `on`,
 **Slow clients.** Events wait in a queue of 256 for each client. When it is
 full, new ones are dropped and one `lost` event is sent once there is room;
 the client then reads the lists again. Questions and replies are never
-dropped: their number is limited by the client's own requests. No client can
+dropped: their number is limited by the client's own requests. Neither is
+`gatt-ended`; a `value` may be. No client can
 delay another, or a mouse.
 
 ## 8. Errors
@@ -364,7 +378,7 @@ delay another, or a mouse.
 | `adapter-off` | The adapter is turned off (`adapter-set`) |
 | `not-connected` | Needs a connection |
 | `unreachable` | The device did not respond |
-| `busy` | Another pairing is running |
+| `busy` | Another pairing is running, or a `gatt-watch` on the same handle waits |
 | `limit` | Too many requests or clients |
 | `needs-confirmation` | See section 6 |
 | `rejected` | The device or the user refused, or the code was wrong |
@@ -382,6 +396,8 @@ delay another, or a mouse.
 | Clients | 64, of which 16 are kept for Control |
 | Unfinished requests for each client | 16 |
 | Waiting events for each client | 256 |
+| GATT watches for each client, answered or waiting | 16 |
+| Watched handles for each device, all clients together | 16 |
 
 **If `bluetoothd` restarts,** the socket closes. A client connects again after
 a short wait, says `hello` and reads the lists; the IDs of known devices are

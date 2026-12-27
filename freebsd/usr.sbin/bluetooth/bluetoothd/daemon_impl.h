@@ -76,11 +76,15 @@ struct dev {
 	int			nsvc;
 	struct engine_hid_service *svc[SERVICES_MAX];
 	int			battery;	/* this link's, or -1 (F6a) */
+	struct dwatch {			/* clients' watches (F6b2b) */
+		uint16_t	handle;
+		int		count;	/* 0: free */
+	}			watch[DAEMON_WATCHES_MAX];
 };
 
 enum ekind { E_START, E_SCAN, E_RECONNECT, E_PAIR, E_SEND, E_DISCONNECT,
     E_CONNECT, E_CLASSIC_START, E_CLASSIC_SCAN, E_GATT_LIST, E_GATT_READ,
-    E_GATT_WRITE };
+    E_GATT_WRITE, E_GATT_WATCH };
 
 struct ereq {
 	bool		used;
@@ -90,6 +94,9 @@ struct ereq {
 	uint32_t	dev;		/* connect, disconnect: the device */
 	bool		on;
 	bool		answered;	/* gatt read: the value was told */
+	uint16_t	handle;		/* gatt watch */
+	bool		cancelled;	/* gatt watch: its client went */
+	bool		ended;		/* gatt watch: its link went first */
 };
 
 struct pairing {
@@ -187,5 +194,10 @@ void	hid_ready(struct daemon *d, struct dev *v,
 void	gatt_done(struct daemon *d, const struct ereq *r,
 	    const struct engine_event *ev);
 void	gatt_value(struct daemon *d, const struct engine_event *ev);
+void	gatt_watch_done(struct daemon *d, const struct ereq *r,
+	    const struct engine_event *ev);
+void	gatt_notify(struct daemon *d, struct dev *v,
+	    const struct engine_event *ev);
+void	gatt_watches_end(struct daemon *d, struct dev *v);
 
 #endif /* !_DAEMON_IMPL_H_ */

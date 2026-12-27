@@ -281,6 +281,87 @@ gatt_write_done(void *arg, int error)
 	le_queue(c->l, &e);
 }
 
+/* --- Watches (task F6b2b, D201) --- */
+
+/* Each request waiting for w's CCC write ends with error. */
+static void
+watch_tell(struct gwatch *w, int error, uint8_t reason)
+{
+	struct engine_event e;
+	int i;
+
+	for (i = 0; i < w->nwait; i++) {
+		memset(&e, 0, sizeof(e));
+		e.kind = ENGINE_DONE;
+		e.req = w->wait[i];
+		e.dev = w->c->d.dev;
+		e.error = error;
+		e.reason = reason;
+		le_queue(w->c->l, &e);
+	}
+	w->nwait = 0;
+}
+
+/* A notified or indicated value; gatt.c has confirmed an indication. */
+static void
+watch_value(void *arg, uint16_t handle, const uint8_t *v, size_t len,
+    int indication __unused)
+{
+	struct gwatch *w = arg;
+	struct engine_event e;
+
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_GATT_NOTIFY;
+	e.dev = w->c->d.dev;
+	e.code = handle;
+	e.report.len = (uint16_t)MIN(len, sizeof(e.report.data));
+	memcpy(e.report.data, v, e.report.len);
+	le_queue(w->c->l, &e);
+}
+
+/*
+ * The device answered the CCC write.  It may answer inside
+ * gatt_subscribe(), before the slot has its subscription: then the
+ * caller lets a failed one go.
+ */
+static void
+watch_done(void *arg, int error)
+{
+	struct gwatch *w = arg;
+	uint8_t reason = 0;
+	int e = 0;
+
+	w->pending = false;
+	if (w->handle == 0)
+		return;			/* off came first */
+	if (error > 0 && error <= 0xff) {
+		e = EIO;
+		reason = (uint8_t)error;	/* the device's */
+	} else if (error != 0)
+		e = error == GATT_ERR_TIMEOUT ? ETIMEDOUT : ENOTCONN;
+	watch_tell(w, e, reason);
+	if (e == 0)
+		return;
+	if (w->sub == NULL) {
+		w->failed = true;
+		return;
+	}
+	gatt_forget(w->c->gc, w->sub);	/* nothing more is written */
+	w->sub = NULL;
+	w->handle = 0;
+}
+
+static struct gwatch *
+watch_find(struct conn *c, uint16_t handle)
+{
+	size_t i;
+
+	for (i = 0; i < nitems(c->watches); i++)
+		if (c->watches[i].handle == handle)
+			return (&c->watches[i]);
+	return (NULL);
+}
+
 /* The link goes: what waits on its GATT client ends with ENOTCONN. */
 void
 gatt_end(struct conn *c)
@@ -296,6 +377,9 @@ gatt_end(struct conn *c)
 			le_done(c->l, c->reads[i].req, ENOTCONN);
 			c->reads[i].req = 0;
 		}
+	for (i = 0; i < nitems(c->watches); i++)
+		if (c->watches[i].nwait > 0)
+			watch_tell(&c->watches[i], ENOTCONN, 0);
 }
 
 /* --- Calls --- */
@@ -438,5 +522,105 @@ le_gatt_write(struct le *l, uint32_t req, uint32_t dev, uint32_t gen,
 		x->req = 0;
 		le_done(l, req, ENOTCONN);
 	}
+	return (0);
+}
+
+int
+le_gatt_watch(struct le *l, uint32_t req, uint32_t dev, uint32_t gen,
+    uint16_t handle, bool on)
+{
+	const struct engine_attr *a;
+	struct gatt_sub *s;
+	struct gwatch *w;
+	struct conn *c;
+	uint16_t ccc = 0;
+	size_t i, j;
+
+	c = conn_by_dev(l, dev);
+	if (!on) {
+		if (c != NULL && handle != 0 &&
+		    (w = watch_find(c, handle)) != NULL) {
+			gatt_unsubscribe(c->gc, w->sub);
+			w->sub = NULL;
+			watch_tell(w, ECANCELED, 0);
+			w->handle = 0;
+		}
+		if (req != 0)
+			le_done(l, req, 0);
+		return (0);
+	}
+	if (c == NULL || c->gc == NULL) {
+		le_done(l, req, ENOTCONN);
+		return (0);
+	}
+	if (c->gen == 0 || c->disc || gen != c->gen) {
+		le_done(l, req, ESTALE);
+		return (0);
+	}
+	for (i = 0; i < c->nattrs && c->attrs[i].handle != handle; i++)
+		;
+	if (i == c->nattrs) {
+		le_done(l, req, ENOENT);
+		return (0);
+	}
+	a = &c->attrs[i];
+	/* Its descriptors follow it, up to the next declaration. */
+	for (j = i + 1; j < c->nattrs &&
+	    c->attrs[j].type == ENGINE_ATTR_DESCRIPTOR; j++)
+		if (c->attrs[j].uuid16 == GATT_UUID_CCC) {
+			ccc = c->attrs[j].handle;
+			break;
+		}
+	if (a->hid || a->type != ENGINE_ATTR_CHARACTERISTIC ||
+	    (a->props & (GATT_PROP_NOTIFY | GATT_PROP_INDICATE)) == 0 ||
+	    ccc == 0) {
+		le_done(l, req, EPERM);
+		return (0);
+	}
+	if ((w = watch_find(c, handle)) != NULL) {
+		if (!w->pending) {
+			le_done(l, req, 0);
+			return (0);
+		}
+		if (w->nwait == (int)nitems(w->wait))
+			return (EBUSY);
+		w->wait[w->nwait++] = req;
+		return (0);
+	}
+	/* A slot whose CCC write still waits is not free yet. */
+	for (i = 0; i < nitems(c->watches) && (c->watches[i].handle != 0 ||
+	    c->watches[i].pending); i++)
+		;
+	if (i == nitems(c->watches))
+		return (EBUSY);
+	w = &c->watches[i];
+	memset(w, 0, sizeof(*w));
+	w->c = c;
+	w->handle = handle;
+	w->pending = true;
+	w->wait[w->nwait++] = req;
+	/* Vol 3 Part G 3.3.3.3: Notify if it can, which needs no answer. */
+	s = gatt_subscribe(c->gc, handle, ccc, (a->props & GATT_PROP_NOTIFY) ?
+	    GATT_CCC_NOTIFY : GATT_CCC_INDICATE, watch_value, w, watch_done,
+	    w);
+	if (s == NULL) {		/* not even sent: nobody was told */
+		int e = errno;
+
+		w->pending = false;
+		w->nwait = 0;
+		w->handle = 0;
+		if (e == EPIPE) {	/* the ATT channel has gone */
+			le_done(l, req, ENOTCONN);
+			return (0);
+		}
+		return (e == EBUSY ? EBUSY : ENOMEM);
+	}
+	if (w->failed) {		/* refused inside the call */
+		gatt_forget(c->gc, s);
+		w->failed = false;
+		w->handle = 0;
+		return (0);
+	}
+	w->sub = s;
 	return (0);
 }

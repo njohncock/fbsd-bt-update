@@ -2372,6 +2372,198 @@ ATF_TC_BODY(conf_name, tc)
  * secured; what the engine's errors become; cancel; and a key that was
  * refused, accepted again.
  */
+/* A value from the engine: handle's, len octets of v. */
+static void
+ev_value(uint32_t dev, uint16_t handle, const char *v, size_t len)
+{
+	struct engine_event *e = mk(ENGINE_GATT_NOTIFY, dev);
+
+	e->code = handle;
+	e->report.len = (uint16_t)len;
+	memcpy(e->report.data, v, len);
+	fake_event(e);
+}
+
+/* How many events of kind are left to look at; all looked at. */
+static int
+left(enum daemon_event_kind kind, const uint8_t *id)
+{
+	int n = 0;
+
+	for (; iE < nE; iE++)
+		if (E[iE].kind == kind && (id == NULL ||
+		    memcmp(E[iE].device.id, id, DAEMON_ID_SIZE) == 0))
+			n++;
+	return (n);
+}
+
+/*
+ * Watches (task F6b2b, D201): each on checked by the engine, the last
+ * off passed on, a failed on taken back, values, and every watch ending
+ * with the link, with or without a record, and with the adapter.
+ */
+ATF_TC_WITHOUT_HEAD(gatt_watch);
+ATF_TC_BODY(gatt_watch, tc)
+{
+	struct device_store_device a;
+	const struct daemon_event *e;
+	uint8_t id[DAEMON_ID_SIZE];
+	uint32_t n, m, r1, r2;
+	int i;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	find_new(0x66, id);
+	ATF_CHECK_EQ(0, daemon_connect(D, 50, id));
+	n = fake.connect_dev.dev;
+	ev(ENGINE_CONNECTED, n);
+	ev_done(fake.connect_req, 0);
+	run();
+	check_reply(50, 0);
+	no_more();
+
+	/* Two watchers: each asked of the engine, replied to once it ends */
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 60, id, 5, 3, true));
+	ATF_REQUIRE_EQ(1, fake.ngatt_watch_on);
+	ATF_CHECK(fake.gatt_watch_dev == n && fake.gatt_watch_gen == 5 &&
+	    fake.gatt_watch_handle == 3);
+	r1 = fake.gatt_watch_req;
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 61, id, 5, 3, true));
+	ATF_CHECK_EQ(2, fake.ngatt_watch_on);
+	r2 = fake.gatt_watch_req;
+	run();
+	no_more();
+	ev_done(r1, 0);
+	ev_done(r2, 0);
+	run();
+	check_reply(60, 0);
+	check_reply(61, 0);
+	ev_value(n, 3, "hi", 2);
+	ev_value(n, 4, "no", 2);		/* not watched */
+	run();
+	if ((e = next(DAEMON_VALUE)) != NULL) {
+		ATF_CHECK(memcmp(e->device.id, id, DAEMON_ID_SIZE) == 0);
+		ATF_CHECK(e->handle == 3 && e->value_len == 2 &&
+		    memcmp(e->value, "hi", 2) == 0);
+	}
+	no_more();
+
+	/* Off: the engine is told by the last; off again changes nothing */
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 62, id, 0, 3, false));
+	run();
+	check_reply(62, 0);
+	ATF_CHECK_EQ(0, fake.ngatt_watch_off);
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 63, id, 0, 3, false));
+	run();
+	check_reply(63, 0);
+	ATF_CHECK_EQ(1, fake.ngatt_watch_off);
+	ATF_CHECK_EQ(3, fake.gatt_watch_handle);
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 64, id, 0, 3, false));
+	run();
+	check_reply(64, 0);
+	ATF_CHECK_EQ(1, fake.ngatt_watch_off);
+	ev_value(n, 3, "hi", 2);
+	run();
+	no_more();
+
+	/* Failed: the engine's error as for reads, the watch taken back */
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 65, id, 5, 3, true));
+	ev_done(fake.gatt_watch_req, ENOENT);
+	run();
+	check_reply(65, EINVAL);
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 66, id, 4, 3, true));
+	ev_done(fake.gatt_watch_req, ESTALE);
+	run();
+	check_reply(66, ESTALE);
+	ev_value(n, 3, "hi", 2);
+	run();
+	no_more();
+	fake.gatt_watch_ret = EBUSY;
+	ATF_CHECK_EQ(EBUSY, daemon_gatt_watch(D, 67, id, 5, 3, true));
+	fake.gatt_watch_ret = 0;
+	run();
+	no_more();
+
+	/* DAEMON_WATCHES_MAX handles; one more is EBUSY */
+	for (i = 0; i < DAEMON_WATCHES_MAX; i++) {
+		ATF_CHECK_EQ(0, daemon_gatt_watch(D, 100 + i, id, 5,
+		    (uint16_t)(10 + i), true));
+		ev_done(fake.gatt_watch_req, 0);
+	}
+	ATF_CHECK_EQ(EBUSY, daemon_gatt_watch(D, 99, id, 5, 9, true));
+	run();
+	for (i = 0; i < DAEMON_WATCHES_MAX; i++)
+		check_reply(100 + i, 0);
+	no_more();
+
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 69, id, 0, 10, false));
+	run();
+	check_reply(69, 0);
+
+	/* Its client gone before the answer: no reply, taken back */
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 70, id, 5, 3, true));
+	ATF_CHECK_EQ(0, daemon_cancel(D, 70));
+	i = fake.ngatt_watch_off;
+	ev_done(fake.gatt_watch_req, 0);
+	run();
+	no_more();
+	ATF_CHECK_EQ(i + 1, fake.ngatt_watch_off);
+	ATF_CHECK_EQ(3, fake.gatt_watch_handle);
+
+	/* The link goes: one gatt-ended, though no record; an on waiting
+	 * gets the engine's ENOTCONN, and nothing is taken back */
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 71, id, 5, 3, true));
+	r1 = fake.gatt_watch_req;
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	i = fake.ngatt_watch_off;
+	ev_done(r1, ENOTCONN);
+	run();
+	if ((e = next(DAEMON_GATT_ENDED)) != NULL)
+		ATF_CHECK(memcmp(e->device.id, id, DAEMON_ID_SIZE) == 0);
+	check_reply(71, ENOTCONN);
+	no_more();
+	ATF_CHECK_EQ(i, fake.ngatt_watch_off);
+	ev_value(n, 10, "hi", 2);
+	run();
+	no_more();
+	/* Linked again: no watch is left over */
+	ev(ENGINE_CONNECTED, n);
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	ATF_CHECK_EQ(0, left(DAEMON_GATT_ENDED, NULL));
+
+	/* A known device: gatt-ended as well as its device event */
+	m = mouse_ready(0xa1);
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 80, a.id, 5, 3, true));
+	ev_done(fake.gatt_watch_req, 0);
+	run();
+	check_reply(80, 0);
+	ev(ENGINE_DISCONNECTED, m);
+	run();
+	if ((e = next(DAEMON_GATT_ENDED)) != NULL)
+		ATF_CHECK(memcmp(e->device.id, a.id, DAEMON_ID_SIZE) == 0);
+	if ((e = next(DAEMON_DEVICE)) != NULL)
+		ATF_CHECK(!e->device.connected);
+	no_more();
+
+	/* The adapter goes: the watches with it */
+	m = mouse_ready(0xa1);
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 81, a.id, 5, 3, true));
+	ev_done(fake.gatt_watch_req, 0);
+	run();
+	check_reply(81, 0);
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 82, a.id, 5, 4, true));
+	fake.id_error = ENXIO;
+	fake.new_error = ENXIO;
+	daemon_check(D);
+	run();
+	check_reply(82, ENXIO);
+	ATF_CHECK_EQ(1, left(DAEMON_GATT_ENDED, a.id));
+	stop();
+}
+
 /*
  * A device only found by a scan: connected without a key or a record,
  * its layout listed and read; the engine's errors as the client's
@@ -3767,6 +3959,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, conf_name);
 	ATF_TP_ADD_TC(tp, connecting);
 	ATF_TP_ADD_TC(tp, gatt_found);
+	ATF_TP_ADD_TC(tp, gatt_watch);
 	ATF_TP_ADD_TC(tp, gatt_write_adapter_gone);
 	ATF_TP_ADD_TC(tp, new_fails_early);
 	ATF_TP_ADD_TC(tp, disconnecting);

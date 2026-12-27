@@ -56,7 +56,7 @@
 
 enum level { VIEW, CONTROL };
 enum rkind { R_SCAN, R_PAIR, R_FORGET, R_CONNECT, R_DISCONNECT, R_SET,
-    R_ADAPTER, R_GATT_LIST, R_GATT_READ, R_GATT_WRITE };
+    R_ADAPTER, R_GATT_LIST, R_GATT_READ, R_GATT_WRITE, R_GATT_WATCH };
 
 struct msg {
 	STAILQ_ENTRY(msg)	next;
@@ -74,6 +74,8 @@ struct req {
 	bool		active;		/* scan: the adapter scans for it */
 	uint8_t		dev[DAEMON_ID_SIZE];	/* gatt-list: its page */
 	size_t		from;
+	uint16_t	handle;		/* gatt-watch */
+	bool		on;
 };
 
 struct client {
@@ -89,6 +91,11 @@ struct client {
 	uint8_t		in[CLIENT_IN_MAX];
 	struct msgq	out;
 	struct req	reqs[CLIENT_REQUESTS_MAX];
+	struct cwatch {			/* answered gatt-watch ons (F6b2b) */
+		bool		used;
+		uint8_t		dev[DAEMON_ID_SIZE];
+		uint16_t	handle;
+	}		watches[CLIENT_WATCHES_MAX];
 };
 
 struct clients {
@@ -516,7 +523,7 @@ typedef void	op_fn(struct clients *, struct client *, uint64_t,
 
 static op_fn	op_hello, op_devices, op_watch, op_scan, op_pair, op_answer,
 		op_device, op_cancel, op_adapters, op_adapter_set, op_refresh,
-		op_gatt;
+		op_gatt, op_gatt_watch;
 
 struct op {
 	const char	*name;
@@ -582,6 +589,12 @@ static const struct op ops[] = {
 	    { "value", NV_TYPE_BINARY, false },	/* none: empty */
 	    { "response", NV_TYPE_BOOL, true } },
 	    .run = op_gatt, .kind = R_GATT_WRITE },
+	/* Task F6b2b, D201 */
+	{ CLIENT_OP_GATT_WATCH, CONTROL, { { "device", NV_TYPE_STRING, true },
+	    { "generation", NV_TYPE_NUMBER, true },
+	    { "handle", NV_TYPE_NUMBER, true },
+	    { "on", NV_TYPE_BOOL, true } },
+	    .run = op_gatt_watch, .kind = R_GATT_WATCH },
 };
 
 /* Every key known and of its type, every required one there. */
@@ -737,7 +750,7 @@ op_hello(struct clients *c, struct client *cl, uint64_t id,
 	static const char *features[] = { "devices", "watch", "scan", "pair",
 	    "forget", "connect", "disconnect", "device-set", "adapters",
 	    "adapter-set", "refresh", "gatt-list", "gatt-read",
-	    "gatt-write" };
+	    "gatt-write", "gatt-watch" };
 	nvlist_t *r;
 
 	if (nvlist_get_number(nvl, "version") != CLIENT_VERSION) {
@@ -1185,6 +1198,99 @@ op_gatt(struct clients *c, struct client *cl, uint64_t id,
 	}
 }
 
+/* --- Watches (task F6b2b, D201) --- */
+
+static struct cwatch *
+cwatch_find(struct client *cl, const uint8_t dev[DAEMON_ID_SIZE],
+    uint16_t handle)
+{
+	int i;
+
+	for (i = 0; i < CLIENT_WATCHES_MAX; i++)
+		if (cl->watches[i].used && cl->watches[i].handle == handle &&
+		    memcmp(cl->watches[i].dev, dev, DAEMON_ID_SIZE) == 0)
+			return (&cl->watches[i]);
+	return (NULL);
+}
+
+/*
+ * One request at a time for each handle: busy while one waits.  On for a
+ * handle already watched, or off for one not watched, is ok at once.
+ * The watches and the ons waiting are at most CLIENT_WATCHES_MAX.
+ */
+static void
+op_gatt_watch(struct clients *c, struct client *cl, uint64_t id,
+    const nvlist_t *nvl, enum rkind kind)
+{
+	uint8_t dev[DAEMON_ID_SIZE];
+	uint64_t gen, handle;
+	struct cwatch *w;
+	struct req *r;
+	bool on;
+	int i, n, error;
+
+	gen = nvlist_get_number(nvl, "generation");
+	handle = nvlist_get_number(nvl, "handle");
+	on = nvlist_get_bool(nvl, "on");
+	if (id_parse(nvlist_get_string(nvl, "device"), dev) != 0 ||
+	    handle == 0 || handle > UINT16_MAX || gen > UINT32_MAX ||
+	    (on && gen == 0)) {
+		reply(c, cl, id, "bad-request");
+		return;
+	}
+	for (i = n = 0; i < CLIENT_REQUESTS_MAX; i++) {
+		r = &cl->reqs[i];
+		if (!r->used || r->kind != R_GATT_WATCH)
+			continue;
+		if (r->handle == handle &&
+		    memcmp(r->dev, dev, DAEMON_ID_SIZE) == 0) {
+			reply(c, cl, id, "busy");
+			return;
+		}
+		if (r->on)
+			n++;
+	}
+	w = cwatch_find(cl, dev, (uint16_t)handle);
+	if ((on && w != NULL) || (!on && w == NULL)) {
+		reply(c, cl, id, CLIENT_W_OK);
+		return;
+	}
+	for (i = 0; i < CLIENT_WATCHES_MAX; i++)
+		if (cl->watches[i].used)
+			n++;
+	if ((on && n >= CLIENT_WATCHES_MAX) ||
+	    (r = req_new(c, cl, id, kind)) == NULL) {
+		reply(c, cl, id, "limit");
+		return;
+	}
+	memcpy(r->dev, dev, sizeof(r->dev));
+	r->handle = (uint16_t)handle;
+	r->on = on;
+	if (!on)
+		w->used = false;	/* the daemon takes it back at once */
+	error = daemon_gatt_watch(c->d, r->num, dev, (uint32_t)gen,
+	    (uint16_t)handle, on);
+	if (error != 0) {
+		r->used = false;
+		reply(c, cl, id, error == EBUSY ? "limit" : "failed");
+	}
+}
+
+/* An answered on becomes a watch. */
+static void
+cwatch_add(struct client *cl, const struct req *r)
+{
+	int i;
+
+	for (i = 0; i < CLIENT_WATCHES_MAX; i++)
+		if (!cl->watches[i].used) {
+			cl->watches[i].used = true;
+			memcpy(cl->watches[i].dev, r->dev, DAEMON_ID_SIZE);
+			cl->watches[i].handle = r->handle;
+			return;
+		}
+}
+
 /* One message from a client. */
 static void
 op_watch(struct clients *c, struct client *cl, uint64_t id,
@@ -1311,8 +1417,14 @@ client_close(struct clients *c, struct client *cl)
 
 	for (i = 0; i < CLIENT_REQUESTS_MAX; i++)
 		if (cl->reqs[i].used && (cl->reqs[i].kind == R_PAIR ||
-		    cl->reqs[i].kind == R_CONNECT) && c->d != NULL)
+		    cl->reqs[i].kind == R_CONNECT || (cl->reqs[i].kind ==
+		    R_GATT_WATCH && cl->reqs[i].on)) && c->d != NULL)
 			(void)daemon_cancel(c->d, cl->reqs[i].num);
+	/* Its watches end with it (F6b2b). */
+	for (i = 0; i < CLIENT_WATCHES_MAX; i++)
+		if (cl->watches[i].used && c->d != NULL)
+			(void)daemon_gatt_watch(c->d, 0, cl->watches[i].dev, 0,
+			    cl->watches[i].handle, false);
 	while ((m = STAILQ_FIRST(&cl->out)) != NULL) {
 		STAILQ_REMOVE_HEAD(&cl->out, next);
 		free(m);
@@ -1498,8 +1610,10 @@ clients_event(void *arg, const struct daemon_event *ev)
 		}
 		if ((r = req_by_num(c, ev->req, &cl)) == NULL)
 			break;
+		if (r->kind == R_GATT_WATCH && r->on && ev->error == 0)
+			cwatch_add(cl, r);
 		if (r->kind == R_GATT_LIST || r->kind == R_GATT_READ ||
-		    r->kind == R_GATT_WRITE) {
+		    r->kind == R_GATT_WRITE || r->kind == R_GATT_WATCH) {
 			gatt_reply(c, cl, r, ev);
 			r->used = false;
 			break;
@@ -1581,6 +1695,50 @@ clients_event(void *arg, const struct daemon_event *ev)
 				nvlist_add_string_array(nvl, "warnings", w, 1);
 			}
 			queue(c, &c->cl[i], nvl, true);
+		}
+		break;
+	case DAEMON_VALUE:
+		/* Only to its watchers; dropped for a slow one (F6b2b). */
+		for (i = 0; i < CLIENTS_MAX; i++) {
+			char text[2 * DAEMON_ID_SIZE + 1];
+
+			if (!c->cl[i].used || cwatch_find(&c->cl[i],
+			    ev->device.id, ev->handle) == NULL)
+				continue;
+			nvl = nvlist_create(0);
+			nvlist_add_string(nvl, "event", CLIENT_EV_VALUE);
+			id_text(ev->device.id, text);
+			nvlist_add_string(nvl, "device", text);
+			nvlist_add_number(nvl, "handle", ev->handle);
+			/* libnv carries no empty binary: no key */
+			if (ev->value_len > 0)
+				nvlist_add_binary(nvl, "value", ev->value,
+				    ev->value_len);
+			queue(c, &c->cl[i], nvl, true);
+		}
+		break;
+	case DAEMON_GATT_ENDED:
+		/* Each client that watched it, once; never dropped. */
+		for (i = 0; i < CLIENTS_MAX; i++) {
+			char text[2 * DAEMON_ID_SIZE + 1];
+			bool any = false;
+
+			if (!c->cl[i].used)
+				continue;
+			for (j = 0; j < CLIENT_WATCHES_MAX; j++)
+				if (c->cl[i].watches[j].used &&
+				    memcmp(c->cl[i].watches[j].dev,
+				    ev->device.id, DAEMON_ID_SIZE) == 0) {
+					c->cl[i].watches[j].used = false;
+					any = true;
+				}
+			if (!any)
+				continue;
+			nvl = nvlist_create(0);
+			nvlist_add_string(nvl, "event", CLIENT_EV_GATT_ENDED);
+			id_text(ev->device.id, text);
+			nvlist_add_string(nvl, "device", text);
+			queue(c, &c->cl[i], nvl, false);
 		}
 		break;
 	case DAEMON_ADAPTER:

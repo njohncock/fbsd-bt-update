@@ -309,7 +309,8 @@ detach(struct daemon *d)
 		r->used = false;
 		if (copy.kind == E_SCAN || copy.kind == E_CONNECT ||
 		    copy.kind == E_GATT_LIST || copy.kind == E_GATT_WRITE ||
-		    (copy.kind == E_GATT_READ && !copy.answered))
+		    (copy.kind == E_GATT_READ && !copy.answered) ||
+		    (copy.kind == E_GATT_WATCH && !copy.cancelled))
 			daemon_reply(d, copy.req, ENXIO);
 		else if (copy.kind == E_PAIR && d->p.active &&
 		    d->p.ereq == copy.num)
@@ -325,6 +326,7 @@ detach(struct daemon *d)
 		v->connected = v->secured = false;
 		services_free(v);
 		hid_link_down(d->hid, v->num);
+		gatt_watches_end(d, v);
 		if (v->known)
 			tell_device(d, v, false, DAEMON_W_NONE);
 	}

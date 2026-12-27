@@ -53,6 +53,7 @@
 #include "engine.h"
 
 #define	LE_CONNS_MAX	16	/* docs/engine.md, section 7 */
+#define	LE_WATCHES_MAX	16	/* watched handles, each link (F6b2b) */
 #define	LE_EVENTS_MAX	1024	/* waiting events; found ones are dropped */
 /*
  * Seconds to wait for Encryption Change once Command Status said yes
@@ -157,6 +158,24 @@ int		 le_gatt_read(struct le *l, uint32_t req, uint32_t dev,
 int		 le_gatt_write(struct le *l, uint32_t req, uint32_t dev,
 		    uint32_t gen, uint16_t handle, const uint8_t *value,
 		    size_t len, bool response);
+/*
+ * le_gatt_watch() turns on or off the notifications or indications of
+ * handle of generation gen (task F6b2b, D201): one subscription for each
+ * handle, however often it is asked for.  On: a characteristic with
+ * Notify or Indicate and a Client Characteristic Configuration (Vol 3
+ * Part G 3.3.1.1, 3.3.3.3), Notify if it has both; done once the device
+ * takes the CCC write, or at once if it is watched already; a request
+ * while that write waits shares its answer.  Each value then comes as
+ * ENGINE_GATT_NOTIFY, until off or the link ends.  Done: 0; ESTALE;
+ * ENOENT (no such handle); EPERM (inside a HID Service, not a
+ * characteristic, or no property or CCC to watch it with); ECANCELED (off
+ * came first); ENOTCONN; ETIMEDOUT; or EIO with the device's ATT error in
+ * reason.  Off ends at once with 0, also for a handle not watched; req 0
+ * gets no done.  Returns EBUSY when LE_WATCHES_MAX handles are watched,
+ * too many requests wait for one, or the ATT queue is full; ENOMEM.
+ */
+int		 le_gatt_watch(struct le *l, uint32_t req, uint32_t dev,
+		    uint32_t gen, uint16_t handle, bool on);
 
 /*
  * The name the GATT server gives devices (Vol 3 Part C, 12.1), for links

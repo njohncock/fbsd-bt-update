@@ -152,6 +152,19 @@ struct conn {
 		struct conn	*c;
 		uint32_t	 req;	/* 0: free */
 	}			reads[8];
+	/*
+	 * Watched handles (task F6b2b, D201).  A slot whose CCC write still
+	 * waits stays taken (pending) after off, since its answer will come.
+	 */
+	struct gwatch {
+		struct conn	*c;
+		uint16_t	 handle;	/* 0: not watched */
+		struct gatt_sub	*sub;
+		bool		 pending;	/* its CCC write waits */
+		bool		 failed;	/* it failed inside subscribe */
+		uint32_t	 wait[4];	/* requests for its answer */
+		int		 nwait;
+	}			watches[LE_WATCHES_MAX];
 };
 
 /* What an hci_cmd() or hci_reconnect_set() callback needs to find. */

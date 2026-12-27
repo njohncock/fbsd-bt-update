@@ -43,6 +43,10 @@
  *	btctl adapter on|off
  *	btctl adapter name text
  *	btctl refresh [resume]
+ *	btctl gatt list device
+ *	btctl gatt read device handle
+ *	btctl gatt write device handle hex [--no-response]
+ *	btctl gatt watch device handle [-t seconds]
  *
  * A known device is named by its ID, or by its name or alias if no other
  * known device has it (docs/settings.md); pair takes the ID that scan
@@ -75,6 +79,7 @@
 static int			 fd;
 static uint64_t			 next_id = 1;
 static volatile sig_atomic_t	 stop;
+static bool			 gatt_ended;	/* gatt watch: the link went */
 static struct match_list	*found_into;	/* pair by name (D129) */
 static const char		*pin_given;	/* pair --pin (G2b2b) */
 
@@ -97,7 +102,8 @@ usage(void)
 	    "       btctl refresh [resume]\n"
 	    "       btctl gatt list device\n"
 	    "       btctl gatt read device handle\n"
-	    "       btctl gatt write device handle hex [--no-response]\n");
+	    "       btctl gatt write device handle hex [--no-response]\n"
+	    "       btctl gatt watch device handle [-t seconds]\n");
 	exit(2);
 }
 
@@ -275,6 +281,30 @@ answer_pin(const nvlist_t *q)
 }
 
 /* Events are shown as they come; the reply to id is returned. */
+/*
+ * A value, as hex octets, and as text too if every octet is printable;
+ * "(empty)" for none.  No key: an empty value.
+ */
+static void
+print_value(const nvlist_t *m)
+{
+	const uint8_t *v;
+	size_t i, n = 0;
+	bool text;
+
+	v = nvlist_exists_binary(m, "value") ?
+	    nvlist_get_binary(m, "value", &n) : NULL;
+	text = n > 0;
+	for (i = 0; i < n; i++) {
+		printf("%s%02x", i == 0 ? "" : " ", v[i]);
+		if (v[i] < 0x20 || v[i] > 0x7e)
+			text = false;
+	}
+	if (text)
+		printf("  \"%.*s\"", (int)n, (const char *)v);
+	printf("%s\n", n == 0 ? "(empty)" : "");
+}
+
 static nvlist_t *
 wait_reply(uint64_t id, int timeout_ms)
 {
@@ -332,6 +362,16 @@ wait_reply(uint64_t id, int timeout_ms)
 				}
 			} else if (strcmp(e, CLIENT_EV_LOST) == 0)
 				printf("(some events were lost)\n");
+			else if (strcmp(e, CLIENT_EV_VALUE) == 0 &&
+			    nvlist_exists_number(m, "handle")) {
+				printf("0x%04jx: ", (uintmax_t)
+				    nvlist_get_number(m, "handle"));
+				print_value(m);
+			} else if (strcmp(e, CLIENT_EV_GATT_ENDED) == 0) {
+				printf("the link to %s ended\n",
+				    str(m, "device"));
+				gatt_ended = true;
+			}
 			fflush(stdout);
 		}
 		nvlist_destroy(m);
@@ -840,12 +880,9 @@ static void
 cmd_gatt_read(const char *dev, const char *handle)
 {
 	char id[MATCH_ID_LEN + 1], *end, *word;
-	const uint8_t *v;
 	nvlist_t *req, *r;
 	unsigned long h;
 	uint64_t gen;
-	size_t i, n;
-	bool text;
 
 	h = strtoul(handle, &end, 0);
 	if (*handle == '\0' || *end != '\0' || h == 0 || h > 0xffff)
@@ -862,19 +899,54 @@ cmd_gatt_read(const char *dev, const char *handle)
 		errx(1, "gatt read: %s (ATT error 0x%02jx)", word,
 		    (uintmax_t)nvlist_get_number(r, "code"));
 	check(word, "gatt read");
-	n = 0;			/* no key: an empty value */
-	v = nvlist_exists_binary(r, "value") ?
-	    nvlist_get_binary(r, "value", &n) : NULL;
-	text = n > 0;
-	for (i = 0; i < n; i++) {
-		printf("%s%02x", i == 0 ? "" : " ", v[i]);
-		if (v[i] < 0x20 || v[i] > 0x7e)
-			text = false;
-	}
-	if (text)
-		printf("  \"%.*s\"", (int)n, (const char *)v);
-	printf("%s\n", n == 0 ? "(empty)" : "");
+	print_value(r);
 	nvlist_destroy(r);
+}
+
+/*
+ * Prints each value of handle as it comes, until seconds have gone (0:
+ * no end), ^C, or the link ends (task F6b2b, D201).  The watch is turned
+ * off at the end; it ends with the link, or with btctl, anyway.
+ */
+static void
+cmd_gatt_watch(const char *dev, const char *handle, int seconds)
+{
+	char id[MATCH_ID_LEN + 1], *end, *word;
+	nvlist_t *req, *r;
+	unsigned long h;
+	uint64_t gen;
+	time_t until;
+
+	h = strtoul(handle, &end, 0);
+	if (*handle == '\0' || *end != '\0' || h == 0 || h > 0xffff)
+		errx(1, "%s: not a handle (1 to 0xffff)", handle);
+	resolve(dev, id);
+	gen = each_attr(id, NULL, NULL);
+	req = request(CLIENT_OP_GATT_WATCH);
+	nvlist_add_string(req, "device", id);
+	nvlist_add_number(req, "generation", gen);
+	nvlist_add_number(req, "handle", h);
+	nvlist_add_bool(req, "on", true);
+	word = call(req, &r);
+	if (strcmp(word, CLIENT_W_DEVICE_ERROR) == 0 ||
+	    strcmp(word, CLIENT_W_NEEDS_PAIRING) == 0)
+		errx(1, "gatt watch: %s (ATT error 0x%02jx)", word,
+		    (uintmax_t)nvlist_get_number(r, "code"));
+	check(word, "gatt watch");
+	nvlist_destroy(r);
+	printf("watching\n");
+	fflush(stdout);
+	until = seconds > 0 ? time(NULL) + seconds : 0;
+	while (!stop && !gatt_ended && (until == 0 || time(NULL) < until))
+		(void)wait_reply(0, 500);	/* events only */
+	if (gatt_ended)
+		exit(1);
+	req = request(CLIENT_OP_GATT_WATCH);
+	nvlist_add_string(req, "device", id);
+	nvlist_add_number(req, "generation", gen);
+	nvlist_add_number(req, "handle", h);
+	nvlist_add_bool(req, "on", false);
+	free(call(req, NULL));
 }
 
 /*
@@ -1141,7 +1213,19 @@ main(int argc, char *argv[])
 	    strcmp(argv[6], "--no-response") == 0)) &&
 	    strcmp(argv[2], "write") == 0)
 		cmd_gatt_write(argv[3], argv[4], argv[5], argc == 6);
-	else if (strcmp(argv[1], "refresh") == 0 && (argc == 2 ||
+	else if (strcmp(argv[1], "gatt") == 0 && (argc == 5 || (argc == 7 &&
+	    strcmp(argv[5], "-t") == 0)) && strcmp(argv[2], "watch") == 0) {
+		const char *errstr = NULL;
+		int seconds = 0;
+
+		if (argc == 7) {
+			seconds = (int)strtonum(argv[6], 1, 86400, &errstr);
+			if (errstr != NULL)
+				errx(2, "-t %s: %s (1 to 86400 seconds)",
+				    argv[6], errstr);
+		}
+		cmd_gatt_watch(argv[3], argv[4], seconds);
+	} else if (strcmp(argv[1], "refresh") == 0 && (argc == 2 ||
 	    (argc == 3 && strcmp(argv[2], "resume") == 0)))
 		cmd_refresh(argc == 3 ? "resume" : "adapters");
 	else

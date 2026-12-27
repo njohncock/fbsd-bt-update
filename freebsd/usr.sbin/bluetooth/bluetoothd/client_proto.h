@@ -59,6 +59,7 @@
 #define	CLIENT_OP_GATT_LIST	"gatt-list"
 #define	CLIENT_OP_GATT_READ	"gatt-read"
 #define	CLIENT_OP_GATT_WRITE	"gatt-write"
+#define	CLIENT_OP_GATT_WATCH	"gatt-watch"
 
 /* Events */
 #define	CLIENT_EV_FOUND		"found"
@@ -66,6 +67,8 @@
 #define	CLIENT_EV_DEVICE	"device"
 #define	CLIENT_EV_ADAPTER	"adapter"
 #define	CLIENT_EV_LOST		"lost"
+#define	CLIENT_EV_VALUE		"value"
+#define	CLIENT_EV_GATT_ENDED	"gatt-ended"
 
 /* The kinds of a question */
 #define	CLIENT_Q_SHOW_CODE	"show-code"

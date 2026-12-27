@@ -468,6 +468,9 @@ done(struct daemon *d, const struct engine_event *ev)
 		if (!copy.answered)
 			gatt_done(d, &copy, ev);
 		break;
+	case E_GATT_WATCH:
+		gatt_watch_done(d, &copy, ev);
+		break;
 	case E_PAIR:
 		if (d->p.active && d->p.ereq == copy.num)
 			pair_done(d, ev->error);
@@ -602,6 +605,9 @@ handle(struct daemon *d, const struct engine_event *ev)
 		break;
 	case ENGINE_CACHE:
 		cache_changed(d, v);
+		break;
+	case ENGINE_GATT_NOTIFY:
+		gatt_notify(d, v, ev);
 		break;
 	default:
 		break;

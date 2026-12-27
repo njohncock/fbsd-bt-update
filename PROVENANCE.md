@@ -1820,6 +1820,26 @@ changed): it names the opcode macro, both OGFs, 14 of the commands
 prefix) and 8 of its events, but none of the above, nor any error code
 or the LE resolving-list commands that `hci.c` defines.
 
+#### K352. GATT notifications and indications: the rules (2026-12-27, Read)
+For F6b2b. `refs/Core_v7.0.pdf`, Vol 3. Part F: 3.4.7.1
+ATT_HANDLE_VALUE_NTF, opcode 0x1B, a handle and a value of 0 to
+ATT_MTU-3 octets, ignored if either is invalid; 3.4.7.2
+ATT_HANDLE_VALUE_IND, 0x1D, the same fields, which the client shall
+confirm with ATT_HANDLE_VALUE_CFM (3.4.7.3, 0x1E), even when invalid,
+then discarding it; a longer value is cut to ATT_MTU-3 and the rest read
+with Read Blob. Part G: 3.3.1.1, the property bits, Notify 0x10 and
+Indicate 0x20, each requiring a Client Characteristic Configuration
+descriptor; 3.3.3.3, that descriptor (UUID 0x2902), two octets, bit 0
+Notification and bit 1 Indication, each to be set only if the
+characteristic has the matching property; with both set the server
+notifies unless a higher layer wants acknowledgment, and may refuse
+both; the default 0x0000; one descriptor between a client and a server
+whatever the number of bearers; 4.10 and 4.11, the procedures. Read in
+our code: `gatt.h`'s `GATT_PROP_NOTIFY`, `GATT_PROP_INDICATE`,
+`GATT_CCC_NOTIFY`, `GATT_CCC_INDICATE` and `GATT_UUID_CCC` match;
+`att.c` confirms each indication after passing it on and ignores
+ATT_MULTIPLE_HANDLE_VALUE_NTF, which we never enable.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

@@ -202,6 +202,7 @@ link_down(struct daemon *d, struct dev *v)
 	v->battery = -1;		/* not saved: it would mislead */
 	services_free(v);
 	hid_link_down(d->hid, v->num);
+	gatt_watches_end(d, v);
 	if (v->known)
 		tell_device(d, v, false, DAEMON_W_NONE);
 }

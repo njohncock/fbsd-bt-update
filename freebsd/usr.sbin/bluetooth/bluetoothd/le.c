@@ -88,9 +88,9 @@ wake(struct le *l)
 void
 le_queue(struct le *l, const struct engine_event *e)
 {
-	/* Found again at the next report; a report is lost. */
+	/* Found again at the next report; a report or a value is lost. */
 	bool droppable = e->kind == ENGINE_FOUND ||
-	    e->kind == ENGINE_HID_REPORT;
+	    e->kind == ENGINE_HID_REPORT || e->kind == ENGINE_GATT_NOTIFY;
 
 	switch (evq_push(&l->ev, e, droppable)) {
 	case 0:

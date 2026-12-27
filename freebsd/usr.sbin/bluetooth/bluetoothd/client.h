@@ -58,6 +58,7 @@
 #define	CLIENT_REQUESTS_MAX	16
 #define	CLIENT_EVENTS_MAX	256
 #define	CLIENT_ITEMS_MAX	16	/* devices in one reply */
+#define	CLIENT_WATCHES_MAX	16	/* gatt-watch, each client (F6b2b) */
 #define	CLIENT_NAME_MAX		248	/* bytes of a name, cleaned */
 
 struct clients;

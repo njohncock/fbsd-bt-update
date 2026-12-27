@@ -330,5 +330,12 @@ daemon_cancel(struct daemon *d, uint32_t req)
 		if (d->ereqs[i].used && d->ereqs[i].kind == E_CONNECT &&
 		    d->ereqs[i].req == req)
 			return (le_cancel(d->le, d->ereqs[i].num));
+	/* A watch: taken back once the engine answers (F6b2b). */
+	for (i = 0; i < EREQS_MAX; i++)
+		if (d->ereqs[i].used && d->ereqs[i].kind == E_GATT_WATCH &&
+		    d->ereqs[i].req == req && !d->ereqs[i].cancelled) {
+			d->ereqs[i].cancelled = true;
+			return (0);
+		}
 	return (ENOENT);
 }

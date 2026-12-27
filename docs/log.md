@@ -5450,6 +5450,95 @@ one reconnect each, so the comparison is rough. `btctl devices` showed
 the K580's battery (90 %); the owner found typing and the mouse working.
 No warnings from `bluetoothd`.
 
+#### K353. F6b2b: `gatt-watch`, `value` and `gatt-ended` (2026-12-28, Tested on simulated devices)
+Task F6b2b (D201, D202), on K352's rules. **Engine** (`le_browse.c`,
+`le.h`, `le_impl.h`): `le_gatt_watch()` with 16 slots for each link
+(`LE_WATCHES_MAX`); the checks of `gatt-read`, then a characteristic with
+Notify or Indicate and a CCC among its descriptors, else EPERM; Notify
+when it has both. One `gatt_subscribe()` for each handle; the request
+ends when the CCC write is answered (an ATT error as EIO with its
+code), or at once if the handle is watched already; up to 4 requests
+share a waiting write. Off: `gatt_unsubscribe()`, waiting requests end
+with ECANCELED, and the slot stays taken until the write's answer comes,
+since gatt.c keeps the write's callback apart from the subscription and
+still calls it. A write refused, inside the call or later, lets the slot
+go with `gatt_forget()`. A `gatt_subscribe()` that sends nothing gives
+ENOTCONN when the channel has gone (EPIPE), else EBUSY or ENOMEM.
+`ENGINE_GATT_NOTIFY` (handle in `code`, value in `report`) is droppable
+in `le_queue()`. When the link goes, waiting requests end with ENOTCONN.
+**Daemon** (`daemon_gatt.c`): watchers counted per device and handle (16
+handles, `DAEMON_WATCHES_MAX`); `DAEMON_VALUE` only for a counted
+handle; `gatt_watches_end()` from `link_down()` and from the detach in
+`daemon_attach.c`, with one `DAEMON_GATT_ENDED` if any watch was
+counted; answers still to come for that device then leave the counts
+alone. `daemon_cancel()` marks a waiting on, which is not replied to and
+is taken back when its answer comes. **Changed from the plan, for the
+owner's agreement:** the plan asked the engine only when a count went
+from 0 to 1; each on is passed to the engine instead, so that every
+client's `generation` and handle are checked: a second client with an
+old `generation` gets `stale` rather than riding on the first. It costs
+no write: the engine answers at once for a handle it watches. Off is
+passed on only by the last watcher. **Clients** (`client.c`,
+`client_proto.h`, `client.h`): `gatt-watch` (Control), up to 16 watches
+and waiting ons for each client (`CLIENT_WATCHES_MAX`, `limit`); `busy`
+while a request on the same handle waits; on for a watched handle or off
+for one not watched is `ok` at once; values only to watchers, counted
+and droppable; `gatt-ended` to each client that watched the device,
+never dropped, which also ends its watches; a client that goes ends its
+watches and has its waiting ons taken back. `gatt-watch` in `features`.
+**btctl:** `btctl gatt watch DEVICE HANDLE [-t seconds]`, printing
+`watching`, then `0xHHHH: ` and each value as `gatt read` prints one
+(now one function for both); it ends after `-t` (1 to 86400 s) or ^C
+with an off, or on `gatt-ended` with a message and exit status 1.
+client.md sections 5, 7, 8 and 9 to match. **Tests:** `le_test`
+`gatt_watch` (Notify 01 00, Indicate 02 00, both chosen as Notify,
+values passed on, an empty one, an indication confirmed, a repeated on
+with nothing sent, every refusal and that nothing was written, a refused
+CCC write twice, off and 00 00, off again, two requests sharing one
+write, off while the write waits and 00 00 in the end, the slot used
+again, the link dropping), `gatt_watch_slots` (16 slots, EBUSY for a
+17th and for a fifth waiting request, a slot freed by off) and
+`gatt_watch_hogp` (the simulated mouse's Battery Level, which HOGP
+watches: nothing written for the watch, its value to both, and HOGP's
+notifications kept after the watch's off); `daemon_test` `gatt_watch`
+(two ons both passed to the engine, the last off only passed on, ENOENT
+and ESTALE taken back, the engine's EBUSY, 16 handles, a client gone
+before the answer, the link going with an on waiting, a device without
+and with a record, the adapter going); `client_test` `gatt_watch`
+(`features`, View refused, bad keys, client.md test 10's two clients,
+`busy`, values only to watchers and an empty one, device-error with its
+code, a client gone before its answer, `limit` from the client and from
+the daemon's 16 handles, a client's watches ended when it goes,
+`gatt-ended`) and `gatt_values_lost` (2000 values to a client that does
+not read: some read, the rest counted in `lost`). Built with `WARNS=6`,
+no warnings: `kyua test` 331 of 332, `sandbox_test:drop` skipped (needs
+root), btctl's 5 of 5; the same under ASan and UBSan as K161, no
+sanitizer report. Five deliberate faults, one at a time, each built
+from removed objects and each caught: an on answered before its write
+(`le_test:gatt_watch`), Indicate chosen over Notify (the same), a failed
+on not taken back (`daemon_test:gatt_watch`), values to every client
+and a client's watches kept after it goes (`client_test:gatt_watch`).
+Built with settings.md's commands, no warnings: `bluetoothd` SHA-256
+begins `e0fafd7ef74bdbc9`, `btctl` `8e1d1cb4d20d5f48`. Not run on the
+laptop yet. Watches across a layout change are F6b2c's.
+
+#### K354. F6b2b on the laptop: the plan (2026-12-28, Plan)
+Written down, committed and pushed before anything starts. Each root step
+asked first; lengths chosen just before each step. (0) As root,
+`tools/install-bth.sh` (`bluetoothd` from `74a3fc0ab54e1057` to
+`e0fafd7ef74bdbc9`, `btctl` from `eee334851d5be387` to
+`8e1d1cb4d20d5f48`, the old ones kept in `/var/backups/bth/`), then
+`service bth restart`; the mouse and K580 reconnect. (1) `btctl gatt list`
+of the K580 for its Battery Level and a handle in its HID Service; `btctl
+gatt watch` of the Battery Level prints `watching`, and a value if the
+level changes meanwhile; after its end, `btctl devices` still shows the
+battery, and typing works. (2) A watch on the HID handle is refused with
+`not-allowed`. (3) The phone with nRF Connect, as F6b1's steps: a
+characteristic that notifies and one that indicates, each watched, the
+owner sending values from the phone. (4) Watching one, the phone's
+Bluetooth turned off: `btctl` says the link ended. To go back: the copies
+in `/var/backups/bth/` reinstalled, then `service bth restart`.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

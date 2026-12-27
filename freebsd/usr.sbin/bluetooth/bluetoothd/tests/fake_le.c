@@ -294,6 +294,24 @@ le_gatt_write(struct le *l, uint32_t req, uint32_t dev, uint32_t gen,
 }
 
 int
+le_gatt_watch(struct le *l, uint32_t req, uint32_t dev, uint32_t gen,
+    uint16_t handle, bool on)
+{
+	(void)l;
+	if (on) {
+		if (fake.gatt_watch_ret != 0)
+			return (fake.gatt_watch_ret);
+		fake.ngatt_watch_on++;
+	} else
+		fake.ngatt_watch_off++;
+	fake.gatt_watch_req = req;
+	fake.gatt_watch_dev = dev;
+	fake.gatt_watch_gen = gen;
+	fake.gatt_watch_handle = handle;
+	return (0);
+}
+
+int
 le_set_name(struct le *l, const char *name)
 {
 	if (name == NULL || strlen(name) > ENGINE_NAME_MAX)

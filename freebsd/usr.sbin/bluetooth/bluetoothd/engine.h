@@ -104,6 +104,7 @@ enum engine_event_kind {
 	ENGINE_CACHE,		/* dev: its cache changed; le_cache_get() */
 	ENGINE_BATTERY,		/* dev, code: battery level, 0 to 100 (F6a) */
 	ENGINE_GATT_VALUE,	/* req, dev, report.data/len: a value read */
+	ENGINE_GATT_NOTIFY,	/* dev, code: handle, report.data/len (F6b2b) */
 };
 
 /* One attribute of a device's layout, for clients (task F6b1, D169). */
@@ -192,7 +193,8 @@ struct engine_event {
 		struct engine_found	found;	/* FOUND */
 		struct engine_keys	keys;	/* KEYS */
 		struct engine_hid_service hid;	/* HID_SERVICE */
-		struct engine_hid_report report; /* HID_REPORT, GATT_VALUE */
+		struct engine_hid_report report; /* HID_REPORT, GATT_VALUE,
+						    GATT_NOTIFY */
 	};
 };
 

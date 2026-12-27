@@ -1927,6 +1927,297 @@ ATF_TC_BODY(slow_client, tc)
 	teardown();
 }
 
+/* --- Watches (task F6b2b, D201) --- */
+
+#define	DEV_A1	"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+
+static void
+put_watch(int fd, uint64_t id, uint64_t handle, bool on)
+{
+	nvlist_t *r = req(id, "gatt-watch");
+
+	nvlist_add_string(r, "device", DEV_A1);
+	nvlist_add_number(r, "generation", 9);
+	nvlist_add_number(r, "handle", handle);
+	nvlist_add_bool(r, "on", on);
+	put(fd, r);
+	turn();
+}
+
+static void
+ev_value(uint16_t handle, const void *v, size_t len)
+{
+	struct engine_event e;
+
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_GATT_NOTIFY;
+	e.dev = fake.connect_dev.dev;
+	e.code = handle;
+	e.report.len = (uint16_t)len;
+	memcpy(e.report.data, v, len);
+	fake_event(&e);
+}
+
+/* The next message is a value event: handle's, len octets of v. */
+static void
+expect_value(int fd, uint16_t handle, const void *v, size_t len)
+{
+	const void *got;
+	nvlist_t *m;
+	size_t n = 0;
+
+	if ((m = expect_event(fd, "value")) == NULL)
+		return;
+	ATF_CHECK_STREQ(DEV_A1, nvlist_get_string(m, "device"));
+	ATF_CHECK_EQ(handle, nvlist_get_number(m, "handle"));
+	ATF_CHECK_EQ(len > 0, nvlist_exists_binary(m, "value"));
+	if (nvlist_exists_binary(m, "value")) {
+		got = nvlist_get_binary(m, "value", &n);
+		ATF_CHECK(n == len && memcmp(got, v, len) == 0);
+	}
+	nvlist_destroy(m);
+}
+
+/* A known device, connected through client a. */
+static void
+connect_a1(int a)
+{
+	struct engine_event e;
+	nvlist_t *r;
+
+	r = req(3, "connect");
+	nvlist_add_string(r, "device", DEV_A1);
+	put(a, r);
+	turn();
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_CONNECTED;
+	e.dev = fake.connect_dev.dev;
+	fake_event(&e);
+	ev_done(fake.connect_req, 0);
+	expect_done(a, 3, "ok");
+}
+
+/*
+ * gatt-watch through the socket: its keys and level, two clients
+ * watching one value (client.md test 10), busy, limit, values only to
+ * watchers, a client going, and gatt-ended.  The counting is
+ * daemon_test's, the device's side le_test's.
+ */
+ATF_TC_WITHOUT_HEAD(gatt_watch);
+ATF_TC_BODY(gatt_watch, tc)
+{
+	struct device_store_device d;
+	const char * const *f;
+	struct engine_event e;
+	uint32_t r1, r2;
+	nvlist_t *r, *m;
+	size_t n, i;
+	bool seen;
+	int a, b, c, v, offs;
+
+	mkrec(&d, 0xa1, "Mouse");
+	preload(&d);
+	setup();
+	a = conn(0);
+	r = req(1, "hello");
+	nvlist_add_number(r, "version", CLIENT_VERSION);
+	put(a, r);
+	if ((m = expect(a, 1, "ok")) != NULL) {
+		f = nvlist_get_string_array(m, "features", &n);
+		for (i = 0, seen = false; i < n; i++)
+			seen |= strcmp(f[i], "gatt-watch") == 0;
+		ATF_CHECK(seen);
+		nvlist_destroy(m);
+	}
+	b = conn(0);
+	hello(b);
+	v = conn(1001);
+	hello(v);
+	connect_a1(a);
+
+	/* View may not; bad keys */
+	put_watch(v, 2, 3, true);
+	expect_done(v, 2, "not-permitted");
+	r = req(4, "gatt-watch");
+	nvlist_add_string(r, "device", DEV_A1);
+	nvlist_add_number(r, "generation", 9);
+	nvlist_add_number(r, "handle", 3);
+	put(a, r);				/* no on */
+	expect_done(a, 4, "bad-request");
+	put_watch(a, 5, 0, true);
+	expect_done(a, 5, "bad-request");
+	put_watch(a, 6, 0x10000, true);
+	expect_done(a, 6, "bad-request");
+	r = req(7, "gatt-watch");
+	nvlist_add_string(r, "device", DEV_A1);
+	nvlist_add_number(r, "generation", 0);
+	nvlist_add_number(r, "handle", 3);
+	nvlist_add_bool(r, "on", true);
+	put(a, r);
+	expect_done(a, 7, "bad-request");
+	ATF_CHECK_EQ(0, fake.ngatt_watch_on);
+
+	/* Two clients, one value; busy while the first waits */
+	put_watch(a, 10, 3, true);
+	ATF_REQUIRE_EQ(1, fake.ngatt_watch_on);
+	r1 = fake.gatt_watch_req;
+	put_watch(b, 20, 3, true);
+	ATF_REQUIRE_EQ(2, fake.ngatt_watch_on);
+	r2 = fake.gatt_watch_req;
+	put_watch(a, 11, 3, false);
+	expect_done(a, 11, "busy");
+	nothing(a);
+	nothing(b);
+	ev_done(r1, 0);
+	ev_done(r2, 0);
+	expect_done(a, 10, "ok");
+	expect_done(b, 20, "ok");
+	put_watch(a, 12, 3, true);		/* watched: nothing asked */
+	expect_done(a, 12, "ok");
+	ATF_CHECK_EQ(2, fake.ngatt_watch_on);
+
+	/* Values: to both watchers, none to others; empty: no key */
+	ev_value(3, "t1", 2);
+	ev_value(4, "no", 2);
+	expect_value(a, 3, "t1", 2);
+	expect_value(b, 3, "t1", 2);
+	ev_value(3, "", 0);
+	expect_value(a, 3, "", 0);
+	expect_value(b, 3, "", 0);
+	nothing(a);
+	nothing(b);
+	nothing(v);
+
+	/* Off for one: the other still gets them; off again is ok */
+	put_watch(a, 13, 3, false);
+	expect_done(a, 13, "ok");
+	put_watch(a, 14, 3, false);
+	expect_done(a, 14, "ok");
+	ATF_CHECK_EQ(0, fake.ngatt_watch_off);
+	ev_value(3, "t2", 2);
+	expect_value(b, 3, "t2", 2);
+	nothing(a);
+
+	/* The device refuses: device-error and its code; no watch kept */
+	put_watch(a, 15, 5, true);
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_DONE;
+	e.req = fake.gatt_watch_req;
+	e.error = EIO;
+	e.reason = 0x03;
+	fake_event(&e);
+	if ((m = expect(a, 15, "device-error")) != NULL) {
+		ATF_CHECK_EQ(3, nvlist_get_number(m, "code"));
+		nvlist_destroy(m);
+	}
+	ev_value(5, "x", 1);
+	nothing(a);
+
+	/* A client going before its answer: taken back once it comes */
+	c = conn(0);
+	hello(c);
+	put_watch(c, 30, 7, true);
+	r1 = fake.gatt_watch_req;
+	close(c);
+	turn();
+	offs = fake.ngatt_watch_off;
+	ev_done(r1, 0);
+	turn();
+	ATF_CHECK_EQ(offs + 1, fake.ngatt_watch_off);
+	ATF_CHECK_EQ(7, fake.gatt_watch_handle);
+
+	/* CLIENT_WATCHES_MAX each; the daemon's 16 handles a device */
+	put_watch(a, 40, 3, true);
+	ev_done(fake.gatt_watch_req, 0);
+	expect_done(a, 40, "ok");
+	for (i = 0; i < CLIENT_WATCHES_MAX - 1; i++) {
+		put_watch(a, 41 + i, 100 + i, true);
+		ev_done(fake.gatt_watch_req, 0);
+		expect_done(a, 41 + i, "ok");
+	}
+	put_watch(a, 60, 200, true);
+	expect_done(a, 60, "limit");
+	put_watch(b, 21, 200, true);		/* 16 handles already */
+	expect_done(b, 21, "limit");
+
+	/* a goes: its watches end, b's stays */
+	offs = fake.ngatt_watch_off;
+	close(a);
+	turn();
+	ATF_CHECK_EQ(offs + CLIENT_WATCHES_MAX - 1, fake.ngatt_watch_off);
+	ev_value(3, "t3", 2);
+	expect_value(b, 3, "t3", 2);
+
+	/* The link goes: gatt-ended to b only, and its watch is gone */
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_DISCONNECTED;
+	e.dev = fake.connect_dev.dev;
+	fake_event(&e);
+	if ((m = expect_event(b, "gatt-ended")) != NULL) {
+		ATF_CHECK_STREQ(DEV_A1, nvlist_get_string(m, "device"));
+		nvlist_destroy(m);
+	}
+	nothing(b);
+	nothing(v);
+	put_watch(b, 22, 3, false);		/* not watched now */
+	expect_done(b, 22, "ok");
+	close(b);
+	close(v);
+	teardown();
+}
+
+/* Values to a client that does not read: some dropped, and counted. */
+ATF_TC_WITHOUT_HEAD(gatt_values_lost);
+ATF_TC_BODY(gatt_values_lost, tc)
+{
+	struct device_store_device d;
+	nvlist_t *m;
+	uint64_t lost;
+	int s, i, size, values, total, empty;
+	uint8_t x;
+
+	mkrec(&d, 0xa1, "Mouse");
+	preload(&d);
+	setup();
+	s = conn(0);
+	size = 4096;
+	ATF_REQUIRE_EQ(0, setsockopt(s, SOL_SOCKET, SO_RCVBUF, &size,
+	    sizeof(size)));
+	hello(s);
+	connect_a1(s);
+	put_watch(s, 10, 3, true);
+	ev_done(fake.gatt_watch_req, 0);
+	expect_done(s, 10, "ok");
+	for (i = 0; i < 2000; i++) {
+		x = (uint8_t)i;
+		ev_value(3, &x, 1);
+		if (i % 100 == 0)
+			turn();
+	}
+	turn();
+	values = 0;
+	lost = 0;
+	for (total = 0, empty = 0; total < 5000 && empty < 3; total++) {
+		if ((m = get(s)) == NULL) {
+			turn();		/* what waits in the daemon */
+			empty++;
+			continue;
+		}
+		empty = 0;
+		if (strcmp(nvlist_get_string(m, "event"), "value") == 0)
+			values++;
+		else if (strcmp(nvlist_get_string(m, "event"), "lost") == 0)
+			lost += nvlist_get_number(m, "count");
+		nvlist_destroy(m);
+	}
+	ATF_CHECK(values > 0);
+	ATF_CHECK(lost > 0);
+	ATF_CHECK_EQ_MSG(2000, values + (int)lost, "%d values, %ju lost",
+	    values, (uintmax_t)lost);
+	close(s);
+	teardown();
+}
+
 static int
 count_fds(void)
 {
@@ -2294,6 +2585,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, devices);
 	ATF_TP_ADD_TC(tp, device_requests);
 	ATF_TP_ADD_TC(tp, gatt_requests);
+	ATF_TP_ADD_TC(tp, gatt_watch);
+	ATF_TP_ADD_TC(tp, gatt_values_lost);
 	ATF_TP_ADD_TC(tp, adapter_requests);
 	ATF_TP_ADD_TC(tp, scanning);
 	ATF_TP_ADD_TC(tp, client_gone);

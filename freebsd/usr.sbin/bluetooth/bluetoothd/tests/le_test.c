@@ -2419,6 +2419,319 @@ ATF_TC_BODY(gatt_list_dropped, tc)
 	le_free(l);
 }
 
+/* --- Watches (task F6b2b, D201) --- */
+
+/* A notification (0x1b) or indication (0x1d) from the device. */
+static void
+value_from_dev(uint8_t op, uint16_t handle, const void *v, size_t len)
+{
+	uint8_t p[64];
+
+	p[0] = op;		/* Part F 3.4.7.1, 3.4.7.2 */
+	le16enc(p + 1, handle);
+	memcpy(p + 3, v, len);
+	ATF_REQUIRE_EQ(send(att_peer, p, 3 + len, 0), (ssize_t)(3 + len));
+}
+
+/* The next event: handle's value v, len octets. */
+static void
+ev_value(uint16_t handle, const void *v, size_t len)
+{
+	const struct engine_event *e = ev(ENGINE_GATT_NOTIFY);
+
+	if (e != NULL) {
+		ATF_CHECK_EQ(e->dev, 7);
+		ATF_CHECK_EQ(e->code, handle);
+		ATF_CHECK_EQ(e->report.len, len);
+		ATF_CHECK(memcmp(e->report.data, v, len) == 0);
+	}
+}
+
+/* The CCC that follows value handle h, as the device holds it. */
+static uint16_t
+ccc_of(uint16_t h)
+{
+	struct sattr *a = simdev_find(h + 1);
+
+	ATF_REQUIRE(a != NULL && a->type == GATT_UUID_CCC);
+	return (a->len == 2 ? le16dec(a->value) : 0xffff);
+}
+
+ATF_TC_WITHOUT_HEAD(gatt_watch);
+ATF_TC_BODY(gatt_watch, tc)
+{
+	const struct engine_attr *a;
+	struct sattr *svc, *n1, *i1, *both, *nocc, *rd, *refused;
+	uint32_t gen;
+	size_t n, i;
+	struct le *l;
+	int before;
+
+	simmouse();
+	svc = simdev_service("\xf0\xff", 2);
+	n1 = simdev_characteristic(GATT_PROP_NOTIFY, 0xfff1, NULL, "\0", 1);
+	simdev_add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
+	i1 = simdev_characteristic(GATT_PROP_INDICATE, 0xfff2, NULL, "\0", 1);
+	simdev_add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
+	both = simdev_characteristic(GATT_PROP_NOTIFY | GATT_PROP_INDICATE,
+	    0xfff3, NULL, "\0", 1);
+	simdev_add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
+	nocc = simdev_characteristic(GATT_PROP_NOTIFY, 0xfff4, NULL, "\0", 1);
+	rd = simdev_characteristic(GATT_PROP_READ, 0xfff5, NULL, "\0", 1);
+	simdev_add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
+	refused = simdev_characteristic(GATT_PROP_NOTIFY, 0xfff6, NULL, "\0",
+	    1);
+	simdev_add(GATT_UUID_CCC, "\0\0", 2);	/* the device refuses */
+	simdev_end_service(svc);
+	l = link_unpaired();
+	CALL(le_gatt_list(l, 3, 7));
+	gatt_pump(l, -1);
+	ev_done(3, 0);
+	ATF_REQUIRE((a = le_gatt_attrs(l, 7, &n, &gen)) != NULL);
+
+	/* Notify: the CCC written 01 00, done once the device takes it */
+	CALL(le_gatt_watch(l, 4, 7, gen, n1->handle, true));
+	run(l);
+	no_more_events();
+	gatt_pump(l, -1);
+	ev_done(4, 0);
+	ATF_CHECK_EQ(ccc_of(n1->handle), 0x0001);
+	before = nanswered;
+	CALL(le_gatt_watch(l, 5, 7, gen, n1->handle, true));
+	gatt_pump(l, -1);
+	ev_done(5, 0);			/* watched already: nothing sent */
+	ATF_CHECK_EQ(nanswered, before);
+	value_from_dev(0x1b, n1->handle, "\xaa\xbb", 2);
+	gatt_pump(l, -1);
+	ev_value(n1->handle, "\xaa\xbb", 2);
+	value_from_dev(0x1b, n1->handle, "", 0);	/* an empty value */
+	gatt_pump(l, -1);
+	ev_value(n1->handle, "", 0);
+
+	/* Indicate: 02 00, and each indication confirmed */
+	CALL(le_gatt_watch(l, 6, 7, gen, i1->handle, true));
+	gatt_pump(l, -1);
+	ev_done(6, 0);
+	ATF_CHECK_EQ(ccc_of(i1->handle), 0x0002);
+	value_from_dev(0x1d, i1->handle, "\x07", 1);
+	gatt_pump(l, -1);
+	ev_value(i1->handle, "\x07", 1);
+	ATF_CHECK_EQ(S.ncfm, 1);
+
+	/* Both: Notify chosen (Part G 3.3.3.3) */
+	CALL(le_gatt_watch(l, 7, 7, gen, both->handle, true));
+	gatt_pump(l, -1);
+	ev_done(7, 0);
+	ATF_CHECK_EQ(ccc_of(both->handle), 0x0001);
+	no_more_events();
+
+	/* Refused: no CCC, no property, a descriptor, a service, HID */
+	CALL(le_gatt_watch(l, 8, 7, gen, nocc->handle, true));
+	CALL(le_gatt_watch(l, 9, 7, gen, rd->handle, true));
+	CALL(le_gatt_watch(l, 10, 7, gen, n1->handle + 1, true));
+	CALL(le_gatt_watch(l, 11, 7, gen, svc->handle, true));
+	for (i = 0; i < n && !(a[i].hid && a[i].type ==
+	    ENGINE_ATTR_CHARACTERISTIC && (a[i].props & GATT_PROP_NOTIFY)); i++)
+		;
+	ATF_REQUIRE(i < n);		/* an Input Report */
+	CALL(le_gatt_watch(l, 12, 7, gen, a[i].handle, true));
+	/* Another generation; a declaration, which is no handle listed */
+	CALL(le_gatt_watch(l, 13, 7, gen + 1, n1->handle, true));
+	CALL(le_gatt_watch(l, 14, 7, gen, n1->handle - 1, true));
+	run(l);
+	ev_done(8, EPERM);
+	ev_done(9, EPERM);
+	ev_done(10, EPERM);
+	ev_done(11, EPERM);
+	ev_done(12, EPERM);
+	ev_done(13, ESTALE);
+	ev_done(14, ENOENT);
+	no_more_events();
+	ATF_CHECK_EQ(ccc_of(rd->handle), 0);	/* nothing was written */
+
+	/* The device refuses the CCC write: its error, the slot let go */
+	for (i = 0; i < 2; i++) {
+		const struct engine_event *e;
+
+		CALL(le_gatt_watch(l, 15, 7, gen, refused->handle, true));
+		gatt_pump(l, -1);
+		if ((e = ev(ENGINE_DONE)) != NULL) {
+			ATF_CHECK_EQ(e->req, 15);
+			ATF_CHECK_EQ(e->error, EIO);
+			ATF_CHECK_EQ(e->reason, 0x03);
+		}
+	}
+	value_from_dev(0x1b, refused->handle, "\x01", 1);
+	gatt_pump(l, -1);
+	no_more_events();
+
+	/* Off: 00 00, values no longer passed on; off again is fine */
+	CALL(le_gatt_watch(l, 16, 7, gen, n1->handle, false));
+	run(l);
+	ev_done(16, 0);
+	gatt_pump(l, -1);
+	ATF_CHECK_EQ(ccc_of(n1->handle), 0);
+	value_from_dev(0x1b, n1->handle, "\x01", 1);
+	gatt_pump(l, -1);
+	CALL(le_gatt_watch(l, 17, 7, gen, n1->handle, false));
+	run(l);
+	ev_done(17, 0);
+	no_more_events();
+
+	/* Two requests while the write waits: one write, both answered */
+	before = nanswered;
+	CALL(le_gatt_watch(l, 18, 7, gen, n1->handle, true));
+	CALL(le_gatt_watch(l, 19, 7, gen, n1->handle, true));
+	run(l);
+	no_more_events();
+	gatt_pump(l, -1);
+	ev_done(18, 0);
+	ev_done(19, 0);
+	ATF_CHECK_EQ(nanswered, before + 1);
+	ATF_CHECK_EQ(ccc_of(n1->handle), 0x0001);
+
+	/* Off while the write waits: ECANCELED, and 00 00 in the end */
+	CALL(le_gatt_watch(l, 20, 7, gen, i1->handle, false));
+	gatt_pump(l, -1);
+	ev_done(20, 0);
+	CALL(le_gatt_watch(l, 21, 7, gen, i1->handle, true));
+	run(l);
+	CALL(le_gatt_watch(l, 22, 7, gen, i1->handle, false));
+	run(l);
+	ev_done(21, ECANCELED);
+	ev_done(22, 0);
+	gatt_pump(l, -1);
+	no_more_events();
+	ATF_CHECK_EQ(ccc_of(i1->handle), 0);
+	value_from_dev(0x1d, i1->handle, "\x01", 1);
+	gatt_pump(l, -1);
+	no_more_events();
+	CALL(le_gatt_watch(l, 23, 7, gen, i1->handle, true));
+	gatt_pump(l, -1);
+	ev_done(23, 0);			/* its slot was let go */
+	ATF_CHECK_EQ(ccc_of(i1->handle), 0x0002);
+
+	/* The link drops while a write waits: ENOTCONN, nothing more */
+	CALL(le_gatt_watch(l, 24, 7, gen, both->handle, false));
+	run(l);
+	ev_done(24, 0);
+	CALL(le_gatt_watch(l, 25, 7, gen, both->handle, true));
+	run(l);
+	discon(l, 0x40, 0x13);
+	run(l);
+	ATF_CHECK_EQ(count_done(25), 1);
+	for (i = 0; i < (size_t)nevs; i++)
+		if (evs[i].kind == ENGINE_DONE && evs[i].req == 25)
+			ATF_CHECK_EQ(evs[i].error, ENOTCONN);
+	ATF_CHECK_EQ(count_kind(ENGINE_GATT_NOTIFY), 3);
+	CALL(le_gatt_watch(l, 26, 7, gen, n1->handle, true));
+	run(l);
+	ATF_CHECK_EQ(count_done(26), 1);	/* ENOTCONN */
+	le_free(l);
+}
+
+/*
+ * The Battery Level, which HOGP watches too: one CCC for both, so
+ * nothing is written for the watch, and its off leaves HOGP's on.
+ */
+ATF_TC_WITHOUT_HEAD(gatt_watch_hogp);
+ATF_TC_BODY(gatt_watch_hogp, tc)
+{
+	const struct engine_attr *a;
+	const struct engine_event *e;
+	uint16_t bat = 0;
+	uint32_t gen;
+	size_t n, i;
+	struct le *l;
+	int before;
+
+	simmouse();
+	l = secured_mouse();
+	gatt_pump(l, -1);
+	CALL(le_gatt_list(l, 3, 7));
+	gatt_pump(l, -1);
+	ATF_REQUIRE((a = le_gatt_attrs(l, 7, &n, &gen)) != NULL);
+	for (i = 0; i < n; i++)
+		if (a[i].type == ENGINE_ATTR_CHARACTERISTIC &&
+		    uuid16_of(&a[i]) == 0x2a19)
+			bat = a[i].handle;
+	ATF_REQUIRE(bat != 0);
+	ATF_CHECK_EQ(ccc_of(bat), 0x0001);	/* HOGP's */
+	ev_next = nevs;				/* HOGP's events, the list */
+	before = nanswered;
+	CALL(le_gatt_watch(l, 4, 7, gen, bat, true));
+	gatt_pump(l, -1);
+	ev_done(4, 0);
+	ATF_CHECK_EQ(nanswered, before);	/* nothing written */
+	value_from_dev(0x1b, bat, "\x42", 1);
+	gatt_pump(l, -1);
+	if ((e = ev(ENGINE_BATTERY)) != NULL)
+		ATF_CHECK_EQ(e->code, 0x42);
+	ev_value(bat, "\x42", 1);
+	CALL(le_gatt_watch(l, 5, 7, gen, bat, false));
+	gatt_pump(l, -1);
+	ev_done(5, 0);
+	ATF_CHECK_EQ(nanswered, before);	/* HOGP still wants it */
+	ATF_CHECK_EQ(ccc_of(bat), 0x0001);
+	value_from_dev(0x1b, bat, "\x41", 1);
+	gatt_pump(l, -1);
+	if ((e = ev(ENGINE_BATTERY)) != NULL)
+		ATF_CHECK_EQ(e->code, 0x41);
+	no_more_events();
+	le_free(l);
+}
+
+/* LE_WATCHES_MAX handles at once; one more is EBUSY until one goes. */
+ATF_TC_WITHOUT_HEAD(gatt_watch_slots);
+ATF_TC_BODY(gatt_watch_slots, tc)
+{
+	struct sattr *svc, *c[LE_WATCHES_MAX + 1];
+	const struct engine_attr *a;
+	uint32_t gen;
+	size_t n;
+	struct le *l;
+	int i;
+
+	simdev_reset();
+	svc = simdev_service("\xf0\xff", 2);
+	for (i = 0; i <= LE_WATCHES_MAX; i++) {
+		c[i] = simdev_characteristic(GATT_PROP_NOTIFY,
+		    (uint16_t)(0xff00 + i), NULL, "\0", 1);
+		simdev_add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
+	}
+	simdev_end_service(svc);
+	l = link_unpaired();
+	CALL(le_gatt_list(l, 3, 7));
+	gatt_pump(l, -1);
+	ev_done(3, 0);
+	ATF_REQUIRE((a = le_gatt_attrs(l, 7, &n, &gen)) != NULL);
+	for (i = 0; i < LE_WATCHES_MAX; i++)
+		CALL(le_gatt_watch(l, 10 + i, 7, gen, c[i]->handle, true));
+	ATF_CHECK_EQ(le_gatt_watch(l, 9, 7, gen, c[LE_WATCHES_MAX]->handle,
+	    true), EBUSY);
+	/* Four requests may wait for one write; a fifth is EBUSY */
+	for (i = 0; i < 3; i++)
+		CALL(le_gatt_watch(l, 40 + i, 7, gen, c[0]->handle, true));
+	ATF_CHECK_EQ(le_gatt_watch(l, 43, 7, gen, c[0]->handle, true),
+	    EBUSY);
+	gatt_pump(l, -1);
+	for (i = 0; i < LE_WATCHES_MAX; i++)
+		ATF_CHECK_EQ(count_done(10 + i), 1);
+	for (i = 0; i < 3; i++)
+		ATF_CHECK_EQ(count_done(40 + i), 1);
+	ATF_CHECK_EQ(count_done(9), 0);
+	ATF_CHECK_EQ(count_done(43), 0);
+	ATF_CHECK_EQ(le_gatt_watch(l, 9, 7, gen, c[LE_WATCHES_MAX]->handle,
+	    true), EBUSY);
+	CALL(le_gatt_watch(l, 50, 7, gen, c[3]->handle, false));
+	CALL(le_gatt_watch(l, 51, 7, gen, c[LE_WATCHES_MAX]->handle, true));
+	gatt_pump(l, -1);
+	ATF_CHECK_EQ(count_done(51), 1);
+	ATF_CHECK_EQ(ccc_of(c[LE_WATCHES_MAX]->handle), 0x0001);
+	ATF_CHECK_EQ(ccc_of(c[3]->handle), 0);
+	le_free(l);
+}
+
 static void
 notify_le(uint16_t handle, const uint8_t *v, size_t len)
 {
@@ -3668,6 +3981,9 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, gatt_list_read);
 	ATF_TP_ADD_TC(tp, gatt_not_connected);
 	ATF_TP_ADD_TC(tp, gatt_list_dropped);
+	ATF_TP_ADD_TC(tp, gatt_watch);
+	ATF_TP_ADD_TC(tp, gatt_watch_slots);
+	ATF_TP_ADD_TC(tp, gatt_watch_hogp);
 	ATF_TP_ADD_TC(tp, gatt_write);
 	ATF_TP_ADD_TC(tp, hid_after_pairing);
 	ATF_TP_ADD_TC(tp, hid_needs_security);

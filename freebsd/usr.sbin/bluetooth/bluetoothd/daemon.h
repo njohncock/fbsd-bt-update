@@ -54,6 +54,7 @@
 
 #define	DAEMON_ID_SIZE		DEVICE_STORE_ID_SIZE
 #define	DAEMON_FOUND_MAX	64	/* found devices kept at once */
+#define	DAEMON_WATCHES_MAX	16	/* watched handles, each device */
 #define	DAEMON_FOUND_KEEP	60	/* seconds they outlive their scan (D129) */
 
 struct daemon_device {
@@ -94,6 +95,8 @@ enum daemon_event_kind {
 	DAEMON_QUESTION,	/* req, question, code, seconds */
 	DAEMON_DEVICE,		/* device, removed, warning */
 	DAEMON_ADAPTER,		/* adapter, removed (task E6b) */
+	DAEMON_VALUE,		/* device.id, handle, value (task F6b2b) */
+	DAEMON_GATT_ENDED,	/* device.id: its watches ended with the link */
 };
 
 enum daemon_warning {
@@ -123,6 +126,7 @@ struct daemon_event {
 	int			seconds;
 	uint8_t			value[ENGINE_HID_MAX];	/* a gatt read's */
 	size_t			value_len;
+	uint16_t		handle;		/* a value's (F6b2b) */
 };
 
 typedef void	daemon_event_fn(void *arg, const struct daemon_event *ev);
@@ -191,7 +195,26 @@ int		 daemon_gatt_write(struct daemon *d, uint32_t req,
 		    const uint8_t id[DAEMON_ID_SIZE], uint32_t gen,
 		    uint16_t handle, const uint8_t *value, size_t len,
 		    bool response);
-/* Ends a pairing or a connect not yet replied to; ENOENT if none. */
+/*
+ * daemon_gatt_watch() turns a watch on or off (task F6b2b, D201).  The
+ * watchers of each device and handle are counted, from their request:
+ * the engine is asked to subscribe for each on, and to stop only when the
+ * count is back at 0.  On: replied to once the device takes it, with the
+ * errors of daemon_gatt_read(), EPERM also for a handle that cannot be
+ * watched; returns EBUSY when DAEMON_WATCHES_MAX handles of the device
+ * are watched.  A failed on is taken back.  Off: replied to at once, and
+ * takes back one watch, if there is one; req 0 sends no reply.  Values
+ * then come as DAEMON_VALUE; when the link ends, every watch on the
+ * device ends, with one DAEMON_GATT_ENDED.
+ */
+int		 daemon_gatt_watch(struct daemon *d, uint32_t req,
+		    const uint8_t id[DAEMON_ID_SIZE], uint32_t gen,
+		    uint16_t handle, bool on);
+/*
+ * Ends a pairing or a connect not yet replied to; ENOENT if none.  A
+ * gatt-watch on not yet replied to is not replied to, and its watch is
+ * taken back once the engine answers (F6b2b).
+ */
 int		 daemon_cancel(struct daemon *d, uint32_t req);
 int		 daemon_forget(struct daemon *d, uint32_t req,
 		    const uint8_t id[DAEMON_ID_SIZE]);
