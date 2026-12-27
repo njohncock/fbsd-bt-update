@@ -5129,6 +5129,30 @@ only the five pointers. 318 of 319, plain and under ASan and UBSan, no
 report. `bluetoothd` SHA-256 begins `38a4c345eabf53f9`. Not run on the
 laptop: no code a running `bluetoothd` uses changed.
 
+#### K332. Q1 (review B4): `struct engine_event` made smaller (2026-12-27, Tested on simulated devices)
+As D187. In `engine.h`, `found`, `keys`, `hid` and `report` are now an
+anonymous union, its comment naming the kind each belongs to; nothing that
+uses them changed. The struct went from 1,444 bytes to 576. A
+`_Static_assert` keeps it under 1 KB: with 512 bytes added outside the
+union, the build stopped ("1088 < 1024"). Read first: each producer
+(`le.c`, `classic.c`, `le_pair.c`, `le_hid.c`, `le_browse.c`) and reader
+(`daemon.c`, `daemon_gatt.c`) uses only its kind's part, and every wipe of
+an event covers the whole struct. The first test run gave 20 failures and
+1 broken test, all from a stale build, not the code: about 40 test objects
+shared by several test programs (`daemon*.c`, `fake_le.c`, `hid.c`,
+`gatt.c`, `hci.c` and others) are not rebuilt when a header changes, so the
+test programs mixed both sizes of the struct. A touch of `engine.h` showed
+it: every object of `bluetoothd` itself was rebuilt, these were not; so the
+builds installed on the laptop were never stale. The tests are now built
+clean whenever a header changes; mending `tests/Makefile` is left for
+later. Built clean, the suite passed; under ASan and UBSan, from clean,
+`daemon_test:any_order` read 3 from a `bool` in `daemon_found()`: that test
+filled all four parts of each random event, which now overlap. It now
+draws every value in the same order as before, so its 20,000 events follow
+the same course, and fills only the kind's own part. 318 of 319, plain and
+under ASan and UBSan, both built clean, no report. `bluetoothd` SHA-256
+begins `4ca9559b01964cb4`. Not run on the laptop.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

@@ -184,11 +184,20 @@ struct engine_event {
 	enum engine_question	question;
 	uint32_t		code;		/* 0 to 999999; battery 0 to 100 */
 	int			seconds;	/* left to answer */
-	struct engine_found	found;
-	struct engine_keys	keys;
-	struct engine_hid_service hid;
-	struct engine_hid_report report;
+	/*
+	 * One kind's payload at most: write and read only the one the kind
+	 * names, since the others share its bytes.
+	 */
+	union {
+		struct engine_found	found;	/* FOUND */
+		struct engine_keys	keys;	/* KEYS */
+		struct engine_hid_service hid;	/* HID_SERVICE */
+		struct engine_hid_report report; /* HID_REPORT, GATT_VALUE */
+	};
 };
+
+/* Queued and copied whole: kept small (code review, B4; docs/log.md, D187). */
+_Static_assert(sizeof(struct engine_event) < 1024, "engine_event size");
 
 typedef void	engine_event_fn(void *arg, const struct engine_event *ev);
 

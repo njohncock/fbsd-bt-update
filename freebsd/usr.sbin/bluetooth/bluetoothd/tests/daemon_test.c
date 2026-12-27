@@ -2201,7 +2201,10 @@ ATF_TC_BODY(any_order, tc)
 	struct engine_event *e;
 	uint8_t id[DAEMON_ID_SIZE];
 	uint32_t nums[4];
-	int i, k;
+	int i, k, h_index, r_index;
+	uint16_t h_map_len, r_len;
+	uint8_t f_type, f_addr0, f_name_len, k_id_type, k_id_addr5, h_source;
+	bool k_present, k_has_id, h_has_pnp;
 
 	memset(id, 0x99, sizeof(id));
 
@@ -2256,20 +2259,49 @@ ATF_TC_BODY(any_order, tc)
 		e = mk((enum engine_event_kind)k, nums[random() % 4]);
 		e->req = (uint32_t)(random() % 40);
 		e->error = (random() & 1) ? 0 : EIO;
-		e->found.addr_type = (uint8_t)(random() % 2);
-		e->found.addr[0] = (uint8_t)(random() % 8);
-		e->found.addr[5] = 0xc0;
-		e->found.name_len = (uint8_t)random();
-		e->keys.key.present = random() & 1;
-		e->keys.has_id = random() & 1;
-		e->keys.id_type = (uint8_t)(random() % 3);
-		e->keys.id_addr[5] = (uint8_t)random();
-		e->hid.index = (int)(random() % 1200) - 100;
-		e->hid.map_len = (uint16_t)(random() % 600);
-		e->hid.has_pnp = random() & 1;
-		e->hid.vendor_source = (uint8_t)(random() % 3);
-		e->report.index = (int)(random() % 4);
-		e->report.len = (uint16_t)(random() % 600);
+		/*
+		 * Every value is drawn, in the same order, but only the
+		 * kind's own part is filled: the parts share their bytes.
+		 */
+		f_type = (uint8_t)(random() % 2);
+		f_addr0 = (uint8_t)(random() % 8);
+		f_name_len = (uint8_t)random();
+		k_present = random() & 1;
+		k_has_id = random() & 1;
+		k_id_type = (uint8_t)(random() % 3);
+		k_id_addr5 = (uint8_t)random();
+		h_index = (int)(random() % 1200) - 100;
+		h_map_len = (uint16_t)(random() % 600);
+		h_has_pnp = random() & 1;
+		h_source = (uint8_t)(random() % 3);
+		r_index = (int)(random() % 4);
+		r_len = (uint16_t)(random() % 600);
+		switch (e->kind) {
+		case ENGINE_FOUND:
+			e->found.addr_type = f_type;
+			e->found.addr[0] = f_addr0;
+			e->found.addr[5] = 0xc0;
+			e->found.name_len = f_name_len;
+			break;
+		case ENGINE_KEYS:
+			e->keys.key.present = k_present;
+			e->keys.has_id = k_has_id;
+			e->keys.id_type = k_id_type;
+			e->keys.id_addr[5] = k_id_addr5;
+			break;
+		case ENGINE_HID_SERVICE:
+			e->hid.index = h_index;
+			e->hid.map_len = h_map_len;
+			e->hid.has_pnp = h_has_pnp;
+			e->hid.vendor_source = h_source;
+			break;
+		case ENGINE_HID_REPORT:
+			e->report.index = r_index;
+			e->report.len = r_len;
+			break;
+		default:
+			break;
+		}
 		fake_event(e);
 		if (random() % 4 == 0) {
 			now_ += random() % 3;
