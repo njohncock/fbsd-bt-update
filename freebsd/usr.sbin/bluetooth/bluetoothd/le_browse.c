@@ -33,27 +33,11 @@
  */
 
 #include <sys/param.h>
-#include <sys/endian.h>
-#include <sys/event.h>
-#include <sys/socket.h>
 
-#define	L2CAP_SOCKET_CHECKED
-#include <bluetooth.h>
 #include <errno.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <syslog.h>
-#include <unistd.h>
 
-#include "ad.h"
-#include "gatt.h"
-#include "hci.h"
-#include "hogp.h"
-#include "le.h"
-#include "le_pairing.h"
-#include "log.h"
-#include "priv.h"
 #include "le_impl.h"
 
 static void	disc_next(struct le *l, struct conn *c);

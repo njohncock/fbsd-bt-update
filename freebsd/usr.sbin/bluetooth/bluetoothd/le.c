@@ -45,14 +45,9 @@
 #include <unistd.h>
 
 #include "ad.h"
-#include "gatt.h"
-#include "hci.h"
-#include "hogp.h"
-#include "le.h"
-#include "le_pairing.h"
+#include "le_impl.h"
 #include "log.h"
 #include "priv.h"
-#include "le_impl.h"
 
 #ifdef LE_TESTING
 int (*le_attach)(const char *, int *, bool *, uint32_t *) =

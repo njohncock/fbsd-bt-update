@@ -5011,6 +5011,23 @@ no report. `bluetoothd` SHA-256 begins `843db7d6b022b52a`. Each new file
 still includes everything `le.c` did; trimming that is left for later. Not
 run on the laptop.
 
+#### K325. R1, commit 3: the engine's files include what they use (2026-12-27, Tested on simulated devices)
+As agreed in the session after K324: each of the five files had kept all of
+`le.c`'s includes. A script chose each file's system and project headers by
+the names it uses, in style(9) order, with `le_impl.h` last among the
+project headers it sorts with; the five project headers `le_impl.h` already
+gives were dropped from all of them. `le_impl.h` now includes
+`<sys/socket.h>` itself: `hci.h` uses `socklen_t` with only
+`<sys/types.h>`, and the first build broke in `le_hid.c` and `le_browse.c`,
+which no longer included it. `hci.h` is left as it is. Checks: `le_impl.h`
+compiles alone; with each kept include removed in turn, the file failed to
+build or, where it still built, uses the header's names itself (`htole16`,
+`errno`, `free`, `send`) and gets it only through another header, so it is
+kept (style(9)); a scan found no name used without its header but those
+`le_impl.h` gives for its own structures. Function check as K323, 0
+problems. 318 of 319, plain and under ASan and UBSan, no report.
+`bluetoothd` SHA-256 begins `8f74e4d7d8fc0e9a`. Not run on the laptop.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
