@@ -5192,6 +5192,20 @@ deleted before each build and each case judged by its exit code. 322 of
 built clean, no report. `bluetoothd` SHA-256 begins `da941d26983bf4c6`.
 Not run on the laptop.
 
+#### K335. Q2 on the laptop (2026-12-27, Tested)
+As K333, each root step asked first: `bth` stopped, `install-bth.sh`
+(`bluetoothd` SHA-256 begins `da941d26983bf4c6`, as K334), `service
+bluetooth restart ubt0` (failed once, then worked on the retry, as K286;
+state 0x3), `bth` started at 21:40:41, its start as before. The mouse was
+usable 961 ms after its link came up, the K580 1170 ms; the K580's
+`state=5` line came with its reconnect, as K316. The owner typed, moved
+the mouse and found both working. The speaker, over Classic: at 21:41:26
+and 21:41:44 `bluetoothd` gave it its link key and its link was
+encrypted, those events going through the Classic engine's new queue;
+`virtual_oss` as K295, the tune for 16 s (two whole loops, the nearest to
+the 15 s the owner chose), then `virtual_oss` stopped. The owner heard it
+play without stutters. No other kernel message.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
