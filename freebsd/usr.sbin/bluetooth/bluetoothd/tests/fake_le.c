@@ -55,6 +55,7 @@ void
 fake_reset(void)
 {
 	memset(&fake, 0, sizeof(fake));
+	fake.classic_ssp = -1;
 	fake.addr[0] = 0xcc;	/* "001122aabbcc" */
 	fake.addr[1] = 0xbb;
 	fake.addr[2] = 0xaa;
@@ -412,6 +413,28 @@ classic_answer(struct classic *c, uint32_t req, bool yes)
 	fake.nclassic_answer++;
 	fake.classic_answer_yes = yes;
 	return (0);
+}
+
+int
+classic_pin(struct classic *c, uint32_t req, const char *pin, size_t len)
+{
+	(void)c;
+	if (req != fake.classic_pair_req)
+		return (ENOENT);
+	if (len > 16)
+		return (EINVAL);
+	fake.nclassic_pin++;
+	memset(fake.classic_pin, 0, sizeof(fake.classic_pin));
+	if (pin != NULL)
+		memcpy(fake.classic_pin, pin, len);
+	return (0);
+}
+
+void
+classic_ssp(struct classic *c, bool on)
+{
+	(void)c;
+	fake.classic_ssp = on ? 1 : 0;
 }
 
 int

@@ -1062,8 +1062,11 @@ device_store_adapter_format(const struct device_store_adapter *a, char *buf,
 		errno = EINVAL;
 		return (-1);
 	}
-	put(&o, "bluetooth-adapter %d\n", DEVICE_STORE_VERSION);
+	/* Version 1 only with what version 0 does not know (D165). */
+	put(&o, "bluetooth-adapter %d\n", a->ssp_off ? 1 : 0);
 	put_name(&o, "name", a->name, a->name_len);
+	if (a->ssp_off)
+		put(&o, "ssp off\n");
 	put(&o, "end\n");
 	if (o.full) {
 		errno = ENOSPC;
@@ -1079,7 +1082,7 @@ device_store_adapter_parse(const char *buf, size_t len,
 	struct device_store_adapter n;
 	struct word w[MAX_WORDS];
 	const char *p, *nl, *end = buf + len;
-	int nw, r, seen = 0, line = 0;
+	int nw, r, seen = 0, line = 0, version = 0;
 
 	if (len > DEVICE_STORE_FILE_MAX)
 		DAMAGED("too long");
@@ -1092,7 +1095,10 @@ device_store_adapter_parse(const char *buf, size_t len,
 		if (line == 0) {
 			if ((r = header(w, nw, "bluetooth-adapter")) < 0)
 				DAMAGED("not an adapter file");
-			if (r > 0) {
+			/* Version 1 adds `ssp off` (G2b2b, D165). */
+			if (r > 0 && is(&w[1], "1"))
+				version = 1;
+			else if (r > 0) {
 				if (why != NULL)
 					*why = "newer format version";
 				return (DEVICE_STORE_NEWER);
@@ -1104,6 +1110,13 @@ device_store_adapter_parse(const char *buf, size_t len,
 				DAMAGED("data after end");
 			*a = n;
 			return (0);
+		}
+		if (version == 1 && nw == 2 && is(&w[0], "ssp") &&
+		    is(&w[1], "off")) {
+			if (n.ssp_off)
+				DAMAGED("repeated line");
+			n.ssp_off = 1;
+			continue;
 		}
 		if (nw != 2 || !is(&w[0], "name") ||
 		    get_name(&w[1], n.name, &n.name_len) != 0)

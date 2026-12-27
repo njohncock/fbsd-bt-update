@@ -78,9 +78,13 @@ end
 
 | Line | Meaning |
 | --- | --- |
-| `bluetooth-adapter 0` | First line: what this is, and the format version |
+| `bluetooth-adapter 0` | First line: what this is, and the format version: 1 when `ssp off` is there, otherwise 0 (D165) |
 | `name` | Optional: the name set with `btctl adapter name`, written as a device's |
+| `ssp off` | Version 1 only: Secure Simple Pairing is not turned on, so Classic devices pair with a PIN (`btctl adapter ssp off`, task G2b2b). Without it, on |
 | `end` | Last line |
+
+A version 0 file is still written when nothing needs version 1, so a
+`bluetoothd` from before task G2b2b keeps reading it.
 
 Whether the adapter is on is not saved: off lasts until `bluetoothd`
 restarts.

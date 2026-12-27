@@ -59,11 +59,14 @@ void		 classic_free(struct classic *c);
  * Pairs with the device at addr, dev in its events (G2b2a, D157): Secure Simple Pairing
  * with IO capability DisplayYesNo, no MITM protection, dedicated bonding
  * (Vol 4 Part E 7.1.29); the inquiry pauses meanwhile.  On the way
- * ENGINE_NEEDS_AGREEMENT, which waits for classic_answer(); then
+ * ENGINE_NEEDS_AGREEMENT, which waits for classic_answer(), or for a
+ * device without Secure Simple Pairing ENGINE_QUESTION ENGINE_Q_ENTER_PIN,
+ * which waits for classic_pin() (G2b2b); then
  * ENGINE_KEYS with the link key, and the done once the link is closed.
  * A failure ends it with EAUTH (the device or the pairing failed, or a
- * debug key was made), EPERM (the user said no), ENOTSUP (a PIN, passkey
- * or out-of-band data asked for, or no set-up), ETIMEDOUT, ENOTCONN (not
+ * debug key was made), EPERM (the user said no, or gave no PIN), ENOTSUP
+ * (a passkey or out-of-band data asked for, or no set-up), ETIMEDOUT,
+ * ENOTCONN (not
  * reached, or the link dropped), EALREADY (a link is up already), EIO,
  * ECANCELED or EBUSY.
  */
@@ -71,6 +74,20 @@ int		 classic_pair(struct classic *c, uint32_t req, uint32_t dev,
 		    const uint8_t addr[6]);
 /* The user's answer to the ENGINE_NEEDS_AGREEMENT of pairing req. */
 int		 classic_answer(struct classic *c, uint32_t req, bool yes);
+/*
+ * The answer to ENGINE_QUESTION ENGINE_Q_ENTER_PIN (G2b2b, D165): a PIN of
+ * 1 to 16 octets, or NULL or empty to refuse.  ENOENT if none is asked,
+ * EINVAL if too long.
+ */
+int		 classic_pin(struct classic *c, uint32_t req, const char *pin,
+		    size_t len);
+/*
+ * Whether Secure Simple Pairing is to be turned on at the set-up (G2b2b,
+ * D165); on unless said.  Called straight after classic_new(), before its
+ * set-up reads the mode.  Off: the mode is not written, and a mode already
+ * on stays on until the adapter is reset (Vol 4 Part E 7.3.59).
+ */
+void		 classic_ssp(struct classic *c, bool on);
 /* Ends pairing req with ECANCELED.  ENOENT if it is not one. */
 int		 classic_cancel(struct classic *c, uint32_t req);
 

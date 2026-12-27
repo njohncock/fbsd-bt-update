@@ -84,6 +84,7 @@ struct daemon_adapter {
 	char		unit[16];		/* such as "ubt0" */
 	char		name[ENGINE_NAME_MAX + 1];	/* not checked */
 	bool		on;		/* in use; off is not a power state */
+	bool		ssp_off;	/* Secure Simple Pairing set off */
 };
 
 enum daemon_event_kind {
@@ -151,6 +152,20 @@ int		 daemon_scan(struct daemon *d, uint32_t req, bool on);
 int		 daemon_pair(struct daemon *d, uint32_t req,
 		    const uint8_t id[DAEMON_ID_SIZE], bool can_show,
 		    bool agreed);
+/*
+ * As daemon_pair(), saying too whether the client can give a PIN
+ * (can_enter, G2b2b); daemon_pair() takes can_show for it.  Without it a
+ * device that asks for a PIN fails the pairing with EPERM, logged.
+ */
+int		 daemon_pair_entering(struct daemon *d, uint32_t req,
+		    const uint8_t id[DAEMON_ID_SIZE], bool can_show,
+		    bool can_enter, bool agreed);
+/*
+ * The answer to an enter-pin question of pairing req: 1 to 16 octets,
+ * none to refuse.  ENOENT if no such question waits, EINVAL if too long.
+ */
+int		 daemon_pin(struct daemon *d, uint32_t req, const char *pin,
+		    size_t len);
 /* Ends a pairing or a connect not yet replied to; ENOENT if none. */
 int		 daemon_cancel(struct daemon *d, uint32_t req);
 int		 daemon_forget(struct daemon *d, uint32_t req,
@@ -189,6 +204,11 @@ int		 daemon_device_set(struct daemon *d, uint32_t req,
  */
 int		 daemon_adapter_set(struct daemon *d, uint32_t req,
 		    const uint8_t *name, size_t name_len, int on);
+/*
+ * Saves whether Secure Simple Pairing is to be turned on (G2b2b, D165);
+ * used at the next start of the Classic engine.  Replies to req.
+ */
+int		 daemon_adapter_ssp(struct daemon *d, uint32_t req, bool on);
 int		 daemon_refresh(struct daemon *d, uint32_t req,
 		    const char *reason);
 bool		 daemon_adapter(const struct daemon *d,

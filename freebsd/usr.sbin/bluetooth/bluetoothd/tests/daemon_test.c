@@ -2765,7 +2765,7 @@ ATF_TC_BODY(adapter_name, tc)
 	stop();
 
 	/* A newer version's file: left alone, and not replaced. */
-	put_file("adapter", "bluetooth-adapter 1\nname Later\nend\n");
+	put_file("adapter", "bluetooth-adapter 2\nname Later\nend\n");
 	start_named("Conf name");
 	ATF_CHECK_STREQ("Conf name", fake.name);
 	ATF_CHECK_EQ(0, daemon_adapter_set(D, 17, (const uint8_t *)"Y", 1,
@@ -2773,7 +2773,7 @@ ATF_TC_BODY(adapter_name, tc)
 	run();
 	check_reply(17, EEXIST);
 	get_file("adapter", buf, sizeof(buf));
-	ATF_CHECK_STREQ("bluetooth-adapter 1\nname Later\nend\n", buf);
+	ATF_CHECK_STREQ("bluetooth-adapter 2\nname Later\nend\n", buf);
 	ATF_CHECK_STREQ("Conf name", fake.name);
 	no_more();
 	stop();
@@ -3362,8 +3362,93 @@ ATF_TC_BODY(classic_pair_cancel_forget, tc)
 	stop();
 }
 
+/* G2b2b: an enter-pin question passed on, and the answer back. */
+ATF_TC_WITHOUT_HEAD(classic_pin);
+ATF_TC_BODY(classic_pin, tc)
+{
+	struct engine_event *q;
+	const struct daemon_event *e;
+	uint8_t id[DAEMON_ID_SIZE];
+
+	classic_found(0x78, id);
+	ATF_CHECK_EQ(0, daemon_pair_entering(D, 41, id, true, true, false));
+	ATF_CHECK_EQ(ENOENT, daemon_pin(D, 40, "0000", 4));
+	q = mk(ENGINE_QUESTION, fake.classic_pair_dev);
+	q->req = fake.classic_pair_req;
+	q->question = ENGINE_Q_ENTER_PIN;
+	q->seconds = 25;
+	fake_event(q);
+	run();
+	if ((e = next(DAEMON_QUESTION)) != NULL) {
+		ATF_CHECK_EQ(41, e->req);
+		ATF_CHECK_EQ(ENGINE_Q_ENTER_PIN, e->question);
+		ATF_CHECK_EQ(25, e->seconds);
+	}
+	ATF_CHECK_EQ(0, daemon_pin(D, 41, "1234", 4));
+	ATF_CHECK_EQ(1, fake.nclassic_pin);
+	ATF_CHECK_STREQ("1234", fake.classic_pin);
+	ev_done(fake.classic_pair_req, EPERM);
+	run();
+	check_reply(41, EPERM);
+	/* A client that cannot give one: refused at once, no question. */
+	ATF_CHECK_EQ(0, daemon_pair_entering(D, 42, id, true, false, true));
+	q = mk(ENGINE_QUESTION, fake.classic_pair_dev);
+	q->req = fake.classic_pair_req;
+	q->question = ENGINE_Q_ENTER_PIN;
+	q->seconds = 25;
+	fake_event(q);
+	run();
+	ATF_CHECK_EQ(2, fake.nclassic_pin);
+	ATF_CHECK_STREQ("", fake.classic_pin);
+	no_more();				/* no question */
+	stop();
+}
+
+/* G2b2b: the SSP setting saved, kept with the name, and given. */
+ATF_TC_WITHOUT_HEAD(adapter_ssp);
+ATF_TC_BODY(adapter_ssp, tc)
+{
+	struct daemon_adapter ad;
+	char buf[256];
+
+	start();
+	ATF_CHECK_EQ(1, fake.classic_ssp);	/* on unless said */
+	ATF_CHECK_EQ(0, daemon_adapter_ssp(D, 10, false));
+	run();
+	(void)next(DAEMON_ADAPTER);
+	check_reply(10, 0);
+	get_file("adapter", buf, sizeof(buf));
+	ATF_CHECK_STREQ("bluetooth-adapter 1\nssp off\nend\n", buf);
+	ATF_REQUIRE(daemon_adapter(D, &ad));
+	ATF_CHECK(ad.ssp_off);
+	ATF_CHECK_EQ(0, daemon_adapter_set(D, 11, (const uint8_t *)"Desk",
+	    4, -1));
+	run();
+	(void)next(DAEMON_ADAPTER);
+	check_reply(11, 0);
+	get_file("adapter", buf, sizeof(buf));
+	ATF_CHECK_STREQ("bluetooth-adapter 1\nname Desk\nssp off\nend\n",
+	    buf);
+	discard = true;
+	run();
+	stop();
+	start();
+	ATF_CHECK_EQ(0, fake.classic_ssp);	/* read back, given */
+	ATF_CHECK_EQ(0, daemon_adapter_ssp(D, 12, true));
+	run();
+	(void)next(DAEMON_ADAPTER);
+	check_reply(12, 0);
+	get_file("adapter", buf, sizeof(buf));
+	ATF_CHECK_STREQ("bluetooth-adapter 0\nname Desk\nend\n", buf);
+	discard = true;
+	run();
+	stop();
+}
+
 ATF_TP_ADD_TCS(tp)
 {
+	ATF_TP_ADD_TC(tp, classic_pin);
+	ATF_TP_ADD_TC(tp, adapter_ssp);
 	ATF_TP_ADD_TC(tp, classic_pair_saved);
 	ATF_TP_ADD_TC(tp, classic_pair_agreement);
 	ATF_TP_ADD_TC(tp, classic_pair_cancel_forget);

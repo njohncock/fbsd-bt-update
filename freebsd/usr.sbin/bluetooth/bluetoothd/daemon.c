@@ -106,6 +106,7 @@ struct pairing {
 	bool			have_keys;
 	bool			code_shown;	/* a show-code question came */
 	bool			classic;	/* by classic.c (G2b2a) */
+	bool			can_enter;	/* the client gives a PIN */
 	struct engine_keys	keys;
 };
 
@@ -361,6 +362,7 @@ adapter_info(const struct daemon *d, struct daemon_adapter *o)
 	(void)strlcpy(o->unit, d->adapter, sizeof(o->unit));
 	name_now(d, o->name);
 	o->on = d->on;
+	o->ssp_off = d->saved.ssp_off != 0;
 }
 
 static void
@@ -733,6 +735,7 @@ classic_attach_now(struct daemon *d)
 		r->used = false;
 		return;
 	}
+	classic_ssp(d->classic, d->saved.ssp_off == 0);	/* G2b2b, D165 */
 	EV_SET(&k, classic_fd(d->classic), EVFILT_READ, EV_ADD, 0, 0, NULL);
 	if (kevent(d->kq, &k, 1, NULL, 0, NULL) != 0) {
 		log_msg(LOG_WARNING, "%s: no Classic engine: %s", d->adapter,
@@ -1593,6 +1596,14 @@ handle(struct daemon *d, const struct engine_event *ev)
 			(void)le_answer(d->le, d->p.ereq, d->p.agreed);
 		break;
 	case ENGINE_QUESTION:
+		if (d->p.active && ev->req == d->p.ereq &&
+		    ev->question == ENGINE_Q_ENTER_PIN && !d->p.can_enter) {
+			log_msg(LOG_NOTICE, "a device asked for a PIN, and the "
+			    "client cannot give one");
+			if (d->classic != NULL)
+				(void)classic_pin(d->classic, d->p.ereq, NULL, 0);
+			break;
+		}
 		if (d->p.active && ev->req == d->p.ereq) {
 			struct daemon_event q;
 
@@ -1716,7 +1727,8 @@ daemon_scan(struct daemon *d, uint32_t req, bool on)
 
 /* A Classic pairing, through classic.c (G2b2a). */
 static int
-pair_classic(struct daemon *d, uint32_t req, struct dev *v, bool agreed)
+pair_classic(struct daemon *d, uint32_t req, struct dev *v, bool agreed,
+    bool can_enter)
 {
 	struct ereq *r;
 	int error;
@@ -1738,12 +1750,67 @@ pair_classic(struct daemon *d, uint32_t req, struct dev *v, bool agreed)
 	d->p.ereq = r->num;
 	d->p.num = v->num;
 	d->p.agreed = agreed;
+	d->p.can_enter = can_enter;
 	return (0);
 }
 
 int
 daemon_pair(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE],
     bool can_show, bool agreed)
+{
+	return (daemon_pair_entering(d, req, id, can_show, can_show, agreed));
+}
+
+int
+daemon_pin(struct daemon *d, uint32_t req, const char *pin, size_t len)
+{
+	if (!d->p.active || !d->p.classic || req != d->p.req ||
+	    d->classic == NULL)
+		return (ENOENT);
+	return (classic_pin(d->classic, d->p.ereq, pin, len));
+}
+
+int
+daemon_adapter_ssp(struct daemon *d, uint32_t req, bool on)
+{
+	struct device_store_adapter a;
+
+	if (d->le == NULL) {
+		reply(d, req, ENXIO);
+		return (0);
+	}
+	if ((d->saved.ssp_off == 0) == on) {
+		reply(d, req, 0);
+		return (0);
+	}
+	if (d->saved_newer) {
+		log_msg(LOG_WARNING, "setting not saved: the adapter file is "
+		    "a newer version's");
+		reply(d, req, EEXIST);
+		return (0);
+	}
+	a = d->saved;
+	a.ssp_off = on ? 0 : 1;
+	if (device_store_adapter_save(d->dirfd, &a) != 0) {
+		int error = errno;
+
+		log_msg(LOG_ERR, "setting not saved: %s", strerror(error));
+		reply(d, req, error);
+		return (0);
+	}
+	d->saved = a;
+	log_msg(LOG_INFO, "%s: Secure Simple Pairing set %s, from the next "
+	    "start of the Classic engine%s", d->adapter, on ? "on" : "off",
+	    on ? "" : "; if on now, until the adapter is reset");
+	tell_adapter(d, false);
+	reply(d, req, 0);
+	return (0);
+}
+
+int
+daemon_pair_entering(struct daemon *d, uint32_t req,
+    const uint8_t id[DAEMON_ID_SIZE], bool can_show, bool can_enter,
+    bool agreed)
 {
 	struct engine_device e;
 	struct ereq *r;
@@ -1770,7 +1837,7 @@ daemon_pair(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE],
 	if ((v->seen_classic && !v->seen_le && !(v->known &&
 	    (v->rec.transport & DEVICE_STORE_LE) != 0)) || (v->known &&
 	    v->rec.transport == DEVICE_STORE_CLASSIC))
-		return (pair_classic(d, req, v, agreed));
+		return (pair_classic(d, req, v, agreed, can_enter));
 	if ((r = ereq_new(d, E_PAIR)) == NULL)
 		return (ENOMEM);
 	memset(&e, 0, sizeof(e));
@@ -1786,6 +1853,7 @@ daemon_pair(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE],
 	d->p.ereq = r->num;
 	d->p.num = v->num;
 	d->p.agreed = agreed;
+	d->p.can_enter = can_enter;
 	return (0);
 }
 
@@ -2004,7 +2072,8 @@ daemon_adapter_set(struct daemon *d, uint32_t req, const uint8_t *name,
 			reply(d, req, EEXIST);
 			return (0);
 		}
-		memset(&a, 0, sizeof(a));
+		a = d->saved;			/* keeps ssp_off */
+		memset(a.name, 0, sizeof(a.name));
 		memcpy(a.name, name, name_len);
 		a.name_len = name_len;
 		if (device_store_adapter_save(d->dirfd, &a) != 0) {

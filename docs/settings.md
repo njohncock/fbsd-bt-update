@@ -166,6 +166,23 @@ btctl adapter on
 - **To keep Bluetooth off,** disable it in `/etc/rc.conf` instead, as root;
   then `bluetoothd` does not run at all.
 
+**To pair older Classic devices with a PIN** (task G2b2b): `bluetoothd`
+turns Secure Simple Pairing on, so devices from Bluetooth 2.1 on pair
+without a PIN. To have them asked for a PIN instead:
+
+```sh
+btctl adapter ssp off
+service bluetooth restart ubt0      # as root: resets the adapter
+btctl pair "Speaker" --pin 0000
+btctl adapter ssp on                # and reset the adapter again
+```
+
+- It is saved, and takes effect at the next start of the Classic engine.
+  The adapter keeps Secure Simple Pairing on until it is reset, which
+  drops every link for a few seconds.
+- Without `--pin`, `btctl pair` asks for the PIN when the device wants
+  one; an empty answer refuses.
+
 **To make `bluetoothd` check the adapter at once,** rather than within 5
 seconds, for instance after plugging one in:
 

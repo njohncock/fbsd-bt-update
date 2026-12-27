@@ -840,6 +840,29 @@ ATF_TC_BODY(adapter_requests, tc)
 	expect_done(a, 6, "bad-request");
 	put(a, req(7, "adapter-set"));
 	expect_done(a, 7, "bad-request");
+	/* G2b2b: ssp alone, saved. */
+	r = req(17, "adapter-set");
+	nvlist_add_bool(r, "ssp", false);
+	nvlist_add_bool(r, "on", true);
+	put(a, r);
+	expect_done(a, 17, "bad-request");
+	r = req(18, "adapter-set");
+	nvlist_add_bool(r, "ssp", false);
+	put(a, r);
+	expect_adapter(a, false, true, "Desk\xef\xbf\xbd");
+	expect_done(a, 18, "ok");
+	{
+		char buf[128];
+		ssize_t len;
+		int fd;
+
+		ATF_REQUIRE((fd = open(DIR_NAME "/adapter", O_RDONLY)) >= 0);
+		ATF_REQUIRE((len = read(fd, buf, sizeof(buf) - 1)) > 0);
+		close(fd);
+		buf[len] = '\0';
+		ATF_CHECK_STREQ("bluetooth-adapter 1\nname Desk%ef%bf%bd\n"
+		    "ssp off\nend\n", buf);
+	}
 	r = req(8, "adapter-set");
 	nvlist_add_string(r, "adapter", "00:11:22:aa:bb:cd");
 	nvlist_add_bool(r, "on", false);
@@ -1133,6 +1156,53 @@ ATF_TC_BODY(questions, tc)
 	turn();
 	ev_done(fake.pair_req, ETIMEDOUT);
 	expect_done(a, 6, "timed-out");
+	/* G2b2b: enter-pin, and the answer's code checked. */
+	r = req(7, "pair");
+	nvlist_add_string(r, "device", id);
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", true);
+	nvlist_add_bool(r, "agreed", true);
+	put(a, r);
+	turn();
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_QUESTION;
+	e.req = fake.pair_req;
+	e.dev = fake.pair_dev.dev;
+	e.question = ENGINE_Q_ENTER_PIN;
+	e.seconds = 25;
+	fake_event(&e);
+	turn();
+	if ((m = get(a)) != NULL) {
+		ATF_CHECK_STREQ("question", nvlist_get_string(m, "event"));
+		ATF_CHECK_EQ(7, nvlist_get_number(m, "id"));
+		ATF_CHECK_STREQ("enter-pin", nvlist_get_string(m, "kind"));
+		ATF_CHECK(!nvlist_exists(m, "code"));
+		ATF_CHECK_EQ(25, nvlist_get_number(m, "seconds"));
+		nvlist_destroy(m);
+	} else
+		ATF_CHECK_MSG(false, "no question");
+	r = req(8, "answer");
+	nvlist_add_number(r, "request", 7);
+	nvlist_add_string(r, "code", "");
+	put(a, r);
+	expect_done(a, 8, "bad-request");
+	r = req(9, "answer");
+	nvlist_add_number(r, "request", 7);
+	nvlist_add_string(r, "code", "0123456789abcdefX");
+	put(a, r);
+	expect_done(a, 9, "bad-request");
+	r = req(10, "answer");
+	nvlist_add_number(r, "request", 7);
+	nvlist_add_bool(r, "accept", true);	/* a PIN, not a yes */
+	put(a, r);
+	expect_done(a, 10, "bad-request");
+	r = req(11, "answer");			/* LE: no PIN to take */
+	nvlist_add_number(r, "request", 7);
+	nvlist_add_string(r, "code", "0000");
+	put(a, r);
+	expect_done(a, 11, "bad-request");
+	ev_done(fake.pair_req, ETIMEDOUT);
+	expect_done(a, 7, "timed-out");
 	/* Refused by the device. */
 	r = req(7, "pair");
 	nvlist_add_string(r, "device", id);

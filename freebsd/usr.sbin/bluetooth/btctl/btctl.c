@@ -78,13 +78,14 @@ static int			 fd;
 static uint64_t			 next_id = 1;
 static volatile sig_atomic_t	 stop;
 static struct match_list	*found_into;	/* pair by name (D129) */
+static const char		*pin_given;	/* pair --pin (G2b2b) */
 
 static void
 usage(void)
 {
 	fprintf(stderr, "usage: btctl devices\n"
 	    "       btctl scan [seconds]\n"
-	    "       btctl pair device [-y] [-t seconds]\n"
+	    "       btctl pair device [-y] [-t seconds] [--pin pin]\n"
 	    "       btctl forget device\n"
 	    "       btctl watch\n"
 	    "       btctl connect device\n"
@@ -94,6 +95,7 @@ usage(void)
 	    "       btctl adapters\n"
 	    "       btctl adapter on|off\n"
 	    "       btctl adapter name text\n"
+	    "       btctl adapter ssp on|off\n"
 	    "       btctl refresh [resume]\n");
 	exit(2);
 }
@@ -223,10 +225,47 @@ print_device(const nvlist_t *d)
 static void
 print_adapter(const nvlist_t *a)
 {
-	printf("%s  %s  %s  %s\n", str(a, "address"), str(a, "unit"),
+	printf("%s  %s  %s  %s%s\n", str(a, "address"), str(a, "unit"),
 	    nvlist_exists_bool(a, "on") && !nvlist_get_bool(a, "on") ?
 	    "off" : "on",
-	    str(a, "name"));
+	    str(a, "name"),
+	    nvlist_exists_bool(a, "ssp") && !nvlist_get_bool(a, "ssp") ?
+	    "  (Secure Simple Pairing off)" : "");
+}
+
+/*
+ * An enter-pin question (G2b2b): --pin's PIN, or one typed; an empty
+ * line refuses.  The reply to the answer is not waited for.
+ */
+static void
+answer_pin(const nvlist_t *q)
+{
+	nvlist_t *req;
+	char line[64];
+	size_t n;
+
+	req = request("answer");
+	nvlist_add_number(req, "request", nvlist_get_number(q, "id"));
+	if (pin_given != NULL)
+		nvlist_add_string(req, "code", pin_given);
+	else {
+		printf("The device asks for a PIN (often 0000); type it and "
+		    "press Enter,\nor press Enter alone to refuse: ");
+		fflush(stdout);
+		if (fgets(line, sizeof(line), stdin) == NULL)
+			line[0] = '\0';
+		n = strcspn(line, "\r\n");
+		line[n] = '\0';
+		if (n == 0)
+			nvlist_add_bool(req, "accept", false);
+		else if (n > 16) {
+			printf("A PIN has at most 16 characters; refused.\n");
+			nvlist_add_bool(req, "accept", false);
+		} else
+			nvlist_add_string(req, "code", line);
+		explicit_bzero(line, sizeof(line));
+	}
+	put(req);
 }
 
 /* Events are shown as they come; the reply to id is returned. */
@@ -262,6 +301,10 @@ wait_reply(uint64_t id, int timeout_ms)
 			    strcmp(str(m, "kind"), "show-code") == 0)
 				printf("Type %s on the device, then Enter.\n",
 				    str(m, "code"));
+			else if (strcmp(e, "question") == 0 &&
+			    strcmp(str(m, "kind"), "enter-pin") == 0 &&
+			    nvlist_exists_number(m, "id"))
+				answer_pin(m);
 			else if (strcmp(e, "device") == 0) {
 				if (nvlist_exists_bool(m, "removed"))
 					printf("removed %s\n",
@@ -495,7 +538,7 @@ pair_id(const char *dev, bool yes)
 	req = request("pair");
 	nvlist_add_string(req, "device", dev);
 	nvlist_add_bool(req, "can-show", true);
-	nvlist_add_bool(req, "can-enter", false);
+	nvlist_add_bool(req, "can-enter", true);
 	if (yes)
 		nvlist_add_bool(req, "agreed", true);
 	word = call(req, &r);
@@ -511,7 +554,7 @@ pair_id(const char *dev, bool yes)
 		req = request("pair");
 		nvlist_add_string(req, "device", dev);
 		nvlist_add_bool(req, "can-show", true);
-		nvlist_add_bool(req, "can-enter", false);
+		nvlist_add_bool(req, "can-enter", true);
 		nvlist_add_bool(req, "agreed", true);
 		word = call(req, &r);
 		pair_warning(r);
@@ -742,6 +785,25 @@ cmd_adapter_name(const char *name)
 	check(call(req, NULL), "adapter");
 }
 
+/*
+ * Saved; used from the next start of the Classic engine (G2b2b, D165).
+ * Off: devices pair with a PIN.
+ */
+static void
+cmd_adapter_ssp(bool on)
+{
+	nvlist_t *req;
+
+	req = request("adapter-set");
+	nvlist_add_bool(req, "ssp", on);
+	check(call(req, NULL), "adapter");
+	printf("Secure Simple Pairing set %s. It takes effect when "
+	    "bluetoothd restarts;\n", on ? "on" : "off");
+	printf("the adapter %s.\n", on ? "turns it on then, if it allows" :
+	    "keeps it on until it is reset (service bluetooth restart "
+	    "ubt0)");
+}
+
 static void
 cmd_refresh(const char *reason)
 {
@@ -764,7 +826,10 @@ cmd_watch(void)
 		(void)wait_reply(0, 500);	/* events only */
 }
 
-/* pair device [-y] [-t seconds]: the scan lasts 30 seconds by default. */
+/*
+ * pair device [-y] [-t seconds] [--pin pin]: the scan lasts 30 seconds
+ * by default.
+ */
 static void
 pair_args(int argc, char *argv[])
 {
@@ -780,6 +845,10 @@ pair_args(int argc, char *argv[])
 			if (errstr != NULL)
 				errx(2, "-t %s: %s (1 to 600 seconds)",
 				    argv[i], errstr);
+		} else if (strcmp(argv[i], "--pin") == 0 && i + 1 < argc) {
+			pin_given = argv[++i];
+			if (strlen(pin_given) < 1 || strlen(pin_given) > 16)
+				errx(2, "--pin: 1 to 16 characters");
 		} else
 			usage();
 	}
@@ -840,6 +909,10 @@ main(int argc, char *argv[])
 	else if (strcmp(argv[1], "adapter") == 0 && argc == 4 &&
 	    strcmp(argv[2], "name") == 0)
 		cmd_adapter_name(argv[3]);
+	else if (strcmp(argv[1], "adapter") == 0 && argc == 4 &&
+	    strcmp(argv[2], "ssp") == 0 && (strcmp(argv[3], "on") == 0 ||
+	    strcmp(argv[3], "off") == 0))
+		cmd_adapter_ssp(strcmp(argv[3], "on") == 0);
 	else if (strcmp(argv[1], "refresh") == 0 && (argc == 2 ||
 	    (argc == 3 && strcmp(argv[2], "resume") == 0)))
 		cmd_refresh(argc == 3 ? "resume" : "adapters");

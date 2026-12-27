@@ -492,6 +492,7 @@ adapter_nvl(const struct daemon_adapter *a)
 	client_clean_name((const uint8_t *)a->name, strlen(a->name), name);
 	nvlist_add_string(nvl, "name", name);
 	nvlist_add_bool(nvl, "on", a->on);
+	nvlist_add_bool(nvl, "ssp", !a->ssp_off);	/* G2b2b, D165 */
 	nvlist_add_bool(nvl, "default", true);	/* the only one (D123) */
 	return (nvl);
 }
@@ -532,7 +533,8 @@ static const struct op ops[] = {
 	/* No default until Phase 3 (D123). */
 	{ "adapter-set", CONTROL, { { "adapter", NV_TYPE_STRING, false },
 	    { "on", NV_TYPE_BOOL, false },
-	    { "name", NV_TYPE_STRING, false } } },
+	    { "name", NV_TYPE_STRING, false },
+	    { "ssp", NV_TYPE_BOOL, false } } },
 	{ "refresh", CONTROL, { { "reason", NV_TYPE_STRING, true } } },
 };
 
@@ -753,8 +755,9 @@ op_pair(struct clients *c, struct client *cl, uint64_t id,
 		reply(c, cl, id, "limit");
 		return;
 	}
-	error = daemon_pair(c->d, r->num, dev,
+	error = daemon_pair_entering(c->d, r->num, dev,
 	    nvlist_get_bool(nvl, "can-show"),
+	    nvlist_get_bool(nvl, "can-enter"),
 	    nvlist_exists_bool(nvl, "agreed") &&
 	    nvlist_get_bool(nvl, "agreed"));
 	if (error != 0) {
@@ -847,6 +850,23 @@ op_adapter_set(struct clients *c, struct client *cl, uint64_t id,
 	    nvlist_get_string(nvl, "name") : NULL;
 	on = nvlist_exists_bool(nvl, "on") ?
 	    nvlist_get_bool(nvl, "on") : -1;
+	/* `ssp` is set alone, saved (G2b2b, D165). */
+	if (nvlist_exists_bool(nvl, "ssp")) {
+		if (n != NULL || on != -1) {
+			reply(c, cl, id, "bad-request");
+			return;
+		}
+		if ((r = req_new(c, cl, id, R_ADAPTER)) == NULL) {
+			reply(c, cl, id, "limit");
+			return;
+		}
+		if (daemon_adapter_ssp(c->d, r->num,
+		    nvlist_get_bool(nvl, "ssp")) != 0) {
+			r->used = false;
+			reply(c, cl, id, "failed");
+		}
+		return;
+	}
 	if (n == NULL && on == -1) {
 		reply(c, cl, id, "bad-request");	/* nothing to set */
 		return;
@@ -864,6 +884,39 @@ op_adapter_set(struct clients *c, struct client *cl, uint64_t id,
 		r->used = false;
 		reply(c, cl, id, "failed");
 	}
+}
+
+/*
+ * The answer to an enter-pin question (G2b2b, D165): `code`, 1 to 16
+ * octets, or `accept` false to refuse.  Other questions wait for none.
+ */
+static void
+op_answer(struct clients *c, struct client *cl, uint64_t id,
+    const nvlist_t *nvl)
+{
+	struct req *r;
+	const char *pin = NULL;
+	size_t len = 0;
+
+	r = req_by_id(cl, nvlist_get_number(nvl, "request"));
+	if (r == NULL || r->kind != R_PAIR) {
+		reply(c, cl, id, "bad-request");
+		return;
+	}
+	if (nvlist_exists_string(nvl, "code")) {
+		pin = nvlist_get_string(nvl, "code");
+		len = strlen(pin);
+		if (len < 1 || len > 16) {
+			reply(c, cl, id, "bad-request");
+			return;
+		}
+	} else if (!nvlist_exists_bool(nvl, "accept") ||
+	    nvlist_get_bool(nvl, "accept")) {
+		reply(c, cl, id, "bad-request");
+		return;
+	}
+	reply(c, cl, id, daemon_pin(c->d, r->num, pin, len) == 0 ? "ok" :
+	    "bad-request");
 }
 
 static void
@@ -977,7 +1030,7 @@ request(struct clients *c, struct client *cl, const uint8_t *buf, size_t len)
 	} else if (strcmp(op->name, "pair") == 0)
 		op_pair(c, cl, id, nvl);
 	else if (strcmp(op->name, "answer") == 0)
-		reply(c, cl, id, "bad-request");  /* no question waits */
+		op_answer(c, cl, id, nvl);
 	else if (strcmp(op->name, "forget") == 0)
 		op_device(c, cl, id, nvl, R_FORGET);
 	else if (strcmp(op->name, "connect") == 0)
@@ -1262,8 +1315,19 @@ clients_event(void *arg, const struct daemon_event *ev)
 			}
 		break;
 	case DAEMON_QUESTION:
-		if ((r = req_by_num(c, ev->req, &cl)) == NULL ||
-		    ev->question != ENGINE_Q_SHOW_CODE)
+		if ((r = req_by_num(c, ev->req, &cl)) == NULL)
+			break;
+		if (ev->question == ENGINE_Q_ENTER_PIN) {
+			nvl = nvlist_create(0);
+			nvlist_add_string(nvl, "event", "question");
+			nvlist_add_number(nvl, "id", r->id);
+			nvlist_add_string(nvl, "kind", "enter-pin");
+			nvlist_add_number(nvl, "seconds",
+			    ev->seconds > 0 ? (uint64_t)ev->seconds : 0);
+			queue(c, cl, nvl, false);	/* never dropped */
+			break;
+		}
+		if (ev->question != ENGINE_Q_SHOW_CODE)
 			break;
 		{
 			char code[8];

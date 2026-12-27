@@ -1434,7 +1434,52 @@ ATF_TC_BODY(adapter_text, tc)
 		ATF_CHECK_EQ_MSG(0x55, b.name[0], "bad[%zu] changed it", i);
 	}
 	ATF_CHECK_EQ(DEVICE_STORE_NEWER, device_store_adapter_parse(
-	    "bluetooth-adapter 1\nwhatever\n", 29, &b, NULL));
+	    "bluetooth-adapter 2\nwhatever\n", 29, &b, NULL));
+}
+
+/* G2b2b: `ssp off`, and with it version 1; version 0 without it. */
+ATF_TC_WITHOUT_HEAD(adapter_ssp);
+ATF_TC_BODY(adapter_ssp, tc)
+{
+	static const char *const bad[] = {
+		"bluetooth-adapter 0\nssp off\nend\n",	/* not in 0 */
+		"bluetooth-adapter 1\nssp on\nend\n",
+		"bluetooth-adapter 1\nssp off\nssp off\nend\n",
+		"bluetooth-adapter 1\nssp\nend\n",
+		"bluetooth-adapter 1\nwhatever\nend\n",
+	};
+	struct device_store_adapter a, b;
+	char buf[DEVICE_STORE_FILE_MAX];
+	size_t i;
+	int len;
+
+	memset(&a, 0, sizeof(a));
+	a.ssp_off = 1;
+	len = device_store_adapter_format(&a, buf, sizeof(buf));
+	ATF_REQUIRE(len > 0);
+	buf[len] = '\0';
+	ATF_CHECK_STREQ("bluetooth-adapter 1\nssp off\nend\n", buf);
+	memset(&b, 0, sizeof(b));
+	ATF_REQUIRE_EQ(0, device_store_adapter_parse(buf, len, &b, NULL));
+	ATF_CHECK(b.ssp_off);
+	memcpy(a.name, "Desk", 4);
+	a.name_len = 4;
+	len = device_store_adapter_format(&a, buf, sizeof(buf));
+	ATF_REQUIRE(len > 0);
+	buf[len] = '\0';
+	ATF_CHECK_STREQ("bluetooth-adapter 1\nname Desk\nssp off\nend\n",
+	    buf);
+	memset(&b, 0, sizeof(b));
+	ATF_REQUIRE_EQ(0, device_store_adapter_parse(buf, len, &b, NULL));
+	ATF_CHECK(b.ssp_off && b.name_len == 4);
+	/* A version 1 file without it is read too: on. */
+	ATF_REQUIRE_EQ(0, device_store_adapter_parse(
+	    "bluetooth-adapter 1\nend\n", 24, &b, NULL));
+	ATF_CHECK(!b.ssp_off);
+	for (i = 0; i < nitems(bad); i++)
+		ATF_CHECK_EQ_MSG(DEVICE_STORE_DAMAGED,
+		    device_store_adapter_parse(bad[i], strlen(bad[i]), &b,
+		    NULL), "bad[%zu]", i);
 }
 
 /* Task E6b: the adapter's file saved and read, as section 4 says. */
@@ -1513,7 +1558,7 @@ ATF_TC_BODY(adapter_files, tc)
 	ATF_CHECK(!exists(dirfd, "adapter"));
 	ATF_CHECK(exists(dirfd, "adapter.damaged"));
 	/* A newer version's: left alone. */
-	put_file(dirfd, "adapter", "bluetooth-adapter 1\nname X\nend\n", 31,
+	put_file(dirfd, "adapter", "bluetooth-adapter 2\nname X\nend\n", 31,
 	    0600);
 	memset(&L, 0, sizeof(L));
 	ATF_CHECK_EQ(DEVICE_STORE_NEWER, device_store_adapter_load(dirfd,
@@ -1528,6 +1573,7 @@ ATF_TC_BODY(adapter_files, tc)
 
 ATF_TP_ADD_TCS(tp)
 {
+	ATF_TP_ADD_TC(tp, adapter_ssp);
 
 	ATF_TP_ADD_TC(tp, round_trip_all_lines);
 	ATF_TP_ADD_TC(tp, exact_text);

@@ -66,6 +66,7 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	OP_DISCONNECT		OPCODE(OGF_LINK, 0x0006)	/* 7.1.6 */
 #define	OP_KEY_REPLY		OPCODE(OGF_LINK, 0x000b)	/* 7.1.10 */
 #define	OP_KEY_NEG		OPCODE(OGF_LINK, 0x000c)	/* 7.1.11 */
+#define	OP_PIN_REPLY		OPCODE(OGF_LINK, 0x000d)	/* 7.1.12 */
 #define	OP_PIN_NEG		OPCODE(OGF_LINK, 0x000e)	/* 7.1.13 */
 #define	OP_AUTH			OPCODE(OGF_LINK, 0x0011)	/* 7.1.15 */
 #define	OP_ENCRYPT		OPCODE(OGF_LINK, 0x0013)	/* 7.1.16 */
@@ -175,6 +176,7 @@ struct classic {
 	uint32_t		 start_req;
 	bool			 ready;
 	bool			 ssp_off;	/* read as off: to be written */
+	bool			 ssp_unwanted;	/* set off (G2b2b, D165) */
 	bool			 scan_known;	/* scan read, to be put back */
 	uint8_t			 scan;		/* Scan_Enable as it was */
 
@@ -199,7 +201,8 @@ struct classic {
 	uint32_t		 preq, pdev;
 	uint8_t			 paddr[6];
 	uint16_t		 handle;	/* in P_AUTH and P_CLOSE */
-	bool			 asking;	/* User Confirmation unanswered */
+	bool			 asking;	/* a question unanswered */
+	uint16_t		 ask_neg;	/* its Negative Reply */
 	bool			 keyed;		/* the key was given */
 	int			 perror;	/* the first failure seen */
 	uint64_t		 deadline;	/* in P_AUTH, P_CLOSE */
@@ -334,8 +337,15 @@ setup_done(void *arg, int error, uint8_t status, const uint8_t *ret,
 	case S_SSP:
 		c->ssp_off = false;
 		if (ok && len >= 2 && ret[1] <= 1) {
-			if (ret[1] == 0)
+			if (ret[1] == 0 && c->ssp_unwanted)
+				log_msg(LOG_INFO, "classic: Secure Simple "
+				    "Pairing left off, as set: PIN pairing");
+			else if (ret[1] == 0)
 				c->ssp_off = true;
+			else if (c->ssp_unwanted)
+				log_msg(LOG_NOTICE, "classic: Secure Simple "
+				    "Pairing is set off, but on in the adapter "
+				    "until it is reset");
 			else
 				log_msg(LOG_INFO, "classic: Secure Simple "
 				    "Pairing is on in the adapter");
@@ -778,7 +788,7 @@ pair_close(struct classic *c, int result)
 	uint8_t p[3];
 
 	if (c->asking) {
-		send_addr(c, OP_CONFIRM_NEG, c->paddr);
+		send_addr(c, c->ask_neg, c->paddr);
 		c->asking = false;
 	}
 	c->perror = result;
@@ -1108,6 +1118,7 @@ on_confirm_req(struct classic *c, const uint8_t *p, size_t len)
 		return;
 	}
 	c->asking = true;
+	c->ask_neg = OP_CONFIRM_NEG;
 	c->ask_until = NOW() + ANSWER_SECONDS * 1000;
 	memset(&e, 0, sizeof(e));
 	e.kind = ENGINE_NEEDS_AGREEMENT;
@@ -1117,7 +1128,35 @@ on_confirm_req(struct classic *c, const uint8_t *p, size_t len)
 	queue(c, &e);
 }
 
-/* Methods G2b2a does not offer: a PIN, a passkey, out-of-band data. */
+/* PIN Code Request (7.7.22) during our pairing: asked (G2b2b, D165). */
+static void
+on_pin_req(struct classic *c, const uint8_t *p, size_t len)
+{
+	struct engine_event e;
+
+	if (len != 6)
+		return;
+	if (c->ps != P_AUTH || memcmp(c->paddr, p, 6) != 0 || c->asking) {
+		log_msg(LOG_INFO, "classic: %s device asked for a PIN outside "
+		    "a pairing: declined", known(c, p) ? "a paired" :
+		    "an unknown");
+		send_addr(c, OP_PIN_NEG, p);
+		return;
+	}
+	c->asking = true;
+	c->ask_neg = OP_PIN_NEG;
+	c->ask_until = NOW() + ANSWER_SECONDS * 1000;
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_QUESTION;
+	e.req = c->preq;
+	e.dev = c->pdev;
+	e.question = ENGINE_Q_ENTER_PIN;
+	e.seconds = ANSWER_SECONDS;
+	queue(c, &e);
+	rearm(c);
+}
+
+/* Methods not offered: a passkey, out-of-band data. */
 static void
 on_refused(struct classic *c, uint16_t op, const uint8_t *p, size_t len,
     const char *what)
@@ -1183,7 +1222,7 @@ pair_timer(struct classic *c)
 		return;
 	now = NOW();
 	if (c->asking && now >= c->ask_until) {
-		send_addr(c, OP_CONFIRM_NEG, c->paddr);
+		send_addr(c, c->ask_neg, c->paddr);
 		c->asking = false;
 		fail_once(c, ETIMEDOUT);
 	}
@@ -1238,7 +1277,7 @@ on_event(void *arg, uint8_t code, const uint8_t *p, size_t len)
 		on_confirm_req(c, p, len);
 		break;
 	case EV_PIN_REQ:
-		on_refused(c, OP_PIN_NEG, p, len, "a PIN");
+		on_pin_req(c, p, len);
 		break;
 	case EV_PASSKEY_REQ:
 		on_refused(c, OP_PASSKEY_NEG, p, len, "a passkey");
@@ -1441,7 +1480,8 @@ int
 classic_answer(struct classic *c, uint32_t req, bool yes)
 {
 
-	if (c->ps != P_AUTH || req != c->preq || !c->asking)
+	if (c->ps != P_AUTH || req != c->preq || !c->asking ||
+	    c->ask_neg != OP_CONFIRM_NEG)
 		return (ENOENT);
 	c->asking = false;
 	if (yes)
@@ -1452,6 +1492,39 @@ classic_answer(struct classic *c, uint32_t req, bool yes)
 	}
 	rearm(c);
 	return (0);
+}
+
+int
+classic_pin(struct classic *c, uint32_t req, const char *pin, size_t len)
+{
+	uint8_t q[6 + 1 + 16];
+
+	if (c->ps != P_AUTH || req != c->preq || !c->asking ||
+	    c->ask_neg != OP_PIN_NEG)
+		return (ENOENT);
+	if (len > 16)
+		return (EINVAL);
+	c->asking = false;
+	if (pin == NULL || len == 0) {
+		send_addr(c, OP_PIN_NEG, c->paddr);
+		fail_once(c, EPERM);
+	} else {
+		/* 7.1.12: BD_ADDR, PIN_Code_Length, PIN_Code (16 octets) */
+		memset(q, 0, sizeof(q));
+		memcpy(q, c->paddr, 6);
+		q[6] = (uint8_t)len;
+		memcpy(q + 7, pin, len);
+		(void)hci_cmd(c->hci, OP_PIN_REPLY, q, sizeof(q), ignored, c);
+		explicit_bzero(q, sizeof(q));
+	}
+	rearm(c);
+	return (0);
+}
+
+void
+classic_ssp(struct classic *c, bool on)
+{
+	c->ssp_unwanted = !on;
 }
 
 int

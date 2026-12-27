@@ -71,6 +71,7 @@
 #define	OP_DISCONNECT	OP(0x01, 0x0006)	/* 7.1.6 */
 #define	OP_KEY_REPLY	OP(0x01, 0x000b)	/* 7.1.10 */
 #define	OP_KEY_NEG	OP(0x01, 0x000c)	/* 7.1.11 */
+#define	OP_PIN_REPLY	OP(0x01, 0x000d)	/* 7.1.12 */
 #define	OP_PIN_NEG	OP(0x01, 0x000e)	/* 7.1.13 */
 #define	OP_AUTH		OP(0x01, 0x0011)	/* 7.1.15 */
 #define	OP_IO_REPLY	OP(0x01, 0x002b)	/* 7.1.29 */
@@ -1070,7 +1071,6 @@ ATF_TC_BODY(pair_unsupported, tc)
 {
 	struct classic *c = start();
 	static const struct { uint8_t code; uint16_t op; } m[] = {
-		{ EV_PIN, OP_PIN_NEG },
 		{ EV_PASSKEY, OP_PASSKEY_NEG },
 		{ EV_OOB, OP_OOB_NEG },
 	};
@@ -1482,8 +1482,137 @@ ATF_TC_BODY(secure_not_pairing, tc)
 	classic_free(c);
 }
 
+/* --- PIN pairing and the SSP setting (G2b2b, D165) --- */
+
+/* Link Key Request declined, then a PIN Code Request: the question. */
+static void
+to_pin(struct classic *c, uint32_t req)
+{
+	const struct engine_event *e;
+
+	addr_ev(c, EV_KEY_REQ, spk);
+	reply_cmd(c, OP_KEY_NEG, spk, 6);
+	addr_ev(c, EV_PIN, spk);
+	if ((e = ev(ENGINE_QUESTION)) != NULL) {
+		ATF_CHECK_EQ(e->req, req);
+		ATF_CHECK_EQ(e->dev, PDEV);
+		ATF_CHECK_EQ(e->question, ENGINE_Q_ENTER_PIN);
+		ATF_CHECK(e->seconds > 0 && e->seconds < 30);
+	}
+	no_command();
+}
+
+/* The PIN sent as 7.1.12 says: BD_ADDR, length, 16 octets, padded. */
+static void
+pin_sent(struct classic *c, const char *pin)
+{
+	uint8_t p[32];
+	size_t n = strlen(pin);
+
+	ATF_REQUIRE_EQ(cmd(OP_PIN_REPLY, p), 23);
+	ATF_CHECK(memcmp(p, spk, 6) == 0);
+	ATF_CHECK_EQ(p[6], n);
+	ATF_CHECK(memcmp(p + 7, pin, n) == 0);
+	for (; n < 16; n++)
+		ATF_CHECK_EQ(p[7 + n], 0);
+	complete(c, OP_PIN_REPLY, 0);
+}
+
+ATF_TC_WITHOUT_HEAD(pin_ok);
+ATF_TC_BODY(pin_ok, tc)
+{
+	struct classic *c = start();
+	const struct engine_event *e;
+
+	to_auth(c, 5, 0x01, 0);
+	to_pin(c, 5);
+	ATF_CHECK_EQ(classic_answer(c, 5, true), ENOENT);  /* not a yes/no */
+	ATF_CHECK_EQ(classic_pin(c, 6, "0000", 4), ENOENT);
+	ATF_CHECK_EQ(classic_pin(c, 5, "0000", 4), 0);
+	pin_sent(c, "0000");
+	ATF_CHECK_EQ(classic_pin(c, 5, "0000", 4), ENOENT);	/* once */
+	key_ev(c, 0x77, 0x00);			/* a combination key */
+	if ((e = ev(ENGINE_KEYS)) != NULL) {
+		ATF_CHECK(e->keys.has_link);
+		ATF_CHECK_EQ(e->keys.link_type, 0x00);
+	}
+	auth_ev(c, 0);
+	closed(c);
+	done_ev(5, 0);
+	/* 16 characters, the most */
+	to_auth(c, 6, 0x01, 0);
+	to_pin(c, 6);
+	ATF_CHECK_EQ(classic_pin(c, 6, "0123456789abcdefX", 17), EINVAL);
+	ATF_CHECK_EQ(classic_pin(c, 6, "0123456789abcdef", 16), 0);
+	pin_sent(c, "0123456789abcdef");
+	key_ev(c, 0x77, 0x00);
+	(void)ev(ENGINE_KEYS);
+	auth_ev(c, 0);
+	closed(c);
+	done_ev(6, 0);
+	no_more_events();
+	classic_free(c);
+}
+
+/* Refused, not answered in time, cancelled: the Negative Reply. */
+ATF_TC_WITHOUT_HEAD(pin_failed);
+ATF_TC_BODY(pin_failed, tc)
+{
+	struct classic *c = start();
+
+	to_auth(c, 5, 0x01, 0);
+	to_pin(c, 5);
+	ATF_CHECK_EQ(classic_pin(c, 5, NULL, 0), 0);
+	reply_cmd(c, OP_PIN_NEG, spk, 6);
+	auth_ev(c, 0x05);
+	closed(c);
+	done_ev(5, EPERM);
+	to_auth(c, 6, 0x01, 0);
+	to_pin(c, 6);
+	now_ms += 26000;
+	classic_run(c);
+	reply_cmd(c, OP_PIN_NEG, spk, 6);
+	auth_ev(c, 0x05);
+	closed(c);
+	done_ev(6, ETIMEDOUT);
+	to_auth(c, 7, 0x01, 0);
+	to_pin(c, 7);
+	ATF_CHECK_EQ(classic_cancel(c, 7), 0);
+	reply_cmd(c, OP_PIN_NEG, spk, 6);	/* the question first */
+	ATF_REQUIRE_EQ(cmd(OP_DISCONNECT, NULL), 3);
+	classic_free(c);
+}
+
+/* Set off: not written, read off or on. */
+ATF_TC_WITHOUT_HEAD(setup_ssp_unwanted);
+ATF_TC_BODY(setup_ssp_unwanted, tc)
+{
+	struct classic *c;
+	char buf[2048];
+	int i;
+
+	log_begin();
+	for (i = 0; i < 2; i++) {
+		c = start_only();
+		classic_ssp(c, false);
+		complete2(c, OP_SSP_READ, 0, (uint8_t)i);
+		inquiry_mode(c);		/* no Scan_Enable, no write */
+		complete(c, OP_INQ_MODE, 0);
+		done_ev(1, 0);
+		no_command();
+		classic_free(c);
+		no_more_events();
+	}
+	log_end(buf, sizeof(buf));
+	ATF_CHECK(strstr(buf, "left off, as set") != NULL);
+	ATF_CHECK(strstr(buf, "until it is reset") != NULL);
+}
+
 ATF_TP_ADD_TCS(tp)
 {
+	ATF_TP_ADD_TC(tp, pin_ok);
+	ATF_TP_ADD_TC(tp, pin_failed);
+	ATF_TP_ADD_TC(tp, setup_ssp_unwanted);
 	ATF_TP_ADD_TC(tp, secure_ok);
 	ATF_TP_ADD_TC(tp, secure_none);
 	ATF_TP_ADD_TC(tp, secure_failed);

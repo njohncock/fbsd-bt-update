@@ -217,6 +217,7 @@ ssize_t	device_store_cache_load(int dirfd, uid_t uid,
 struct device_store_adapter {
 	uint8_t		name[DEVICE_STORE_NAME_MAX];	/* any octets */
 	size_t		name_len;			/* 0: none */
+	uint8_t		ssp_off;	/* `ssp off`, version 1 (G2b2b) */
 };
 
 int	device_store_adapter_format(const struct device_store_adapter *a,

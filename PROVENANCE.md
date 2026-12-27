@@ -6155,6 +6155,42 @@ steps of 4. We never sent a RegisterNotification, so these responses
 were unasked. No PASS THROUGH; no message closed the channel; the probe
 stopped at 16:07:33, `virtual_oss` stopped with `kill`.
 
+#### K298. G2b2b: PIN pairing and switchable SSP, the code (2026-12-27, Tested with the simulated adapter only)
+As D165. Core v7.0 Vol 4 Part E 7.1.12 (PIN Code Request Reply, OCF
+0x000D: BD_ADDR, PIN_Code_Length 0x01 to 0x10, PIN_Code 16 octets),
+7.1.13 (its Negative Reply) and 7.7.22 (PIN Code Request event) looked
+up. `classic.c`: a PIN Code Request during our pairing becomes the
+question ENGINE_Q_ENTER_PIN (25 s, as the confirmation); `classic_pin()`
+sends the PIN, zero-padded to 16 octets and wiped from the stack after,
+or the Negative Reply on no PIN, on time running out or on a cancel. The
+pending question's Negative Reply is now kept per question, so that the
+confirmation's and the PIN's are not mixed up. A PIN Code Request outside
+our pairing is declined and logged, as K292. `classic_ssp()` set off: the
+mode is read and not written, logged "left off, as set", or if the
+adapter has it on already, "on in the adapter until it is reset". The
+daemon gives the saved setting to each new Classic engine, passes the
+question only to a client that said `can-enter`, and otherwise refuses
+the PIN at once, logged; `daemon_pin()` routes the answer. The adapter
+file gains `ssp off`, written only then, with format version 1; version
+0 is written otherwise, so that an older `bluetoothd` keeps reading it,
+and a version 1 file without the line is read as on. Saving the adapter's
+name now keeps the setting. The client protocol gains the `enter-pin`
+question, `answer` with `code` (1 to 16 octets) or `accept` false, the
+`ssp` key of `adapter-set`, given alone, and `ssp` in adapters. `btctl`:
+`pair ... --pin PIN`, a typed PIN when the device asks and `--pin` was
+not given (an empty line refuses), `adapter ssp on|off`, and
+"(Secure Simple Pairing off)" in `btctl adapters`; it now always says
+`can-enter`. Tests: 3 Classic tests (a PIN of 4 and of 16 characters, 17
+refused; refused, timed out, cancelled; the setting off with the mode off
+and on), 1 store test, 2 daemon tests (question and answer, a client
+without `can-enter`; the setting saved, kept with the name, and given
+after a restart), and client checks of the question, the answer's
+checks and `ssp`; three older tests that used version 1 as "a newer
+version" now use 2. 297 of 298 pass, plain and under ASan and UBSan with
+no reports (`sandbox_test:drop` skipped as always); `btctl` only
+compiled. Not yet run on the laptop. Not handled: the packed message that
+carries the PIN to `bluetoothd` is freed without being wiped.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

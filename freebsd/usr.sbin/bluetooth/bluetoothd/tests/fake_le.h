@@ -114,6 +114,9 @@ struct fake {
 	uint8_t			classic_pair_addr[6];
 	int			nclassic_answer;
 	bool			classic_answer_yes;
+	int			nclassic_pin;		/* G2b2b */
+	char			classic_pin[17];	/* "" if refused */
+	int			classic_ssp;	/* -1 not said, 0, 1 */
 	int			nclassic_cancel;
 	int			nclassic_keys;
 	size_t			classic_nkeys;

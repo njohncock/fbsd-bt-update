@@ -138,7 +138,7 @@ lists, then apply events.
 
 | `op` | Level | Keys | Effect |
 | --- | --- | --- | --- |
-| `adapter-set` | Control | [`adapter`, `on`, `default`, `name`] | Changes what is given; at least one key |
+| `adapter-set` | Control | [`adapter`, `on`, `default`, `name`] or [`adapter`, `ssp`] | Changes what is given; at least one key |
 | `refresh` | Control | `reason`: `adapters` or `resume` | Checks the adapter at once; for `devd` rules through `btctl` |
 
 - **`on`** false turns the adapter off until `bluetoothd` restarts; a
@@ -148,6 +148,10 @@ lists, then apply events.
   `adapter-off`; the adapter connects to no device and every link is
   ended, so Bluetooth keyboards and mice stop. On sets the reconnect list
   again. Off stays off when the adapter goes and comes back.
+- **`ssp`** (task G2b2b, D165), given alone, saves whether Secure Simple
+  Pairing is turned on, from the next start of the Classic engine. Off,
+  Classic devices pair with a PIN (`enter-pin`); a mode already on stays
+  on until the adapter is reset.
 - **`name`** is the name devices that connect are given (D84). It is cleaned
   as names are (section 4), saved, and wins over `local_name` in
   `/etc/bluetooth`; an empty one removes it, and `local_name`, else
@@ -290,7 +294,7 @@ the user has to start; it must never do that by itself.
 | `lost` | A slow client | `count` |
 
 An **adapter** is `address`, `unit` (such as `ubt0`), `name`, `on`,
-`default`. A **device** is `device`, `adapter`, `name`, [`alias`], `address`,
+`ssp` (G2b2b), `default`. A **device** is `device`, `adapter`, `name`, [`alias`], `address`,
 `kind`, `transport`, [`class`], `paired`, `connected`, `reconnect`,
 [`abilities`], [`battery`].
 
@@ -381,7 +385,7 @@ None of the first six needs an adapter.
 | First working mouse | `hello`, `devices`, `scan`, `pair`, `answer`, `forget`, `watch` (D88); the `show-code` question, from tasks C4 and C7, which pairs keyboards (K160); root only |
 | Phase 2a | Everything else, except the parts below |
 | Phase 2b | `compare`, `enter-code`; the `gatt-` requests; `battery`; `connect` without pairing, for a device only found (D121) |
-| Phase 3 | `pair-incoming`, `enter-pin`, `incoming`; `adapter-set default`, with several adapters (D123) |
+| Phase 3 | `enter-pin` and `adapter-set ssp` (task G2b2b, D165); `pair-incoming`, `incoming`; `adapter-set default`, with several adapters (D123) |
 
 **Open, but blocking nothing:** whether to offer a small C library, so that
 other programs need not write the message handling themselves; and how

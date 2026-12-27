@@ -104,9 +104,10 @@ enum engine_event_kind {
 	ENGINE_CACHE,		/* dev: its cache changed; le_cache_get() */
 };
 
-/* docs/client.md, section 6; only show-code for now. */
+/* docs/client.md, section 6; show-code and enter-pin for now. */
 enum engine_question {
 	ENGINE_Q_SHOW_CODE,	/* the user types code on the device */
+	ENGINE_Q_ENTER_PIN,	/* the user gives a PIN, Classic (G2b2b) */
 };
 
 struct engine_found {
