@@ -56,6 +56,8 @@
 #include "priv.h"
 #include "le_impl.h"
 
+/* --- The end of a pairing --- */
+
 /* The pairing request ends; reason and remote for a Pairing Failed. */
 void
 le_pair_done(struct le *l, struct conn *c, int error, uint8_t reason,
@@ -77,7 +79,7 @@ le_pair_done(struct le *l, struct conn *c, int error, uint8_t reason,
 	c->waiting = c->refused = false;
 }
 
-/* --- Pairing (task C4), through le_pairing.c --- */
+/* --- What le_pairing.c asks of the engine --- */
 
 static int
 p_send(void *arg, const uint8_t *pdu, size_t len)
@@ -255,6 +257,8 @@ pc_new(struct le *l, struct conn *c)
 	    c->d.addr_type, c->d.addr));
 }
 
+/* --- A pairing's course --- */
+
 /*
  * Ends a running pairing at once: Pairing Failed (Vol 3 Part H, 3.5.5),
  * then a fresh pairing state, since le_pairing_reject() can stop one only
@@ -357,6 +361,8 @@ smp_input(struct le *l, struct conn *c)
 	}
 	explicit_bzero(b, sizeof(b));
 }
+
+/* --- Calls --- */
 
 int
 le_pair(struct le *l, uint32_t req, const struct engine_device *d,

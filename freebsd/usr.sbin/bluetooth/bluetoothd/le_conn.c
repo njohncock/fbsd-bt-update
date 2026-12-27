@@ -56,7 +56,27 @@
 #include "priv.h"
 #include "le_impl.h"
 
-static void	gatt_link(struct le *l, struct conn *c);
+/* --- A connection's record --- */
+
+struct conn *
+conn_new(struct le *l, const struct engine_device *d, uint32_t req)
+{
+	size_t i;
+
+	for (i = 0; i < LE_CONNS_MAX; i++)
+		if (!l->conns[i].used)
+			break;
+	if (i == LE_CONNS_MAX)
+		return (NULL);
+	memset(&l->conns[i], 0, sizeof(l->conns[i]));
+	l->conns[i].used = true;
+	l->conns[i].id = ++l->next_id;
+	l->conns[i].l = l;
+	l->conns[i].d = *d;
+	l->conns[i].smp = l->conns[i].att = -1;
+	l->conns[i].req = req;
+	return (&l->conns[i]);
+}
 
 /*
  * The channels are closed first, so that hogp.c and gatt.c find the
@@ -98,64 +118,12 @@ conn_fail(struct le *l, struct conn *c, int error)
 	le_pair_done(l, c, error, 0, false);
 }
 
-/* LE Enable Encryption [v1] with the saved key (7.8.24). */
-static void
-encrypt(struct le *l, struct conn *c)
+bool
+device_ok(const struct engine_device *d)
 {
-	ng_hci_le_start_encryption_cp cp;
-	int error;
-
-	memset(&cp, 0, sizeof(cp));
-	cp.connection_handle = htole16(c->handle);
-	memcpy(&cp.random_number, c->d.key.rand, sizeof(cp.random_number));
-	cp.encrypted_diversifier = htole16(c->d.key.ediv);
-	memcpy(cp.long_term_key, c->d.key.ltk, sizeof(cp.long_term_key));
-	error = command(l, X_ENC, 0, c->id, NG_HCI_OPCODE(NG_HCI_OGF_LE,
-	    NG_HCI_OCF_LE_START_ENCRYPTION), &cp, sizeof(cp));
-	explicit_bzero(&cp, sizeof(cp));
-	if (error != 0) {
-		conn_done(l, c, error);
-		return;
-	}
-	c->state = C_ENCRYPTING;
-	c->enc_due = le_pairing_now() + LE_ENC_TIMEOUT;
+	return (d->dev != 0 && d->addr_type <= ENGINE_ADDR_RANDOM &&
+	    (!d->key.present || (d->key.size >= 7 && d->key.size <= 16)));
 }
-
-/*
- * HCI_Disconnect (Vol 4 Part E, 7.1.6), Remote User Terminated: the
- * kernel ends only a link it made itself once its channels close
- * (ng_l2cap_con_unref()); one the controller made from the auto-connect
- * list stays up.
- */
-static void
-hang_up(struct le *l, struct conn *c)
-{
-	ng_hci_discon_cp cp;
-
-	cp.con_handle = htole16(c->handle);
-	cp.reason = ERR_USER_ENDED;
-	if (command(l, X_DISCON, 0, 0, NG_HCI_OPCODE(NG_HCI_OGF_LINK_CONTROL,
-	    NG_HCI_OCF_DISCON), &cp, sizeof(cp)) != 0)
-		log_msg(LOG_WARNING, "le: link not ended");
-}
-
-/*
- * No Encryption Change by LE_ENC_TIMEOUT (K226): the connect fails and
- * the link is ended, as it is in an unknown state; its Disconnection
- * Complete is the usual one.
- */
-static void
-enc_timeout(struct le *l, struct conn *c)
-{
-	log_msg(LOG_NOTICE, "le: device %u: no answer to encryption",
-	    c->d.dev);
-	c->state = C_LINKED;
-	c->enc_due = 0;
-	hang_up(l, c);
-	conn_done(l, c, ETIMEDOUT);
-}
-
-/* --- Connections --- */
 
 static int
 peer_type(uint8_t addr_type)
@@ -163,6 +131,8 @@ peer_type(uint8_t addr_type)
 	return (addr_type == ENGINE_ADDR_RANDOM ? PRIV_PEER_LE_RANDOM :
 	    PRIV_PEER_LE_PUBLIC);
 }
+
+/* --- Its ATT and SMP channels --- */
 
 static void
 watch_write(struct le *l, int fd)
@@ -195,24 +165,145 @@ open_channels(struct le *l, struct conn *c, bool encrypted)
 	return (0);
 }
 
-struct conn *
-conn_new(struct le *l, const struct engine_device *d, uint32_t req)
+/* A channel's connect has finished, one way or the other. */
+void
+channel_ready(struct le *l, int fd)
 {
-	size_t i;
+	struct kevent k;
+	struct conn *c;
+	int error;
 
-	for (i = 0; i < LE_CONNS_MAX; i++)
-		if (!l->conns[i].used)
+	if ((c = conn_by_fd(l, fd)) == NULL)
+		return;
+	if ((error = SOCKERROR(fd)) == 0) {
+		EV_SET(&k, fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
+		(void)kevent(l->kq, &k, 1, NULL, 0, NULL);
+		if (fd == c->att) {
+			c->att_up = true;
+			if (c->state == C_SECURED)
+				hid_start(l, c);	/* it waited */
+			if (c->nlist > 0 && !c->disc)
+				disc_start(l, c);	/* so did a list */
+		}
+		return;
+	}
+	close(fd);
+	if (c->smp == fd)
+		c->smp = -1;
+	else
+		c->att = -1;
+	if (c->state == C_CONNECTING) {		/* no link came */
+		conn_fail(l, c, error);
+		conn_free(c);
+	} else
+		log_msg(LOG_WARNING, "le: a channel to device %u failed: %s",
+		    c->d.dev, strerror(error));
+}
+
+static int
+g_send(void *arg, const uint8_t *pdu, size_t len)
+{
+	struct conn *c = arg;
+
+	if (c->att < 0)
+		return (-1);
+	if (SEND(c->att, pdu, len, MSG_NOSIGNAL) != (ssize_t)len) {
+		/* gatt.c ends the bearer; say why, once (K180). */
+		log_msg(LOG_WARNING, "le: device %u: ATT send failed: %s",
+		    c->d.dev, strerror(errno));
+		return (-1);
+	}
+	return (0);
+}
+
+static const struct gatt_ops gatt_ops = { g_send, NULL };
+
+/*
+ * The GATT client, with the GAP server every Central has, from the link
+ * on.  ATT_MTU 23, the LE default (Vol 3 Part G, 5.2.1), as fbsd-ble has
+ * it; Appearance 0x0000, Generic Unknown (Assigned Numbers).
+ */
+static void
+gatt_link(struct le *l, struct conn *c)
+{
+	if ((c->gc = gatt_new(&gatt_ops, c, GATT_DEFAULT_MTU, l->name,
+	    0x0000)) == NULL)
+		log_msg(LOG_WARNING, "le: no GATT client for device %u",
+		    c->d.dev);
+}
+
+/* The ATT channel is readable: each read is one PDU. */
+void
+att_read(struct le *l, struct conn *c)
+{
+	uint8_t b[ATT_MAX_PDU + 1];
+	struct kevent k;
+	ssize_t r;
+
+	for (;;) {
+		r = recv(c->att, b, sizeof(b), MSG_DONTWAIT);
+		if (r < 0 && (errno == EAGAIN || errno == EINTR))
 			break;
-	if (i == LE_CONNS_MAX)
-		return (NULL);
-	memset(&l->conns[i], 0, sizeof(l->conns[i]));
-	l->conns[i].used = true;
-	l->conns[i].id = ++l->next_id;
-	l->conns[i].l = l;
-	l->conns[i].d = *d;
-	l->conns[i].smp = l->conns[i].att = -1;
-	l->conns[i].req = req;
-	return (&l->conns[i]);
+		if (r <= 0) {
+			EV_SET(&k, c->att, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+			(void)kevent(l->kq, &k, 1, NULL, 0, NULL);
+			break;
+		}
+		if (c->gc == NULL)
+			continue;	/* no link yet: not ours */
+		/* att.c checks each length too (rule 5). */
+		if ((size_t)r > ATT_MAX_PDU) {
+			log_msg(LOG_NOTICE, "le: ATT PDU of %zd octets from " \
+			    "device %u dropped", r, c->d.dev);
+			continue;
+		}
+		gatt_input(c->gc, b, (size_t)r);
+		if (!c->used)
+			break;
+	}
+}
+
+/* --- The link: up, encrypted, down --- */
+
+/*
+ * HCI_Disconnect (Vol 4 Part E, 7.1.6), Remote User Terminated: the
+ * kernel ends only a link it made itself once its channels close
+ * (ng_l2cap_con_unref()); one the controller made from the auto-connect
+ * list stays up.
+ */
+static void
+hang_up(struct le *l, struct conn *c)
+{
+	ng_hci_discon_cp cp;
+
+	cp.con_handle = htole16(c->handle);
+	cp.reason = ERR_USER_ENDED;
+	if (command(l, X_DISCON, 0, 0, NG_HCI_OPCODE(NG_HCI_OGF_LINK_CONTROL,
+	    NG_HCI_OCF_DISCON), &cp, sizeof(cp)) != 0)
+		log_msg(LOG_WARNING, "le: link not ended");
+}
+
+/* LE Enable Encryption [v1] with the saved key (7.8.24). */
+static void
+encrypt(struct le *l, struct conn *c)
+{
+	ng_hci_le_start_encryption_cp cp;
+	int error;
+
+	memset(&cp, 0, sizeof(cp));
+	cp.connection_handle = htole16(c->handle);
+	memcpy(&cp.random_number, c->d.key.rand, sizeof(cp.random_number));
+	cp.encrypted_diversifier = htole16(c->d.key.ediv);
+	memcpy(cp.long_term_key, c->d.key.ltk, sizeof(cp.long_term_key));
+	error = command(l, X_ENC, 0, c->id, NG_HCI_OPCODE(NG_HCI_OGF_LE,
+	    NG_HCI_OCF_LE_START_ENCRYPTION), &cp, sizeof(cp));
+	explicit_bzero(&cp, sizeof(cp));
+	if (error != 0) {
+		conn_done(l, c, error);
+		return;
+	}
+	c->state = C_ENCRYPTING;
+	c->enc_due = le_pairing_now() + LE_ENC_TIMEOUT;
 }
 
 /* The link is encrypted: tell, then set HID up. */
@@ -333,6 +424,22 @@ le_on_encryption(void *arg, uint16_t handle, uint8_t status, bool on)
 		conn_done(l, c, EIO);
 }
 
+/*
+ * No Encryption Change by LE_ENC_TIMEOUT (K226): the connect fails and
+ * the link is ended, as it is in an unknown state; its Disconnection
+ * Complete is the usual one.
+ */
+static void
+enc_timeout(struct le *l, struct conn *c)
+{
+	log_msg(LOG_NOTICE, "le: device %u: no answer to encryption",
+	    c->d.dev);
+	c->state = C_LINKED;
+	c->enc_due = 0;
+	hang_up(l, c);
+	conn_done(l, c, ETIMEDOUT);
+}
+
 void
 le_on_disconnected(void *arg, uint16_t handle, uint8_t status, uint8_t reason)
 {
@@ -351,40 +458,7 @@ le_on_disconnected(void *arg, uint16_t handle, uint8_t status, uint8_t reason)
 	conn_free(c);
 }
 
-/* A channel's connect has finished, one way or the other. */
-void
-channel_ready(struct le *l, int fd)
-{
-	struct kevent k;
-	struct conn *c;
-	int error;
-
-	if ((c = conn_by_fd(l, fd)) == NULL)
-		return;
-	if ((error = SOCKERROR(fd)) == 0) {
-		EV_SET(&k, fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
-		(void)kevent(l->kq, &k, 1, NULL, 0, NULL);
-		if (fd == c->att) {
-			c->att_up = true;
-			if (c->state == C_SECURED)
-				hid_start(l, c);	/* it waited */
-			if (c->nlist > 0 && !c->disc)
-				disc_start(l, c);	/* so did a list */
-		}
-		return;
-	}
-	close(fd);
-	if (c->smp == fd)
-		c->smp = -1;
-	else
-		c->att = -1;
-	if (c->state == C_CONNECTING) {		/* no link came */
-		conn_fail(l, c, error);
-		conn_free(c);
-	} else
-		log_msg(LOG_WARNING, "le: a channel to device %u failed: %s",
-		    c->d.dev, strerror(error));
-}
+/* --- Timers --- */
 
 /*
  * Each link's 30 s timers: pairing's (Vol 3 Part H, 3.4) and ATT's (Vol 3
@@ -448,77 +522,7 @@ conn_timeout(struct le *l)
 	return (best);
 }
 
-/* --- HID over GATT (task C5), through gatt.c and hogp.c --- */
-
-static int
-g_send(void *arg, const uint8_t *pdu, size_t len)
-{
-	struct conn *c = arg;
-
-	if (c->att < 0)
-		return (-1);
-	if (SEND(c->att, pdu, len, MSG_NOSIGNAL) != (ssize_t)len) {
-		/* gatt.c ends the bearer; say why, once (K180). */
-		log_msg(LOG_WARNING, "le: device %u: ATT send failed: %s",
-		    c->d.dev, strerror(errno));
-		return (-1);
-	}
-	return (0);
-}
-
-static const struct gatt_ops gatt_ops = { g_send, NULL };
-
-/*
- * The GATT client, with the GAP server every Central has, from the link
- * on.  ATT_MTU 23, the LE default (Vol 3 Part G, 5.2.1), as fbsd-ble has
- * it; Appearance 0x0000, Generic Unknown (Assigned Numbers).
- */
-static void
-gatt_link(struct le *l, struct conn *c)
-{
-	if ((c->gc = gatt_new(&gatt_ops, c, GATT_DEFAULT_MTU, l->name,
-	    0x0000)) == NULL)
-		log_msg(LOG_WARNING, "le: no GATT client for device %u",
-		    c->d.dev);
-}
-
-/* The ATT channel is readable: each read is one PDU. */
-void
-att_read(struct le *l, struct conn *c)
-{
-	uint8_t b[ATT_MAX_PDU + 1];
-	struct kevent k;
-	ssize_t r;
-
-	for (;;) {
-		r = recv(c->att, b, sizeof(b), MSG_DONTWAIT);
-		if (r < 0 && (errno == EAGAIN || errno == EINTR))
-			break;
-		if (r <= 0) {
-			EV_SET(&k, c->att, EVFILT_READ, EV_DELETE, 0, 0, NULL);
-			(void)kevent(l->kq, &k, 1, NULL, 0, NULL);
-			break;
-		}
-		if (c->gc == NULL)
-			continue;	/* no link yet: not ours */
-		/* att.c checks each length too (rule 5). */
-		if ((size_t)r > ATT_MAX_PDU) {
-			log_msg(LOG_NOTICE, "le: ATT PDU of %zd octets from " \
-			    "device %u dropped", r, c->d.dev);
-			continue;
-		}
-		gatt_input(c->gc, b, (size_t)r);
-		if (!c->used)
-			break;
-	}
-}
-
-bool
-device_ok(const struct engine_device *d)
-{
-	return (d->dev != 0 && d->addr_type <= ENGINE_ADDR_RANDOM &&
-	    (!d->key.present || (d->key.size >= 7 && d->key.size <= 16)));
-}
+/* --- Calls --- */
 
 int
 le_connect(struct le *l, uint32_t req, const struct engine_device *d)

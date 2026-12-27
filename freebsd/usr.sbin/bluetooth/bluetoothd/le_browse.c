@@ -58,24 +58,7 @@
 
 static void	disc_next(struct le *l, struct conn *c);
 
-/* --- The whole layout, for clients (task F6b1, D169) --- */
-
-static void
-disc_end(struct le *l, struct conn *c, int error)
-{
-	int i;
-
-	c->disc = false;
-	if (error == 0) {
-		if (++l->next_gen == 0)
-			l->next_gen = 1;
-		c->gen = l->next_gen;
-	} else
-		c->nattrs = 0;
-	for (i = 0; i < c->nlist; i++)
-		le_done(l, c->list_req[i], error);
-	c->nlist = 0;
-}
+/* --- Finding the layout --- */
 
 static int
 attr_cmp(const void *a, const void *b)
@@ -104,20 +87,20 @@ attr_add(struct conn *c, uint8_t type, uint16_t handle,
 }
 
 static void
-disc_step_done(void *arg, int error)
+disc_end(struct le *l, struct conn *c, int error)
 {
-	struct conn *c = arg;
+	int i;
 
-	if (error != 0 && c->disc_error == 0)
-		c->disc_error = error;
-	if (--c->disc_pending > 0)
-		return;
-	if (c->disc_error != 0) {
-		disc_end(c->l, c, c->disc_error == GATT_ERR_TIMEOUT ?
-		    ETIMEDOUT : c->disc_error < 0 ? ENOTCONN : EIO);
-		return;
-	}
-	disc_next(c->l, c);
+	c->disc = false;
+	if (error == 0) {
+		if (++l->next_gen == 0)
+			l->next_gen = 1;
+		c->gen = l->next_gen;
+	} else
+		c->nattrs = 0;
+	for (i = 0; i < c->nlist; i++)
+		le_done(l, c->list_req[i], error);
+	c->nlist = 0;
 }
 
 static void
@@ -151,6 +134,23 @@ disc_desc(void *arg, uint16_t handle, const struct gatt_uuid *uuid)
 	struct conn *c = arg;
 
 	(void)attr_add(c, ENGINE_ATTR_DESCRIPTOR, handle, uuid);
+}
+
+static void
+disc_step_done(void *arg, int error)
+{
+	struct conn *c = arg;
+
+	if (error != 0 && c->disc_error == 0)
+		c->disc_error = error;
+	if (--c->disc_pending > 0)
+		return;
+	if (c->disc_error != 0) {
+		disc_end(c->l, c, c->disc_error == GATT_ERR_TIMEOUT ?
+		    ETIMEDOUT : c->disc_error < 0 ? ENOTCONN : EIO);
+		return;
+	}
+	disc_next(c->l, c);
 }
 
 /*
@@ -246,40 +246,7 @@ disc_start(struct le *l, struct conn *c)
 	disc_step_done(c, 0);
 }
 
-int
-le_gatt_list(struct le *l, uint32_t req, uint32_t dev)
-{
-	struct conn *c;
-
-	if ((c = conn_by_dev(l, dev)) == NULL || c->gc == NULL ||
-	    c->state == C_CONNECTING) {
-		le_done(l, req, ENOTCONN);
-		return (0);
-	}
-	if (c->gen != 0 && !c->disc) {
-		le_done(l, req, 0);
-		return (0);
-	}
-	if (c->nlist == (int)nitems(c->list_req))
-		return (EBUSY);
-	c->list_req[c->nlist++] = req;
-	if (!c->disc && c->att_up)
-		disc_start(l, c);
-	return (0);
-}
-
-const struct engine_attr *
-le_gatt_attrs(const struct le *l, uint32_t dev, size_t *n, uint32_t *gen)
-{
-	const struct conn *c;
-
-	if ((c = conn_by_dev((struct le *)(uintptr_t)l, dev)) == NULL ||
-	    c->gen == 0 || c->disc)
-		return (NULL);
-	*n = c->nattrs;
-	*gen = c->gen;
-	return (c->attrs);
-}
+/* --- Reads and writes --- */
 
 static void
 gatt_read_done(void *arg, int error, const uint8_t *v, size_t len)
@@ -345,6 +312,43 @@ gatt_end(struct conn *c)
 			le_done(c->l, c->reads[i].req, ENOTCONN);
 			c->reads[i].req = 0;
 		}
+}
+
+/* --- Calls --- */
+
+int
+le_gatt_list(struct le *l, uint32_t req, uint32_t dev)
+{
+	struct conn *c;
+
+	if ((c = conn_by_dev(l, dev)) == NULL || c->gc == NULL ||
+	    c->state == C_CONNECTING) {
+		le_done(l, req, ENOTCONN);
+		return (0);
+	}
+	if (c->gen != 0 && !c->disc) {
+		le_done(l, req, 0);
+		return (0);
+	}
+	if (c->nlist == (int)nitems(c->list_req))
+		return (EBUSY);
+	c->list_req[c->nlist++] = req;
+	if (!c->disc && c->att_up)
+		disc_start(l, c);
+	return (0);
+}
+
+const struct engine_attr *
+le_gatt_attrs(const struct le *l, uint32_t dev, size_t *n, uint32_t *gen)
+{
+	const struct conn *c;
+
+	if ((c = conn_by_dev((struct le *)(uintptr_t)l, dev)) == NULL ||
+	    c->gen == 0 || c->disc)
+		return (NULL);
+	*n = c->nattrs;
+	*gen = c->gen;
+	return (c->attrs);
 }
 
 int

@@ -77,13 +77,6 @@ ssize_t (*le_send)(int, const void *, size_t, int) = send;
 
 static void	cmd_done(void *arg, int error, uint8_t status,
 	    const uint8_t *ret, size_t len);
-static void	on_adv(void *arg, const uint8_t *p, size_t len);
-static void	on_ext_adv(void *arg, const struct hci_ext_adv *r);
-
-static const struct hci_ops hci_ops = {
-	on_le_connected, le_on_disconnected, le_on_encryption, on_adv, NULL,
-	on_ext_adv,
-};
 
 int
 sys_sockerror(int fd)
@@ -217,34 +210,7 @@ le_rearm(struct le *l)
 	}
 }
 
-/* --- Commands --- */
-
-int
-command(struct le *l, enum ctx_kind kind, uint32_t req, uint32_t conn,
-    uint16_t opcode, const void *p, size_t len)
-{
-	struct ctx *x;
-	int error;
-
-	if ((x = calloc(1, sizeof(*x))) == NULL)
-		return (ENOMEM);
-	x->l = l;
-	x->kind = kind;
-	x->req = req;
-	x->conn = conn;
-	if ((error = hci_cmd(l->hci, opcode, p, len, cmd_done, x)) != 0)
-		free(x);
-	return (error);
-}
-
-static int
-set_mask(struct le *l, enum ctx_kind kind, uint16_t opcode, uint64_t mask)
-{
-	uint8_t p[8];
-
-	le64enc(p, mask);
-	return (command(l, kind, l->start_req, 0, opcode, p, sizeof(p)));
-}
+/* --- Connections by ID, handle, device or descriptor --- */
 
 static struct conn *
 conn_by_id(struct le *l, uint32_t id)
@@ -292,12 +258,33 @@ conn_by_fd(struct le *l, int fd)
 	return (NULL);
 }
 
-static void
-scan_end(struct le *l, int error)
+/* --- Commands, scanning and the start sequence --- */
+
+int
+command(struct le *l, enum ctx_kind kind, uint32_t req, uint32_t conn,
+    uint16_t opcode, const void *p, size_t len)
 {
-	l->scan_busy = false;
-	hci_scanning(l->hci, l->scanning);
-	le_done(l, l->scan_req, error);
+	struct ctx *x;
+	int error;
+
+	if ((x = calloc(1, sizeof(*x))) == NULL)
+		return (ENOMEM);
+	x->l = l;
+	x->kind = kind;
+	x->req = req;
+	x->conn = conn;
+	if ((error = hci_cmd(l->hci, opcode, p, len, cmd_done, x)) != 0)
+		free(x);
+	return (error);
+}
+
+static int
+set_mask(struct le *l, enum ctx_kind kind, uint16_t opcode, uint64_t mask)
+{
+	uint8_t p[8];
+
+	le64enc(p, mask);
+	return (command(l, kind, l->start_req, 0, opcode, p, sizeof(p)));
 }
 
 /*
@@ -350,6 +337,14 @@ scan_enable(struct le *l, uint32_t req, bool on)
 	p[1] = on ? 1 : 0;
 	return (command(l, X_SCAN, req, 0, NG_HCI_OPCODE(NG_HCI_OGF_LE,
 	    OCF_LE_EXT_SCAN_ENABLE), p, sizeof(p)));
+}
+
+static void
+scan_end(struct le *l, int error)
+{
+	l->scan_busy = false;
+	hci_scanning(l->hci, l->scanning);
+	le_done(l, l->scan_req, error);
 }
 
 /* The end of the start sequence, in the mode chosen; why, if legacy. */
@@ -498,7 +493,7 @@ cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret,
 	free(x);
 }
 
-/* --- Advertising reports (7.7.65.2) --- */
+/* --- Advertising reports (7.7.65.2, 7.7.65.13) --- */
 
 /*
  * Num_Reports, then each field for all reports in turn (Event_Type[i],
@@ -579,6 +574,11 @@ on_ext_adv(void *arg, const struct hci_ext_adv *r)
 	le_queue(l, &e);
 }
 
+static const struct hci_ops hci_ops = {
+	on_le_connected, le_on_disconnected, le_on_encryption, on_adv, NULL,
+	on_ext_adv,
+};
+
 /* --- Calls --- */
 
 struct le *
@@ -648,6 +648,42 @@ fail:
 	free(l);
 	errno = error;
 	return (NULL);
+}
+
+void
+le_free(struct le *l)
+{
+	struct engine_event e;
+	size_t i;
+
+	if (l == NULL)
+		return;
+	/* What is already decided is told first. */
+	deliver(l);
+	l->freeing = true;
+	if (l->starting)
+		le_done(l, l->start_req, ECANCELED);
+	if (l->scan_busy)
+		le_done(l, l->scan_req, ECANCELED);
+	for (i = 0; i < LE_CONNS_MAX; i++)
+		if (l->conns[i].used) {
+			conn_fail(l, &l->conns[i], ECANCELED);
+			conn_free(&l->conns[i]);
+		}
+	while (l->nev > 0) {
+		take(l, &e);
+		l->fn(l->arg, &e);
+		explicit_bzero(&e, sizeof(e));
+	}
+	hci_free(l->hci);
+	explicit_bzero(l->list, sizeof(l->list));
+	for (i = 0; i < HCI_RECONNECT_MAX; i++)
+		cache_drop(&l->caches[i]);
+	close(l->kq);
+	if (l->ev != NULL)
+		explicit_bzero(l->ev, l->evcap * sizeof(l->ev[0]));
+	free(l->ev);
+	free(l);
 }
 
 int
@@ -744,40 +780,4 @@ const char *
 le_name(const struct le *l)
 {
 	return (l->name);
-}
-
-void
-le_free(struct le *l)
-{
-	struct engine_event e;
-	size_t i;
-
-	if (l == NULL)
-		return;
-	/* What is already decided is told first. */
-	deliver(l);
-	l->freeing = true;
-	if (l->starting)
-		le_done(l, l->start_req, ECANCELED);
-	if (l->scan_busy)
-		le_done(l, l->scan_req, ECANCELED);
-	for (i = 0; i < LE_CONNS_MAX; i++)
-		if (l->conns[i].used) {
-			conn_fail(l, &l->conns[i], ECANCELED);
-			conn_free(&l->conns[i]);
-		}
-	while (l->nev > 0) {
-		take(l, &e);
-		l->fn(l->arg, &e);
-		explicit_bzero(&e, sizeof(e));
-	}
-	hci_free(l->hci);
-	explicit_bzero(l->list, sizeof(l->list));
-	for (i = 0; i < HCI_RECONNECT_MAX; i++)
-		cache_drop(&l->caches[i]);
-	close(l->kq);
-	if (l->ev != NULL)
-		explicit_bzero(l->ev, l->evcap * sizeof(l->ev[0]));
-	free(l->ev);
-	free(l);
 }

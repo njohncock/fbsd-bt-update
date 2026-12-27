@@ -4992,6 +4992,25 @@ over 80 columns. Built as K156, no warnings: 318 of 319, `sandbox_test:drop`
 skipped; the same under ASan and UBSan as K161, no report. `bluetoothd`
 SHA-256 begins `226354e809b3877c`. Not run on the laptop.
 
+#### K324. R1, commit 2: the engine's files reordered (2026-12-27, Tested on simulated devices)
+As D183, after K323. Within each file, by a script from a hand-written
+order: helpers before their callers, sections in the order of what the
+file handles, its calls last, with new section headings. `le.c`: events;
+connections by ID, handle, device or descriptor; commands, scanning and
+the start sequence; advertising reports with `hci_ops`; calls. `le_conn.c`:
+a connection's record; its ATT and SMP channels; the link up, encrypted,
+down; timers; calls. `le_pair.c`: already in its course, only headings
+changed. `le_hid.c`: the GATT cache; HID set-up with `hogp_ops`; calls.
+`le_browse.c`: finding the layout; reads and writes; calls. Forward
+declarations left: `cmd_done` (a callback `command` passes) and
+`disc_next` (it and `disc_step_done` call each other). Checks as K323,
+against the original `le.c`: 110 functions found once and unchanged but
+for `static` and the six names; callback tables and test hooks unchanged;
+no new line over 80 columns. 318 of 319, plain and under ASan and UBSan,
+no report. `bluetoothd` SHA-256 begins `843db7d6b022b52a`. Each new file
+still includes everything `le.c` did; trimming that is left for later. Not
+run on the laptop.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

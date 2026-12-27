@@ -56,27 +56,7 @@
 #include "priv.h"
 #include "le_impl.h"
 
-/* hogp.c's result as an errno, for ENGINE_HID_READY. */
-static int
-hid_error(int error, uint8_t *reason)
-{
-	*reason = 0;
-	switch (error) {
-	case 0:
-		return (0);
-	case HOGP_ERR_NO_HID_SERVICE:
-	case HOGP_ERR_NO_REPORTS:
-		return (ENOENT);
-	case GATT_ERR_TIMEOUT:
-		return (ETIMEDOUT);
-	default:
-		if (error > 0 && error <= 0xff)
-			*reason = (uint8_t)error;	/* the device's */
-		return (EIO);
-	}
-}
-
-/* --- The GATT cache (task F4b, D147) --- */
+/* --- The GATT cache of paired devices --- */
 
 static struct lcache *
 cache_of(struct le *l, uint32_t dev)
@@ -133,24 +113,6 @@ cache_put(struct le *l, uint32_t dev, const uint8_t *buf, size_t len,
 	return (0);
 }
 
-int
-le_cache_set(struct le *l, uint32_t dev, const uint8_t *cache, size_t len)
-{
-
-	return (cache_put(l, dev, cache, len, false));
-}
-
-size_t
-le_cache_get(struct le *l, uint32_t dev, uint8_t *buf)
-{
-	struct lcache *k;
-
-	if ((k = cache_of(l, dev)) == NULL)
-		return (0);
-	memcpy(buf, k->buf, k->len);
-	return (k->len);
-}
-
 static void
 cache_told(struct le *l, uint32_t dev)
 {
@@ -160,6 +122,28 @@ cache_told(struct le *l, uint32_t dev)
 	e.kind = ENGINE_CACHE;
 	e.dev = dev;
 	le_queue(l, &e);
+}
+
+/* --- HID set-up, through hogp.c --- */
+
+/* hogp.c's result as an errno, for ENGINE_HID_READY. */
+static int
+hid_error(int error, uint8_t *reason)
+{
+	*reason = 0;
+	switch (error) {
+	case 0:
+		return (0);
+	case HOGP_ERR_NO_HID_SERVICE:
+	case HOGP_ERR_NO_REPORTS:
+		return (ENOENT);
+	case GATT_ERR_TIMEOUT:
+		return (ETIMEDOUT);
+	default:
+		if (error > 0 && error <= 0xff)
+			*reason = (uint8_t)error;	/* the device's */
+		return (EIO);
+	}
 }
 
 /* The check of a cache given by the daemon: unchanged, or found again. */
@@ -308,6 +292,26 @@ hid_start(struct le *l, struct conn *c)
 		le_queue(l, &e);
 	} else if (hogp_begin(c) != 0)
 		h_ready(c, GATT_ERR_CLOSED);
+}
+
+/* --- Calls --- */
+
+int
+le_cache_set(struct le *l, uint32_t dev, const uint8_t *cache, size_t len)
+{
+
+	return (cache_put(l, dev, cache, len, false));
+}
+
+size_t
+le_cache_get(struct le *l, uint32_t dev, uint8_t *buf)
+{
+	struct lcache *k;
+
+	if ((k = cache_of(l, dev)) == NULL)
+		return (0);
+	memcpy(buf, k->buf, k->len);
+	return (k->len);
 }
 
 int
