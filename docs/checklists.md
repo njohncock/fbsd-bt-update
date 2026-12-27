@@ -114,7 +114,10 @@ This may be done before or after the mouse, but before Phase 2b ends.
 - [ ] Pulling out a USB adapter in use, and putting it back, needs no restart
       (needs a second adapter).
 - [ ] Waking does not read the GATT layout again.
-- [ ] A device that changes its private address is still recognised.
+- [x] A device that changes its private address is still recognised.
+  On simulated tests only: neither device used changes its address (D149,
+  D151). On the laptop the adapter resolves, and a device with an IRK that
+  keeps its own address still reconnects (K275).
 - [ ] `btctl` shows the battery level of a device that reports it.
 - [ ] A BLE device that is not HID can be read with `btctl`.
 - [ ] Input devices reconnect by themselves, others do not, and
