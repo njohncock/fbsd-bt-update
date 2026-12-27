@@ -11,8 +11,8 @@ for how many hours, days or repeats. That is decided once the code runs and we
 have seen how it behaves, just before the test starts, and is written down
 with the result.
 
-**Ticking a box.** Each tick is backed by an entry in the tests table of
-[PROVENANCE.md](../PROVENANCE.md), with the date and the commit. "It should
+**Ticking a box.** Each tick is backed by a test entry in
+[docs/log.md](log.md), with the date and the commit. "It should
 work" is not a tick. If a later change breaks something, its box is unticked.
 A box that turns out to be wrong is changed openly, in its own commit.
 

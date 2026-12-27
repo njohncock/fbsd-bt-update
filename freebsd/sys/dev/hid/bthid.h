@@ -99,7 +99,7 @@ _Static_assert(sizeof(struct bthid_record) == BTHID_RECORD_HEADER,
 #define	BTHID_OP_SET		3
 #define	BTHID_OP_GET		4
 
-/* Group 'B', numbered from 32 (PROVENANCE D51). */
+/* Group 'B', numbered from 32 (docs/log.md D51). */
 /*
  * BTHID_ANSWER: the answer to a SET or GET record (docs/bthid.md, 4).
  * data is read only for GET with error 0.

@@ -36,7 +36,7 @@
 # built from (uname -v), by default ../freebsd-src-15.1 beside this
 # repository; set BASE to use another.  The build stops if the commit
 # differs or the checkout has changes.  /usr/src is not used: its contents
-# cannot be identified reliably (PROVENANCE D49).
+# cannot be identified reliably (docs/log.md D49).
 #
 # The modules are compiled in a tree of links that is BASE everywhere
 # except the directories and files this repository holds, which point at

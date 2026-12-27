@@ -9,7 +9,7 @@ for. This file holds the rules for every working session.
   docs/tasks.md and agreed with the owner before any code is written for
   them. A small fix (a few lines, self-contained, no new feature or
   interface) skips docs/tasks.md: it is agreed in the session and recorded
-  in PROVENANCE.md as usual (D179). Kernel changes still follow
+  in docs/log.md as usual (D179). Kernel changes still follow
   docs/testing.md.
 - Work on the `dev` branch and push there. No pull requests unless asked.
 - Development and testing are on **FreeBSD 15.1**, written against `CURRENT`.
@@ -31,9 +31,12 @@ the document for the task at hand.
   If a document is missing from `refs/`, ask for it.
 - What came through `fbsd-ble` is confirmed at the original source, and that
   source is recorded.
-- Every new source, fact and decision goes into PROVENANCE.md in the same
-  commit as the work. Entries are corrected by new ones, not rewritten;
-  one added in error may be removed, with the owner's permission.
+- Every new source or licence, code adapted from elsewhere and fact read in
+  a source goes into PROVENANCE.md; every test result, laptop run and
+  project decision into docs/log.md; both in the same commit as the work.
+  K and D numbers go on across both files (D180, D181). PROVENANCE.md's
+  entries are corrected by new ones, not rewritten; one added in error may
+  be removed, with the owner's permission. docs/log.md may be tidied.
 
 ## Working with the owner
 

@@ -31,8 +31,10 @@ The first goal is one Bluetooth LE mouse working from pairing to pointer.
   counts as finished.
 - [docs/testing.md](docs/testing.md): how it is tested on a laptop in daily
   use, and how to get back.
-- [PROVENANCE.md](PROVENANCE.md): where every fact and decision comes from,
-  which sources may be used, and which are excluded.
+- [PROVENANCE.md](PROVENANCE.md): where the facts and code come from, and
+  under which licences; which sources may be used, and which are excluded.
+- [docs/log.md](docs/log.md): test results, laptop runs and the project's
+  decisions.
 
 It follows [`fbsd-ble`](https://github.com/njohncock/fbsd-ble), a proof of
 concept that made an LE mouse and keyboard work on FreeBSD 15.1.

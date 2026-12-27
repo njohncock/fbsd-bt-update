@@ -2,7 +2,7 @@
 #
 # Task A8b: bthid's tests on the GENERIC-DEBUG kernel (WITNESS,
 # INVARIANTS), run by the owner at the console in single-user mode
-# (PROVENANCE D62; docs/testing.md, section 7).  Everything it prints is
+# (docs/log.md D62; docs/testing.md, section 7).  Everything it prints is
 # also saved in /var/tmp/a8b-<time>.log for the next normal boot.
 #
 #	sh /home/nathan/fbsd/fbsd-bt-update/tools/a8b-console.sh [rounds]

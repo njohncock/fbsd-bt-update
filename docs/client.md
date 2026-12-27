@@ -1,7 +1,8 @@
 # The client protocol: talking to `bluetoothd`
 
 **Status:** experimental, version 0. A design document: nothing here has been
-built or run. Facts marked K are in [PROVENANCE.md](../PROVENANCE.md);
+built or run. Facts marked K are in
+[PROVENANCE.md](../PROVENANCE.md) or [docs/log.md](log.md);
 unmarked choices, limits included, are this project's own.
 
 ## 1. The idea

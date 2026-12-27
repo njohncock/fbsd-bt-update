@@ -32,7 +32,7 @@ behaviour. The two are never reported as the same thing.
 5. It is tried, by whoever section 1 says, and the result is told as it was.
    **Everything is committed and pushed before a kernel test,** because a crash
    also ends the assistant's session.
-6. The result goes into PROVENANCE.md. The task is ticked, or fixed first.
+6. The result goes into docs/log.md. The task is ticked, or fixed first.
 
 **If a document turns out to be wrong,** the document is changed in the same
 commit as the code, and the reason is recorded. Neither quietly wins.

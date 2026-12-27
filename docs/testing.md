@@ -7,7 +7,8 @@ K122), and the kernel with extra checks (section 7,
 task A8b, K90). Stage 1 runs for `le_crypto`, `le_pairing`, `att`,
 `gatt`, `hogp` and `device_store` (tasks B1 to B5, K96, K103, K108, K128,
 K132).
-Marks such as **K52** refer to [PROVENANCE.md](../PROVENANCE.md).
+Marks such as **K52** refer to
+[PROVENANCE.md](../PROVENANCE.md) or [docs/log.md](log.md).
 
 The test machine is a laptop in daily use: FreeBSD 15.1, UFS, an Intel AX201
 adapter. A kernel fault stops the whole machine, so each kind of test uses the
@@ -134,7 +135,7 @@ slower, but finds faults that would otherwise show up later and at random.
 ## 8. What to record
 
 For each run: the commit, the kernel used, what was tried, what happened, and
-the relevant log lines. Results go into PROVENANCE.md as tests, with device
+the relevant log lines. Results go into docs/log.md as tests, with device
 addresses left out.
 
 ## 9. Still to find out

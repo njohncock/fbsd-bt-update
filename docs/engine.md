@@ -2,7 +2,7 @@
 
 **Status: a design, version 0.** Nothing here has been built. This is internal
 to one program, so it can change at any time. Marks such as **K54** refer to
-[PROVENANCE.md](../PROVENANCE.md).
+[PROVENANCE.md](../PROVENANCE.md) or [docs/log.md](log.md).
 
 ## 1. The split
 

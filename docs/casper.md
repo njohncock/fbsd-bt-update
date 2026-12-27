@@ -5,7 +5,7 @@ the first working mouse (task C1) and, since task E1, runs them as
 `bluetoothd.casper`, a separate process (K165). Since E2b it runs as
 `_bluetooth` in capability mode (K172). `/etc/rc.d/bluetooth` builds the
 adapter's graph, and the service only opens it (D103). Facts marked K are in
-[PROVENANCE.md](../PROVENANCE.md); unmarked choices are this project's own.
+[PROVENANCE.md](../PROVENANCE.md) or [docs/log.md](log.md); unmarked choices are this project's own.
 
 ## 1. The idea
 

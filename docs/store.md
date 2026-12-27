@@ -3,7 +3,7 @@
 **Status: version 0, partly built.** Sections 2 to 4, 6 (`forget`) and 7
 are in `device_store.c`, without the cache (task B5, K129 to K132); the
 `adapter` file since task E6b (section 2, D123). Marks such as
-**K54** refer to [PROVENANCE.md](../PROVENANCE.md).
+**K54** refer to [PROVENANCE.md](../PROVENANCE.md) or [docs/log.md](log.md).
 
 ## 1. Where
 

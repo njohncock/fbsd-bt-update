@@ -4,7 +4,7 @@
 # K52) and all its modules from the clean releng/15.1 clone, then bthid.ko
 # against it, so that bthid's own assertions are compiled in.  Everything
 # goes under obj/debug; nothing is installed.  Run as an ordinary user.
-# Task A8b, docs/testing.md section 7, PROVENANCE D62.
+# Task A8b, docs/testing.md section 7, docs/log.md D62.
 #
 #	tools/build-debug.sh
 #

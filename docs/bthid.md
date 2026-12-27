@@ -14,7 +14,8 @@ This is this project's own interface, not a published standard. It says how
 each other, so that Bluetooth keyboards, mice and other input devices can use
 FreeBSD's own HID drivers.
 
-Marks such as **K28** and **D21** refer to [PROVENANCE.md](../PROVENANCE.md).
+Marks such as **K28** and **D21** refer to
+[PROVENANCE.md](../PROVENANCE.md) or [docs/log.md](log.md).
 K is a fact with its source; D is a decision of ours.
 
 ## 1. The idea
