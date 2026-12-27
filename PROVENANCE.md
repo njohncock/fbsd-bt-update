@@ -5299,6 +5299,14 @@ both worked. Not seen on hardware: `keyboard-without-code` given, and
 `abilities-changed`, which neither device can cause; those rest on K259's
 tests. The mouse, not paired again, stays `unknown`.
 
+#### K262. settings.md's build command fixed (2026-12-27, Tested)
+K256 found that the relative `-m ../freebsd-src-15.1/share/mk` fails
+with `make -C`, which changes directory before reading it. settings.md
+now gives `-m $PWD/../freebsd-src-15.1/share/mk`, with a line saying
+why. Run exactly as written, from the repository, it built `bluetoothd`
+and `btctl` without error, and `tools/install-bth.sh -n` then reported
+everything "already installed", so the binaries match K261's.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

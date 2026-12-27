@@ -186,10 +186,14 @@ FreeBSD source beside it as `../freebsd-src-15.1`:
 ```sh
 tools/build-modules.sh    # the kernel modules, see docs/testing.md
 for d in bluetoothd btctl; do
-	env MAKEOBJDIRPREFIX=$PWD/obj/prog make -m ../freebsd-src-15.1/share/mk \
+	env MAKEOBJDIRPREFIX=$PWD/obj/prog make \
+	    -m $PWD/../freebsd-src-15.1/share/mk \
 	    SRCTOP=$PWD/freebsd -C freebsd/usr.sbin/bluetooth/$d obj all
 done
 ```
+
+The `-m` path is absolute: `make -C` changes directory first, and a
+relative one would then point nowhere (K256).
 
 **To install it,** from there, as root:
 
