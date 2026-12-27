@@ -5038,6 +5038,37 @@ device. The mouse was usable 812 ms after its link came up, the K580 1006
 ms, both as before; the K580's `state=5` line came with its reconnect, as
 K316. No other kernel message. The owner found both working.
 
+#### K327. R2, commit 1: `daemon.c` split, in its old order (2026-12-27, Tested on simulated devices)
+As D183 and D185. `daemon.c` (2,423 lines, 80 functions, no section
+markers) became `daemon.c` (30 functions), `daemon_attach.c` (11),
+`daemon_pair.c` (10), `daemon_devices.c` (15), `daemon_gatt.c` (7) and
+`daemon_adapter.c` (7), each function in its old relative order with its
+comment. `daemon_impl.h` holds the constants, `struct dev`, `struct ereq`,
+`struct pairing`, `struct daemon`, the `NOW()` and `NOW_MS()` macros and
+the prototypes of the 35 helpers now shared: 33 found by a scan of the
+bodies, and `real_clock` and `real_ms`, reached through those macros. The
+test clock pointers stay in `daemon.c` under `DAEMON_TESTING`;
+`daemon_inputs` keeps its `#ifdef DAEMON_TESTING` in `daemon_devices.c`;
+`zero_addr` moved to `daemon_attach.c`, its only user; `hid_send`'s forward
+declaration stays in `daemon.c`, and `expire_found`'s, `on_engine`'s,
+`handle`'s and `pair_done`'s gave way to the header. Two stray comments,
+describing `attach()` and `classic_attach_now()` but sitting above
+`classic_keys_now()` (review item C5), moved with it, unchanged, to be put
+right by the reorder. Two names clashed with static functions elsewhere,
+`found` (`classic.c`) and `reply` (`client.c`), and became `daemon_found`
+and `daemon_reply`, as calls and definitions only: `ev->found` and the
+word in comments are untouched. The Makefiles list the new files
+(`DAEMON_SRCS` in the tests', for `daemon_test` and `client_test`, each
+file given the test flags). Done by a script. Checks: the K323 check,
+made to read its renames from a file and to rename calls only where told,
+found each of the 80 functions once and unchanged but for `static` and the
+two names (and caught a changed `return`; R1's files still pass it); the
+constants and structures, the clock pointers, `zero_addr`, `hid_send`'s
+declaration and the stray comments found unchanged; no new line over 80
+columns. Built as K156, no warnings: 318 of 319, `sandbox_test:drop`
+skipped; the same under ASan and UBSan as K161, no report. `bluetoothd`
+SHA-256 begins `7d0cf48f14c3051c`. Not run on the laptop.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -5218,3 +5249,4 @@ for, and are proposals until the owner or a test changes them.
 | D182 | Task P1 done, by the owner, after looking at the result (K322): PROVENANCE.md holds the sources, licences, adapted code and readings, 115 K and 13 D entries; docs/log.md the rest, each entry in one file only and unchanged | docs/tasks.md (P1) | K322, D180, D181 |
 | D183 | Track R planned and agreed, by the owner: R1 splits `le.c` (2,593 lines) and then R2 `daemon.c` (2,423 lines) by what each part does, from the code review's B2 and B5 (B5 taken before B1, the engine interface, so that B1 changes smaller files). No behaviour changes; the functions reordered within each new file, by the owner's choice, in a second commit after the plain split, each commit checked function by function. Named R, not B, as track B's task numbers are taken | docs/tasks.md (Track R) | the review (outside the repository), D179 |
 | D184 | Task R1 done, by the owner, after the laptop check (K323 to K326): `le.c` is now `le.c`, `le_conn.c`, `le_pair.c`, `le_hid.c` and `le_browse.c` with the private header `le_impl.h`; every function unchanged but for `static` and six names prefixed `le_`; each file includes only what it uses. A third commit, trimming the includes, was added at the owner's request beyond D183's two. `hci.h` still needs `<sys/socket.h>` before it, left as it is. R2 (`daemon.c`) is next. |
+| D185 | R2's grouping changed from D183, agreed by the owner before any code: a new `daemon_attach.c` takes the adapter's attach, detach and check, the loading of saved devices and caches and the Classic start, which would have left the core over 1,000 lines; HID set-up and `daemon_kind_word` and `daemon_class_word` go with the devices; `daemon_gatt.c` is kept though small (about 130 lines), since GATT grows with F6b2b and F6b2c. Names that clash take the `daemon_` prefix, as R1's took `le_`. Three commits, as R1. |

@@ -28,18 +28,24 @@ CFLAGS.hci_test.c+=	-DHCI_TESTING -I${SRCTOP}/sys
 LIBADD.hci_test+=	bluetooth
 # The daemon, with a fake engine in place of le.c.
 ATF_TESTS_C+=	daemon_test
-SRCS.daemon_test=	daemon_test.c fake_le.c daemon.c hid.c hid_release.c \
-			hid_abilities.c \
+DAEMON_SRCS=	daemon.c daemon_adapter.c daemon_attach.c daemon_devices.c \
+		daemon_gatt.c daemon_pair.c
+SRCS.daemon_test=	daemon_test.c fake_le.c ${DAEMON_SRCS} hid.c \
+			hid_release.c hid_abilities.c \
 			device_store.c log.c priv.c
-CFLAGS.daemon.c+=	-DDAEMON_TESTING -DHID_TESTING -I${SRCTOP}/sys
+# The daemon's files, as one (daemon_impl.h); flags per file.
+.for f in ${DAEMON_SRCS:R}
+CFLAGS.${f}.c+=	-DDAEMON_TESTING -DHID_TESTING -I${SRCTOP}/sys
+.endfor
 CFLAGS.hid.c+=	-DHID_TESTING -I${SRCTOP}/sys
 CFLAGS.daemon_test.c+=	-DDAEMON_TESTING -DHID_TESTING -I${SRCTOP}/sys
 CFLAGS.fake_le.c+=	-I${SRCTOP}/sys
 LIBADD.daemon_test+=	bluetooth nv casper usbhid
 # The client socket, with the real daemon and the fake engine.
 ATF_TESTS_C+=	client_test
-SRCS.client_test=	client_test.c fake_le.c client.c daemon.c hid.c \
-			hid_release.c hid_abilities.c device_store.c log.c priv.c
+SRCS.client_test=	client_test.c fake_le.c client.c ${DAEMON_SRCS} \
+			hid.c hid_release.c hid_abilities.c device_store.c log.c \
+			priv.c
 CFLAGS.client.c+=	-DCLIENT_TESTING -I${SRCTOP}/sys
 CFLAGS.client_test.c+=	-DCLIENT_TESTING -DDAEMON_TESTING -I${SRCTOP}/sys
 LIBADD.client_test+=	bluetooth nv casper usbhid

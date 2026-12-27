@@ -1,0 +1,390 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+/*
+ * The daemon's adapter: attached when it appears, with its saved devices
+ * and caches given to the engines, detached when it goes, and the check
+ * for both (daemon.h).
+ */
+
+#include <sys/types.h>
+#include <sys/event.h>
+#include <sys/stat.h>
+
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <syslog.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "daemon.h"
+#include "hid.h"
+#include "hid_abilities.h"
+#include "classic.h"
+#include "le.h"
+#include "log.h"
+#include "daemon_impl.h"
+
+static const uint8_t	zero_addr[ENGINE_ADDR_SIZE];
+
+static void
+store_found(void *arg, const struct device_store_device *rec)
+{
+	struct daemon *d = arg;
+	struct dev *v;
+
+	if ((v = dev_new(d)) == NULL)
+		return;
+	v->known = true;
+	v->rec = *rec;
+}
+
+static void
+store_log(void *arg, const char *file, const char *what)
+{
+	(void)arg;
+	log_msg(LOG_WARNING, "store: %s: %s", file, what);
+}
+
+/*
+ * The devices of the adapter at addr, from its directory in the store.
+ * A different adapter in the same place (another dongle as ubt0) has
+ * its own devices, so those of the last one are let go first.
+ */
+static int
+load_devices(struct daemon *d, const uint8_t addr[ENGINE_ADDR_SIZE])
+{
+	char dir[2 * ENGINE_ADDR_SIZE + 1];
+	int i, fd;
+
+	if (d->have_addr && memcmp(d->addr, addr, ENGINE_ADDR_SIZE) == 0)
+		return (0);
+	(void)snprintf(dir, sizeof(dir), "%02x%02x%02x%02x%02x%02x",
+	    addr[5], addr[4], addr[3], addr[2], addr[1], addr[0]);
+	if (mkdirat(d->storefd, dir, 0700) != 0 && errno != EEXIST)
+		return (-1);
+	if ((fd = openat(d->storefd, dir,
+	    O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0)
+		return (-1);
+	for (i = 0; i < DEVS_MAX; i++)
+		if (d->devs[i].used) {
+			hid_remove(d->hid, d->devs[i].num);
+			dev_free(&d->devs[i]);
+		}
+	if (d->dirfd >= 0)
+		close(d->dirfd);
+	d->dirfd = fd;
+	memcpy(d->addr, addr, ENGINE_ADDR_SIZE);
+	d->have_addr = true;
+	d->saved_newer = device_store_adapter_load(d->dirfd, geteuid(),
+	    &d->saved, store_log, d) == DEVICE_STORE_NEWER;
+	if (device_store_load(d->dirfd, geteuid(), store_found, store_log,
+	    d) < 0)
+		return (-1);
+	return (0);
+}
+
+/*
+ * GATT caches (store.md section 5, task F4b, D147): the engine keeps
+ * them while it runs, the store across runs.  Each new engine is given
+ * those of the paired devices.
+ */
+static void
+give_caches(struct daemon *d)
+{
+	static uint8_t buf[ENGINE_CACHE_MAX];
+	ssize_t n;
+	int i;
+
+	for (i = 0; i < DEVS_MAX; i++) {
+		struct dev *v = &d->devs[i];
+
+		if (!v->used || !v->known || !v->rec.ltk.have)
+			continue;
+		n = device_store_cache_load(d->dirfd, geteuid(), v->rec.id,
+		    buf, sizeof(buf), store_log, d);
+		if (n > 0 && le_cache_set(d->le, v->num, buf, (size_t)n) != 0)
+			log_msg(LOG_WARNING, "a GATT cache not used: %m");
+	}
+	explicit_bzero(buf, sizeof(buf));
+}
+
+/* The engine's cache of v changed: saved, or deleted if it has none. */
+void
+cache_changed(struct daemon *d, struct dev *v)
+{
+	static uint8_t buf[ENGINE_CACHE_MAX];
+	size_t len;
+
+	if (!v->known || d->le == NULL || d->dirfd < 0)
+		return;
+	if ((len = le_cache_get(d->le, v->num, buf)) > 0) {
+		if (device_store_cache_save(d->dirfd, v->rec.id, buf,
+		    len) != 0)
+			log_msg(LOG_WARNING, "a GATT cache not saved: %m");
+	} else if (device_store_cache_delete(d->dirfd, v->rec.id) != 0)
+		log_msg(LOG_WARNING, "a GATT cache not deleted: %m");
+}
+
+/*
+ * Attaches to the adapter's graph, as /etc/rc.d/bluetooth built it
+ * (D103).  0, or an errno: ENXIO while there is no graph.
+ */
+/*
+ * The Classic engine beside le.c (task G2a).  Without it, as on an adapter
+ * that refuses its set-up, LE goes on alone.
+ */
+/* The saved link keys, for the Classic engine's Link Key Requests. */
+void
+classic_keys_now(struct daemon *d)
+{
+	struct classic_key *k;
+	size_t i, n = 0;
+
+	if (d->classic == NULL)
+		return;
+	if ((k = calloc(DEVS_MAX, sizeof(*k))) == NULL) {
+		log_msg(LOG_ERR, "link keys not given: out of memory");
+		return;
+	}
+	for (i = 0; i < DEVS_MAX && n < DEVS_MAX; i++) {
+		struct dev *v = &d->devs[i];
+
+		if (!v->used || !v->known || !v->rec.link.have ||
+		    (v->rec.transport & DEVICE_STORE_CLASSIC) == 0)
+			continue;
+		memcpy(k[n].addr, v->rec.addr, sizeof(k[n].addr));
+		memcpy(k[n].key, v->rec.link.key, sizeof(k[n].key));
+		n++;
+	}
+	classic_keys(d->classic, k, n);
+	explicit_bzero(k, DEVS_MAX * sizeof(*k));
+	free(k);
+}
+
+static void
+classic_attach_now(struct daemon *d)
+{
+	struct kevent k;
+	struct ereq *r;
+
+	if ((r = ereq_new(d, E_CLASSIC_START)) == NULL)
+		return;
+	if ((d->classic = classic_new(d->adapter, r->num, on_engine,
+	    d)) == NULL) {
+		log_msg(LOG_WARNING, "%s: no Classic engine: %s", d->adapter,
+		    strerror(errno));
+		r->used = false;
+		return;
+	}
+	classic_ssp(d->classic, d->saved.ssp_off == 0);	/* G2b2b, D165 */
+	EV_SET(&k, classic_fd(d->classic), EVFILT_READ, EV_ADD, 0, 0, NULL);
+	if (kevent(d->kq, &k, 1, NULL, 0, NULL) != 0) {
+		log_msg(LOG_WARNING, "%s: no Classic engine: %s", d->adapter,
+		    strerror(errno));
+		classic_free(d->classic);	/* its start: ECANCELED */
+		d->classic = NULL;
+		return;
+	}
+	d->classic_starting = true;
+}
+
+int
+attach(struct daemon *d)
+{
+	uint8_t addr[ENGINE_ADDR_SIZE];
+	struct kevent k;
+	struct ereq *r;
+	int error;
+
+	if ((r = ereq_new(d, E_START)) == NULL)
+		return (ENOMEM);
+	if ((d->le = le_new(d->adapter, r->num, on_engine, d)) == NULL) {
+		error = errno;
+		r->used = false;
+		return (error);
+	}
+	le_addr(d->le, addr);
+	/*
+	 * No address yet: not set up, whatever the node says.  Taken as an
+	 * adapter it would look like another one, and its devices would be
+	 * let go for an empty directory "000000000000" (K191).
+	 */
+	if (memcmp(addr, zero_addr, ENGINE_ADDR_SIZE) == 0) {
+		error = ENXIO;
+		goto fail;
+	}
+	if (load_devices(d, addr) != 0) {
+		error = errno;
+		log_msg(LOG_ERR, "%s: the store: %s", d->adapter,
+		    strerror(error));
+		goto fail;
+	}
+	give_caches(d);
+	(void)strlcpy(d->default_name, le_name(d->le),
+	    sizeof(d->default_name));
+	if (d->named || d->saved.name_len > 0) {
+		char name[ENGINE_NAME_MAX + 1];
+
+		name_now(d, name);
+		if ((error = le_set_name(d->le, name)) != 0)
+			log_msg(LOG_WARNING, "name \"%s\" not used: %s",
+			    name, strerror(error));
+	}
+	EV_SET(&k, le_fd(d->le), EVFILT_READ, EV_ADD, 0, 0, NULL);
+	if (kevent(d->kq, &k, 1, NULL, 0, NULL) != 0) {
+		error = errno;
+		goto fail;
+	}
+	classic_attach_now(d);
+	d->attach_error = 0;
+	return (0);
+fail:
+	le_free(d->le);
+	d->le = NULL;
+	d->neq = 0;	/* only the start, cancelled */
+	r->used = false;
+	return (error);
+}
+
+/*
+ * The adapter has gone, or its graph was built again: everything on it
+ * is let go as if each link had dropped, and what was asked of it fails.
+ * The devices and the clients stay.
+ */
+static void
+detach(struct daemon *d)
+{
+	size_t i;
+	int j;
+
+	classic_free(d->classic);	/* its last events, as le's */
+	d->classic = NULL;
+	d->classic_ready = false;
+	d->classic_starting = false;
+	d->reconnect_waits = false;
+	le_free(d->le);		/* its last events, queued by on_engine */
+	d->le = NULL;
+	for (i = 0; i < d->neq; i++) {
+		handle(d, &d->eq[i]);
+		explicit_bzero(&d->eq[i], sizeof(d->eq[i]));
+	}
+	d->neq = 0;
+	for (j = 0; j < EREQS_MAX; j++) {
+		struct ereq *r = &d->ereqs[j], copy;
+
+		if (!r->used)
+			continue;
+		copy = *r;
+		r->used = false;
+		if (copy.kind == E_SCAN || copy.kind == E_CONNECT ||
+		    copy.kind == E_GATT_LIST || copy.kind == E_GATT_WRITE ||
+		    (copy.kind == E_GATT_READ && !copy.answered))
+			daemon_reply(d, copy.req, ENXIO);
+		else if (copy.kind == E_PAIR && d->p.active &&
+		    d->p.ereq == copy.num)
+			pair_done(d, ENXIO);
+	}
+	for (j = 0; j < DEVS_MAX; j++) {
+		struct dev *v = &d->devs[j];
+
+		if (v->used)
+			v->drop = false;	/* its link has gone too */
+		if (!v->used || !v->connected)
+			continue;
+		v->connected = v->secured = false;
+		services_free(v);
+		hid_link_down(d->hid, v->num);
+		if (v->known)
+			tell_device(d, v, false, DAEMON_W_NONE);
+	}
+	tell_adapter(d, true);
+}
+
+void
+daemon_check(struct daemon *d)
+{
+	uint32_t id;
+	int error;
+
+	expire_found(d);
+	if (d->le != NULL) {
+		if ((error = le_adapter_id(d->adapter, &id)) == 0 &&
+		    id == le_node_id(d->le))
+			return;
+		if (error == 0)
+			log_msg(LOG_INFO, "%s was set up again; attaching "
+			    "again", d->adapter);
+		else if (error == ENXIO)
+			log_msg(LOG_INFO, "%s has gone; waiting for it",
+			    d->adapter);
+		else {
+			/* The service can't tell: try again next time. */
+			log_msg(LOG_WARNING, "%s: %s", d->adapter,
+			    strerror(error));
+			return;
+		}
+		detach(d);
+		d->said_waiting = true;
+	}
+	if ((error = attach(d)) == 0) {
+		if (d->said_waiting)
+			log_msg(LOG_INFO, "%s is back", d->adapter);
+		d->said_waiting = false;
+		tell_adapter(d, false);
+		return;
+	}
+	if (error == ENXIO) {
+		if (!d->said_waiting)
+			log_msg(LOG_INFO, "waiting for %s", d->adapter);
+		d->said_waiting = true;
+	} else if (error != d->attach_error)
+		log_msg(LOG_WARNING, "%s not attached: %s", d->adapter,
+		    strerror(error));
+	d->attach_error = error;
+}
+
+int
+daemon_refresh(struct daemon *d, uint32_t req, const char *reason)
+{
+	time_t now = NOW();
+
+	/* At most once a second, so that a client cannot keep it busy. */
+	if (!d->refreshed || d->last_refresh != now) {
+		d->refreshed = true;
+		d->last_refresh = now;
+		log_msg(LOG_INFO, "refresh (%s)", reason);
+		daemon_check(d);
+	}
+	daemon_reply(d, req, 0);
+	return (0);
+}
