@@ -5206,6 +5206,31 @@ was not measured. Not tried: the same with the `bluetoothd` from before,
 so that a key kept repeating without F3a rests on D86's reading, not on
 a test here. No addresses recorded.
 
+#### K258. F3b, part 1: the readings (2026-12-27, Read)
+(1) Core, Vol 3 Part H, §2.3.5.1, Table 2.8 (pages 1527, 1528): with the
+initiator DisplayOnly, as `bluetoothd` declares itself (`le_pairing.h`),
+a responder that is DisplayOnly, DisplayYesNo or NoInputNoOutput gets
+Just Works, Unauthenticated; one that is KeyboardOnly or KeyboardDisplay
+gets Passkey Entry, the initiator displaying and the responder typing,
+whose key is Unauthenticated for LE Legacy Pairing and Authenticated
+for LE Secure Connections. Numeric Comparison, Authenticated in Secure
+Connections, never arises for a DisplayOnly initiator. So
+`le_pairing.c:758`, "only Secure Connections Passkey Entry is MITM", is
+right for this host; and a keyboard that types a code in Legacy Pairing
+gets an unauthenticated key. "Did not use a code" (client.md section 6)
+is therefore not the same as "the key is not authenticated".
+
+(2) In this tree. The engine ends a pairing when the keys are saved
+(`le.c:976`), before HOGP starts. The daemon keeps a found device's
+Appearance (`daemon.c:843` to 845) and passes it to clients, whose
+`kind_word()` turns it into a word (`client.c:409` to 431, Assigned
+Numbers 2.6.2 and 2.6.3); `save_paired()` (`daemon.c:896`) never sets the
+record's `kind`, so it is `unknown` after a restart. A `show-code`
+question reaches the daemon as `ENGINE_QUESTION` with `ENGINE_Q_SHOW_CODE`
+during the pairing (`daemon.c:1204`). `device_store` already reads,
+checks and writes `abilities` (`device_store.c:93`, 170, 282).
+`hid_ready()` (`daemon.c:1112`) has every HID service's Report Map.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
