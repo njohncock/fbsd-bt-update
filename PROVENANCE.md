@@ -81,6 +81,8 @@ Original code and changes in this repository are BSD-2-Clause
 | S18 | Audio/Video Control Transport Protocol (AVCTP) | V14, adopted 2012-07-24, 33 pages, file `AVCTP_SPEC_V14.pdf`, SHA-256 `a438d9720d300aed460354a9fd345bf9ccb5d6716a86e8604ecb0ff0c9c7d12d` | © Bluetooth SIG | Media buttons, task G4 |
 | S19 | AV/C Digital Interface Command Set General Specification | Version 4.1, TA Document 2001012, 108 pages, file `AVC Digital Interface Command Set - General Specification, Version 4.1, Document No 2001012.pdf`, SHA-256 `04678ca934e6a1670b8635ebbd2db4ba08334976d3c7e2d652c787765d7d96d3`, from bluetooth.com/specifications. AVRCP's reference [1] (S17) | © 1394 Trade Association, all rights reserved; admitted by D162, used as rule 12 says | AV/C frames for media buttons, task G4 |
 | S20 | AV/C Panel Subunit Specification | Version 1.1, TA Document 2001001, 2001-05-08, 159 pages, file `AVC Panel Subunit, Version 1.1, Document No 2001001.pdf`, SHA-256 `3de69b14f4216f49ec7cd3be7e63526ef0e604c930c8c1ec27f87993b068166b`, from bluetooth.com/specifications. AVRCP's reference [2] (S17) | © 1394 Trade Association, all rights reserved; admitted by D162, used as rule 12 says | The PASS THROUGH command and its operation_ids, task G4 |
+| S21 | Battery Service (BAS) | v1.1, revision date 2022-12-20, 30 pages, file `BAS_v1.1.pdf`, SHA-256 `8d7a2a01ae2342349f5b66da8d187b70031c877f791a46d0e371d711faf9db41`. Takes characteristic formats from the GSS (S22) | © Bluetooth SIG | The battery level, task F6a |
+| S22 | GATT Specification Supplement (GSS) | version date 2026-12-18, 207 pages, file `GATT_Specification_Supplement.pdf`, SHA-256 `5207f366e7d77298cb0caedeb87784898c14f6e30bcdcf8b35daf8acc0d33408`. Characteristic formats; BAS's reference [3] | © Bluetooth SIG | Battery Level's format (3.30), task F6a |
 
 ### 3.1 Hardware tests
 
@@ -6231,6 +6233,19 @@ each reset. Found: `btctl adapter ssp`'s message named only a restart of
 `bluetoothd`, though an adapter reset starts the Classic engine too;
 corrected, compiled only.
 
+#### K301. F6a: the facts before the code (2026-12-27)
+The caches of the mouse and the K580, read as root with only the format
+bytes ("BTHC", version 1) and the byte after the number of HID services
+printed (`hogp.c` `hogp_cache()`): `have_battery` is 1 for both. BAS v1.1
+(S21) 3.1: Battery Level (mandatory: Read; optional: Notify) is a
+percentage from 0 to 100, notified on change while notifications are on,
+and on reconnection with a bonded client if it changed meanwhile; a
+device with more than one Battery Service marks each with a
+Characteristic Presentation Format descriptor, "main" for its own
+battery (3.1.2.1). GSS (S22) 3.30: Battery Level is one uint8, 0 to 100,
+other values reserved. Assigned Numbers (S5): Battery Service 0x180F,
+Battery Level 0x2A19.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6406,6 +6421,7 @@ for, and are proposals until the owner or a test changes them.
 | D164 | `virtual_oss` is not changed, by the owner. The audio handoff of roadmap 3.4 (the media socket passed to `virtual_oss` by `SCM_RIGHTS`) needed such a change, so it is dropped, and with it volume following through AVRCP. `virtual_oss` runs unmodified and opens its own connections, as in G3 (K295) | Phase 3, 2; 3.4; 3.6 | D160, D163 |
 | D165 | G2b2b planned, by the owner: PIN pairing through the `enter-pin` question, with `btctl pair --pin` as well as a terminal question; and Secure Simple Pairing made switchable per adapter (`btctl adapter ssp off`, saved), so that the speaker can test PIN pairing on the laptop | Phase 3, 1; client.md 6; store.md 2 | D157, K281 |
 | D166 | G2b2b is done, by the owner's judgement: PIN pairing (`btctl pair --pin`, or a typed PIN) and Secure Simple Pairing switchable per adapter (`btctl adapter ssp on\|off`, saved, used at the next start of the Classic engine) shown on the laptop with the UE BOOM 2 (K300). Caveats: the PIN Code Request was not seen directly, since the store keeps no key type; `btctl`'s typed PIN was not tried on hardware; the packed message carrying a PIN is freed unwiped; base's first adapter reset failed again, as K286 | Phase 3, 1 | K298 to K300 |
+| D167 | F6 split: F6a the battery level, planned in docs/tasks.md and agreed; F6b the generic `gatt-` requests, a draft. The mouse and the K580 both have a Battery Service (their caches, read as root: K301) | Phase 2b; client.md 4 | D133 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
