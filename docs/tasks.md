@@ -292,6 +292,12 @@ the Q numbers only avoid a clash with the older tracks B and C.
 | Q5 | **Review C3: table dispatch in `client.c` (D193, agreed; done, D194).** Each `ops[]` entry gets a handler and, where needed, a kind; `request()` calls it, without the chain of `strcmp`s; `watch`, `scan` and `cancel` become small functions, and "hello first" uses a flag. | As Q4. |
 | Q6 | **Review C4: a shared protocol header for `btctl` and the daemon (D193, agreed; done, D194).** `bluetoothd/client_proto.h`: the socket path, the version, the largest message, the 17 request names and the event, error and warning words `btctl` compares against; `client.h` and `btctl.c` include it. Key names stay as text. | As Q4. |
 
+### Track S: performance (D198)
+
+| Task | What | Done when |
+| --- | --- | --- |
+| S1 | **Battery and Service Changed after ready (D198; agreed, D199).** On every HID setup, from discovery or from the cache, `hogp.c` waits for the Service Changed CCC write, the Battery Level read and the Battery Level CCC write before calling `ready`. ATT has one request outstanding at a time (Core Vol 3 Part F 3.3.2), so each costs a round trip at 30 to 50 ms (Part C 9.3.12.2). They are still started in the same place and at the same moment (`start_notifications()`), so the Service Changed subscriber is registered before any input report is subscribed, but they are queued after the Input Report CCC writes and are not counted in `pending`: `ready` comes when the Input Reports are subscribed. Their callbacks become their own, which never call `done()`: a battery value is still passed on, errors are ignored (an ATT error already was; a closed link ends the connection anyway). This matters because `rediscover()` may now run while they are outstanding, and a late `done()` would upset the next setup's count. Nothing else changes: the Input Report writes, the hash check, the cache and `hogp_verify()`. `hogp_test` changed only where it checks that order, with a test that `ready` comes before the battery's and Service Changed's answers and that a late answer after `rediscover()` leaves the new setup alone. Laptop: install, restart `bth`, a few reconnects of the mouse and K580 each, the "HID services read in" times compared with K348 (mouse 473 ms, K580 653 ms), the battery still shown, typing and the mouse working | The tests pass plain and under ASan and UBSan; the laptop times are lower and the devices work; the owner agrees |
+
 ## 6. Suggested start
 
 Tasks 1 to 3, then **A2 to A4**. They give something to see early, a fake
