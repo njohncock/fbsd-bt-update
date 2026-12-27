@@ -232,6 +232,18 @@ its code.
 | F7 | Manual pages for `btctl(1)` and `bluetoothd(8)`; settings.md followed word for word | Draft |
 | F8 | client.md tests 8, 10 and 11; the reconnect box in full. The second-adapter box waits for hardware | Draft |
 
+### Track G: Phase 3 begins, a Classic speaker (D152)
+
+Started before F6 to F8, which wait, by the owner's choice. The first
+device is a UE BOOM 2 speaker, unpaired. Each task is planned in full and
+agreed before its code.
+
+| Task | What | Done when |
+| --- | --- | --- |
+| G1 | **Classic pairing and sound: finding out (D152, agreed).** No code. Read in `refs/`, Core Vol 4 Part E: Inquiry and Remote Name Request, Create Connection, the SSP events and replies (IO Capability Request and Reply, User Confirmation Request and Reply, Simple Pairing Complete), Link Key Request and Notification, Write Simple Pairing Mode; Vol 3 Part C 5.2. In FreeBSD's source: what `ng_hci` does with these events and who receives them, whether `rc.d/bluetooth` turns SSP on, how `virtual_oss`'s `bt` backend connects and what it needs of authentication, and what `hcsecd` does today (base code, reference only). On the laptop, read-only root steps each asked first: the adapter's Simple Pairing Mode, and one inquiry with the speaker in pairing mode, for its class and name, no address recorded. Then G2's and G3's plans | The reading recorded; the owner agrees G2's plan |
+| G2 | The smallest Classic engine: inquiry in `btctl scan`; `btctl pair` for a Classic device by Just Works SSP with the agreement question; the link key saved (`key link`) and Link Key Requests answered from it; tests with the simulated adapter. Not: PIN pairing, Classic HID, AVRCP, reconnecting audio by itself | Draft |
+| G3 | Unmodified `virtual_oss` plays to the UE BOOM 2 paired by `bluetoothd`, on the laptop | Draft |
+
 ## 6. Suggested start
 
 Tasks 1 to 3, then **A2 to A4**. They give something to see early, a fake

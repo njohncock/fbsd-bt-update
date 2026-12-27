@@ -113,7 +113,8 @@ This may be done before or after the mouse, but before Phase 2b ends.
       range, or being read by a program.
 - [ ] Pulling out a USB adapter in use, and putting it back, needs no restart
       (needs a second adapter).
-- [ ] Waking does not read the GATT layout again.
+- [x] Waking does not read the GATT layout again.
+  *K271 (D148): from the cache, only the notification writes.*
 - [x] A device that changes its private address is still recognised.
   *K273, K275 (D151). On simulated tests only: neither device used changes its address (D149). On the laptop the adapter resolves, and a device with an IRK that keeps its own address still reconnects.*
 - [ ] `btctl` shows the battery level of a device that reports it.
