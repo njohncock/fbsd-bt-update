@@ -72,6 +72,7 @@ struct daemon_device {
 	uint16_t	appearance;
 	int8_t		rssi;			/* found only */
 	char		kind[DEVICE_STORE_KIND_MAX + 1];	/* saved, or "" */
+	char		abilities[DEVICE_STORE_ABILITIES_MAX + 1];  /* or "" */
 };
 
 /* The adapter, as clients are given it (client.md, section 7). */
@@ -93,6 +94,8 @@ enum daemon_event_kind {
 enum daemon_warning {
 	DAEMON_W_NONE,
 	DAEMON_W_KEY_REFUSED,	/* client.md, section 6 */
+	DAEMON_W_ABILITIES_CHANGED,	/* in a device event (F3b) */
+	DAEMON_W_KEYBOARD_WITHOUT_CODE,	/* in a pair reply (F3b) */
 };
 
 struct daemon_event {
@@ -188,6 +191,12 @@ int		 daemon_refresh(struct daemon *d, uint32_t req,
 bool		 daemon_adapter(const struct daemon *d,
 		    struct daemon_adapter *out);
 /* The adapter's address, LSB first. */
+/*
+ * The word for what a device advertises itself as, from its Appearance
+ * (Assigned Numbers, 2.6.2 and 2.6.3: the HID category, 0x00F), or
+ * "unknown".
+ */
+const char	*daemon_kind_word(bool has_appearance, uint16_t appearance);
 void		 daemon_addr(const struct daemon *d,
 		    uint8_t addr[ENGINE_ADDR_SIZE]);
 /* The known devices, at most max; how many there are. */

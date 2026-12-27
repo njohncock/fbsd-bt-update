@@ -45,6 +45,7 @@
 
 #include <atf-c.h>
 
+#include "hid_abilities.h"
 #include "hid_release.h"
 
 #define	CHECK_REPORT(map, last, want, written) do {			\
@@ -378,6 +379,71 @@ ATF_TC_BODY(k580, tc)
 	CHECK_REPORT(K580, v, v, false);
 }
 
+/*
+ * Task F3b: abilities from top-level Application collections (D144).
+ * Digitizers: Usage Page 0x0D, Touch Screen 0x04, Touch Pad 0x05, Pen
+ * 0x02 (hid.h:46, 125 to 127).
+ */
+ATF_TC_WITHOUT_HEAD(abilities);
+ATF_TC_BODY(abilities, tc)
+{
+	static const uint8_t DIGITIZERS[] = {
+		0x05, 0x0d, 0x09, 0x05, 0xa1, 0x01, 0xc0,	/* Touch Pad */
+		0x05, 0x0d, 0x09, 0x02, 0xa1, 0x01, 0xc0,	/* Pen */
+		0x05, 0x0d, 0x09, 0x04, 0xa1, 0x01, 0xc0,	/* Touch Screen */
+	};
+	/* A Keyboard usage on a Physical collection, and nested: none. */
+	static const uint8_t NOT_TOP[] = {
+		0x05, 0x01, 0x09, 0x06, 0xa1, 0x00, 0xc0,
+		0x05, 0x01, 0x09, 0x02, 0xa1, 0x01,
+		0x09, 0x06, 0xa1, 0x01, 0xc0,
+		0xc0,
+	};
+	/* A vendor collection only. */
+	static const uint8_t VENDOR[] = {
+		0x06, 0x43, 0xff, 0x0a, 0x02, 0x02, 0xa1, 0x01, 0xc0,
+	};
+	char text[128];
+
+	ATF_CHECK_EQ(HID_AB_POINTER, hid_abilities(MOUSE, sizeof(MOUSE)));
+	ATF_CHECK_EQ(HID_AB_KEYBOARD, hid_abilities(KEYBOARD,
+	    sizeof(KEYBOARD)));
+	ATF_CHECK_EQ(HID_AB_GAMEPAD, hid_abilities(GAMEPAD, sizeof(GAMEPAD)));
+	ATF_CHECK_EQ(HID_AB_POINTER | HID_AB_CONSUMER_KEYS,
+	    hid_abilities(TWO_IDS, sizeof(TWO_IDS)));
+	ATF_CHECK_EQ(HID_AB_TOUCH | HID_AB_PEN, hid_abilities(DIGITIZERS,
+	    sizeof(DIGITIZERS)));
+	ATF_CHECK_EQ(HID_AB_POINTER, hid_abilities(NOT_TOP, sizeof(NOT_TOP)));
+	ATF_CHECK_EQ(0, hid_abilities(VENDOR, sizeof(VENDOR)));
+	ATF_CHECK_EQ(0, hid_abilities(MOUSE, 0));
+
+	/* The owner's devices (K254). */
+	hid_abilities_text(hid_abilities(KM_MOUSE, sizeof(KM_MOUSE)), text,
+	    sizeof(text));
+	ATF_CHECK_STREQ("pointer,keyboard,system-keys,consumer-keys", text);
+	hid_abilities_text(hid_abilities(K580, sizeof(K580)), text,
+	    sizeof(text));
+	ATF_CHECK_STREQ("keyboard,system-keys,consumer-keys", text);
+
+	/* Every word, in order, and back. */
+	hid_abilities_text(0x7f, text, sizeof(text));
+	ATF_CHECK_STREQ("pointer,keyboard,gamepad,system-keys,consumer-keys,"
+	    "touch,pen", text);
+	ATF_CHECK_EQ(0x7f, hid_abilities_parse(text));
+	hid_abilities_text(0, text, sizeof(text));
+	ATF_CHECK_STREQ("", text);
+	ATF_CHECK_EQ(0, hid_abilities_parse(""));
+	ATF_CHECK_EQ(HID_AB_PEN | HID_AB_KEYBOARD,
+	    hid_abilities_parse("pen,lasers,keyboard"));
+	ATF_CHECK_EQ(HID_AB_POINTER, hid_abilities_parse("pointer,"));
+	ATF_CHECK_EQ(0, hid_abilities_parse("pointe,pointerx"));
+	/* Cut to fit, never past the end. */
+	text[5] = 'x';
+	hid_abilities_text(0x7f, text, 5);
+	ATF_CHECK_EQ(4, strlen(text));
+	ATF_CHECK_EQ('x', text[5]);
+}
+
 /* What libusbhid cannot lay out, or no field can be, is refused. */
 ATF_TC_WITHOUT_HEAD(refused);
 ATF_TC_BODY(refused, tc)
@@ -509,6 +575,7 @@ ATF_TC_BODY(random_maps, tc)
 				map[(size_t)random() % mlen] =
 				    (uint8_t)random();
 		}
+		(void)hid_abilities(map, mlen);
 		if (hid_release_check(map, mlen, &info) != 0)
 			continue;
 		passed++;
@@ -536,6 +603,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, two_ids);
 	ATF_TP_ADD_TC(tp, km_mouse);
 	ATF_TP_ADD_TC(tp, k580);
+	ATF_TP_ADD_TC(tp, abilities);
 	ATF_TP_ADD_TC(tp, short_report);
 	ATF_TP_ADD_TC(tp, refused);
 	ATF_TP_ADD_TC(tp, long_item);

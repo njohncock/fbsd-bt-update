@@ -255,16 +255,19 @@ one. A GUI or an interactive `btctl` sets both; a script sets neither.
 - **An unanswered question** ends in `timed-out`. No answer is never taken as
   a yes.
 
-**A successful reply** carries `abilities`, such as `pointer` and `keyboard`,
-and `warnings`:
+**A successful reply** may carry `warnings`:
 
 | Warning | Meaning |
 | --- | --- |
-| `keyboard-without-code` | It advertises itself as a keyboard but did not use a code |
+| `keyboard-without-code` | It advertises itself as a keyboard but no code was shown to type during this pairing |
 
-`abilities` is plain information: ordinary mice often declare a keyboard too
-(K17). Another warning, `abilities-changed`, comes later in a `device` event,
-when a paired device starts to declare something new.
+The reply goes out as soon as the keys are saved, before the device's Report
+Map is read, so it does not carry `abilities` (D144). They follow in a
+`device` event once the Report Map has been read, and again whenever they
+change. `abilities` is plain information: ordinary mice often declare a
+keyboard too (K17). Another warning, `abilities-changed`, comes in such a
+`device` event when a paired device declares something it did not declare
+before; one it stops declaring is replaced without a warning.
 
 `key-refused` also comes in a `device` event: a paired device no longer
 accepts the saved key. It may have been reset or paired elsewhere, or something
@@ -288,12 +291,17 @@ the user has to start; it must never do that by itself.
 
 An **adapter** is `address`, `unit` (such as `ubt0`), `name`, `on`,
 `default`. A **device** is `device`, `adapter`, `name`, [`alias`], `address`,
-`kind`, `paired`, `connected`, `reconnect`, `abilities`, [`battery`].
+`kind`, `paired`, `connected`, `reconnect`, [`abilities`], [`battery`].
 
 - `connected` says whether the link is up now. A sleeping mouse shows false
   although its input device is still there (O2).
 - `kind` comes from what the device advertises, such as `mouse`, and is
-  `unknown` if it says nothing. It is a claim, not a fact.
+  `unknown` if it says nothing. It is a claim, not a fact. It is saved at
+  pairing.
+- `abilities` is a list of words, from the top-level collections of its
+  Report Maps: `pointer`, `keyboard`, `gamepad`, `system-keys`,
+  `consumer-keys`, `touch`, `pen`, in that order. It is left out when there
+  are none, or before the Report Map has been read (D144).
 - `found` is sent at most once a second for each device.
 - `advertisement`, for sensors that only broadcast, is a reserved name.
 

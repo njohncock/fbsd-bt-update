@@ -406,28 +406,33 @@ addr_text(const uint8_t a[ENGINE_ADDR_SIZE], char out[18])
 	    a[5], a[4], a[3], a[2], a[1], a[0]);
 }
 
-/* Assigned Numbers, 2.6.2 and 2.6.3: the HID category, 0x00F. */
+/* The saved kind, or the one advertised now. */
 static const char *
 kind_word(const struct daemon_device *v)
 {
 	if (v->kind[0] != '\0')
 		return (v->kind);
-	if (!v->has_appearance || (v->appearance >> 6) != 0x00f)
-		return ("unknown");
-	switch (v->appearance & 0x3f) {
-	case 0x01:
-		return ("keyboard");
-	case 0x02:
-		return ("mouse");
-	case 0x03:
-		return ("joystick");
-	case 0x04:
-		return ("gamepad");
-	case 0x05:
-		return ("tablet");
-	default:
-		return ("hid");
-	}
+	return (daemon_kind_word(v->has_appearance, v->appearance));
+}
+
+/*
+ * abilities as a list of strings (section 7), left out when there are
+ * none, since libnv has no empty list (nvpair_create_string_array()).
+ */
+static void
+add_abilities(nvlist_t *nvl, const char *text)
+{
+	char buf[DEVICE_STORE_ABILITIES_MAX + 1], *w[16], *p, *q;
+	size_t n;
+
+	(void)strlcpy(buf, text, sizeof(buf));
+	n = 0;
+	for (p = buf; n < nitems(w) && (q = strsep(&p, ",")) != NULL; )
+		if (*q != '\0')
+			w[n++] = q;
+	if (n > 0)
+		nvlist_add_string_array(nvl, "abilities",
+		    (const char * const *)w, n);
 }
 
 static nvlist_t *
@@ -453,6 +458,8 @@ device_nvl(struct clients *c, const struct daemon_device *v, bool found)
 	nvlist_add_string(nvl, "address", addr);
 	nvlist_add_string(nvl, "kind", kind_word(v));
 	nvlist_add_bool(nvl, "paired", v->paired);
+	if (!found)
+		add_abilities(nvl, v->abilities);
 	if (found) {
 		/* dBm, signed, in two's complement; left out if unknown. */
 		if (v->rssi != 127)
@@ -1226,7 +1233,14 @@ clients_event(void *arg, const struct daemon_event *ev)
 		}
 		if ((r = req_by_num(c, ev->req, &cl)) == NULL)
 			break;
-		reply(c, cl, r->id, error_word(ev->error));
+		if (ev->warning == DAEMON_W_KEYBOARD_WITHOUT_CODE) {
+			const char *w[] = { "keyboard-without-code" };
+
+			nvl = reply_new(r->id, error_word(ev->error));
+			nvlist_add_string_array(nvl, "warnings", w, 1);
+			queue(c, cl, nvl, false);
+		} else
+			reply(c, cl, r->id, error_word(ev->error));
 		r->used = false;
 		break;
 	case DAEMON_FOUND:
@@ -1277,6 +1291,10 @@ clients_event(void *arg, const struct daemon_event *ev)
 			nvlist_add_string(nvl, "event", "device");
 			if (ev->warning == DAEMON_W_KEY_REFUSED) {
 				const char *w[] = { "key-refused" };
+
+				nvlist_add_string_array(nvl, "warnings", w, 1);
+			} else if (ev->warning == DAEMON_W_ABILITIES_CHANGED) {
+				const char *w[] = { "abilities-changed" };
 
 				nvlist_add_string_array(nvl, "warnings", w, 1);
 			}

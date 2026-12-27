@@ -525,8 +525,11 @@ ATF_TC_BODY(devices, tc)
 	for (i = 0; i < 20; i++) {
 		snprintf(name, sizeof(name), "Device %d", i);
 		mkrec(&d, (uint8_t)(i + 1), name);
-		if (i == 3)
+		if (i == 3) {
 			strlcpy(d.kind, "mouse", sizeof(d.kind));
+			strlcpy(d.abilities, "pointer,keyboard",
+			    sizeof(d.abilities));
+		}
 		preload(&d);
 	}
 	setup();
@@ -548,6 +551,19 @@ ATF_TC_BODY(devices, tc)
 		ATF_CHECK_STREQ("unknown", nvlist_get_string(items[0],
 		    "kind"));
 		ATF_CHECK_STREQ("mouse", nvlist_get_string(items[3], "kind"));
+		/* abilities (F3b): a list, left out when there are none. */
+		ATF_CHECK(!nvlist_exists(items[0], "abilities"));
+		if (nvlist_exists_string_array(items[3], "abilities")) {
+			const char * const *ab;
+			size_t nab;
+
+			ab = nvlist_get_string_array(items[3], "abilities",
+			    &nab);
+			ATF_CHECK_EQ(2, nab);
+			ATF_CHECK_STREQ("pointer", ab[0]);
+			ATF_CHECK_STREQ("keyboard", ab[nab > 1 ? 1 : 0]);
+		} else
+			ATF_CHECK_MSG(false, "no abilities");
 		ATF_CHECK(nvlist_get_bool(items[0], "paired"));
 		ATF_CHECK(!nvlist_get_bool(items[0], "connected"));
 		ATF_CHECK(nvlist_get_bool(items[0], "reconnect"));
@@ -1125,6 +1141,87 @@ ATF_TC_BODY(questions, tc)
 	turn();
 	ev_done(fake.pair_req, EAUTH);
 	expect_done(a, 7, "rejected");
+	close(a);
+	teardown();
+}
+
+/*
+ * keyboard-without-code (F3b, D144): a keyboard by its Appearance
+ * paired with no code to show, warned of in the pair reply; and with
+ * a code, not.
+ */
+static void
+pair_through(int a, uint64_t rid, const char *id, bool code)
+{
+	struct engine_event e;
+	nvlist_t *r, *m;
+
+	r = req(rid, "pair");
+	nvlist_add_string(r, "device", id);
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", false);
+	nvlist_add_bool(r, "agreed", true);
+	put(a, r);
+	turn();
+	if (code) {
+		memset(&e, 0, sizeof(e));
+		e.kind = ENGINE_QUESTION;
+		e.req = fake.pair_req;
+		e.dev = fake.pair_dev.dev;
+		e.question = ENGINE_Q_SHOW_CODE;
+		e.code = 42;
+		e.seconds = 25;
+		fake_event(&e);
+		turn();
+		if ((m = get(a)) != NULL)
+			nvlist_destroy(m);	/* the question */
+	}
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_KEYS;
+	e.req = fake.pair_req;
+	e.dev = fake.pair_dev.dev;
+	e.keys.key.present = true;
+	memset(e.keys.key.ltk, 0x77, ENGINE_KEY_SIZE);
+	e.keys.key.size = 16;
+	e.keys.key.sc = true;
+	fake_event(&e);
+	ev_done(fake.pair_req, 0);
+	if ((m = expect(a, rid, "ok")) != NULL) {
+		if (code)
+			ATF_CHECK(!nvlist_exists(m, "warnings"));
+		else if (nvlist_exists_string_array(m, "warnings"))
+			ATF_CHECK_STREQ("keyboard-without-code",
+			    nvlist_get_string_array(m, "warnings", NULL)[0]);
+		else
+			ATF_CHECK_MSG(false, "no warning");
+		nvlist_destroy(m);
+	}
+}
+
+ATF_TC_WITHOUT_HEAD(pair_warnings);
+ATF_TC_BODY(pair_warnings, tc)
+{
+	nvlist_t *m;
+	char id[2 * DAEMON_ID_SIZE + 1], id2[2 * DAEMON_ID_SIZE + 1];
+	int a;
+
+	setup();
+	a = conn(0);
+	hello(a);
+	put(a, req(2, "scan"));
+	turn();
+	ev_done(fake.scan_req, 0);
+	ev_found(0x66, "Keys", 4, 0x03c1);
+	ev_found(0x67, "Keys", 4, 0x03c1);
+	turn();
+	ATF_REQUIRE((m = get(a)) != NULL);
+	strlcpy(id, nvlist_get_string(m, "device"), sizeof(id));
+	nvlist_destroy(m);
+	ATF_REQUIRE((m = get(a)) != NULL);
+	strlcpy(id2, nvlist_get_string(m, "device"), sizeof(id2));
+	nvlist_destroy(m);
+	pair_through(a, 3, id, false);
+	pair_through(a, 4, id2, true);
 	close(a);
 	teardown();
 }
@@ -1786,6 +1883,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, client_gone);
 	ATF_TP_ADD_TC(tp, questions);
 	ATF_TP_ADD_TC(tp, watching);
+	ATF_TP_ADD_TC(tp, pair_warnings);
 	ATF_TP_ADD_TC(tp, pieces);
 	ATF_TP_ADD_TC(tp, damaged);
 	ATF_TP_ADD_TC(tp, slow_client);

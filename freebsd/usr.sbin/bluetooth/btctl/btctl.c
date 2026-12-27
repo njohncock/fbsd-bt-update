@@ -204,6 +204,16 @@ print_device(const nvlist_t *d)
 	if (nvlist_exists_bool(d, "reconnect") &&
 	    !nvlist_get_bool(d, "reconnect"))
 		printf("  (reconnect off)");
+	if (nvlist_exists_string_array(d, "abilities")) {
+		const char * const *a;
+		size_t i, n;
+
+		a = nvlist_get_string_array(d, "abilities", &n);
+		printf("  [");
+		for (i = 0; i < n; i++)
+			printf("%s%s", i == 0 ? "" : ",", a[i]);
+		printf("]");
+	}
 	printf("\n");
 }
 
@@ -460,11 +470,23 @@ now_ms(void)
 	return ((int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
 }
 
+/* A pair reply's warning, if it has one (client.md, section 6). */
+static void
+pair_warning(nvlist_t *r)
+{
+	if (nvlist_exists_string_array(r, "warnings") &&
+	    strcmp(nvlist_get_string_array(r, "warnings", NULL)[0],
+	    "keyboard-without-code") == 0)
+		fprintf(stderr, "warning: it advertises itself as a keyboard "
+		    "but did not use a code\n");
+	nvlist_destroy(r);
+}
+
 /* Pairs the device with ID dev: the reply's error word. */
 static char *
 pair_id(const char *dev, bool yes)
 {
-	nvlist_t *req;
+	nvlist_t *req, *r;
 	char *word, line[16];
 
 	req = request("pair");
@@ -473,7 +495,8 @@ pair_id(const char *dev, bool yes)
 	nvlist_add_bool(req, "can-enter", false);
 	if (yes)
 		nvlist_add_bool(req, "agreed", true);
-	word = call(req, NULL);
+	word = call(req, &r);
+	pair_warning(r);
 	if (strcmp(word, "needs-confirmation") == 0) {
 		free(word);
 		printf("This device pairs without a code, so nothing proves "
@@ -487,7 +510,8 @@ pair_id(const char *dev, bool yes)
 		nvlist_add_bool(req, "can-show", true);
 		nvlist_add_bool(req, "can-enter", false);
 		nvlist_add_bool(req, "agreed", true);
-		word = call(req, NULL);
+		word = call(req, &r);
+		pair_warning(r);
 	}
 	return (word);
 }

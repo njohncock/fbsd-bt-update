@@ -48,6 +48,7 @@
 
 #include "daemon.h"
 #include "hid.h"
+#include "hid_abilities.h"
 #include "le.h"
 #include "log.h"
 
@@ -96,6 +97,7 @@ struct pairing {
 	bool			agreed;
 	bool			refused;	/* we said no for want of it */
 	bool			have_keys;
+	bool			code_shown;	/* a show-code question came */
 	struct engine_keys	keys;
 };
 
@@ -175,7 +177,7 @@ tell(struct daemon *d, const struct daemon_event *ev)
 }
 
 static void
-reply(struct daemon *d, uint32_t req, int error)
+reply_warn(struct daemon *d, uint32_t req, int error, enum daemon_warning w)
 {
 	struct daemon_event ev;
 
@@ -183,7 +185,35 @@ reply(struct daemon *d, uint32_t req, int error)
 	ev.kind = DAEMON_REPLY;
 	ev.req = req;
 	ev.error = error;
+	ev.warning = w;
 	tell(d, &ev);
+}
+
+static void
+reply(struct daemon *d, uint32_t req, int error)
+{
+	reply_warn(d, req, error, DAEMON_W_NONE);
+}
+
+const char *
+daemon_kind_word(bool has_appearance, uint16_t appearance)
+{
+	if (!has_appearance || (appearance >> 6) != 0x00f)
+		return ("unknown");
+	switch (appearance & 0x3f) {
+	case 0x01:
+		return ("keyboard");
+	case 0x02:
+		return ("mouse");
+	case 0x03:
+		return ("joystick");
+	case 0x04:
+		return ("gamepad");
+	case 0x05:
+		return ("tablet");
+	default:
+		return ("hid");
+	}
 }
 
 static void
@@ -204,8 +234,11 @@ info(const struct dev *v, struct daemon_device *o)
 	o->has_appearance = v->has_appearance;
 	o->appearance = v->appearance;
 	o->rssi = v->rssi;
-	if (v->known)
+	if (v->known) {
 		(void)strlcpy(o->kind, v->rec.kind, sizeof(o->kind));
+		(void)strlcpy(o->abilities, v->rec.abilities,
+		    sizeof(o->abilities));
+	}
 }
 
 static void
@@ -918,6 +951,11 @@ save_paired(struct daemon *d, struct dev *v)
 	r.transport |= DEVICE_STORE_LE;
 	if (r.transport == DEVICE_STORE_BOTH && r.last == 0)
 		r.last = DEVICE_STORE_LE;
+	/* What it advertised itself as, kept past a restart (D144). */
+	if (v->has_appearance && strcmp(daemon_kind_word(true,
+	    v->appearance), "unknown") != 0)
+		(void)strlcpy(r.kind, daemon_kind_word(true, v->appearance),
+		    sizeof(r.kind));
 	if (k->has_id) {
 		r.addr_type = k->id_type;
 		memcpy(r.addr, k->id_addr, sizeof(r.addr));
@@ -963,6 +1001,7 @@ save_paired(struct daemon *d, struct dev *v)
 static void
 pair_done(struct daemon *d, int error)
 {
+	enum daemon_warning w = DAEMON_W_NONE;
 	struct dev *v;
 
 	if (error == EPERM && d->p.refused)
@@ -976,7 +1015,15 @@ pair_done(struct daemon *d, int error)
 		error = save_paired(d, v);
 		v = by_num(d, d->p.num);
 	}
-	reply(d, d->p.req, error);
+	/*
+	 * A keyboard by its own claim that typed no code (client.md
+	 * section 6, K258): not "an unauthenticated key", which Legacy
+	 * Pairing gives even with a code (Core Vol 3 Part H, Table 2.8).
+	 */
+	if (error == 0 && v != NULL && !d->p.code_shown &&
+	    strcmp(v->rec.kind, "keyboard") == 0)
+		w = DAEMON_W_KEYBOARD_WITHOUT_CODE;
+	reply_warn(d, d->p.req, error, w);
 	explicit_bzero(&d->p, sizeof(d->p));
 	if (error == 0 && v != NULL) {
 		reconnect(d);
@@ -1108,6 +1155,35 @@ device_id(const struct dev *v, int index, char out[HID_DEVICE_ID_SIZE])
 	    "-%d", index);
 }
 
+/*
+ * The abilities the device's Report Maps declare, saved and told to
+ * clients when they differ from those saved; abilities-changed only
+ * when a saved set gains one (D144).
+ */
+static void
+abilities_seen(struct daemon *d, struct dev *v, unsigned int ab)
+{
+	struct device_store_device r;
+	enum daemon_warning w;
+	unsigned int old;
+	char text[DEVICE_STORE_ABILITIES_MAX + 1];
+
+	hid_abilities_text(ab, text, sizeof(text));
+	if (strcmp(text, v->rec.abilities) == 0)
+		return;
+	old = hid_abilities_parse(v->rec.abilities);
+	w = v->rec.abilities[0] != '\0' && (ab & ~old) != 0 ?
+	    DAEMON_W_ABILITIES_CHANGED : DAEMON_W_NONE;
+	r = v->rec;
+	(void)strlcpy(r.abilities, text, sizeof(r.abilities));
+	if (device_store_save(d->dirfd, &r) == 0)
+		v->rec = r;
+	else
+		log_msg(LOG_WARNING, "abilities not saved: %m");
+	explicit_bzero(&r, sizeof(r));
+	tell_device(d, v, false, w);
+}
+
 static void
 hid_ready(struct daemon *d, struct dev *v, const struct engine_event *ev)
 {
@@ -1115,6 +1191,7 @@ hid_ready(struct daemon *d, struct dev *v, const struct engine_event *ev)
 	const struct engine_hid_service *s;
 	const uint8_t *name;
 	size_t name_len;
+	unsigned int ab;
 	int i;
 
 	if (ev->error != 0) {
@@ -1126,10 +1203,13 @@ hid_ready(struct daemon *d, struct dev *v, const struct engine_event *ev)
 		goto out;
 	name = v->rec.alias_len > 0 ? v->rec.alias : v->rec.name;
 	name_len = v->rec.alias_len > 0 ? v->rec.alias_len : v->rec.name_len;
+	ab = 0;
 	for (i = 0; i < v->nsvc; i++) {
 		s = v->svc[i];
 		if (s->index < 0 || s->index > 999)
 			continue;
+		if (s->map_len <= sizeof(s->map))	/* as hid.c checks */
+			ab |= hid_abilities(s->map, s->map_len);
 		device_id(v, s->index, id);
 		(void)hid_attach(d->hid, v->num, id, name, name_len, s);
 		/* Vendor numbers issued by USB are saved (bthid.md, 4). */
@@ -1151,6 +1231,8 @@ hid_ready(struct daemon *d, struct dev *v, const struct engine_event *ev)
 			explicit_bzero(&r, sizeof(r));
 		}
 	}
+	if (v->nsvc > 0)
+		abilities_seen(d, v, ab);
 out:
 	services_free(v);
 }
@@ -1205,6 +1287,8 @@ handle(struct daemon *d, const struct engine_event *ev)
 		if (d->p.active && ev->req == d->p.ereq) {
 			struct daemon_event q;
 
+			if (ev->question == ENGINE_Q_SHOW_CODE)
+				d->p.code_shown = true;
 			memset(&q, 0, sizeof(q));
 			q.kind = DAEMON_QUESTION;
 			q.req = d->p.req;

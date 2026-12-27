@@ -5231,6 +5231,40 @@ during the pairing (`daemon.c:1204`). `device_store` already reads,
 checks and writes `abilities` (`device_store.c:93`, 170, 282).
 `hid_ready()` (`daemon.c:1112`) has every HID service's Report Map.
 
+#### K259. F3b, part 2: the code and its tests (2026-12-27, Tested with the fake engine)
+As D144, with K258's correction that `keyboard-without-code` goes by a
+`show-code` question during the pairing, not by the key's flag.
+`hid_abilities.c` (new) reads each top-level Application collection
+with `libusbhid` (a collection item is returned whatever kinds are
+asked for, its level counted and the last usage its own: `parse.c:344`
+to 350). An Application collection is type 1 (`usr.bin/usbhidctl/usbhid.c:227`;
+`sys/dev/hid/hid.c:929` tests it the same way); usage pages and usages
+are `sys/dev/hid/hid.h`'s. `daemon.c`: the union over a device's
+services is saved in `abilities` and told in a `device` event when it
+differs from what was saved, with `abilities-changed` only when a saved,
+non-empty set gains a word; `save_paired()` saves the advertised kind,
+from the word `client.c` already used (now `daemon_kind_word()`); a
+`show-code` question marks the pairing, and a pairing of a device saved
+as `keyboard` without one is replied to with `keyboard-without-code`.
+`client.c`: `abilities` as a list of strings in device lists and
+`device` events, left out when empty, since libnv refuses an empty list
+(`nvpair_create_string_array()`, `sys/contrib/libnv/bsd_nvpair.c:1392`),
+and not in `found` events; the two new warnings. `btctl devices` shows
+`[abilities]`; `btctl pair` prints the warning. client.md sections 6
+and 7 reworded.
+
+Found under AddressSanitizer: `daemon_test:any_order` sends services
+whose `map_len` exceeds the map's 512 bytes, which `hid.c:339` refuses
+but the first version passed to `hid_abilities()`; the same check is now
+made first. Tests: `hid_release_test:abilities` (hand-built maps, the
+owner's two maps from K254, the text both ways and cut short);
+`daemon_test:hid_abilities` (first time, the same, one lost, one gained,
+a mouse's map, a vendor map) and `daemon_test:pair_kind` (keyboard with
+and without a code, mouse, nothing advertised, a non-HID Appearance);
+`client_test:devices` and `client_test:pair_warnings` for the encoding.
+231 of 232 pass, plain and under ASan and UBSan with no reports,
+`sandbox_test:drop` skipped as always. `btctl` only compiled.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

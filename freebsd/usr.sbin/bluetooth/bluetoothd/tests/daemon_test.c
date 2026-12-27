@@ -1316,6 +1316,216 @@ ATF_TC_BODY(hid_release, tc)
 	stop();
 }
 
+/*
+ * Task F3b (D144): a known device's abilities, from its Report Maps,
+ * told and saved when they differ; abilities-changed only when a saved
+ * set gains one.
+ */
+static const uint8_t MAP_K[] = {	/* a keyboard only */
+	0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x85, 0x01,
+	0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01,
+	0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0xc0,
+};
+
+static const uint8_t MAP_V[] = {	/* a vendor page only */
+	0x06, 0x00, 0xff, 0x09, 0x01, 0xa1, 0x01, 0x15, 0x00, 0x26, 0xff,
+	0x00, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, 0xc0,
+};
+
+/* The device events since the last look: how many, and the last one. */
+static int
+device_events(const struct daemon_event **last)
+{
+	int n = 0;
+
+	*last = NULL;
+	for (; iE < nE; iE++)
+		if (E[iE].kind == DAEMON_DEVICE) {
+			n++;
+			*last = &E[iE];
+		}
+	return (n);
+}
+
+static void
+connect_with(uint32_t n, const uint8_t *map, size_t len)
+{
+	ev(ENGINE_CONNECTED, n);
+	ev(ENGINE_SECURED, n);
+	ev_service(n, 0, map, len, 2);
+	ev(ENGINE_HID_READY, n);
+	run();
+}
+
+ATF_TC_WITHOUT_HEAD(hid_abilities);
+ATF_TC_BODY(hid_abilities, tc)
+{
+	struct device_store_device a, r;
+	const struct daemon_event *e;
+	uint32_t n;
+
+	mkrec(&a, 0xa1, true, true, "Keyboard");
+	preload(&a);
+	start();
+	n = num_of(0xa1);
+	/* The first time: told, saved, no warning. */
+	connect_with(n, MAP_KG, sizeof(MAP_KG));
+	ATF_CHECK_EQ(2, device_events(&e));	/* connected, abilities */
+	if (e != NULL) {
+		ATF_CHECK_STREQ("keyboard,gamepad", e->device.abilities);
+		ATF_CHECK_EQ(DAEMON_W_NONE, e->warning);
+	}
+	read_rec(a.id, &r);
+	ATF_CHECK_STREQ("keyboard,gamepad", r.abilities);
+	/* The same again: nothing new. */
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	(void)device_events(&e);
+	connect_with(n, MAP_KG, sizeof(MAP_KG));
+	ATF_CHECK_EQ(1, device_events(&e));	/* connected only */
+	/* One lost: told and saved, no warning. */
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	(void)device_events(&e);
+	connect_with(n, MAP_K, sizeof(MAP_K));
+	ATF_CHECK_EQ(2, device_events(&e));
+	if (e != NULL) {
+		ATF_CHECK_STREQ("keyboard", e->device.abilities);
+		ATF_CHECK_EQ(DAEMON_W_NONE, e->warning);
+	}
+	read_rec(a.id, &r);
+	ATF_CHECK_STREQ("keyboard", r.abilities);
+	/* One gained: abilities-changed. */
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	(void)device_events(&e);
+	connect_with(n, MAP_KG, sizeof(MAP_KG));
+	ATF_CHECK_EQ(2, device_events(&e));
+	if (e != NULL) {
+		ATF_CHECK_STREQ("keyboard,gamepad", e->device.abilities);
+		ATF_CHECK_EQ(DAEMON_W_ABILITIES_CHANGED, e->warning);
+	}
+	read_rec(a.id, &r);
+	ATF_CHECK_STREQ("keyboard,gamepad", r.abilities);
+	/* MAP is a mouse's: pointer gained, the others lost. */
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	(void)device_events(&e);
+	connect_with(n, MAP, sizeof(MAP));
+	ATF_CHECK_EQ(2, device_events(&e));
+	if (e != NULL) {
+		ATF_CHECK_STREQ("pointer", e->device.abilities);
+		ATF_CHECK_EQ(DAEMON_W_ABILITIES_CHANGED, e->warning);
+	}
+	/* A vendor collection only: saved as none, no warning. */
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	(void)device_events(&e);
+	connect_with(n, MAP_V, sizeof(MAP_V));
+	ATF_CHECK_EQ(2, device_events(&e));
+	if (e != NULL) {
+		ATF_CHECK_STREQ("", e->device.abilities);
+		ATF_CHECK_EQ(DAEMON_W_NONE, e->warning);
+	}
+	read_rec(a.id, &r);
+	ATF_CHECK_STREQ("", r.abilities);
+	stop();
+}
+
+/* A found device advertising an Appearance (Assigned Numbers 2.6.3). */
+static void
+find_app(uint8_t b, bool has, uint16_t app, uint8_t id[DAEMON_ID_SIZE])
+{
+	const struct daemon_event *e;
+	struct engine_event *f;
+
+	ATF_REQUIRE_EQ(0, daemon_scan(D, 1, true));
+	ev_done(fake.scan_req, 0);
+	f = mk(ENGINE_FOUND, 0);
+	f->found.addr_type = ENGINE_ADDR_RANDOM;
+	f->found.addr[0] = b;
+	f->found.addr[5] = 0xc0;
+	f->found.has_appearance = has;
+	f->found.appearance = app;
+	f->found.name_len = 3;
+	memcpy(f->found.name, "Dev", 3);
+	fake_event(f);
+	run();
+	check_reply(1, 0);
+	ATF_REQUIRE((e = next(DAEMON_FOUND)) != NULL);
+	memcpy(id, e->device.id, DAEMON_ID_SIZE);
+	ATF_REQUIRE_EQ(0, daemon_scan(D, 2, false));
+	ev_done(fake.scan_req, 0);
+	run();
+	check_reply(2, 0);
+}
+
+/* Pairs it, with a show-code question if asked: the reply's warning. */
+static enum daemon_warning
+pair_one(uint32_t req, const uint8_t id[DAEMON_ID_SIZE], bool code)
+{
+	enum daemon_warning w = DAEMON_W_NONE;
+	struct engine_event *q;
+	uint32_t n;
+
+	ATF_REQUIRE_EQ(0, daemon_pair(D, req, id, true, true));
+	n = fake.pair_dev.dev;
+	ev(ENGINE_CONNECTED, n);
+	if (code) {
+		q = mk(ENGINE_QUESTION, n);
+		q->req = fake.pair_req;
+		q->question = ENGINE_Q_SHOW_CODE;
+		q->code = 42917;
+		q->seconds = 25;
+		fake_event(q);
+	}
+	ev_keys(fake.pair_req, n, 0x77);
+	ev(ENGINE_SECURED, n);
+	ev_done(fake.pair_req, 0);
+	run();
+	for (; iE < nE; iE++)
+		if (E[iE].kind == DAEMON_REPLY && E[iE].req == req) {
+			ATF_CHECK_EQ(0, E[iE].error);
+			w = E[iE].warning;
+		}
+	return (w);
+}
+
+/*
+ * keyboard-without-code (D144, K258): an advertised keyboard paired
+ * without a code is warned of; with one, or a mouse, or a device that
+ * advertised nothing, is not.  The advertised kind is saved.
+ */
+ATF_TC_WITHOUT_HEAD(pair_kind);
+ATF_TC_BODY(pair_kind, tc)
+{
+	struct device_store_device r;
+	uint8_t id[DAEMON_ID_SIZE];
+
+	start();
+	find_app(0x61, true, 0x03c1, id);	/* Keyboard */
+	ATF_CHECK_EQ(DAEMON_W_KEYBOARD_WITHOUT_CODE, pair_one(20, id, false));
+	read_rec(id, &r);
+	ATF_CHECK_STREQ("keyboard", r.kind);
+	find_app(0x62, true, 0x03c1, id);
+	ATF_CHECK_EQ(DAEMON_W_NONE, pair_one(21, id, true));
+	read_rec(id, &r);
+	ATF_CHECK_STREQ("keyboard", r.kind);
+	find_app(0x63, true, 0x03c2, id);	/* Mouse */
+	ATF_CHECK_EQ(DAEMON_W_NONE, pair_one(22, id, false));
+	read_rec(id, &r);
+	ATF_CHECK_STREQ("mouse", r.kind);
+	find_app(0x64, false, 0, id);		/* nothing advertised */
+	ATF_CHECK_EQ(DAEMON_W_NONE, pair_one(23, id, false));
+	read_rec(id, &r);
+	ATF_CHECK_STREQ("", r.kind);
+	find_app(0x65, true, 0x0080, id);	/* Generic Computer: not HID */
+	ATF_CHECK_EQ(DAEMON_W_NONE, pair_one(24, id, false));
+	read_rec(id, &r);
+	ATF_CHECK_STREQ("", r.kind);
+	stop();
+}
+
 ATF_TC_WITHOUT_HEAD(hid_release_refused);
 ATF_TC_BODY(hid_release_refused, tc)
 {
@@ -2522,6 +2732,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, hid_sleep);
 	ATF_TP_ADD_TC(tp, hid_release);
 	ATF_TP_ADD_TC(tp, hid_release_refused);
+	ATF_TP_ADD_TC(tp, hid_abilities);
+	ATF_TP_ADD_TC(tp, pair_kind);
 	ATF_TP_ADD_TC(tp, adapter_waits);
 	ATF_TP_ADD_TC(tp, adapter_gone);
 	ATF_TP_ADD_TC(tp, adapter_rebuilt);
