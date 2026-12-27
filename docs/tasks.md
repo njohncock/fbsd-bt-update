@@ -262,6 +262,22 @@ agreed before its code.
 | --- | --- | --- |
 | P1 | **PROVENANCE.md split (D180, D181, agreed; done, D182).** A new `docs/log.md`, laid out as PROVENANCE.md section 5 (Facts, then Decisions, the same labels). **Stay in PROVENANCE.md:** sections 1 to 4 and 3.1; K entries recording a source or its licence, code taken or adapted from elsewhere, or a reading of an allowed source (a specification section, a FreeBSD file); D entries about sources or licences. Each entry is sorted by its main subject (D181). **Move to docs/log.md:** laptop plans and results, with what devices were seen to do; reports of this project's code built and tested, with any source they cite on the side; project decisions (plans, splits, done, process rules). Entries move word for word with their numbers; numbering goes on across both files. Rules: 7 narrowed to sources, licences, adapted code and facts, a fact seen on hardware cited by its log entry; 8 for PROVENANCE.md only, docs/log.md an ordinary log that may be tidied. CLAUDE.md, README.md and docs/testing.md to match. Each entry classified by hand; the counts and doubtful entries shown to the owner before anything moves; a script checks every entry is in exactly one file, unchanged | The script finds every entry once and unchanged; PROVENANCE.md holds only what is listed; the owner has looked at the result |
 
+### Track R: refactors from the code review (D183)
+
+No behaviour changes. Functions move, not rewritten; the only edit inside a
+body is a prefix on a helper that becomes shared and whose name would clash
+(such as `done()` in both `le.c` and `daemon.c`). Each task is two commits:
+the split in the present order, then the functions reordered within each
+file (file comment; helpers before callers; the order of what the file
+handles; its public calls last). After each commit a script compares every
+function by name with the original, unchanged but for those prefixes, and
+the existing tests pass unchanged, plain and under ASan and UBSan.
+
+| Task | What | Done when |
+| --- | --- | --- |
+| R1 | **`le.c` split (D183, agreed).** `le.c`: set-up, the event queue, commands, the start sequence, scanning and advertising reports; `le_conn.c`: connections, `le_connect`, `le_disconnect`, `le_reconnect_set`; `le_pair.c`: the pairing glue, `le_pair`, `le_answer`; `le_hid.c`: HID set-up, the GATT cache, `le_hid_send`; `le_browse.c`: GATT for clients; `le_impl.h`: the shared structures and helpers. The Makefiles of `bluetoothd` and its tests list the new files. On the laptop, each root step asked: install, restart `bth`, both devices reconnect | The script finds every function after both commits; the tests pass unchanged; the devices reconnect; the owner agrees |
+| R2 | **`daemon.c` split (D183, agreed).** `daemon.c`: the core (device table, store, adapter attach and detach, the event loop, `handle()`); `daemon_pair.c`: pairing and saving keys; `daemon_devices.c`: found devices, scanning, connect, disconnect, forget, `device-set`; `daemon_gatt.c`; `daemon_adapter.c`: adapter settings; `daemon_impl.h`. As R1 otherwise, after it | As R1 |
+
 ## 6. Suggested start
 
 Tasks 1 to 3, then **A2 to A4**. They give something to see early, a fake
