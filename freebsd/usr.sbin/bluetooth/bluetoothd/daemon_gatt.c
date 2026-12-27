@@ -53,6 +53,8 @@
 #include "log.h"
 #include "daemon_impl.h"
 
+/* --- Replies and values --- */
+
 /*
  * A GATT request's end (task F6b1, D169).  The engine's ENOENT, a handle
  * not in the layout, is the client's mistake: EINVAL.  A device's own
@@ -122,6 +124,8 @@ gatt_dev(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE])
 	}
 	return (v);
 }
+
+/* --- Calls --- */
 
 int
 daemon_gatt_list(struct daemon *d, uint32_t req,

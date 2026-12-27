@@ -55,6 +55,8 @@
 #include "log.h"
 #include "daemon_impl.h"
 
+/* --- Found devices and scanning --- */
+
 void
 daemon_found(struct daemon *d, const struct engine_found *f)
 {
@@ -124,6 +126,16 @@ daemon_found(struct daemon *d, const struct engine_found *f)
 	}
 }
 
+void
+expire_found(struct daemon *d)
+{
+	int i;
+
+	for (i = 0; i < DEVS_MAX; i++)
+		if (d->devs[i].used && expired(d, &d->devs[i]))
+			dev_free(&d->devs[i]);
+}
+
 /*
  * Found devices outlive their scan by DAEMON_FOUND_KEEP seconds (D129):
  * a device's pairing mode outlasts a short scan, and its address
@@ -141,29 +153,7 @@ scan_ended(struct daemon *d)
 			d->devs[i].found_until = until;
 }
 
-void
-expire_found(struct daemon *d)
-{
-	int i;
-
-	for (i = 0; i < DEVS_MAX; i++)
-		if (d->devs[i].used && expired(d, &d->devs[i]))
-			dev_free(&d->devs[i]);
-}
-
-/* A device's link is down: told to its input devices and to clients. */
-void
-link_down(struct daemon *d, struct dev *v)
-{
-	if (!v->known && v->connected)	/* found, as after a scan (F6b1) */
-		v->found_until = NOW() + DAEMON_FOUND_KEEP;
-	v->connected = v->secured = false;
-	v->battery = -1;		/* not saved: it would mislead */
-	services_free(v);
-	hid_link_down(d->hid, v->num);
-	if (v->known)
-		tell_device(d, v, false, DAEMON_W_NONE);
-}
+/* --- Links --- */
 
 /*
  * A connect's end, as client.md, section 8 words it: what the engine
@@ -209,6 +199,22 @@ connect_done(struct daemon *d, const struct ereq *r, int error)
 		v->found_until = NOW() + DAEMON_FOUND_KEEP;
 	daemon_reply(d, r->req, error);
 }
+
+/* A device's link is down: told to its input devices and to clients. */
+void
+link_down(struct daemon *d, struct dev *v)
+{
+	if (!v->known && v->connected)	/* found, as after a scan (F6b1) */
+		v->found_until = NOW() + DAEMON_FOUND_KEEP;
+	v->connected = v->secured = false;
+	v->battery = -1;		/* not saved: it would mislead */
+	services_free(v);
+	hid_link_down(d->hid, v->num);
+	if (v->known)
+		tell_device(d, v, false, DAEMON_W_NONE);
+}
+
+/* --- HID set-up --- */
 
 /* The ID given to /dev/bthid: the record's, and the service's index. */
 static void
@@ -324,6 +330,84 @@ out:
 	services_free(v);
 }
 
+/* --- The words that describe a device --- */
+
+const char *
+daemon_kind_word(bool has_appearance, uint16_t appearance)
+{
+	if (!has_appearance || (appearance >> 6) != 0x00f)
+		return ("unknown");
+	switch (appearance & 0x3f) {
+	case 0x01:
+		return ("keyboard");
+	case 0x02:
+		return ("mouse");
+	case 0x03:
+		return ("joystick");
+	case 0x04:
+		return ("gamepad");
+	case 0x05:
+		return ("tablet");
+	default:
+		return ("hid");
+	}
+}
+
+/*
+ * Class of Device (Assigned Numbers 2.8.2): the Major Device Class in
+ * bits 12 to 8, the Minor in bits 7 to 2.  Audio/Video minors 0x01
+ * Wearable Headset, 0x02 Hands-free, 0x05 Loudspeaker, 0x06 Headphones;
+ * Peripheral bits 7 and 6 keyboard and pointing, bits 5 to 2 joystick
+ * 0x1, gamepad 0x2, digitizer tablet 0x5.
+ */
+const char *
+daemon_class_word(uint32_t class_of_device)
+{
+	unsigned major = (class_of_device >> 8) & 0x1f;
+	unsigned minor = (class_of_device >> 2) & 0x3f;
+
+	switch (major) {
+	case 0x01:
+		return ("computer");
+	case 0x02:
+		return ("phone");
+	case 0x04:
+		switch (minor) {
+		case 0x01:
+		case 0x02:
+			return ("headset");
+		case 0x05:
+			return ("speaker");
+		case 0x06:
+			return ("headphones");
+		default:
+			return ("audio");
+		}
+	case 0x05:
+		switch (minor >> 4) {
+		case 0x1:
+		case 0x3:
+			return ("keyboard");
+		case 0x2:
+			return ("mouse");
+		}
+		switch (minor & 0x0f) {
+		case 0x1:
+			return ("joystick");
+		case 0x2:
+			return ("gamepad");
+		case 0x5:
+			return ("tablet");
+		default:
+			return ("hid");
+		}
+	default:
+		return ("unknown");
+	}
+}
+
+/* --- Calls --- */
+
 int
 daemon_scan(struct daemon *d, uint32_t req, bool on)
 {
@@ -347,43 +431,6 @@ daemon_scan(struct daemon *d, uint32_t req, bool on)
 	    (r = ereq_new(d, E_CLASSIC_SCAN)) != NULL &&
 	    classic_scan(d->classic, r->num, on) != 0)
 		r->used = false;
-	return (0);
-}
-
-int
-daemon_forget(struct daemon *d, uint32_t req,
-    const uint8_t id[DAEMON_ID_SIZE])
-{
-	struct ereq *r;
-	struct dev *v;
-
-	if ((v = by_id(d, id)) == NULL || !v->known) {
-		daemon_reply(d, req, ENOENT);
-		return (0);
-	}
-	if (d->p.active && d->p.num == v->num) {
-		daemon_reply(d, req, EBUSY);
-		return (0);
-	}
-	if (device_store_forget(d->dirfd, v->rec.id) != 0) {
-		daemon_reply(d, req, errno);
-		return (0);
-	}
-	hid_remove(d->hid, v->num);
-	if (d->le != NULL)
-		(void)le_cache_set(d->le, v->num, NULL, 0);
-	/* A forgotten device keeps no link (store.md, section 6). */
-	if (d->le == NULL)
-		;		/* no adapter, no link */
-	else if ((r = ereq_new(d, E_DISCONNECT)) == NULL)
-		log_msg(LOG_ERR, "link not let go: too many requests");
-	else if (le_disconnect(d->le, r->num, v->num) != 0)
-		r->used = false;
-	tell_device(d, v, true, DAEMON_W_NONE);
-	dev_free(v);
-	reconnect(d);
-	classic_keys_now(d);		/* its link key no longer answered */
-	daemon_reply(d, req, 0);
 	return (0);
 }
 
@@ -470,6 +517,43 @@ daemon_disconnect(struct daemon *d, uint32_t req,
 	v->held = true;
 	v->drop = true;
 	reconnect(d);		/* the link ends once the list is set */
+	daemon_reply(d, req, 0);
+	return (0);
+}
+
+int
+daemon_forget(struct daemon *d, uint32_t req,
+    const uint8_t id[DAEMON_ID_SIZE])
+{
+	struct ereq *r;
+	struct dev *v;
+
+	if ((v = by_id(d, id)) == NULL || !v->known) {
+		daemon_reply(d, req, ENOENT);
+		return (0);
+	}
+	if (d->p.active && d->p.num == v->num) {
+		daemon_reply(d, req, EBUSY);
+		return (0);
+	}
+	if (device_store_forget(d->dirfd, v->rec.id) != 0) {
+		daemon_reply(d, req, errno);
+		return (0);
+	}
+	hid_remove(d->hid, v->num);
+	if (d->le != NULL)
+		(void)le_cache_set(d->le, v->num, NULL, 0);
+	/* A forgotten device keeps no link (store.md, section 6). */
+	if (d->le == NULL)
+		;		/* no adapter, no link */
+	else if ((r = ereq_new(d, E_DISCONNECT)) == NULL)
+		log_msg(LOG_ERR, "link not let go: too many requests");
+	else if (le_disconnect(d->le, r->num, v->num) != 0)
+		r->used = false;
+	tell_device(d, v, true, DAEMON_W_NONE);
+	dev_free(v);
+	reconnect(d);
+	classic_keys_now(d);		/* its link key no longer answered */
 	daemon_reply(d, req, 0);
 	return (0);
 }

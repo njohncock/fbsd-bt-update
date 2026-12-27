@@ -5069,6 +5069,29 @@ columns. Built as K156, no warnings: 318 of 319, `sandbox_test:drop`
 skipped; the same under ASan and UBSan as K161, no report. `bluetoothd`
 SHA-256 begins `7d0cf48f14c3051c`. Not run on the laptop.
 
+#### K328. R2, commit 2: the daemon's files reordered (2026-12-27, Tested on simulated devices)
+As D183 and D185, after K327, by a script from a hand-written order, with
+section headings. `daemon.c`: clocks (with the test clock pointers);
+telling the client; the device table; requests to the engines; events
+from the engines (`done`, `handle`); calls. `daemon_attach.c`: saved
+devices and their caches; the Classic engine; attaching and detaching;
+calls. `daemon_pair.c`: the end of a pairing; a Classic pairing; calls.
+`daemon_devices.c`: found devices and scanning; links; HID set-up; the
+words that describe a device; calls. `daemon_gatt.c`: replies and values;
+calls. `daemon_adapter.c`: adapter settings; the name in the configuration
+file. Two corrections beside the order: `daemon_kind_word` and
+`daemon_class_word` moved from `daemon_pair.c` to `daemon_devices.c`, where
+D185 put them and commit 1 had not (both are declared in `daemon.h`, so
+nothing else changed); and the two stray comments of K327 went back above
+the functions they describe, `attach()` and `classic_attach_now()`, which
+had none. `hid_send`'s forward declaration went, as it now comes before
+its use; `zero_addr` stays. Checks: the K327 check found 78 functions
+unchanged and reported only `attach` and `classic_attach_now`, each shown
+to be its original with the stray comment above it (and `attach` without
+`static`); no new line over 80 columns. 318 of 319, plain and under ASan
+and UBSan, no report. `bluetoothd` SHA-256 begins `aedc55db1f68bc4d`. Not
+run on the laptop.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

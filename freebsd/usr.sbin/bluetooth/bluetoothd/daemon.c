@@ -53,7 +53,7 @@
 #include "log.h"
 #include "daemon_impl.h"
 
-static hid_send_fn	hid_send;
+/* --- Clocks --- */
 
 time_t
 real_clock(void)
@@ -78,6 +78,8 @@ real_ms(void)
 time_t	(*daemon_clock)(void) = real_clock;
 int64_t	(*daemon_ms)(void) = real_ms;
 #endif
+
+/* --- Telling the client --- */
 
 /* Queues an event for the client, given by daemon_run(). */
 void
@@ -203,16 +205,7 @@ tell_adapter(struct daemon *d, bool removed)
 	tell(d, &ev);
 }
 
-struct dev *
-by_num(struct daemon *d, uint32_t num)
-{
-	int i;
-
-	for (i = 0; i < DEVS_MAX; i++)
-		if (d->devs[i].used && d->devs[i].num == num)
-			return (&d->devs[i]);
-	return (NULL);
-}
+/* --- The device table --- */
 
 /*
  * A found device whose scan ended DAEMON_FOUND_KEEP seconds ago, and is
@@ -223,6 +216,17 @@ expired(const struct daemon *d, const struct dev *v)
 {
 	return (!v->known && !v->connected && v->found_until != 0 &&
 	    v->found_until <= NOW() && (!d->p.active || v->num != d->p.num));
+}
+
+struct dev *
+by_num(struct daemon *d, uint32_t num)
+{
+	int i;
+
+	for (i = 0; i < DEVS_MAX; i++)
+		if (d->devs[i].used && d->devs[i].num == num)
+			return (&d->devs[i]);
+	return (NULL);
 }
 
 struct dev *
@@ -283,6 +287,8 @@ dev_new(struct daemon *d)
 		}
 	return (NULL);
 }
+
+/* --- Requests to the engines --- */
 
 struct ereq *
 ereq_new(struct daemon *d, enum ekind kind)
@@ -412,90 +418,17 @@ reconnect(struct daemon *d)
 	explicit_bzero(list, sizeof(list));
 }
 
-struct daemon *
-daemon_new(const char *adapter, int storefd, const char *name,
-    daemon_event_fn *fn, void *arg)
+static void
+hid_send(void *arg, uint32_t dev, int index, const uint8_t *report,
+    size_t len)
 {
-	struct daemon *d;
-	struct kevent k[2];
-	int error;
+	struct daemon *d = arg;
+	struct ereq *r;
 
-	if ((d = calloc(1, sizeof(*d))) == NULL)
-		return (NULL);
-	d->fn = fn;
-	d->arg = arg;
-	d->kq = d->dirfd = d->storefd = -1;	/* nothing to close yet */
-	d->next_num = d->next_ereq = 1;
-	d->on = true;
-	if (strlcpy(d->adapter, adapter, sizeof(d->adapter)) >=
-	    sizeof(d->adapter)) {
-		errno = EINVAL;
-		goto fail;
-	}
-	if (name != NULL) {
-		d->named = true;
-		(void)strlcpy(d->name, name, sizeof(d->name));
-	}
-	if ((d->kq = kqueue()) < 0)
-		goto fail;
-	/* Kept: an adapter that comes later, or another one (load_devices). */
-	if ((d->storefd = dup(storefd)) < 0)
-		goto fail;
-	if ((d->hid = hid_new(d->kq, hid_send, d)) == NULL)
-		goto fail;
-	EV_SET(&k[0], KQ_CHECK, EVFILT_TIMER, EV_ADD, 0, CHECK_MS, NULL);
-	EV_SET(&k[1], KQ_WAKE, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
-	if (kevent(d->kq, k, 2, NULL, 0, NULL) != 0)
-		goto fail;
-	/* No graph yet, as at boot before devd has run: wait for it. */
-	if ((error = attach(d)) == ENXIO) {
-		log_msg(LOG_INFO, "waiting for %s", d->adapter);
-		d->said_waiting = true;
-	} else if (error != 0) {
-		errno = error;
-		goto fail;
-	}
-	return (d);
-fail:
-	error = errno;
-	daemon_free(d);
-	errno = error;
-	return (NULL);
-}
-
-void
-daemon_free(struct daemon *d)
-{
-	size_t i;
-
-	if (d == NULL)
+	if (d->le == NULL || (r = ereq_new(d, E_SEND)) == NULL)
 		return;
-	classic_free(d->classic);
-	if (d->le != NULL)
-		le_free(d->le);	/* its last events are dropped below */
-	hid_free(d->hid);
-	for (i = 0; i < DEVS_MAX; i++)
-		if (d->devs[i].used)
-			dev_free(&d->devs[i]);
-	if (d->eq != NULL) {
-		explicit_bzero(d->eq, d->eqcap * sizeof(d->eq[0]));
-		free(d->eq);
-	}
-	free(d->q);
-	explicit_bzero(&d->p, sizeof(d->p));
-	if (d->dirfd >= 0)
-		close(d->dirfd);
-	if (d->storefd >= 0)
-		close(d->storefd);
-	if (d->kq >= 0)
-		close(d->kq);
-	free(d);
-}
-
-int
-daemon_fd(const struct daemon *d)
-{
-	return (d->kq);
+	if (le_hid_send(d->le, r->num, dev, index, report, len) != 0)
+		r->used = false;
 }
 
 /*
@@ -527,18 +460,7 @@ on_engine(void *arg, const struct engine_event *ev)
 	d->eq[d->neq++] = *ev;
 }
 
-static void
-hid_send(void *arg, uint32_t dev, int index, const uint8_t *report,
-    size_t len)
-{
-	struct daemon *d = arg;
-	struct ereq *r;
-
-	if (d->le == NULL || (r = ereq_new(d, E_SEND)) == NULL)
-		return;
-	if (le_hid_send(d->le, r->num, dev, index, report, len) != 0)
-		r->used = false;
-}
+/* --- Events from the engines --- */
 
 static void
 done(struct daemon *d, const struct engine_event *ev)
@@ -740,6 +662,94 @@ handle(struct daemon *d, const struct engine_event *ev)
 	default:
 		break;
 	}
+}
+
+/* --- Calls --- */
+
+struct daemon *
+daemon_new(const char *adapter, int storefd, const char *name,
+    daemon_event_fn *fn, void *arg)
+{
+	struct daemon *d;
+	struct kevent k[2];
+	int error;
+
+	if ((d = calloc(1, sizeof(*d))) == NULL)
+		return (NULL);
+	d->fn = fn;
+	d->arg = arg;
+	d->kq = d->dirfd = d->storefd = -1;	/* nothing to close yet */
+	d->next_num = d->next_ereq = 1;
+	d->on = true;
+	if (strlcpy(d->adapter, adapter, sizeof(d->adapter)) >=
+	    sizeof(d->adapter)) {
+		errno = EINVAL;
+		goto fail;
+	}
+	if (name != NULL) {
+		d->named = true;
+		(void)strlcpy(d->name, name, sizeof(d->name));
+	}
+	if ((d->kq = kqueue()) < 0)
+		goto fail;
+	/* Kept: an adapter that comes later, or another one (load_devices). */
+	if ((d->storefd = dup(storefd)) < 0)
+		goto fail;
+	if ((d->hid = hid_new(d->kq, hid_send, d)) == NULL)
+		goto fail;
+	EV_SET(&k[0], KQ_CHECK, EVFILT_TIMER, EV_ADD, 0, CHECK_MS, NULL);
+	EV_SET(&k[1], KQ_WAKE, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
+	if (kevent(d->kq, k, 2, NULL, 0, NULL) != 0)
+		goto fail;
+	/* No graph yet, as at boot before devd has run: wait for it. */
+	if ((error = attach(d)) == ENXIO) {
+		log_msg(LOG_INFO, "waiting for %s", d->adapter);
+		d->said_waiting = true;
+	} else if (error != 0) {
+		errno = error;
+		goto fail;
+	}
+	return (d);
+fail:
+	error = errno;
+	daemon_free(d);
+	errno = error;
+	return (NULL);
+}
+
+void
+daemon_free(struct daemon *d)
+{
+	size_t i;
+
+	if (d == NULL)
+		return;
+	classic_free(d->classic);
+	if (d->le != NULL)
+		le_free(d->le);	/* its last events are dropped below */
+	hid_free(d->hid);
+	for (i = 0; i < DEVS_MAX; i++)
+		if (d->devs[i].used)
+			dev_free(&d->devs[i]);
+	if (d->eq != NULL) {
+		explicit_bzero(d->eq, d->eqcap * sizeof(d->eq[0]));
+		free(d->eq);
+	}
+	free(d->q);
+	explicit_bzero(&d->p, sizeof(d->p));
+	if (d->dirfd >= 0)
+		close(d->dirfd);
+	if (d->storefd >= 0)
+		close(d->storefd);
+	if (d->kq >= 0)
+		close(d->kq);
+	free(d);
+}
+
+int
+daemon_fd(const struct daemon *d)
+{
+	return (d->kq);
 }
 
 void

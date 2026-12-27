@@ -56,6 +56,15 @@
 
 static const uint8_t	zero_addr[ENGINE_ADDR_SIZE];
 
+/* --- Saved devices and their caches --- */
+
+static void
+store_log(void *arg, const char *file, const char *what)
+{
+	(void)arg;
+	log_msg(LOG_WARNING, "store: %s: %s", file, what);
+}
+
 static void
 store_found(void *arg, const struct device_store_device *rec)
 {
@@ -66,13 +75,6 @@ store_found(void *arg, const struct device_store_device *rec)
 		return;
 	v->known = true;
 	v->rec = *rec;
-}
-
-static void
-store_log(void *arg, const char *file, const char *what)
-{
-	(void)arg;
-	log_msg(LOG_WARNING, "store: %s: %s", file, what);
 }
 
 /*
@@ -155,14 +157,8 @@ cache_changed(struct daemon *d, struct dev *v)
 		log_msg(LOG_WARNING, "a GATT cache not deleted: %m");
 }
 
-/*
- * Attaches to the adapter's graph, as /etc/rc.d/bluetooth built it
- * (D103).  0, or an errno: ENXIO while there is no graph.
- */
-/*
- * The Classic engine beside le.c (task G2a).  Without it, as on an adapter
- * that refuses its set-up, LE goes on alone.
- */
+/* --- The Classic engine --- */
+
 /* The saved link keys, for the Classic engine's Link Key Requests. */
 void
 classic_keys_now(struct daemon *d)
@@ -191,6 +187,10 @@ classic_keys_now(struct daemon *d)
 	free(k);
 }
 
+/*
+ * The Classic engine beside le.c (task G2a).  Without it, as on an adapter
+ * that refuses its set-up, LE goes on alone.
+ */
 static void
 classic_attach_now(struct daemon *d)
 {
@@ -218,6 +218,12 @@ classic_attach_now(struct daemon *d)
 	d->classic_starting = true;
 }
 
+/* --- Attaching and detaching --- */
+
+/*
+ * Attaches to the adapter's graph, as /etc/rc.d/bluetooth built it
+ * (D103).  0, or an errno: ENXIO while there is no graph.
+ */
 int
 attach(struct daemon *d)
 {
@@ -329,6 +335,8 @@ detach(struct daemon *d)
 	}
 	tell_adapter(d, true);
 }
+
+/* --- Calls --- */
 
 void
 daemon_check(struct daemon *d)

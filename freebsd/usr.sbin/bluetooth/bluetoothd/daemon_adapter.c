@@ -53,42 +53,7 @@
 #include "log.h"
 #include "daemon_impl.h"
 
-int
-daemon_adapter_ssp(struct daemon *d, uint32_t req, bool on)
-{
-	struct device_store_adapter a;
-
-	if (d->le == NULL) {
-		daemon_reply(d, req, ENXIO);
-		return (0);
-	}
-	if ((d->saved.ssp_off == 0) == on) {
-		daemon_reply(d, req, 0);
-		return (0);
-	}
-	if (d->saved_newer) {
-		log_msg(LOG_WARNING, "setting not saved: the adapter file is "
-		    "a newer version's");
-		daemon_reply(d, req, EEXIST);
-		return (0);
-	}
-	a = d->saved;
-	a.ssp_off = on ? 0 : 1;
-	if (device_store_adapter_save(d->dirfd, &a) != 0) {
-		int error = errno;
-
-		log_msg(LOG_ERR, "setting not saved: %s", strerror(error));
-		daemon_reply(d, req, error);
-		return (0);
-	}
-	d->saved = a;
-	log_msg(LOG_INFO, "%s: Secure Simple Pairing set %s, from the next "
-	    "start of the Classic engine%s", d->adapter, on ? "on" : "off",
-	    on ? "" : "; if on now, until the adapter is reset");
-	tell_adapter(d, false);
-	daemon_reply(d, req, 0);
-	return (0);
-}
+/* --- Adapter settings --- */
 
 /*
  * Off (D123): what waits ends, the list is emptied, and every link is
@@ -110,6 +75,22 @@ turn_off(struct daemon *d)
 		if (d->devs[i].used && d->devs[i].connected)
 			d->devs[i].drop = true;
 	reconnect(d);
+}
+
+bool
+daemon_adapter(const struct daemon *d, struct daemon_adapter *out)
+{
+	if (d->le == NULL)
+		return (false);
+	adapter_info(d, out);
+	return (true);
+}
+
+void
+daemon_addr(const struct daemon *d, uint8_t addr[ENGINE_ADDR_SIZE])
+{
+	/* The last adapter's while there is none; zero before the first. */
+	memcpy(addr, d->addr, ENGINE_ADDR_SIZE);
 }
 
 int
@@ -171,21 +152,44 @@ daemon_adapter_set(struct daemon *d, uint32_t req, const uint8_t *name,
 	return (0);
 }
 
-bool
-daemon_adapter(const struct daemon *d, struct daemon_adapter *out)
+int
+daemon_adapter_ssp(struct daemon *d, uint32_t req, bool on)
 {
-	if (d->le == NULL)
-		return (false);
-	adapter_info(d, out);
-	return (true);
+	struct device_store_adapter a;
+
+	if (d->le == NULL) {
+		daemon_reply(d, req, ENXIO);
+		return (0);
+	}
+	if ((d->saved.ssp_off == 0) == on) {
+		daemon_reply(d, req, 0);
+		return (0);
+	}
+	if (d->saved_newer) {
+		log_msg(LOG_WARNING, "setting not saved: the adapter file is "
+		    "a newer version's");
+		daemon_reply(d, req, EEXIST);
+		return (0);
+	}
+	a = d->saved;
+	a.ssp_off = on ? 0 : 1;
+	if (device_store_adapter_save(d->dirfd, &a) != 0) {
+		int error = errno;
+
+		log_msg(LOG_ERR, "setting not saved: %s", strerror(error));
+		daemon_reply(d, req, error);
+		return (0);
+	}
+	d->saved = a;
+	log_msg(LOG_INFO, "%s: Secure Simple Pairing set %s, from the next "
+	    "start of the Classic engine%s", d->adapter, on ? "on" : "off",
+	    on ? "" : "; if on now, until the adapter is reset");
+	tell_adapter(d, false);
+	daemon_reply(d, req, 0);
+	return (0);
 }
 
-void
-daemon_addr(const struct daemon *d, uint8_t addr[ENGINE_ADDR_SIZE])
-{
-	/* The last adapter's while there is none; zero before the first. */
-	memcpy(addr, d->addr, ENGINE_ADDR_SIZE);
-}
+/* --- The name in the configuration file --- */
 
 /*
  * One value as sh(1) would read it without expanding anything: a word,

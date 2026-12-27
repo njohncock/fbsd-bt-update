@@ -53,79 +53,7 @@
 #include "log.h"
 #include "daemon_impl.h"
 
-const char *
-daemon_kind_word(bool has_appearance, uint16_t appearance)
-{
-	if (!has_appearance || (appearance >> 6) != 0x00f)
-		return ("unknown");
-	switch (appearance & 0x3f) {
-	case 0x01:
-		return ("keyboard");
-	case 0x02:
-		return ("mouse");
-	case 0x03:
-		return ("joystick");
-	case 0x04:
-		return ("gamepad");
-	case 0x05:
-		return ("tablet");
-	default:
-		return ("hid");
-	}
-}
-
-/*
- * Class of Device (Assigned Numbers 2.8.2): the Major Device Class in
- * bits 12 to 8, the Minor in bits 7 to 2.  Audio/Video minors 0x01
- * Wearable Headset, 0x02 Hands-free, 0x05 Loudspeaker, 0x06 Headphones;
- * Peripheral bits 7 and 6 keyboard and pointing, bits 5 to 2 joystick
- * 0x1, gamepad 0x2, digitizer tablet 0x5.
- */
-const char *
-daemon_class_word(uint32_t class_of_device)
-{
-	unsigned major = (class_of_device >> 8) & 0x1f;
-	unsigned minor = (class_of_device >> 2) & 0x3f;
-
-	switch (major) {
-	case 0x01:
-		return ("computer");
-	case 0x02:
-		return ("phone");
-	case 0x04:
-		switch (minor) {
-		case 0x01:
-		case 0x02:
-			return ("headset");
-		case 0x05:
-			return ("speaker");
-		case 0x06:
-			return ("headphones");
-		default:
-			return ("audio");
-		}
-	case 0x05:
-		switch (minor >> 4) {
-		case 0x1:
-		case 0x3:
-			return ("keyboard");
-		case 0x2:
-			return ("mouse");
-		}
-		switch (minor & 0x0f) {
-		case 0x1:
-			return ("joystick");
-		case 0x2:
-			return ("gamepad");
-		case 0x5:
-			return ("tablet");
-		default:
-			return ("hid");
-		}
-	default:
-		return ("unknown");
-	}
-}
+/* --- The end of a pairing --- */
 
 /*
  * Saves what a pairing gave, before success is told (engine.md, 5):
@@ -299,6 +227,8 @@ pair_done(struct daemon *d, int error)
 	}
 }
 
+/* --- A Classic pairing --- */
+
 /* A Classic pairing, through classic.c (G2b2a). */
 static int
 pair_classic(struct daemon *d, uint32_t req, struct dev *v, bool agreed,
@@ -328,20 +258,13 @@ pair_classic(struct daemon *d, uint32_t req, struct dev *v, bool agreed,
 	return (0);
 }
 
+/* --- Calls --- */
+
 int
 daemon_pair(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE],
     bool can_show, bool agreed)
 {
 	return (daemon_pair_entering(d, req, id, can_show, can_show, agreed));
-}
-
-int
-daemon_pin(struct daemon *d, uint32_t req, const char *pin, size_t len)
-{
-	if (!d->p.active || !d->p.classic || req != d->p.req ||
-	    d->classic == NULL)
-		return (ENOENT);
-	return (classic_pin(d->classic, d->p.ereq, pin, len));
 }
 
 int
@@ -392,6 +315,15 @@ daemon_pair_entering(struct daemon *d, uint32_t req,
 	d->p.agreed = agreed;
 	d->p.can_enter = can_enter;
 	return (0);
+}
+
+int
+daemon_pin(struct daemon *d, uint32_t req, const char *pin, size_t len)
+{
+	if (!d->p.active || !d->p.classic || req != d->p.req ||
+	    d->classic == NULL)
+		return (ENOENT);
+	return (classic_pin(d->classic, d->p.ereq, pin, len));
 }
 
 int
