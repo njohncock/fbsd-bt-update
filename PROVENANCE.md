@@ -5124,6 +5124,27 @@ skipped as before (needs root). The same under ASan and UBSan as K161,
 report. `bluetoothd` SHA-256 begins `e3d4aefac4fcd385`. Not run on the
 laptop; the owner's devices' Report Maps are not yet in the tests.
 
+#### K254. F3a, part 3: the owner's Report Maps (2026-12-27, Tested)
+As root with the owner's permission: `kldload hidraw` (the stock module
+of `kernel.btupdate`); `hidraw4` and `hidraw5` had `hidbus4` and
+`hidbus5` as parents, under `bthid0` and `bthid1`; a scratch program
+outside the repository read each map with `HIDIOCGRDESCSIZE` and
+`HIDIOCGRDESC` (`sys/dev/hid/hidraw.h:87`, 88; `hidraw.c:824` to 845);
+`kldunload hidraw`; the input devices unchanged. "KM BT5.0", 189 bytes:
+report ID 1 a mouse (8 buttons, X and Y of 16 bits, -2047 to 2047,
+relative, a wheel and a Consumer pan, relative), 2 a keyboard (with a
+constant byte and LED output), 3 a 16-bit consumer key array, 4 three
+system keys and 5 bits of padding; as T1. Logitech K580, 141 bytes:
+report ID 1 a keyboard without a constant byte, 3 two 16-bit consumer
+keys and 4 a 2-bit system key, both arrays with flags 0x60 (Null State
+and No Preferred, `hid.h:190`, 191), and 0x11, usage page 0xFF43, a
+19-byte input array and a 19-byte output array. No addresses or keys.
+
+Both maps added to `hid_release_test` as `KM_MOUSE` and `K580`, with a
+case each, and to its random rounds. Every report ID of each is let go
+and padding kept; the K580's vendor report, being an array, is set to 0.
+Built as K156, no warnings; `hid_release_test` 11 of 11.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
