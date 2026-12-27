@@ -5600,6 +5600,18 @@ each `btctl` command settings.md shows with the page: none missing.
 unchanged: `bluetoothd` `e0fafd7ef74bdbc9`, `btctl` `8e1d1cb4d20d5f48`.
 Not yet read by the owner, nor installed.
 
+#### K358. F7 on the laptop: the pages installed (2026-12-28, Tested)
+Asked first, as root: `tools/install-bth.sh` installed only
+`/usr/local/share/man/man1/btctl.1` (`6f6c22a18f4e320c`) and
+`/usr/local/share/man/man8/bluetoothd.8` (`67e61722ec203784`), mode 444;
+the programs, `bth` and `bthid.ko` were already installed and left
+alone. `man -w` finds both; `man btctl` and `man bluetoothd` show them.
+`mandoc -Tlint` still says "referenced manual not found" for each other's
+page: it looks in the manual database, which `makewhatis` has not yet
+rebuilt (the weekly periodic run does, or `makewhatis /usr/local/share/man`
+as root); not run, as it was not part of the step. The owner's reading of
+the pages is still to come.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
