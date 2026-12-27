@@ -5954,6 +5954,58 @@ user; `btctl` asks for agreement after the first attempt is declined
 `headset`. (3) `service bth restart`; the speaker still listed and
 paired; HID devices working throughout (the owner).
 
+#### K290. G2b2a on the laptop, and a first try at sound (2026-12-27, Tested)
+As K289, each root step asked. (0) `tools/install-bth.sh`
+(`bluetoothd` c40f0f71e656a972), `service bth restart` at 14:37:49:
+"Secure Simple Pairing is on in the adapter", both HID devices back. (1)
+The speaker in pairing mode; `btctl pair "UE BOOM 2" -y -t 30` at
+14:38:25: found in the scan as `headset UE BOOM 2 (classic)`, "paired"
+at 14:38:30; `bluetoothd` logged nothing (a success is not logged); the
+kernel logged, when the link was closed, `role_change: ... ACL connection
+does not exist` and `ng_l2cap_lp_discon_ind: ... unexpected
+LP_DisconnectInd event. Connection does not exist`, the kernel tracking
+a link L2CAP never asked for (K287). (2) `btctl devices`: `headset paired
+UE BOOM 2 (classic)`; the HID devices stayed connected, working (the
+owner). (3) `service bth restart` at 14:40:18: still listed as paired.
+Agreement was given with `-y`, so `btctl`'s question was not seen.
+
+Then, at the owner's request, sound, ahead of G3's planning. Read in S1a:
+base's `virtual_oss` loads `/usr/local/lib/virtual_oss/voss_<name>.so`
+for `/dev/bluetooth/` (`usr.sbin/virtual_oss/virtual_oss/main.c:1650-1689`),
+base builds only the `null` and `oss` backends (`lib/virtual_oss/Makefile`,
+15.1 and `main`), and the package `virtual_oss_bluetooth` (port
+`audio/virtual_oss_bluetooth`, BSD2CLAUSE, installed 2026-12-13) supplies
+`voss_bt.so`; the files of `lib/virtual_oss/bt/` are BSD-2-Clause (Hans
+Petter Selasky, Nathanial Sloss, Itronix, Google LLC). A device name is
+at most 26 characters (`int.h:61`, VMAX_STRING 27), so the manual page's
+`-P /dev/bluetooth/xx:xx:xx:xx:xx:xx` (32) is refused, "Device name too
+long"; `bt.c:382-385` also takes a name from `/etc/bluetooth/hosts`,
+which on the laptop names the speaker `ueboom2`. As root, the owner
+agreeing: `virtual_oss -B -C 2 -c 2 -r 48000 -b 16 -s 4ms -R /dev/null -P
+/dev/bluetooth/ueboom2 -d dsp.bt` at 14:44:30 made `/dev/dsp.bt` (mode
+0666, `main.c:1621`). A 3 s tone written with Python's `ossaudiodev`
+blocked: the speaker was off (`hccontrol read_connection_list`:
+W4_CONN_COMPLETE); switched on, a link opened about every 7 s, stayed up
+about 3 s and dropped (polled each second, 14:47:18-35). `sdpcontrol -a
+ueboom2 search 110B`, as the user: Audio Sink, L2CAP PSM 25, AVDTP 1.3,
+A2DP 1.3. `virtual_oss` stopped with `kill`. An L2CAP connection to PSM
+25 as the user (Python) failed after 2.1 s with EACCES, which
+`ng_btsocket_l2cap.c` `result2errno` gives for the HCI errors 0x05, 0x06,
+0x18, 0x21, 0x24, 0x25 and 0x26, not for an L2CAP security block: the
+link's authentication or encryption failed. `bluetoothd` logged nothing
+about it.
+
+#### K291. G2b2a: Link Key Requests and failed authentications logged (2026-12-27, Tested with the simulated adapter)
+After K290, the owner agreeing. `classic.c`, outside a pairing: a Link
+Key Request is logged at `info` as "a paired device asked for its link
+key: given" or "an unknown device asked for a link key: declined", and an
+Authentication Complete with a failure as "authentication of a link
+failed (status ...)", without the address or the key. Test:
+`classic_test:pair_logged`, standard error redirected to a file; 287 of
+288 pass, plain and under ASan and UBSan with no reports. On the laptop,
+each root step asked: install and restart `bth`, then the PSM 25 test
+again.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

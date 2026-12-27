@@ -889,9 +889,15 @@ on_disconnected(void *arg, uint16_t handle, uint8_t status, uint8_t reason)
 static void
 on_auth(struct classic *c, const uint8_t *p, size_t len)
 {
-	if (len != 3 || c->ps != P_AUTH ||
-	    (le16dec(p + 1) & 0x0fff) != c->handle)
+	if (len != 3)
 		return;
+	if (c->ps != P_AUTH || (le16dec(p + 1) & 0x0fff) != c->handle) {
+		/* Not our pairing's: only told (G2b2a, K290). */
+		if (p[0] != 0)
+			log_msg(LOG_NOTICE, "classic: authentication of a "
+			    "link failed (status %#x)", p[0]);
+		return;
+	}
 	if (p[0] == 0 && c->keyed)
 		pair_close(c, 0);
 	else
@@ -907,16 +913,24 @@ on_key_req(struct classic *c, const uint8_t *p, size_t len)
 
 	if (len != 6)
 		return;
-	if (!pairing_with(c, p))
-		for (i = 0; i < c->nkeys; i++)
-			if (memcmp(c->keys[i].addr, p, 6) == 0) {
-				memcpy(q, p, 6);
-				memcpy(q + 6, c->keys[i].key, ENGINE_KEY_SIZE);
-				(void)hci_cmd(c->hci, OP_KEY_REPLY, q,
-				    sizeof(q), ignored, c);
-				explicit_bzero(q, sizeof(q));
-				return;
-			}
+	if (pairing_with(c, p)) {
+		send_addr(c, OP_KEY_NEG, p);
+		return;
+	}
+	/* Told, without the address or the key (G2b2a, K290). */
+	for (i = 0; i < c->nkeys; i++)
+		if (memcmp(c->keys[i].addr, p, 6) == 0) {
+			memcpy(q, p, 6);
+			memcpy(q + 6, c->keys[i].key, ENGINE_KEY_SIZE);
+			(void)hci_cmd(c->hci, OP_KEY_REPLY, q, sizeof(q),
+			    ignored, c);
+			explicit_bzero(q, sizeof(q));
+			log_msg(LOG_INFO, "classic: a paired device asked for "
+			    "its link key: given");
+			return;
+		}
+	log_msg(LOG_INFO, "classic: an unknown device asked for a link "
+	    "key: declined");
 	send_addr(c, OP_KEY_NEG, p);
 }
 

@@ -40,6 +40,7 @@
 #include <bluetooth.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -1243,8 +1244,77 @@ ATF_TC_BODY(pair_damaged, tc)
 	classic_free(c);
 }
 
+/* Standard error, where log_msg() writes in tests, into a file. */
+static int saved_stderr = -1;
+
+static void
+log_begin(void)
+{
+	int fd;
+
+	fflush(stderr);
+	ATF_REQUIRE((fd = open("log.txt", O_RDWR | O_CREAT | O_TRUNC,
+	    0600)) >= 0);
+	ATF_REQUIRE((saved_stderr = dup(STDERR_FILENO)) >= 0);
+	ATF_REQUIRE(dup2(fd, STDERR_FILENO) >= 0);
+	close(fd);
+}
+
+/* Lines logged since log_begin(), into buf; stderr put back. */
+static void
+log_end(char *buf, size_t size)
+{
+	ssize_t n;
+	int fd;
+
+	fflush(stderr);
+	ATF_REQUIRE(dup2(saved_stderr, STDERR_FILENO) >= 0);
+	close(saved_stderr);
+	ATF_REQUIRE((fd = open("log.txt", O_RDONLY)) >= 0);
+	ATF_REQUIRE((n = read(fd, buf, size - 1)) >= 0);
+	buf[n] = '\0';
+	close(fd);
+}
+
+/* Link Key Requests and failed authentications outside a pairing, told. */
+ATF_TC_WITHOUT_HEAD(pair_logged);
+ATF_TC_BODY(pair_logged, tc)
+{
+	struct classic *c = start();
+	struct classic_key k;
+	char buf[2048];
+
+	memcpy(k.addr, spk, 6);
+	memset(k.key, 0x5a, 16);
+	classic_keys(c, &k, 1);
+	log_begin();
+	addr_ev(c, EV_KEY_REQ, spk);
+	ATF_CHECK_EQ(cmd(OP_KEY_REPLY, NULL), 22);
+	complete(c, OP_KEY_REPLY, 0);
+	addr_ev(c, EV_KEY_REQ, tv);
+	reply_cmd(c, OP_KEY_NEG, tv, 6);
+	auth_ev(c, 0x06);			/* not ours: told only */
+	auth_ev(c, 0);				/* success: not told */
+	log_end(buf, sizeof(buf));
+	ATF_CHECK(strstr(buf, "a paired device asked for its link key: "
+	    "given") != NULL);
+	ATF_CHECK(strstr(buf, "an unknown device asked for a link key: "
+	    "declined") != NULL);
+	ATF_CHECK(strstr(buf, "authentication of a link failed (status "
+	    "0x6)") != NULL);
+	ATF_CHECK(strstr(buf, "status 0)") == NULL);
+	/* Neither the address nor the key. */
+	ATF_CHECK(strstr(buf, "01:02") == NULL && strstr(buf, "06:05") ==
+	    NULL);
+	ATF_CHECK(strstr(buf, "5a") == NULL && strstr(buf, "5A") == NULL);
+	no_command();
+	no_more_events();
+	classic_free(c);
+}
+
 ATF_TP_ADD_TCS(tp)
 {
+	ATF_TP_ADD_TC(tp, pair_logged);
 	ATF_TP_ADD_TC(tp, pair_ok);
 	ATF_TP_ADD_TC(tp, pair_scan_paused);
 	ATF_TP_ADD_TC(tp, pair_user_no);
