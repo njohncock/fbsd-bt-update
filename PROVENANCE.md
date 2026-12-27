@@ -5556,6 +5556,16 @@ given as type 0 or 1 (7.7.65.2, looked up). Tests: `hci_test`
 `irk_passed`. 248 of 249 pass, plain and under ASan and UBSan with no
 reports. Not yet run on the laptop.
 
+#### K274. F5b on the laptop: the plan (2026-12-27)
+On `kernel.btupdate`, with K273's build. (0) As root,
+`tools/install-bth.sh` and `service bth restart`: "address resolution on
+for 1 device" expected (the K580), both devices back by themselves. (1)
+One wake for each device; the K580, random static with an IRK, accepted
+by its identity address in device privacy mode. (2) `service bth
+restart` again: the list unchanged, not written, both back. If the K580
+does not reconnect, the previous `bluetoothd` from `/var/backups/bth/` is
+put back, the owner asked first. Anything unexpected stops the test.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
