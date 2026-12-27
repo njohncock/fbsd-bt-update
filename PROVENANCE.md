@@ -5469,6 +5469,26 @@ and checked once; both quick, no warnings. (3) As root, the K580's
 `.cache` deleted and `bth` restarted: read fully once, the file made
 again. Anything unexpected stops the test.
 
+#### K271. F4b on the laptop: the results (2026-12-27, Tested)
+As K270. (0) As root, `tools/install-bth.sh` (bluetoothd
+`a2f03a2fccf77a8c`) and `service bth restart` at 12:40:38: both links
+taken over and read fully, mouse 754 ms, K580 2500 ms; both caches saved
+(289 and 251 bytes, owner `_bluetooth`, mode 0600, seen as root with
+`ls`). (1) Three wakes each, "usable after" (encrypted, HID): K580 929,
+899, 897 ms (about 0.34 s, 0.56 s), against 2.42 s in K265; mouse 758,
+734, 795 ms (about 0.31 s, 0.43 to 0.50 s), against 1.27 to 1.52 s. The
+HID part left is the notification writes D147 kept. Both worked after
+each wake, the owner says. (2) `service bth restart` at 12:43:40: from
+the files, links taken over, mouse 307 ms, K580 757 ms; each input device
+made once and both files unchanged, so the background check found nothing
+different. It logs nothing when nothing differs, so that it ran is
+inferred, not seen. (3) As root, the K580's `.cache` deleted and `bth`
+restarted at 12:46:06: the K580 read fully, 2413 ms, and its cache saved
+again (251 bytes); the mouse from its file, 209 ms. No warnings at any
+step; both work, the owner says. Not seen on hardware: Service Changed, a
+different hash or a changed Report Map, none of which these devices can
+show; those rest on K267 to K269's tests.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
