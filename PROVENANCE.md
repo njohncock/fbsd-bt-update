@@ -6651,6 +6651,23 @@ a read-only value and to a CCC refused with `not-allowed`; `disconnect`.
 Nothing is written to the mouse or the K580. Way back: the previous
 binaries are in `/var/backups/bth`.
 
+#### K320. F6b2a on the laptop: the results (2026-12-27, Tested)
+As K319, each root step asked. (0) Installed (`bluetoothd` `84196ded6ea6d4f5`,
+`btctl` `eee334851d5be387`); the first adapter reset failed and the retry
+worked, as K286; `bth` started in extended mode, address resolution on for
+1 device. (1) The mouse usable in 793 ms, the K580 in 1391 ms (encrypted in
+649 ms, against about 330 ms earlier today: noted, not explained; F6b2a does
+not touch that path); the K580's `state=5` message as K316. (2) The owner's
+phone in nRF Connect, advertising on LE 1M, found by name in the second
+scan; `connect`, `gatt list` (its custom characteristic with write and
+write-without-response at 0x0096). `btctl gatt write` with a response of
+a1b2c3: accepted, and nRF Connect showed A1-B2-C3, as the owner saw; with
+`--no-response`, d4: nRF Connect showed D4. Refused by `bluetoothd`, nothing
+sent: a read-only value (0x008B), a value with only Write written without a
+response (0x008D), a CCC (0x0089) and a descriptor without a response
+(0x0093), each `not-allowed`; 21 octets, `bad-request`, the ATT_MTU with
+the phone being 23. `disconnect`; no warning logged.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
