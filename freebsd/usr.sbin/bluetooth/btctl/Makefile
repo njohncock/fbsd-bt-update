@@ -6,6 +6,8 @@ PROG=	btctl
 SRCS=	btctl.c match.c
 MAN=
 LIBADD=	nv
+# client_proto.h, shared with the daemon (code review, C4)
+CFLAGS+=	-I${.CURDIR:H}/bluetoothd
 
 WARNS?=	6
 

@@ -292,7 +292,7 @@ flush(struct clients *c, struct client *cl)
 		/* Room again: one lost event says how many (section 7). */
 		if (cl->lost > 0 && cl->nevents < CLIENT_EVENTS_MAX) {
 			nvl = nvlist_create(0);
-			nvlist_add_string(nvl, "event", "lost");
+			nvlist_add_string(nvl, "event", CLIENT_EV_LOST);
 			nvlist_add_number(nvl, "count", cl->lost);
 			cl->lost = 0;
 			append(cl, nvl, true);
@@ -322,9 +322,9 @@ error_word(int error)
 {
 	switch (error) {
 	case 0:
-		return ("ok");
+		return (CLIENT_W_OK);
 	case ENEEDAUTH:
-		return ("needs-confirmation");
+		return (CLIENT_W_NEEDS_CONFIRMATION);
 	case EBUSY:
 		return ("busy");
 	case ETIMEDOUT:
@@ -332,7 +332,7 @@ error_word(int error)
 	case ECANCELED:
 		return ("cancelled");
 	case ENOENT:
-		return ("no-device");
+		return (CLIENT_W_NO_DEVICE);
 	case EAUTH:
 	case EPERM:
 		return ("rejected");
@@ -462,7 +462,8 @@ device_nvl(struct clients *c, const struct daemon_device *v, bool found)
 	addr_text(v->addr, addr);
 	nvlist_add_string(nvl, "address", addr);
 	nvlist_add_string(nvl, "kind", kind_word(v));
-	nvlist_add_string(nvl, "transport", v->classic ? "classic" : "le");
+	nvlist_add_string(nvl, "transport",
+	    v->classic ? CLIENT_TRANSPORT_CLASSIC : "le");
 	if (v->has_class)
 		nvlist_add_number(nvl, "class", v->class_of_device);
 	nvlist_add_bool(nvl, "paired", v->paired);
@@ -526,56 +527,56 @@ struct op {
 };
 
 static const struct op ops[] = {
-	{ "hello", VIEW, { { "version", NV_TYPE_NUMBER, true } },
+	{ CLIENT_OP_HELLO, VIEW, { { "version", NV_TYPE_NUMBER, true } },
 	    .run = op_hello },
-	{ "devices", VIEW, { { "adapter", NV_TYPE_STRING, false },
+	{ CLIENT_OP_DEVICES, VIEW, { { "adapter", NV_TYPE_STRING, false },
 	    { "from", NV_TYPE_NUMBER, false } },
 	    .run = op_devices },
-	{ "watch", VIEW, { { "on", NV_TYPE_BOOL, true } },
+	{ CLIENT_OP_WATCH, VIEW, { { "on", NV_TYPE_BOOL, true } },
 	    .run = op_watch },
-	{ "scan", CONTROL, { { "adapter", NV_TYPE_STRING, false } },
+	{ CLIENT_OP_SCAN, CONTROL, { { "adapter", NV_TYPE_STRING, false } },
 	    .run = op_scan },
-	{ "pair", CONTROL, { { "device", NV_TYPE_STRING, true },
+	{ CLIENT_OP_PAIR, CONTROL, { { "device", NV_TYPE_STRING, true },
 	    { "can-show", NV_TYPE_BOOL, true },
 	    { "can-enter", NV_TYPE_BOOL, true },
 	    { "agreed", NV_TYPE_BOOL, false } },
 	    .run = op_pair },
-	{ "answer", CONTROL, { { "request", NV_TYPE_NUMBER, true },
+	{ CLIENT_OP_ANSWER, CONTROL, { { "request", NV_TYPE_NUMBER, true },
 	    { "accept", NV_TYPE_BOOL, false },
 	    { "code", NV_TYPE_STRING, false } },
 	    .run = op_answer },
-	{ "forget", CONTROL, { { "device", NV_TYPE_STRING, true } },
+	{ CLIENT_OP_FORGET, CONTROL, { { "device", NV_TYPE_STRING, true } },
 	    .run = op_device, .kind = R_FORGET },
-	{ "cancel", CONTROL, { { "request", NV_TYPE_NUMBER, true } },
+	{ CLIENT_OP_CANCEL, CONTROL, { { "request", NV_TYPE_NUMBER, true } },
 	    .run = op_cancel },
-	{ "connect", CONTROL, { { "device", NV_TYPE_STRING, true } },
+	{ CLIENT_OP_CONNECT, CONTROL, { { "device", NV_TYPE_STRING, true } },
 	    .run = op_device, .kind = R_CONNECT },
-	{ "disconnect", CONTROL, { { "device", NV_TYPE_STRING, true } },
+	{ CLIENT_OP_DISCONNECT, CONTROL, { { "device", NV_TYPE_STRING, true } },
 	    .run = op_device, .kind = R_DISCONNECT },
-	{ "device-set", CONTROL, { { "device", NV_TYPE_STRING, true },
+	{ CLIENT_OP_DEVICE_SET, CONTROL, { { "device", NV_TYPE_STRING, true },
 	    { "alias", NV_TYPE_STRING, false },
 	    { "reconnect", NV_TYPE_BOOL, false } },
 	    .run = op_device, .kind = R_SET },
-	{ "adapters", VIEW, { { "from", NV_TYPE_NUMBER, false } },
+	{ CLIENT_OP_ADAPTERS, VIEW, { { "from", NV_TYPE_NUMBER, false } },
 	    .run = op_adapters },
 	/* No default until Phase 3 (D123). */
-	{ "adapter-set", CONTROL, { { "adapter", NV_TYPE_STRING, false },
+	{ CLIENT_OP_ADAPTER_SET, CONTROL, { { "adapter", NV_TYPE_STRING, false },
 	    { "on", NV_TYPE_BOOL, false },
 	    { "name", NV_TYPE_STRING, false },
 	    { "ssp", NV_TYPE_BOOL, false } },
 	    .run = op_adapter_set },
-	{ "refresh", CONTROL, { { "reason", NV_TYPE_STRING, true } },
+	{ CLIENT_OP_REFRESH, CONTROL, { { "reason", NV_TYPE_STRING, true } },
 	    .run = op_refresh },
 	/* Task F6b1, D169 */
-	{ "gatt-list", CONTROL, { { "device", NV_TYPE_STRING, true },
+	{ CLIENT_OP_GATT_LIST, CONTROL, { { "device", NV_TYPE_STRING, true },
 	    { "from", NV_TYPE_NUMBER, false } },
 	    .run = op_gatt, .kind = R_GATT_LIST },
-	{ "gatt-read", CONTROL, { { "device", NV_TYPE_STRING, true },
+	{ CLIENT_OP_GATT_READ, CONTROL, { { "device", NV_TYPE_STRING, true },
 	    { "generation", NV_TYPE_NUMBER, true },
 	    { "handle", NV_TYPE_NUMBER, true } },
 	    .run = op_gatt, .kind = R_GATT_READ },
 	/* Task F6b2a, D177 */
-	{ "gatt-write", CONTROL, { { "device", NV_TYPE_STRING, true },
+	{ CLIENT_OP_GATT_WRITE, CONTROL, { { "device", NV_TYPE_STRING, true },
 	    { "generation", NV_TYPE_NUMBER, true },
 	    { "handle", NV_TYPE_NUMBER, true },
 	    { "value", NV_TYPE_BINARY, false },	/* none: empty */
@@ -746,7 +747,7 @@ op_hello(struct clients *c, struct client *cl, uint64_t id,
 		return;
 	}
 	cl->hello = true;
-	r = reply_new(id, "ok");
+	r = reply_new(id, CLIENT_W_OK);
 	nvlist_add_number(r, "version", CLIENT_VERSION);
 	nvlist_add_string(r, "level", cl->level == CONTROL ? "control" :
 	    "view");
@@ -771,7 +772,7 @@ op_devices(struct clients *c, struct client *cl, uint64_t id,
 	n = daemon_devices(c->d, list, DEVICE_STORE_DEVICES_MAX);
 	if (n > DEVICE_STORE_DEVICES_MAX)
 		n = DEVICE_STORE_DEVICES_MAX;
-	r = reply_new(id, "ok");
+	r = reply_new(id, CLIENT_W_OK);
 	for (i = from, k = 0; i < n && k < CLIENT_ITEMS_MAX; i++, k++)
 		items[k] = device_nvl(c, &list[i], false);
 	if (k > 0)
@@ -872,7 +873,7 @@ op_adapters(struct clients *c, struct client *cl, uint64_t id,
 	struct daemon_adapter a;
 	nvlist_t *item, *r;
 
-	r = reply_new(id, "ok");
+	r = reply_new(id, CLIENT_W_OK);
 	if ((!nvlist_exists_number(nvl, "from") ||
 	    nvlist_get_number(nvl, "from") == 0) && daemon_adapter(c->d, &a)) {
 		item = adapter_nvl(&a);
@@ -961,7 +962,7 @@ op_answer(struct clients *c, struct client *cl, uint64_t id,
 		reply(c, cl, id, "bad-request");
 		return;
 	}
-	reply(c, cl, id, daemon_pin(c->d, r->num, pin, len) == 0 ? "ok" :
+	reply(c, cl, id, daemon_pin(c->d, r->num, pin, len) == 0 ? CLIENT_W_OK :
 	    "bad-request");
 }
 
@@ -1008,7 +1009,7 @@ op_cancel(struct clients *c, struct client *cl, uint64_t id,
 			break;	/* replied to at once */
 		}
 	}
-	reply(c, cl, id, "ok");
+	reply(c, cl, id, CLIENT_W_OK);
 }
 
 /* --- GATT for clients (section 4, task F6b1, D169) --- */
@@ -1024,9 +1025,9 @@ gatt_word(int error, uint32_t code)
 {
 	switch (error) {
 	case 0:
-		return ("ok");
+		return (CLIENT_W_OK);
 	case ENOENT:
-		return ("no-device");
+		return (CLIENT_W_NO_DEVICE);
 	case ENOTCONN:
 		return ("not-connected");
 	case ESTALE:
@@ -1043,8 +1044,8 @@ gatt_word(int error, uint32_t code)
 		return ("adapter-off");
 	case EIO:
 		if (code == 0x05 || code == 0x0c || code == 0x0f)
-			return ("needs-pairing");
-		return ("device-error");
+			return (CLIENT_W_NEEDS_PAIRING);
+		return (CLIENT_W_DEVICE_ERROR);
 	default:
 		return ("failed");
 	}
@@ -1073,7 +1074,7 @@ uuid_text(const struct engine_attr *a, char out[37])
 static nvlist_t *
 attr_nvl(const struct engine_attr *a)
 {
-	static const char *const types[] = { "", "service", "characteristic",
+	static const char *const types[] = { "", CLIENT_GATT_SERVICE, "characteristic",
 	    "descriptor" };
 	char uuid[37];
 	nvlist_t *nvl;
@@ -1190,7 +1191,7 @@ op_watch(struct clients *c, struct client *cl, uint64_t id,
     const nvlist_t *nvl, enum rkind kind __unused)
 {
 	cl->watch = nvlist_get_bool(nvl, "on");
-	reply(c, cl, id, "ok");
+	reply(c, cl, id, CLIENT_W_OK);
 }
 
 static void
@@ -1521,7 +1522,7 @@ clients_event(void *arg, const struct daemon_event *ev)
 				    r->kind != R_SCAN || !r->active)
 					continue;
 				nvl = device_nvl(c, &ev->device, true);
-				nvlist_add_string(nvl, "event", "found");
+				nvlist_add_string(nvl, "event", CLIENT_EV_FOUND);
 				queue(c, &c->cl[i], nvl, true);
 				break;
 			}
@@ -1531,9 +1532,9 @@ clients_event(void *arg, const struct daemon_event *ev)
 			break;
 		if (ev->question == ENGINE_Q_ENTER_PIN) {
 			nvl = nvlist_create(0);
-			nvlist_add_string(nvl, "event", "question");
+			nvlist_add_string(nvl, "event", CLIENT_EV_QUESTION);
 			nvlist_add_number(nvl, "id", r->id);
-			nvlist_add_string(nvl, "kind", "enter-pin");
+			nvlist_add_string(nvl, "kind", CLIENT_Q_ENTER_PIN);
 			nvlist_add_number(nvl, "seconds",
 			    ev->seconds > 0 ? (uint64_t)ev->seconds : 0);
 			queue(c, cl, nvl, false);	/* never dropped */
@@ -1545,9 +1546,9 @@ clients_event(void *arg, const struct daemon_event *ev)
 			char code[8];
 
 			nvl = nvlist_create(0);
-			nvlist_add_string(nvl, "event", "question");
+			nvlist_add_string(nvl, "event", CLIENT_EV_QUESTION);
 			nvlist_add_number(nvl, "id", r->id);
-			nvlist_add_string(nvl, "kind", "show-code");
+			nvlist_add_string(nvl, "kind", CLIENT_Q_SHOW_CODE);
 			(void)snprintf(code, sizeof(code), "%06u",
 			    ev->code % 1000000);
 			nvlist_add_string(nvl, "code", code);
@@ -1569,7 +1570,7 @@ clients_event(void *arg, const struct daemon_event *ev)
 				nvlist_add_bool(nvl, "removed", true);
 			} else
 				nvl = device_nvl(c, &ev->device, false);
-			nvlist_add_string(nvl, "event", "device");
+			nvlist_add_string(nvl, "event", CLIENT_EV_DEVICE);
 			if (ev->warning == DAEMON_W_KEY_REFUSED) {
 				const char *w[] = { "key-refused" };
 
@@ -1603,7 +1604,7 @@ clients_event(void *arg, const struct daemon_event *ev)
 				nvlist_add_bool(nvl, "removed", true);
 			} else
 				nvl = adapter_nvl(&ev->adapter);
-			nvlist_add_string(nvl, "event", "adapter");
+			nvlist_add_string(nvl, "event", CLIENT_EV_ADAPTER);
 			queue(c, &c->cl[i], nvl, true);
 		}
 		break;

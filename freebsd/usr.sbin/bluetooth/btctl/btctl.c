@@ -68,11 +68,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "client_proto.h"
 #include "match.h"
 
-#define	PATH		"/var/run/bluetoothd.sock"	/* client.md, 2 */
-#define	VERSION		0
-#define	IN_MAX		32768
 
 static int			 fd;
 static uint64_t			 next_id = 1;
@@ -131,7 +129,7 @@ put(nvlist_t *nvl)
 static nvlist_t *
 get(int timeout_ms)
 {
-	static uint8_t buf[IN_MAX];
+	static uint8_t buf[CLIENT_OUT_MAX];
 	struct pollfd p;
 	struct msghdr mh;
 	struct iovec iov;
@@ -207,7 +205,8 @@ print_device(const nvlist_t *d)
 	if (nvlist_exists_string(d, "alias"))
 		printf("  (alias \"%s\")", nvlist_get_string(d, "alias"));
 	if (nvlist_exists_string(d, "transport") &&
-	    strcmp(nvlist_get_string(d, "transport"), "classic") == 0)
+	    strcmp(nvlist_get_string(d, "transport"),
+	    CLIENT_TRANSPORT_CLASSIC) == 0)
 		printf("  (classic)");
 	if (nvlist_exists_bool(d, "reconnect") &&
 	    !nvlist_get_bool(d, "reconnect"))
@@ -251,7 +250,7 @@ answer_pin(const nvlist_t *q)
 	char line[64];
 	size_t n;
 
-	req = request("answer");
+	req = request(CLIENT_OP_ANSWER);
 	nvlist_add_number(req, "request", nvlist_get_number(q, "id"));
 	if (pin_given != NULL)
 		nvlist_add_string(req, "code", pin_given);
@@ -291,7 +290,7 @@ wait_reply(uint64_t id, int timeout_ms)
 		if (nvlist_exists_string(m, "event")) {
 			const char *e = nvlist_get_string(m, "event");
 
-			if (strcmp(e, "found") == 0) {
+			if (strcmp(e, CLIENT_EV_FOUND) == 0) {
 				print_device(m);
 				if (found_into != NULL &&
 				    nvlist_exists_string(m, "device") &&
@@ -304,15 +303,15 @@ wait_reply(uint64_t id, int timeout_ms)
 				    "signal") : 127) != 0)
 					err(1, "match_list_put");
 			}
-			else if (strcmp(e, "question") == 0 &&
-			    strcmp(str(m, "kind"), "show-code") == 0)
+			else if (strcmp(e, CLIENT_EV_QUESTION) == 0 &&
+			    strcmp(str(m, "kind"), CLIENT_Q_SHOW_CODE) == 0)
 				printf("Type %s on the device, then Enter.\n",
 				    str(m, "code"));
-			else if (strcmp(e, "question") == 0 &&
-			    strcmp(str(m, "kind"), "enter-pin") == 0 &&
+			else if (strcmp(e, CLIENT_EV_QUESTION) == 0 &&
+			    strcmp(str(m, "kind"), CLIENT_Q_ENTER_PIN) == 0 &&
 			    nvlist_exists_number(m, "id"))
 				answer_pin(m);
-			else if (strcmp(e, "device") == 0) {
+			else if (strcmp(e, CLIENT_EV_DEVICE) == 0) {
 				if (nvlist_exists_bool(m, "removed"))
 					printf("removed %s\n",
 					    str(m, "device"));
@@ -323,7 +322,7 @@ wait_reply(uint64_t id, int timeout_ms)
 					printf("  warning: %s\n",
 					    nvlist_get_string_array(m,
 					    "warnings", NULL)[0]);
-			} else if (strcmp(e, "adapter") == 0) {
+			} else if (strcmp(e, CLIENT_EV_ADAPTER) == 0) {
 				if (nvlist_exists_bool(m, "removed"))
 					printf("adapter %s removed\n",
 					    str(m, "address"));
@@ -331,7 +330,7 @@ wait_reply(uint64_t id, int timeout_ms)
 					printf("adapter ");
 					print_adapter(m);
 				}
-			} else if (strcmp(e, "lost") == 0)
+			} else if (strcmp(e, CLIENT_EV_LOST) == 0)
 				printf("(some events were lost)\n");
 			fflush(stdout);
 		}
@@ -361,7 +360,7 @@ call(nvlist_t *req, nvlist_t **out)
 static void
 check(char *word, const char *what)
 {
-	if (strcmp(word, "ok") != 0)
+	if (strcmp(word, CLIENT_W_OK) != 0)
 		errx(1, "%s: %s", what, word);
 	free(word);
 }
@@ -379,7 +378,7 @@ each_device(void (*fn)(const nvlist_t *, void *), void *arg)
 	size_t i, n;
 
 	for (from = 0;;) {
-		req = request("devices");
+		req = request(CLIENT_OP_DEVICES);
 		nvlist_add_number(req, "from", from);
 		check(call(req, &r), "devices");
 		if (nvlist_exists_nvlist_array(r, "items")) {
@@ -497,7 +496,7 @@ cmd_scan(int seconds)
 	uint64_t id;
 	time_t end;
 
-	req = request("scan");
+	req = request(CLIENT_OP_SCAN);
 	id = nvlist_get_number(req, "id");
 	put(req);
 	end = time(NULL) + seconds;
@@ -505,7 +504,7 @@ cmd_scan(int seconds)
 		if ((m = wait_reply(id, 500)) != NULL)
 			errx(1, "scan: %s", nvlist_get_string(m, "error"));
 	}
-	req = request("cancel");
+	req = request(CLIENT_OP_CANCEL);
 	nvlist_add_number(req, "request", id);
 	put(req);
 	while ((m = wait_reply(id, -1)) == NULL)
@@ -542,7 +541,7 @@ pair_id(const char *dev, bool yes)
 	nvlist_t *req, *r;
 	char *word, line[16];
 
-	req = request("pair");
+	req = request(CLIENT_OP_PAIR);
 	nvlist_add_string(req, "device", dev);
 	nvlist_add_bool(req, "can-show", true);
 	nvlist_add_bool(req, "can-enter", true);
@@ -550,7 +549,7 @@ pair_id(const char *dev, bool yes)
 		nvlist_add_bool(req, "agreed", true);
 	word = call(req, &r);
 	pair_warning(r);
-	if (strcmp(word, "needs-confirmation") == 0) {
+	if (strcmp(word, CLIENT_W_NEEDS_CONFIRMATION) == 0) {
 		free(word);
 		printf("This device pairs without a code, so nothing proves "
 		    "it is the one you mean.\nPair with %s? [y/N] ", dev);
@@ -558,7 +557,7 @@ pair_id(const char *dev, bool yes)
 		if (fgets(line, sizeof(line), stdin) == NULL ||
 		    (line[0] != 'y' && line[0] != 'Y'))
 			errx(1, "not paired");
-		req = request("pair");
+		req = request(CLIENT_OP_PAIR);
 		nvlist_add_string(req, "device", dev);
 		nvlist_add_bool(req, "can-show", true);
 		nvlist_add_bool(req, "can-enter", true);
@@ -590,7 +589,7 @@ pair_by_scan(const char *name, bool yes, int seconds)
 	memset(&l, 0, sizeof(l));
 	found_into = &l;
 	printf("Scanning up to %d seconds for \"%s\"...\n", seconds, name);
-	req = request("scan");
+	req = request(CLIENT_OP_SCAN);
 	id = nvlist_get_number(req, "id");
 	put(req);
 	end = now_ms() + (int64_t)seconds * 1000;
@@ -608,7 +607,7 @@ pair_by_scan(const char *name, bool yes, int seconds)
 	word = NULL;
 	if (found >= 0 && !stop)
 		word = pair_id(l.d[found].id, yes);
-	req = request("cancel");
+	req = request(CLIENT_OP_CANCEL);
 	nvlist_add_number(req, "request", id);
 	put(req);
 	while ((m = wait_reply(id, -1)) == NULL)
@@ -666,7 +665,7 @@ cmd_pair(const char *dev, bool yes, int seconds)
 		resolve(dev, id);
 		word = pair_id(id, yes);
 	}
-	if (strcmp(word, "no-device") == 0)
+	if (strcmp(word, CLIENT_W_NO_DEVICE) == 0)
 		errx(1, "pair: no-device: a scan's devices are kept a minute "
 		    "after it ends;\nscan again, or pair by name: btctl pair "
 		    "\"name\"");
@@ -681,7 +680,7 @@ cmd_forget(const char *dev)
 	nvlist_t *req;
 
 	resolve(dev, id);
-	req = request("forget");
+	req = request(CLIENT_OP_FORGET);
 	nvlist_add_string(req, "device", id);
 	check(call(req, NULL), "forget");
 }
@@ -698,7 +697,7 @@ cmd_connect(const char *dev)
 	uint64_t n;
 
 	resolve(dev, id);
-	req = request("connect");
+	req = request(CLIENT_OP_CONNECT);
 	nvlist_add_string(req, "device", id);
 	n = nvlist_get_number(req, "id");
 	put(req);
@@ -788,7 +787,7 @@ each_attr(const char *id, void (*fn)(const nvlist_t *, void *), void *arg)
 	size_t i, n;
 
 	for (from = 0;;) {
-		req = request("gatt-list");
+		req = request(CLIENT_OP_GATT_LIST);
 		nvlist_add_string(req, "device", id);
 		nvlist_add_number(req, "from", from);
 		check(call(req, &r), "gatt list");
@@ -817,7 +816,7 @@ print_attr(const nvlist_t *a, void *arg)
 	const char *name = uuid_name(uuid);
 
 	(void)arg;
-	printf("%s0x%04jx  %-14s  %s", strcmp(type, "service") == 0 ? "" :
+	printf("%s0x%04jx  %-14s  %s", strcmp(type, CLIENT_GATT_SERVICE) == 0 ? "" :
 	    "  ", (uintmax_t)nvlist_get_number(a, "handle"), type, uuid);
 	if (name != NULL)
 		printf(" (%s)", name);
@@ -853,13 +852,13 @@ cmd_gatt_read(const char *dev, const char *handle)
 		errx(1, "%s: not a handle (1 to 0xffff)", handle);
 	resolve(dev, id);
 	gen = each_attr(id, NULL, NULL);
-	req = request("gatt-read");
+	req = request(CLIENT_OP_GATT_READ);
 	nvlist_add_string(req, "device", id);
 	nvlist_add_number(req, "generation", gen);
 	nvlist_add_number(req, "handle", h);
 	word = call(req, &r);
-	if (strcmp(word, "device-error") == 0 ||
-	    strcmp(word, "needs-pairing") == 0)
+	if (strcmp(word, CLIENT_W_DEVICE_ERROR) == 0 ||
+	    strcmp(word, CLIENT_W_NEEDS_PAIRING) == 0)
 		errx(1, "gatt read: %s (ATT error 0x%02jx)", word,
 		    (uintmax_t)nvlist_get_number(r, "code"));
 	check(word, "gatt read");
@@ -906,7 +905,7 @@ cmd_gatt_write(const char *dev, const char *handle, const char *hex,
 		    digittoint(hex[2 * i + 1]));
 	resolve(dev, id);
 	gen = each_attr(id, NULL, NULL);
-	req = request("gatt-write");
+	req = request(CLIENT_OP_GATT_WRITE);
 	nvlist_add_string(req, "device", id);
 	nvlist_add_number(req, "generation", gen);
 	nvlist_add_number(req, "handle", h);
@@ -914,8 +913,8 @@ cmd_gatt_write(const char *dev, const char *handle, const char *hex,
 		nvlist_add_binary(req, "value", v, n / 2);
 	nvlist_add_bool(req, "response", response);
 	word = call(req, &r);
-	if (strcmp(word, "device-error") == 0 ||
-	    strcmp(word, "needs-pairing") == 0)
+	if (strcmp(word, CLIENT_W_DEVICE_ERROR) == 0 ||
+	    strcmp(word, CLIENT_W_NEEDS_PAIRING) == 0)
 		errx(1, "gatt write: %s (ATT error 0x%02jx)", word,
 		    (uintmax_t)nvlist_get_number(r, "code"));
 	check(word, "gatt write");
@@ -929,7 +928,7 @@ cmd_disconnect(const char *dev)
 	nvlist_t *req;
 
 	resolve(dev, id);
-	req = request("disconnect");
+	req = request(CLIENT_OP_DISCONNECT);
 	nvlist_add_string(req, "device", id);
 	check(call(req, NULL), "disconnect");
 	printf("disconnected; it stays away until \"btctl connect\" or "
@@ -948,7 +947,7 @@ cmd_set(const char *dev, const char *what, const char *value)
 	else if (strcmp(what, "reconnect") != 0 && strcmp(what, "alias") != 0)
 		usage();
 	resolve(dev, id);
-	req = request("device-set");
+	req = request(CLIENT_OP_DEVICE_SET);
 	nvlist_add_string(req, "device", id);
 	if (strcmp(what, "reconnect") == 0)
 		nvlist_add_bool(req, "reconnect", strcmp(value, "on") == 0);
@@ -964,7 +963,7 @@ cmd_adapters(void)
 	nvlist_t *m;
 	size_t i, n;
 
-	check(call(request("adapters"), &m), "adapters");
+	check(call(request(CLIENT_OP_ADAPTERS), &m), "adapters");
 	if (!nvlist_exists_nvlist_array(m, "items"))
 		printf("no adapter\n");
 	else {
@@ -984,7 +983,7 @@ cmd_adapter_on(bool on)
 {
 	nvlist_t *req;
 
-	req = request("adapter-set");
+	req = request(CLIENT_OP_ADAPTER_SET);
 	nvlist_add_bool(req, "on", on);
 	check(call(req, NULL), "adapter");
 	if (!on)
@@ -999,7 +998,7 @@ cmd_adapter_name(const char *name)
 {
 	nvlist_t *req;
 
-	req = request("adapter-set");
+	req = request(CLIENT_OP_ADAPTER_SET);
 	nvlist_add_string(req, "name", name);
 	check(call(req, NULL), "adapter");
 }
@@ -1013,7 +1012,7 @@ cmd_adapter_ssp(bool on)
 {
 	nvlist_t *req;
 
-	req = request("adapter-set");
+	req = request(CLIENT_OP_ADAPTER_SET);
 	nvlist_add_bool(req, "ssp", on);
 	check(call(req, NULL), "adapter");
 	printf("Secure Simple Pairing set %s. It takes effect when the "
@@ -1028,7 +1027,7 @@ cmd_refresh(const char *reason)
 {
 	nvlist_t *req;
 
-	req = request("refresh");
+	req = request(CLIENT_OP_REFRESH);
 	nvlist_add_string(req, "reason", reason);
 	check(call(req, NULL), "refresh");
 }
@@ -1038,7 +1037,7 @@ cmd_watch(void)
 {
 	nvlist_t *req;
 
-	req = request("watch");
+	req = request(CLIENT_OP_WATCH);
 	nvlist_add_bool(req, "on", true);
 	check(call(req, NULL), "watch");
 	while (!stop)
@@ -1091,15 +1090,15 @@ main(int argc, char *argv[])
 
 	memset(&sun, 0, sizeof(sun));
 	sun.sun_family = AF_UNIX;
-	(void)strlcpy(sun.sun_path, PATH, sizeof(sun.sun_path));
+	(void)strlcpy(sun.sun_path, CLIENT_PATH, sizeof(sun.sun_path));
 	if ((fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0)) < 0)
 		err(1, "socket");
 	if (connect(fd, (struct sockaddr *)&sun, sizeof(sun)) != 0)
-		err(1, "%s", PATH);
-	req = request("hello");
-	nvlist_add_number(req, "version", VERSION);
+		err(1, "%s", CLIENT_PATH);
+	req = request(CLIENT_OP_HELLO);
+	nvlist_add_number(req, "version", CLIENT_VERSION);
 	word = call(req, &r);
-	if (strcmp(word, "ok") != 0)
+	if (strcmp(word, CLIENT_W_OK) != 0)
 		errx(1, "hello: %s", word);
 	free(word);
 	nvlist_destroy(r);

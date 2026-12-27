@@ -48,12 +48,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "client_proto.h"
 #include "daemon.h"
 
-#define	CLIENT_VERSION		0
-#define	CLIENT_PATH		"/var/run/bluetoothd.sock"
-#define	CLIENT_IN_MAX		8192	/* client.md, section 2 */
-#define	CLIENT_OUT_MAX		32768
 #define	CLIENTS_MAX		64	/* section 9 */
 #define	CLIENTS_CONTROL_KEPT	16	/* of them, for Control only */
 #define	CLIENT_NO_GROUP		((gid_t)-1)	/* no group bluetooth */

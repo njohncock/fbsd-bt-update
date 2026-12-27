@@ -5286,6 +5286,24 @@ checked were each caught by a `client_test` case; `scan` given
 `op_watch` did not build (`op_scan` unused). 324 of 325, plain and under
 ASan and UBSan, no report. Laptop check after Q6.
 
+#### K344. Q6 (review C4): a shared protocol header for `btctl` and the daemon (2026-12-27, Tested on simulated devices)
+As D193. New `bluetoothd/client_proto.h`: the socket path, the version,
+the largest request (8192) and reply or event (32768), the 17 request
+names, the five events, the two question kinds, five reply words and two
+values (`classic`, `service`) that `btctl` compares against. `client.h`
+includes it in place of its own four limits; `client.c` uses it in
+`ops[]`, the events, the questions, `error_word()` and `gatt_word()`
+(`no-device` and the rest each appear in both), every `ok`, the transport
+and the GATT type; `btctl.c` drops its `PATH`, `VERSION` and `IN_MAX`
+(32768, the same as `CLIENT_OUT_MAX`) and uses the header for its
+requests and comparisons, through `-I${.CURDIR:H}/bluetoothd` in its
+Makefile. Key names stay as text. Proof of no change: the disassembly
+with relocations of `client.pieo` and of `btctl.pieo` (the latter built
+from the old sources for the comparison) is identical before and after;
+the strings section itself was not compared. 324 of 325 plain and under
+ASan and UBSan, no report; `btctl`'s own tests 5 of 5. Laptop check
+next.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
