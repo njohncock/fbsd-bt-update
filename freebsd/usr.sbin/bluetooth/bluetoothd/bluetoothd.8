@@ -1,0 +1,228 @@
+.\"-
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 The fbsd-bt-update authors
+.\"
+.\" Redistribution and use in source and binary forms, with or without
+.\" modification, are permitted provided that the following conditions
+.\" are met:
+.\" 1. Redistributions of source code must retain the above copyright
+.\"    notice, this list of conditions and the following disclaimer.
+.\" 2. Redistributions in binary form must reproduce the above copyright
+.\"    notice, this list of conditions and the following disclaimer in the
+.\"    documentation and/or other materials provided with the distribution.
+.\"
+.\" THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+.\" ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+.\" IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+.\" ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+.\" FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+.\" DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+.\" OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+.\" HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+.\" LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+.\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+.\" SUCH DAMAGE.
+.\"
+.\" Task F7 (D204): docs/settings.md, "Starting at boot", and what the
+.\" code does (bluetoothd.c, sandbox.h, priv.h, rc.d/bth).
+.\"
+.Dd December 28, 2026
+.Dt BLUETOOTHD 8
+.Os
+.Sh NAME
+.Nm bluetoothd
+.Nd Bluetooth daemon
+.Sh SYNOPSIS
+.Nm
+.Op Fl d
+.Ar adapter
+.Sh DESCRIPTION
+.Nm
+runs one Bluetooth adapter, such as
+.Ql ubt0 ,
+for both Bluetooth Low Energy and Classic devices.
+It pairs devices and keeps their keys, reconnects them, and gives keyboards,
+mice and other input devices to the kernel as input devices, through
+.Pa /dev/bthid .
+Programs such as
+.Xr btctl 1
+tell it what to do over its socket.
+.Pp
+It uses the adapter that the base system's
+.Pa /etc/rc.d/bluetooth
+sets up, which
+.Xr devd 8
+runs when the adapter appears.
+It checks every 5 seconds whether the adapter has gone or come back, as
+after a resume.
+.Pp
+Only one Bluetooth stack runs at a time: this one, or the base system's
+.Xr hcsecd 8
+and
+.Xr bthidd 8 .
+.Nm
+refuses to start while either of those runs.
+.Pp
+.Nm
+stays in the foreground and logs through
+.Xr syslog 3 ,
+facility
+.Ql daemon .
+The option is:
+.Bl -tag -width Ds
+.It Fl d
+Also print each log message on the standard error.
+.El
+.Ss Starting at boot
+.Nm
+is started by the startup script
+.Pa bth ,
+through
+.Xr daemon 8 ,
+which starts it again 5 seconds after it ends.
+These
+.Xr rc.conf 5
+settings are read:
+.Bl -tag -width "bth_bluetoothd"
+.It Va bth_enable
+Set to
+.Ql YES
+to start
+.Nm
+at boot.
+.It Va bth_adapter
+The adapter,
+.Ql ubt0
+by default.
+.It Va bth_bluetoothd
+Where
+.Nm
+is, if not in
+.Pa /usr/local/sbin .
+.It Va bth_btctl
+Where
+.Xr btctl 1
+is, for
+.Ql service bth refresh ,
+if not in
+.Pa /usr/local/bin .
+.El
+.Pp
+To use this stack, as root:
+.Bd -literal -offset indent
+sysrc hcsecd_enable=NO bthidd_enable=NO bth_enable=YES
+service hcsecd onestop
+service bthidd onestop
+service bth start
+.Ed
+.Pp
+.Ql service bth start
+refuses while
+.Xr hcsecd 8
+or
+.Xr bthidd 8
+is enabled, and says which.
+It loads the
+.Ql bthid
+module itself.
+.Ql service bth refresh
+asks
+.Nm
+to check its adapter at once, rather than within 5 seconds; it does nothing
+when
+.Pa bth
+is not running.
+.Pp
+To go back to the base system's stack:
+.Bd -literal -offset indent
+service bth stop
+sysrc bth_enable=NO hcsecd_enable=YES bthidd_enable=YES
+service hcsecd start
+service bthidd start
+.Ed
+.Ss Security
+.Nm
+starts as root, does what needs root or a path, then runs as the user
+.Ql _bluetooth
+in capability mode
+.Pq Xr capsicum 4 .
+What needs root afterwards, such as attaching the adapter, opening a channel
+to a device and opening
+.Pa /dev/bthid ,
+is done by its Casper service
+.Ql bluetoothd.casper ,
+a second process that keeps root and checks every request; if it ends,
+.Nm
+ends too.
+.Pp
+On its socket, root and the members of the group
+.Ql bluetooth
+may do everything; any other local user may only look.
+Without that group, only root may change anything, and the log says so.
+.Pp
+The HID Service of a device is closed to every client, root included:
+whoever could watch a keyboard's reports could read everything typed on it,
+passwords included.
+.Pp
+The keys of paired devices are kept in
+.Pa /var/db/bluetooth ,
+owned by
+.Ql _bluetooth ,
+directories mode 0700 and files 0600.
+Please do not edit these files:
+.Nm
+does not notice, and may write over the change.
+.Sh SIGNALS
+.Bl -tag -width "SIGTERM"
+.It Dv SIGTERM , SIGINT
+End
+.Nm .
+Its input devices are removed, and it logs
+.Ql stopped .
+.El
+.Sh FILES
+.Bl -tag -width "/etc/defaults/bluetooth.device.conf" -compact
+.It Pa /var/db/bluetooth
+the saved devices, keys and adapter settings
+.It Pa /var/run/bluetoothd.sock
+the socket clients use
+.It Pa /etc/defaults/bluetooth.device.conf
+.It Pa /etc/bluetooth/ Ns Ar adapter Ns Pa .conf
+.Va local_name ,
+the name devices are given, unless one is set with
+.Ql btctl adapter name ;
+the adapter's file wins
+.It Pa /dev/bthid
+where input devices are made
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 when it is ended by a signal, and 1 when it cannot start, or when
+.Ql bluetoothd.casper
+has gone.
+.Sh SEE ALSO
+.Xr btctl 1 ,
+.Xr capsicum 4 ,
+.Xr rc.conf 5 ,
+.Xr bthidd 8 ,
+.Xr daemon 8 ,
+.Xr devd 8 ,
+.Xr hccontrol 8 ,
+.Xr hcsecd 8
+.Sh CAVEATS
+Bluetooth keyboards and mice work only once
+.Nm
+runs, so not in the boot loader, at a disk encryption prompt or in
+single-user mode.
+Have another keyboard for those.
+.Pp
+The
+.Ql bthid
+module is found only where this project's kernel modules are,
+.Pa /boot/kernel.btupdate ;
+on the normal kernel
+.Pa bth
+does not start, and says that
+.Ql bthid
+could not be loaded.

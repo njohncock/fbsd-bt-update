@@ -1,8 +1,8 @@
 # Changing a device's settings
 
 **Status: works since tasks E6a, E6b and E9,** for the commands shown here;
-starting at boot is task F1, not yet shown on the laptop. The manual page
-`btctl(1)` will carry these instructions too, once there is one.
+starting at boot is task F1, not yet shown on the laptop. The manual pages
+`btctl(1)` and `bluetoothd(8)` carry these instructions too (task F7).
 
 You need to be root or a member of the `bluetooth` group.
 
@@ -155,6 +155,24 @@ characteristic marked `write-without-response`. `bluetoothd` refuses with
 Service, and the descriptors that turn notifications on and off (it keeps
 those for itself). A value can be up to 20 octets on every device, and more
 on one that agrees to a larger ATT_MTU; longer values are not yet sent.
+
+## Watching a value
+
+**Status: tested on simulated devices and with the K580's battery (F6b2b,
+K355); values sent by a phone are still to be seen.** A characteristic
+marked `notify` or `indicate` can send its value whenever it changes:
+
+```sh
+btctl gatt watch "Sensor" 0x002a
+btctl gatt watch "Sensor" 0x002a -t 60
+```
+
+`btctl` says `watching`, then prints each value as it comes, in hex and as
+text as `gatt read` does, after its handle. It stops at Ctrl-C, after `-t`
+seconds, or when the device's connection ends, which it says. Several
+programs can watch the same value at once: `bluetoothd` turns it on at the
+device once, and off when the last one stops. A value inside a HID Service
+cannot be watched (`not-allowed`).
 
 ## A name of your own
 

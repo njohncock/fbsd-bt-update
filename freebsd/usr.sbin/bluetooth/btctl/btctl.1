@@ -1,0 +1,400 @@
+.\"-
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 The fbsd-bt-update authors
+.\"
+.\" Redistribution and use in source and binary forms, with or without
+.\" modification, are permitted provided that the following conditions
+.\" are met:
+.\" 1. Redistributions of source code must retain the above copyright
+.\"    notice, this list of conditions and the following disclaimer.
+.\" 2. Redistributions in binary form must reproduce the above copyright
+.\"    notice, this list of conditions and the following disclaimer in the
+.\"    documentation and/or other materials provided with the distribution.
+.\"
+.\" THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+.\" ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+.\" IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+.\" ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+.\" FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+.\" DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+.\" OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+.\" HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+.\" LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+.\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+.\" SUCH DAMAGE.
+.\"
+.\" Task F7 (D204): docs/settings.md, followed word for word where it
+.\" says the same thing.
+.\"
+.Dd December 28, 2026
+.Dt BTCTL 1
+.Os
+.Sh NAME
+.Nm btctl
+.Nd tell the Bluetooth daemon what to do
+.Sh SYNOPSIS
+.Nm
+.Cm devices
+.Nm
+.Cm scan
+.Op Ar seconds
+.Nm
+.Cm pair
+.Ar device
+.Op Fl y
+.Op Fl t Ar seconds
+.Op Fl -pin Ar pin
+.Nm
+.Cm forget
+.Ar device
+.Nm
+.Cm watch
+.Nm
+.Cm connect
+.Ar device
+.Nm
+.Cm disconnect
+.Ar device
+.Nm
+.Cm set
+.Ar device
+.Cm reconnect
+.Cm on | off
+.Nm
+.Cm set
+.Ar device
+.Cm alias
+.Ar text
+.Nm
+.Cm adapters
+.Nm
+.Cm adapter
+.Cm on | off
+.Nm
+.Cm adapter name
+.Ar text
+.Nm
+.Cm adapter ssp
+.Cm on | off
+.Nm
+.Cm refresh
+.Op Cm resume
+.Nm
+.Cm gatt list
+.Ar device
+.Nm
+.Cm gatt read
+.Ar device handle
+.Nm
+.Cm gatt write
+.Ar device handle hex
+.Op Fl -no-response
+.Nm
+.Cm gatt watch
+.Ar device handle
+.Op Fl t Ar seconds
+.Sh DESCRIPTION
+.Nm
+pairs Bluetooth devices, changes their settings and reads their services,
+by asking
+.Xr bluetoothd 8
+over its socket.
+It is a client like any other, and may wait: one request at a time.
+.Pp
+You need to be root or a member of the
+.Ql bluetooth
+group.
+Any other user may only look:
+.Cm devices ,
+.Cm watch
+and
+.Cm adapters .
+A new member has to log in again, as with any group.
+.Pp
+A known device is named by its ID, or by its name or alias if no other
+known device has it.
+If two devices have the same name,
+.Nm
+refuses and shows their IDs: use the ID instead.
+.Cm pair
+takes the ID that
+.Cm scan
+shows.
+.Ss Pairing a device
+Put the device in pairing mode first.
+.Bl -tag -width Ds
+.It Cm scan Op Ar seconds
+Scans for 10 seconds, or for
+.Ar seconds ,
+and shows each device found.
+A scan's devices are kept for a minute after it ends.
+.It Cm pair Ar device Oo Fl y Oc Oo Fl t Ar seconds Oc Op Fl -pin Ar pin
+Pairs the device with that ID, or by its name, in one command:
+.Nm
+scans for up to 30 seconds
+.Pf ( Fl t Ar seconds
+changes that), and pairs the device once it is seen.
+If two devices nearby have that name, it pairs neither and lists both with
+their IDs: pair one by its ID instead.
+.Fl y
+agrees in advance for a device that pairs without a code; without it,
+.Nm
+asks.
+If
+.Cm pair
+answers
+.Ql no-device ,
+scan again, or pair by name.
+.Pp
+Without
+.Fl -pin ,
+.Cm pair
+asks for the PIN when the device wants one; an empty answer refuses.
+.It Cm forget Ar device
+Removes the device's keys, its record and its input device.
+To pair a known device again,
+.Cm forget
+it first, then pair it as above: a device often takes a new address when
+its pairing mode starts, and a known device's name names its old record.
+.El
+.Ss Seeing devices
+.Bl -tag -width Ds
+.It Cm devices
+Lists the known devices, with name or ID.
+A device with reconnecting off shows
+.Ql (reconnect off) .
+A connected device that reports its battery also shows it, such as
+.Ql battery 85% .
+.It Cm watch
+Shows each change as it happens, the battery included, until Ctrl-C.
+.El
+.Ss Reconnecting automatically
+A device with this setting on comes back by itself when it wakes or returns
+to range.
+With it off, it connects only when you or a program asks.
+For now every device you pair starts with it on.
+.Bl -tag -width Ds
+.It Cm set Ar device Cm reconnect on | off
+Turns it on or off for one device.
+It takes effect at once and lasts across restarts.
+It stays as you set it, even if the device is paired again.
+Forgetting the device removes it.
+Turning it off does not end a connection that is open.
+.El
+.Ss Connecting and disconnecting
+.Bl -tag -width Ds
+.It Cm disconnect Ar device
+Ends a device's connection and keeps it away, even if it is set to
+reconnect, until you connect it again or
+.Xr bluetoothd 8
+restarts.
+Its input device stays, as when it sleeps.
+.It Cm connect Ar device
+.Nm
+waits until the connection is up and encrypted, and says
+.Ql connected .
+A device that is asleep or out of range may need waking first; after about
+a minute
+.Nm
+gives up with
+.Ql unreachable .
+Ctrl-C stops waiting.
+A device that is only found, such as a sensor that needs no pairing, is
+connected by the ID
+.Cm scan
+shows; nothing is saved for it, and it is forgotten a minute after its link
+ends.
+.El
+.Ss A name of your own
+.Bl -tag -width Ds
+.It Cm set Ar device Cm alias Ar text
+Gives a device a name that
+.Cm devices
+shows beside its own, and that you can use in place of it.
+An empty
+.Ar text
+removes it.
+It lasts across restarts, and stays if the device is paired again.
+Control characters and invalid text are replaced, as in device names.
+An input device that is already there keeps its old name, even when the
+device sleeps and comes back; the new one is used when its input device is
+made again, the next time
+.Xr bluetoothd 8
+starts.
+.El
+.Ss The adapter
+.Bl -tag -width Ds
+.It Cm adapters
+Shows the adapter.
+.It Cm adapter name Ar text
+Gives the adapter the name devices that connect to it are given.
+It is saved, and wins over
+.Va local_name
+in
+.Pa /etc/bluetooth .
+An empty
+.Ar text
+removes it:
+.Va local_name
+is used again, or if there is none, the host name and the adapter, such as
+.Dq laptop (ubt0) .
+Devices already connected keep the old name until they connect again.
+The name a Classic device sees is still the one
+.Pa /etc/rc.d/bluetooth
+sets from
+.Va local_name .
+.It Cm adapter off
+Turns Bluetooth off for now.
+Off, the laptop connects to no device and ends every link:
+.Sy Bluetooth keyboards and mice stop working.
+Have another keyboard to hand.
+The adapter itself keeps its power; it is only left unused.
+It lasts until
+.Cm adapter on ,
+or until
+.Xr bluetoothd 8
+starts again, as after a reboot.
+To keep Bluetooth off, disable it in
+.Xr rc.conf 5
+instead; then
+.Xr bluetoothd 8
+does not run at all.
+.It Cm adapter on
+Uses the adapter again.
+.It Cm adapter ssp on | off
+.Xr bluetoothd 8
+turns Secure Simple Pairing on, so devices from Bluetooth 2.1 on pair
+without a PIN.
+With it off, older Classic devices are asked for a PIN instead.
+It is saved, and takes effect at the next start of the Classic engine.
+The adapter keeps Secure Simple Pairing on until it is reset
+.Pq Ql service bluetooth restart ubt0 ,
+which drops every link for a few seconds.
+.It Cm refresh Op Cm resume
+Makes
+.Xr bluetoothd 8
+check the adapter at once, rather than within 5 seconds, for instance after
+plugging one in.
+.Cm resume
+only says so in its log.
+.El
+.Ss Reading a device's services
+Any connected BLE device can be looked at, paired or not.
+.Bl -tag -width Ds
+.It Cm gatt list Ar device
+Lists everything the device offers (its GATT layout).
+Each service is followed by its characteristics and their descriptors, with
+handle, UUID, a name for well-known ones, and what a characteristic allows
+.Pf ( Ql read ,
+.Ql notify ,
+and so on).
+Those of a HID Service are marked
+.Ql [closed] :
+nobody can read them through
+.Xr bluetoothd 8 ,
+root included, since a keyboard's reports show everything typed.
+.It Cm gatt read Ar device handle
+Reads one value.
+It is shown in hex, and as text if every byte is printable.
+A device can refuse:
+.Ql device-error
+with its ATT error, or
+.Ql needs-pairing
+if it wants a paired or encrypted link.
+.It Cm gatt write Ar device handle hex Op Fl -no-response
+Writes one value, as hex digits, two for each octet.
+It waits for the device to say it took the value; with
+.Fl -no-response
+the value is sent and nothing comes back, as for a characteristic marked
+.Ql write-without-response .
+.Xr bluetoothd 8
+refuses with
+.Ql not-allowed
+a write the characteristic does not allow, one in a HID Service, and the
+descriptors that turn notifications on and off (it keeps those for itself).
+A value can be up to 20 octets on every device, and more on one that agrees
+to a larger ATT_MTU; longer values are not yet sent.
+.It Cm gatt watch Ar device handle Op Fl t Ar seconds
+Watches a characteristic marked
+.Ql notify
+or
+.Ql indicate ,
+which can send its value whenever it changes.
+.Nm
+says
+.Ql watching ,
+then prints each value as it comes, in hex and as text as
+.Cm gatt read
+does, after its handle.
+It stops at Ctrl-C, after
+.Fl t
+seconds, or when the device's connection ends, which it says.
+Several programs can watch the same value at once:
+.Xr bluetoothd 8
+turns it on at the device once, and off when the last one stops.
+A value inside a HID Service cannot be watched
+.Pq Ql not-allowed .
+.El
+.Pp
+A handle is a number from 1 to 0xffff, in decimal or, after
+.Ql 0x ,
+in hex, as
+.Cm gatt list
+shows it.
+A number that starts with a 0 alone, such as
+.Ql 0030 ,
+is read as octal.
+.Sh FILES
+.Bl -tag -width "/var/run/bluetoothd.sock" -compact
+.It Pa /var/run/bluetoothd.sock
+the socket of
+.Xr bluetoothd 8
+.El
+.Sh EXIT STATUS
+.Ex -std
+It exits 2 when its arguments are wrong, and 1 when
+.Cm gatt watch
+ends because the device's connection ended.
+.Sh EXAMPLES
+Pair a device by its name, agreeing in advance:
+.Pp
+.Dl $ btctl pair \(dqKM BT5.0\(dq -y
+.Pp
+Or scan, then pair by ID:
+.Bd -literal -offset indent
+$ btctl scan 20
+$ btctl pair 0123456789abcdef0123456789abcdef -y
+.Ed
+.Pp
+Turn reconnecting on for a sensor called
+.Dq Thermometer :
+.Pp
+.Dl $ btctl set \(dqThermometer\(dq reconnect on
+.Pp
+Give a device a name of your own:
+.Pp
+.Dl $ btctl set \(dqMouse\(dq alias \(dqDesk mouse\(dq
+.Pp
+Pair an older Classic device with a PIN, then turn Secure Simple Pairing on
+again:
+.Bd -literal -offset indent
+$ btctl adapter ssp off
+# service bluetooth restart ubt0
+$ btctl pair "Speaker" --pin 0000
+$ btctl adapter ssp on
+# service bluetooth restart ubt0
+.Ed
+.Pp
+List a device's services, read one value, write one, and watch one for a
+minute:
+.Bd -literal -offset indent
+$ btctl gatt list "Mouse"
+$ btctl gatt read "Mouse" 0x0030
+$ btctl gatt write "Sensor" 0x002a 0a1b
+$ btctl gatt watch "Sensor" 0x002a -t 60
+.Ed
+.Sh SEE ALSO
+.Xr bluetoothd 8 ,
+.Xr hccontrol 8 ,
+.Xr virtual_oss 8

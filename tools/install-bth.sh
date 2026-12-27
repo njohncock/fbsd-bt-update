@@ -39,6 +39,8 @@
 #   obj/prog/.../bluetoothd	${PREFIX}/sbin/bluetoothd	(/usr/local)
 #   obj/prog/.../btctl		${PREFIX}/bin/btctl
 #   freebsd/libexec/rc/rc.d/bth	${PREFIX}/etc/rc.d/bth
+#   .../btctl/btctl.1		${PREFIX}/share/man/man1/btctl.1
+#   .../bluetoothd/bluetoothd.8	${PREFIX}/share/man/man8/bluetoothd.8
 #   obj/modules/bthid.ko	${KERNDIR}/bthid.ko	(/boot/kernel.btupdate)
 #
 # A file already there and different is first copied to /var/backups/bth/,
@@ -115,6 +117,14 @@ $dry && echo "Dry run: nothing is changed."
 put "$PROG/bluetoothd/bluetoothd" "$PREFIX/sbin/bluetoothd" 555
 put "$PROG/btctl/btctl" "$PREFIX/bin/btctl" 555
 put "$REPO/freebsd/libexec/rc/rc.d/bth" "$PREFIX/etc/rc.d/bth" 555
+# The manual pages, from the source (task F7)
+SRC=$REPO/freebsd/usr.sbin/bluetooth
+for d in man1 man8; do
+	[ -d "$PREFIX/share/man/$d" ] || run install -d -o root -g wheel \
+	    -m 755 "$PREFIX/share/man/$d"
+done
+put "$SRC/btctl/btctl.1" "$PREFIX/share/man/man1/btctl.1" 444
+put "$SRC/bluetoothd/bluetoothd.8" "$PREFIX/share/man/man8/bluetoothd.8" 444
 put "$REPO/obj/modules/bthid.ko" "$KERNDIR/bthid.ko" 555
 if $changed_module; then
 	run kldxref "$KERNDIR"

@@ -5563,6 +5563,43 @@ sending is still to be worked out. Steps 3's values and (4) are deferred,
 by the owner. The phone disconnected with `btctl disconnect`. No warning
 from `bluetoothd`. The new programs stay installed.
 
+#### K357. F7: the manual pages (2026-12-28, Checked)
+Task F7 (D204, D205). settings.md has a section "Watching a value" for
+`btctl gatt watch`, and its first lines say the pages carry its
+instructions. `btctl/btctl.1` (400 lines): the 18 commands of `usage()`
+in SYNOPSIS; DESCRIPTION with the levels of client.md 3 (View: `devices`,
+`watch`, `adapters`) and how a device is named; each command in a
+subsection as settings.md orders them, in its words; FILES the socket;
+EXIT STATUS 0, 1, and 2 for bad arguments, 1 also when `gatt watch` ends
+with the link; EXAMPLES from settings.md. `bluetoothd/bluetoothd.8` (228
+lines): `bluetoothd [-d] adapter`; one adapter, LE and Classic, the
+adapter of `rc.d/bluetooth`, the 5-second check, one stack at a time;
+`-d` (LOG_PERROR); starting with `rc.d/bth`, its four `rc.conf`
+settings and settings.md's commands to switch stacks; Security, from
+`bluetoothd.c`, `sandbox.h` and `priv.h`: root first, then `_bluetooth`
+in capability mode, `bluetoothd.casper` keeping root and checking every
+request, `bluetoothd` ending when it ends; the levels; the HID Service
+closed; the store owned by `_bluetooth`, 0700 and 0600 (store.md), not
+"root only" as the plan's text had it; SIGNALS TERM and INT; FILES;
+EXIT STATUS; CAVEATS, ROADMAP.md's early-boot limit and the `bthid`
+module's place. Layout as base's `hccontrol.8`. Found, and written as
+the code does it rather than changed: `btctl` reads a handle with
+`strtoul()` base 0, so `0030` is octal (24), not 0x30; the page says so.
+Also seen: `bluetoothd.c`'s first comment still says the socket is open
+to root only, which the levels (E5) changed. `MAN=` set in both
+Makefiles, which now build `btctl.1.gz` and `bluetoothd.8.gz`;
+`tools/install-bth.sh` installs the pages from the source in
+`${PREFIX}/share/man/man1` and `man8`, mode 444, keeping any it
+replaces. Checks: `mandoc -Tlint` gives only "referenced manual not
+found" for `btctl(1)` and `bluetoothd(8)`, not installed yet; nothing at
+`-Wwarning`. A script, not kept, compared the rendered SYNOPSIS of
+`btctl.1` with `usage()`, all 18 the same but for `on | off` spaced as
+mdoc does, `bluetoothd.8`'s with `usage()` and `getopt()` ("d"), and
+each `btctl` command settings.md shows with the page: none missing.
+`install-bth.sh -n` lists the two pages. Both programs built again,
+unchanged: `bluetoothd` `e0fafd7ef74bdbc9`, `btctl` `8e1d1cb4d20d5f48`.
+Not yet read by the owner, nor installed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -5763,3 +5800,4 @@ for, and are proposals until the owner or a test changes them.
 | D202 | Task F6b2b agreed by the owner as written in docs/tasks.md, with the watchers counted in the daemon and the new `gatt-ended` event. |
 | D203 | F6b2b changed, agreed by the owner (2026-12-28): the daemon passes every client's `gatt-watch` on to the engine, not only the first for a handle, so that each `generation` and handle is checked; off still only from the last watcher. docs/tasks.md's F6b2b row corrected | 2.4 | K353 |
 | D204 | F7 planned in docs/tasks.md (proposed): `btctl(1)` and `bluetoothd(8)` in mdoc(7), settings.md first given a section for `gatt watch`, the pages installed by `install-bth.sh`, checked with `mandoc -Tlint` and a comparison with `usage()` and settings.md | 3.7 | ROADMAP.md 146, client.md 3, settings.md |
+| D205 | F7 agreed by the owner as written in docs/tasks.md (2026-12-28) | 3.7 | D204 |
