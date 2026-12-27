@@ -95,6 +95,14 @@ fclock(void)
 	return (now_);
 }
 
+static int64_t		now_ms_;
+
+static int64_t
+fms(void)
+{
+	return (now_ms_);
+}
+
 static void
 collect(void *arg, const struct daemon_event *ev)
 {
@@ -1432,6 +1440,91 @@ ATF_TC_BODY(hid_abilities, tc)
 	stop();
 }
 
+/* run(), with what the daemon logs (stderr, in tests) into out. */
+static void
+run_logged(char *out, size_t size)
+{
+	ssize_t n;
+	int fd, saved;
+
+	fflush(stderr);
+	ATF_REQUIRE((fd = open("log.txt", O_RDWR | O_CREAT | O_TRUNC,
+	    0600)) >= 0);
+	ATF_REQUIRE((saved = dup(STDERR_FILENO)) >= 0);
+	ATF_REQUIRE(dup2(fd, STDERR_FILENO) >= 0);
+	run();
+	fflush(stderr);
+	ATF_REQUIRE(dup2(saved, STDERR_FILENO) >= 0);
+	close(saved);
+	n = pread(fd, out, size - 1, 0);
+	close(fd);
+	out[n > 0 ? n : 0] = '\0';
+}
+
+/*
+ * Task F4a (D146): one line for each link, from its LE Connection
+ * Complete to encryption and on to the HID services read, on a clock
+ * that only goes forward.
+ */
+ATF_TC_WITHOUT_HEAD(ready_time);
+ATF_TC_BODY(ready_time, tc)
+{
+	struct device_store_device a;
+	char log[2048];
+	uint32_t n;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	daemon_ms = fms;
+	n = num_of(0xa1);
+	now_ms_ = 5000;
+	ev(ENGINE_CONNECTED, n);
+	run();
+	now_ms_ = 5120;
+	ev(ENGINE_SECURED, n);
+	run();
+	now_ms_ = 5412;
+	ev_service(n, 0, MAP, sizeof(MAP), 2);
+	ev(ENGINE_HID_READY, n);
+	run_logged(log, sizeof(log));
+	ATF_CHECK_MSG(strstr(log, "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1: usable "
+	    "412 ms after its link came up: encrypted in 120 ms, HID services "
+	    "read in 292 ms") != NULL, "%s", log);
+	/* The next link is timed afresh. */
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	now_ms_ = 90000;
+	ev(ENGINE_CONNECTED, n);
+	run();
+	now_ms_ = 90040;
+	ev(ENGINE_SECURED, n);
+	ev(ENGINE_SECURED, n);	/* again: the first one counts */
+	run();
+	now_ms_ = 90100;
+	ev_service(n, 0, MAP, sizeof(MAP), 2);
+	ev(ENGINE_HID_READY, n);
+	run_logged(log, sizeof(log));
+	ATF_CHECK_MSG(strstr(log, "usable 100 ms after its link came up: "
+	    "encrypted in 40 ms, HID services read in 60 ms") != NULL, "%s",
+	    log);
+	/* A failed setup is not timed. */
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	ev(ENGINE_CONNECTED, n);
+	ev(ENGINE_SECURED, n);
+	run();
+	{
+		struct engine_event *e = mk(ENGINE_HID_READY, n);
+
+		e->error = EIO;
+		fake_event(e);
+	}
+	run_logged(log, sizeof(log));
+	ATF_CHECK_MSG(strstr(log, "usable") == NULL, "%s", log);
+	stop();
+}
+
 /* A found device advertising an Appearance (Assigned Numbers 2.6.3). */
 static void
 find_app(uint8_t b, bool has, uint16_t app, uint8_t id[DAEMON_ID_SIZE])
@@ -2734,6 +2827,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, hid_release_refused);
 	ATF_TP_ADD_TC(tp, hid_abilities);
 	ATF_TP_ADD_TC(tp, pair_kind);
+	ATF_TP_ADD_TC(tp, ready_time);
 	ATF_TP_ADD_TC(tp, adapter_waits);
 	ATF_TP_ADD_TC(tp, adapter_gone);
 	ATF_TP_ADD_TC(tp, adapter_rebuilt);

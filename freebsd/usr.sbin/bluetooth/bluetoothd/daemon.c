@@ -73,6 +73,8 @@ struct dev {
 	bool			has_appearance;
 	uint16_t		appearance;
 	int8_t			rssi;
+	int64_t			linked_ms;	/* this link's, 0 once told */
+	int64_t			secured_ms;
 	time_t			found_at;
 	time_t			found_until;	/* found: 0 while scanned */
 	int			nsvc;
@@ -141,11 +143,24 @@ real_clock(void)
 	return (ts.tv_sec);
 }
 
+/* Milliseconds on a clock that only goes forward. */
+static int64_t
+real_ms(void)
+{
+	struct timespec ts;
+
+	(void)clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ((int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
 #ifdef DAEMON_TESTING
 time_t	(*daemon_clock)(void) = real_clock;
+int64_t	(*daemon_ms)(void) = real_ms;
 #define	NOW()	daemon_clock()
+#define	NOW_MS()	daemon_ms()
 #else
 #define	NOW()	real_clock()
+#define	NOW_MS()	real_ms()
 #endif
 
 static const uint8_t	zero_addr[ENGINE_ADDR_SIZE];
@@ -1201,6 +1216,24 @@ hid_ready(struct daemon *d, struct dev *v, const struct engine_event *ev)
 	}
 	if (!v->known || !v->secured)
 		goto out;
+	/*
+	 * How long this link took to become usable (task F4a, D146): from
+	 * its LE Connection Complete to encryption, then to the HID
+	 * services read.  Once for each link.
+	 */
+	if (v->linked_ms != 0 && v->secured_ms >= v->linked_ms) {
+		char hex[2 * DAEMON_ID_SIZE + 1];
+		int64_t now = NOW_MS();
+
+		for (i = 0; i < DAEMON_ID_SIZE; i++)
+			(void)snprintf(hex + 2 * i, 3, "%02x", v->rec.id[i]);
+		log_msg(LOG_INFO, "%s: usable %jd ms after its link came up: "
+		    "encrypted in %jd ms, HID services read in %jd ms", hex,
+		    (intmax_t)(now - v->linked_ms),
+		    (intmax_t)(v->secured_ms - v->linked_ms),
+		    (intmax_t)(now - v->secured_ms));
+		v->linked_ms = 0;
+	}
 	name = v->rec.alias_len > 0 ? v->rec.alias : v->rec.name;
 	name_len = v->rec.alias_len > 0 ? v->rec.alias_len : v->rec.name_len;
 	ab = 0;
@@ -1256,12 +1289,16 @@ handle(struct daemon *d, const struct engine_event *ev)
 	switch (ev->kind) {
 	case ENGINE_CONNECTED:
 		v->connected = true;
+		v->linked_ms = NOW_MS();
+		v->secured_ms = 0;
 		services_free(v);
 		if (v->known)
 			tell_device(d, v, false, DAEMON_W_NONE);
 		break;
 	case ENGINE_SECURED:
 		v->connected = v->secured = true;
+		if (v->secured_ms == 0)
+			v->secured_ms = NOW_MS();
 		break;
 	case ENGINE_KEY_REFUSED:
 		/* The key is kept; only a user pairs again (engine.md 5). */

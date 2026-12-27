@@ -5307,6 +5307,22 @@ why. Run exactly as written, from the repository, it built `bluetoothd`
 and `btctl` without error, and `tools/install-bth.sh -n` then reported
 everything "already installed", so the binaries match K261's.
 
+#### K263. F4a: the code and its test (2026-12-27, Tested with the fake engine)
+As D146. The engine sends `ENGINE_CONNECTED` at a link's LE Connection
+Complete (`linked()`, `le.c:696`), `ENGINE_SECURED` once it is encrypted
+(`secured()`, `le.c:681`), which starts HOGP, and `ENGINE_HID_READY` when
+HOGP has read every service (`h_ready()`, `le.c:1286`). `daemon.c` notes
+the time of the first two on a millisecond `CLOCK_MONOTONIC` clock and,
+at the third, for a saved, secured device whose setup succeeded, logs
+once for each link at `info`: "<device ID>: usable N ms after its link
+came up: encrypted in N ms, HID services read in N ms". The device ID,
+not its name, which comes from the device. Not timed: the device waking,
+and its link being made. Test `daemon_test:ready_time`, on a test clock,
+with the log captured: the line's three numbers, a second link timed
+afresh with a repeated `ENGINE_SECURED` counting once, and a failed setup
+not timed. 232 of 233 pass, plain and under ASan and UBSan with no
+reports, `sandbox_test:drop` skipped as always.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
