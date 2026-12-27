@@ -346,6 +346,14 @@ classic_new(const char *adapter, uint32_t req, engine_event_fn *fn,
 	}
 	fake.classic_live = true;
 	fake.classic_start_req = req;
+	if (!fake.classic_hold) {
+		struct engine_event e;
+
+		memset(&e, 0, sizeof(e));
+		e.kind = ENGINE_DONE;
+		e.req = req;
+		fake_event(&e);
+	}
 	return (c);
 }
 

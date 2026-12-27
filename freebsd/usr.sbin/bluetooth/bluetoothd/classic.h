@@ -43,8 +43,9 @@
 struct classic;
 
 /*
- * Attaches to adapter and sets it up: Read Simple Pairing Mode, only to
- * log it, then Write Inquiry Mode extended (Vol 4 Part E 7.3.58, 7.3.50).
+ * Attaches to adapter and sets it up: Read Simple Pairing Mode, written on
+ * when off, a refusal only logged (G2b1, D155), then Write Inquiry Mode
+ * extended (Vol 4 Part E 7.3.58, 7.3.59, 7.3.50).
  * req ends when that is done, with an error if the adapter refused the
  * inquiry mode, scanning then refused with ENOTSUP.  NULL with errno if
  * the adapter cannot be attached.

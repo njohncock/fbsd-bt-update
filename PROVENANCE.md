@@ -5771,6 +5771,36 @@ script does. Simple Pairing Mode therefore lasts until the next reset:
 boot, resume, replug or that restart. With the mode on, base's `hcsecd`
 cannot pair SSP devices; it does not run beside `bth` (D105).
 
+#### K282. G2b1: Simple Pairing Mode written before LE reconnects, the code (2026-12-27, Tested with the simulated adapter)
+As D155. `classic.c`: after Read Simple Pairing Mode (7.3.58), a mode
+read as off is written on (7.3.59, OCF 0x0056, Simple_Pairing_Mode
+0x01) and "Secure Simple Pairing turned on" is logged; a refusal is
+logged as a warning ("PIN pairing only until it is reset") and the
+set-up goes on to the inquiry mode; a mode read as on, or not read, is
+not written. The daemon: when LE's start ends while the Classic set-up
+is still under way, the reconnect list waits for it, and is set when the
+Classic start ends, whether it succeeded or failed (not when cancelled);
+without a Classic engine it is set at once, as before. The fake engine
+ends its Classic start at once unless a test holds it. Tests:
+`classic_test` 14 (`setup_ssp_refused` new, the others with the write),
+`daemon_test:reconnect_after_classic` (waiting, after a failed set-up,
+and without the engine); 270 of 271 pass, plain and under ASan and UBSan
+with no reports, `sandbox_test:drop` skipped as always.
+
+#### K283. G2b1 on the laptop: the plan (2026-12-27)
+On `kernel.btupdate`, with K282's build, each root step asked first.
+(0) `tools/install-bth.sh` (only `bluetoothd`), then `service bth
+restart`; the HID links survive it, so the write is expected to be
+refused as in K279, with the warning, and both devices back. (1)
+`service bluetooth restart ubt0`: base's script shuts the graph down and
+builds it again, resetting the adapter (K281); every link drops;
+`bluetoothd` is to see the new graph, let go and attach again (D108),
+and with no links up the write is expected to be accepted: "Secure
+Simple Pairing turned on"; both HID devices to come back by themselves,
+with base's set-up taking about 12 s (K250). (2) The owner: mouse and
+keyboard work. If `bluetoothd` does not attach again, `service bth
+restart` brings it back.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

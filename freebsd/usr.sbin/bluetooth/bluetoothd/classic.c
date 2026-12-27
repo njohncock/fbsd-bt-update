@@ -62,6 +62,7 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	OP_NAME			OPCODE(OGF_LINK, 0x0019)	/* 7.1.19 */
 #define	OP_INQUIRY_MODE		OPCODE(OGF_BASEBAND, 0x0045)	/* 7.3.50 */
 #define	OP_SSP_READ		OPCODE(OGF_BASEBAND, 0x0055)	/* 7.3.58 */
+#define	OP_SSP_WRITE		OPCODE(OGF_BASEBAND, 0x0056)	/* 7.3.59 */
 
 #define	EV_INQUIRY_DONE		0x01	/* 7.7.1 */
 #define	EV_NAME			0x07	/* 7.7.7 */
@@ -83,7 +84,7 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	KQ_WAKE			1
 #define	KQ_TIMER		2
 
-enum step { S_NONE, S_SSP, S_MODE };
+enum step { S_NONE, S_SSP, S_SSP_WRITE, S_MODE };
 
 struct named {
 	uint8_t		addr[6];
@@ -102,6 +103,7 @@ struct classic {
 	enum step		 step;
 	uint32_t		 start_req;
 	bool			 ready;
+	bool			 ssp_off;	/* read as off: to be written */
 
 	bool			 want;		/* scanning asked for */
 	bool			 inquiring;	/* Inquiry under way */
@@ -214,16 +216,32 @@ setup_done(void *arg, int error, uint8_t status, const uint8_t *ret,
 	if (c->freeing)
 		return;
 	if (c->step == S_SSP) {
-		/*
-		 * Only read, and only told: base FreeBSD never writes it
-		 * (K279), and an inquiry does not need it.
-		 */
-		if (error == 0 && status == 0 && len >= 2 && ret[1] <= 1)
-			log_msg(LOG_INFO, "classic: Secure Simple Pairing is "
-			    "%s in the adapter", ret[1] ? "on" : "off");
-		else
+		/* Read first: written only when off (G2b1, D155). */
+		c->ssp_off = false;
+		if (error == 0 && status == 0 && len >= 2 && ret[1] <= 1) {
+			if (ret[1] == 0)
+				c->ssp_off = true;
+			else
+				log_msg(LOG_INFO, "classic: Secure Simple "
+				    "Pairing is on in the adapter");
+		} else
 			log_msg(LOG_NOTICE, "classic: Secure Simple Pairing "
 			    "mode not read (status %#x)", status);
+		next_step(c);
+		return;
+	}
+	if (c->step == S_SSP_WRITE) {
+		/*
+		 * Refused, as with links up (K279, K281): PIN pairing only
+		 * until the adapter is reset.  Inquiry does not need it.
+		 */
+		if (error == 0 && status == 0)
+			log_msg(LOG_INFO, "classic: Secure Simple Pairing "
+			    "turned on");
+		else
+			log_msg(LOG_WARNING, "classic: the adapter refused "
+			    "Secure Simple Pairing (status %#x): PIN pairing "
+			    "only until it is reset", status);
 		next_step(c);
 		return;
 	}
@@ -254,6 +272,16 @@ next_step(struct classic *c)
 		n = 0;
 		break;
 	case S_SSP:
+		if (c->ssp_off) {
+			/* 7.3.59: Simple_Pairing_Mode 0x01, enabled */
+			c->step = S_SSP_WRITE;
+			op = OP_SSP_WRITE;
+			p[0] = 0x01;
+			n = 1;
+			break;
+		}
+		/* FALLTHROUGH */
+	case S_SSP_WRITE:
 		c->step = S_MODE;
 		op = OP_INQUIRY_MODE;
 		p[0] = INQUIRY_MODE_EIR;

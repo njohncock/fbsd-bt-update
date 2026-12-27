@@ -56,6 +56,7 @@
 #define	OP_NAME		OP(0x01, 0x0019)	/* 7.1.19 */
 #define	OP_INQ_MODE	OP(0x03, 0x0045)	/* 7.3.50 */
 #define	OP_SSP_READ	OP(0x03, 0x0055)	/* 7.3.58 */
+#define	OP_SSP_WRITE	OP(0x03, 0x0056)	/* 7.3.59 */
 #define	EV_COMPL	0x0e			/* 7.7.14 */
 #define	EV_STATUS	0x0f			/* 7.7.15 */
 #define	EV_INQ_DONE	0x01			/* 7.7.1 */
@@ -243,14 +244,27 @@ inquiry_mode(struct classic *c)
 	(void)c;
 }
 
-/* Set up: Simple Pairing Mode read, then the inquiry mode. */
+/* Read as off: written on (G2b1, D155). */
+static void
+ssp_write(struct classic *c)
+{
+	uint8_t p[8];
+
+	complete2(c, OP_SSP_READ, 0, 0x00);
+	/* 7.3.59: Simple_Pairing_Mode 0x01, enabled */
+	ATF_REQUIRE_EQ(cmd(OP_SSP_WRITE, p), 1);
+	ATF_CHECK_EQ(p[0], 0x01);
+}
+
+/* Set up: Simple Pairing Mode read and written, then the inquiry mode. */
 static struct classic *
 start(void)
 {
 	struct classic *c = start_only();
 	uint8_t p[8];
 
-	complete2(c, OP_SSP_READ, 0, 0x00);
+	ssp_write(c);
+	complete(c, OP_SSP_WRITE, 0);
 	/* 7.3.50: Inquiry_Mode 0x02, with RSSI or extended */
 	ATF_CHECK_EQ(cmd(OP_INQ_MODE, p), 1);
 	ATF_CHECK_EQ(p[0], 0x02);
@@ -331,7 +345,26 @@ ATF_TC_BODY(setup_refused, tc)
 	no_more_events();
 }
 
-/* Either answer to the read, even on: never a write (K279). */
+/* The write refused, as with links up (K279): the set-up goes on. */
+ATF_TC_WITHOUT_HEAD(setup_ssp_refused);
+ATF_TC_BODY(setup_ssp_refused, tc)
+{
+	struct classic *c = start_only();
+
+	ssp_write(c);
+	complete(c, OP_SSP_WRITE, 0x0c);	/* Command Disallowed */
+	inquiry_mode(c);
+	no_more_events();
+	complete(c, OP_INQ_MODE, 0);
+	done_ev(1, 0);
+	no_command();
+	/* Scanning works without it. */
+	scan_on(c, 2);
+	classic_free(c);
+	no_more_events();
+}
+
+/* Already on, or not read: no write. */
 ATF_TC_WITHOUT_HEAD(setup_ssp_on);
 ATF_TC_BODY(setup_ssp_on, tc)
 {
@@ -643,6 +676,7 @@ ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, setup);
 	ATF_TP_ADD_TC(tp, setup_refused);
+	ATF_TP_ADD_TC(tp, setup_ssp_refused);
 	ATF_TP_ADD_TC(tp, setup_ssp_on);
 	ATF_TP_ADD_TC(tp, setup_ssp_odd);
 	ATF_TP_ADD_TC(tp, attach_fails);

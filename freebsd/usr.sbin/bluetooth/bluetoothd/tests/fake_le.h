@@ -103,6 +103,7 @@ struct fake {
 	bool			classic_live;
 	int			nclassic_new, nclassic_free;
 	int			classic_new_error;
+	bool			classic_hold;	/* else its start ends at once */
 	uint32_t		classic_start_req;
 	int			nclassic_scan;
 	uint32_t		classic_scan_req;

@@ -112,6 +112,8 @@ struct daemon {
 	struct le		*le;		/* NULL while there is no adapter */
 	struct classic		*classic;	/* NULL: none, or not started */
 	bool			 classic_ready;	/* set up for inquiry */
+	bool			 classic_starting;
+	bool			 reconnect_waits; /* for the Classic set-up */
 	struct hid		*hid;
 	int			 kq;
 	int			 dirfd;		/* -1 until the first attach */
@@ -706,9 +708,11 @@ classic_attach_now(struct daemon *d)
 	if (kevent(d->kq, &k, 1, NULL, 0, NULL) != 0) {
 		log_msg(LOG_WARNING, "%s: no Classic engine: %s", d->adapter,
 		    strerror(errno));
-		classic_free(d->classic);
+		classic_free(d->classic);	/* its start: ECANCELED */
 		d->classic = NULL;
+		return;
 	}
+	d->classic_starting = true;
 }
 
 static int
@@ -783,6 +787,8 @@ detach(struct daemon *d)
 	classic_free(d->classic);	/* its last events, as le's */
 	d->classic = NULL;
 	d->classic_ready = false;
+	d->classic_starting = false;
+	d->reconnect_waits = false;
 	le_free(d->le);		/* its last events, queued by on_engine */
 	d->le = NULL;
 	for (i = 0; i < d->neq; i++) {
@@ -1275,6 +1281,12 @@ done(struct daemon *d, const struct engine_event *ev)
 		if (ev->error != 0)
 			log_msg(LOG_ERR, "adapter not started: %s",
 			    strerror(ev->error));
+		else if (d->classic_starting)
+			/*
+			 * Simple Pairing Mode is written before links come
+			 * up (GAP, security mode 4; G2b1, D155).
+			 */
+			d->reconnect_waits = true;
 		else
 			reconnect(d);
 		break;
@@ -1286,6 +1298,11 @@ done(struct daemon *d, const struct engine_event *ev)
 	case E_CLASSIC_START:
 		/* LE goes on without it; classic.c has said why. */
 		d->classic_ready = ev->error == 0;
+		d->classic_starting = false;
+		if (d->reconnect_waits && ev->error != ECANCELED) {
+			d->reconnect_waits = false;
+			reconnect(d);
+		}
 		break;
 	case E_CLASSIC_SCAN:
 		/* Its own failures are logged; LE's scan answers. */

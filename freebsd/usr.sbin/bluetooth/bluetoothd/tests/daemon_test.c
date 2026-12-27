@@ -383,6 +383,8 @@ preload(const struct device_store_device *r)
 
 /* classic_new() fails with it at the next start (task G2a). */
 static int classic_error;
+/* The Classic start is ended by the test, not at once (G2b1). */
+static bool classic_hold;
 
 static void
 start_named(const char *name)
@@ -401,6 +403,7 @@ start_named(const char *name)
 	create_error = 0;
 	fake_reset();
 	fake.classic_new_error = classic_error;	/* G2a */
+	fake.classic_hold = classic_hold;	/* G2b1 */
 	ATF_REQUIRE((storefd = open(".", O_RDONLY | O_DIRECTORY)) >= 0);
 	ATF_REQUIRE((D = daemon_new("ubt0", storefd, name, collect, NULL)) !=
 	    NULL);
@@ -2978,7 +2981,9 @@ ATF_TC_BODY(classic_scan, tc)
 	const struct daemon_event *e;
 	uint8_t id[DAEMON_ID_SIZE];
 
+	classic_hold = true;
 	start();
+	classic_hold = false;
 	ATF_CHECK_EQ(1, fake.nclassic_new);
 	ATF_CHECK(fake.classic_live);
 	ev_done(fake.classic_start_req, 0);
@@ -3046,7 +3051,9 @@ ATF_TC_BODY(classic_dual, tc)
 	struct engine_event *f;
 	uint8_t id[DAEMON_ID_SIZE];
 
+	classic_hold = true;
 	start();
+	classic_hold = false;
 	ev_done(fake.classic_start_req, 0);
 	ATF_CHECK_EQ(0, daemon_scan(D, 10, true));
 	ev_done(fake.scan_req, 0);
@@ -3073,7 +3080,9 @@ ATF_TC_BODY(classic_dual, tc)
 ATF_TC_WITHOUT_HEAD(classic_refused);
 ATF_TC_BODY(classic_refused, tc)
 {
+	classic_hold = true;
 	start();
+	classic_hold = false;
 	ev_done(fake.classic_start_req, EIO);
 	run();
 	ATF_CHECK_EQ(0, daemon_scan(D, 10, true));
@@ -3148,8 +3157,45 @@ ATF_TC_BODY(class_words, tc)
 	ATF_CHECK_STREQ("unknown", daemon_class_word(0x001f00));
 }
 
+/* LE's reconnect list waits for the Classic set-up (G2b1, D155). */
+ATF_TC_WITHOUT_HEAD(reconnect_after_classic);
+ATF_TC_BODY(reconnect_after_classic, tc)
+{
+	struct device_store_device a;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	classic_hold = true;
+	start();
+	classic_hold = false;
+	ATF_CHECK_EQ(0, fake.nreconnect);
+	ev_done(fake.classic_start_req, 0);
+	run();
+	ATF_CHECK_EQ(1, fake.nreconnect);
+	ATF_CHECK_EQ(1, (int)fake.nlist);
+	stop();
+	/* A Classic set-up that fails lets it go too. */
+	preload(&a);
+	classic_hold = true;
+	start();
+	classic_hold = false;
+	ATF_CHECK_EQ(0, fake.nreconnect);
+	ev_done(fake.classic_start_req, EIO);
+	run();
+	ATF_CHECK_EQ(1, fake.nreconnect);
+	stop();
+	/* No Classic engine: at once, as before. */
+	preload(&a);
+	classic_error = ENXIO;
+	start();
+	classic_error = 0;
+	ATF_CHECK_EQ(1, fake.nreconnect);
+	stop();
+}
+
 ATF_TP_ADD_TCS(tp)
 {
+	ATF_TP_ADD_TC(tp, reconnect_after_classic);
 	ATF_TP_ADD_TC(tp, classic_scan);
 	ATF_TP_ADD_TC(tp, classic_dual);
 	ATF_TP_ADD_TC(tp, classic_refused);
