@@ -201,6 +201,16 @@ struct ng_btsocket_hci_raw_node_le_autoconnect {
 	_IOWR('b', NGM_HCI_NODE_SET_LE_AUTOCONNECT, \
 		struct ng_btsocket_hci_raw_node_le_autoconnect)
 
+struct ng_btsocket_hci_raw_node_le_extended {
+	ng_hci_node_le_extended_ep	le_extended;
+};
+#define SIOC_HCI_RAW_NODE_GET_LE_EXTENDED \
+	_IOWR('b', NGM_HCI_NODE_GET_LE_EXTENDED, \
+		struct ng_btsocket_hci_raw_node_le_extended)
+#define SIOC_HCI_RAW_NODE_SET_LE_EXTENDED \
+	_IOWR('b', NGM_HCI_NODE_SET_LE_EXTENDED, \
+		struct ng_btsocket_hci_raw_node_le_extended)
+
 /* Get list of HCI node names */
 struct ng_btsocket_hci_raw_node_list_names {
 	u_int32_t	 num_names;

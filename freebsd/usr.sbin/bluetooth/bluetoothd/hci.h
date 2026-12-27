@@ -178,6 +178,15 @@ void		 hci_scanning(struct hci *h, bool on);
 int		 hci_reconnect_set(struct hci *h, const struct hci_device *devs,
 		    size_t n, hci_reconnect_done_t *done, void *arg);
 
+/*
+ * Turns the kernel's extended connections off (ng_hci.h,
+ * NGM_HCI_NODE_SET_LE_EXTENDED; task F6c1) and reads the setting back:
+ * *known is whether the kernel has it, and so reads LE Enhanced
+ * Connection Complete (7.7.65.10).  A stock kernel does not (EINVAL).
+ * Returns 0 or another errno.
+ */
+int		 hci_le_extended(struct hci *h, bool *known);
+
 /* The adapter's address, LSB first, from the kernel.  0 or an errno. */
 int		 hci_bdaddr(struct hci *h, uint8_t addr[HCI_ADDR_SIZE]);
 

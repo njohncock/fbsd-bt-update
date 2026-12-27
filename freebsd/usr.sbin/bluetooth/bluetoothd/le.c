@@ -96,11 +96,12 @@ ssize_t (*le_send)(int, const void *, size_t, int) = send;
 #define	EVENT_MASK		(0x00001fffffffffffULL | (1ULL << 46) | \
 				    (0x3fULL << 48) | (1ULL << 61))
 /*
- * The LE default (7.8.1, bits 0 to 4).  Never bit 9: with it, the
- * controller sends LE Enhanced Connection Complete in place of the event
- * the kernel reads (7.7.65.1).
+ * The LE default (7.8.1, bits 0 to 4).  Bit 9, LE Enhanced Connection
+ * Complete, sent in place of LE Connection Complete (7.7.65.10), only if
+ * the kernel reads it: a stock kernel reads only 7.7.65.1 (task F6c1).
  */
 #define	LE_EVENT_MASK		0x1fULL
+#define	LE_EVENT_ENH_CONN	(1ULL << 9)
 
 /* Scan: active, 30 ms in every 60 ms (7.8.10; Judgement, K136) */
 #define	SCAN_INTERVAL		0x0060	/* 0.625 ms: 60 ms */
@@ -192,6 +193,7 @@ struct le {
 	uint8_t			 addr[ENGINE_ADDR_SIZE];
 	uint32_t		 node_id;	/* the graph's (D108) */
 	uint32_t		 next_gen;	/* layouts, for clients (F6b1) */
+	bool			 enh;	/* the kernel reads 7.7.65.10 (F6c1) */
 	char			 name[ENGINE_NAME_MAX + 1];	/* GAP */
 	bool			 freeing;
 	uint32_t		 next_id;
@@ -582,7 +584,7 @@ cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret __unused,
 		if (error == 0)
 			error = set_mask(l, X_LE_MASK, NG_HCI_OPCODE(
 			    NG_HCI_OGF_LE, NG_HCI_OCF_LE_SET_EVENT_MASK),
-			    LE_EVENT_MASK);
+			    LE_EVENT_MASK | (l->enh ? LE_EVENT_ENH_CONN : 0));
 		if (error != 0) {
 			l->starting = false;
 			done(l, x->req, error);
@@ -1956,11 +1958,15 @@ le_new(const char *adapter, uint32_t req, engine_event_fn *fn, void *arg)
 	}
 	EV_SET(&k, fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
 	if (kevent(l->kq, &k, 1, NULL, 0, NULL) != 0 ||
-	    (error = hci_bdaddr(l->hci, l->addr)) != 0) {
+	    (error = hci_bdaddr(l->hci, l->addr)) != 0 ||
+	    (error = hci_le_extended(l->hci, &l->enh)) != 0) {
 		if (error != 0)
 			errno = error;
 		goto fail;
 	}
+	log_msg(LOG_INFO, "le: %s", l->enh ? "the kernel reads LE " \
+	    "Enhanced Connection Complete" : "a kernel without extended " \
+	    "connections: LE Connection Complete only");
 	l->starting = true;
 	l->start_req = req;
 	if ((error = set_mask(l, X_MASK, NG_HCI_OPCODE(NG_HCI_OGF_HC_BASEBAND,

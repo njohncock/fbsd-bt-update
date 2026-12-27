@@ -1367,6 +1367,29 @@ ng_btsocket_hci_raw_control(struct socket *so, u_long cmd, void *data,
 			error = EPERM;
 		} break;
 
+	case SIOC_HCI_RAW_NODE_GET_LE_EXTENDED: {
+		struct ng_btsocket_hci_raw_node_le_extended	*p =
+			(struct ng_btsocket_hci_raw_node_le_extended *) data;
+
+		error = ng_btsocket_hci_raw_send_sync_ngmsg(pcb, path,
+				NGM_HCI_NODE_GET_LE_EXTENDED,
+				&p->le_extended, sizeof(p->le_extended));
+		} break;
+
+	/* Not answered: a refusal (EBUSY) shows in the value read back. */
+	case SIOC_HCI_RAW_NODE_SET_LE_EXTENDED: {
+		struct ng_btsocket_hci_raw_node_le_extended	*p =
+			(struct ng_btsocket_hci_raw_node_le_extended *) data;
+
+		if (pcb->flags & NG_BTSOCKET_HCI_RAW_PRIVILEGED)
+			error = ng_btsocket_hci_raw_send_ngmsg(path,
+					NGM_HCI_NODE_SET_LE_EXTENDED,
+					&p->le_extended,
+					sizeof(p->le_extended));
+		else
+			error = EPERM;
+		} break;
+
 	case SIOC_HCI_RAW_NODE_LIST_NAMES: {
 		struct ng_btsocket_hci_raw_node_list_names	*nl =
 			(struct ng_btsocket_hci_raw_node_list_names *) data;

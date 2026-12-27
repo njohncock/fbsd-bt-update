@@ -728,6 +728,35 @@ ng_hci_default_rcvmsg(node_p node, item_p item, hook_p lasthook)
 			    *((ng_hci_node_le_autoconnect_ep *)(msg->data)));
 			break;
 
+		case NGM_HCI_NODE_GET_LE_EXTENDED:
+			NG_MKRESPONSE(rsp, msg, sizeof(unit->le_extended),
+				M_NOWAIT);
+			if (rsp == NULL) {
+				error = ENOMEM;
+				break;
+			}
+
+			*((ng_hci_node_le_extended_ep *)(rsp->data)) =
+				unit->le_extended;
+			break;
+
+		case NGM_HCI_NODE_SET_LE_EXTENDED:
+			if (msg->header.arglen !=
+					sizeof(ng_hci_node_le_extended_ep)) {
+				error = EMSGSIZE;
+				break;
+			}
+
+			/* The pending command is of the kind it was. */
+			if (unit->le_initiating) {
+				error = EBUSY;
+				break;
+			}
+
+			unit->le_extended =
+			    *((ng_hci_node_le_extended_ep *)(msg->data))? 1 : 0;
+			break;
+
 		default:
 			error = EINVAL;
 			break;

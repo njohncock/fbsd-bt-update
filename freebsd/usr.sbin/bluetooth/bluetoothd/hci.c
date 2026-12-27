@@ -95,6 +95,7 @@ uint64_t (*hci_clock)(void) = mono_ms;
 #define	LEN_KEY_REFRESH		3	/* 7.7.39, v1 */
 #define	LEN_STATUS		4	/* 7.7.15 */
 #define	LEN_LE_CONN		19	/* 7.7.65.1, with the subevent code */
+#define	LEN_LE_ENH_CONN		31	/* 7.7.65.10, v1, the same */
 #define	HANDLE_MAX		0x0eff
 
 struct cmd {
@@ -386,6 +387,35 @@ le_event(struct hci *h, const uint8_t *p, size_t len)
 		if (h->ops->le_connected != NULL)
 			h->ops->le_connected(h->arg, &c);
 		break;
+	case NG_HCI_LEEV_ENH_CONN_COMPL:
+		/*
+		 * v1: as LE Connection Complete, with Local_ and
+		 * Peer_Resolvable_Private_Address after Peer_Address, not
+		 * used.  Peer_Address_Type 0x02 and 0x03 are a resolved
+		 * address given as the identity, public and random (static):
+		 * taken as 0 and 1, as the kernel takes them.
+		 */
+		if (len != LEN_LE_ENH_CONN) {
+			h->damaged++;
+			return;
+		}
+		memset(&c, 0, sizeof(c));
+		c.status = p[1];
+		if (!get_handle(h, p + 2, &c.handle))
+			return;
+		c.role = p[4];
+		if (c.status == 0 && (c.role > 1 || p[5] > 3)) {
+			h->damaged++;
+			return;
+		}
+		c.peer_type = p[5] & 0x01;
+		memcpy(c.peer, p + 6, HCI_ADDR_SIZE);
+		c.interval = le16dec(p + 24);
+		c.latency = le16dec(p + 26);
+		c.timeout = le16dec(p + 28);
+		if (h->ops->le_connected != NULL)
+			h->ops->le_connected(h->arg, &c);
+		break;
 	case NG_HCI_LEEV_ADVREP:
 		if (h->ops->adv_report != NULL)
 			h->ops->adv_report(h->arg, p + 1, len - 1);
@@ -534,6 +564,20 @@ autoconnect(struct hci *h, int set, bool on, bool *is_on)
 		return (errno);
 	if (is_on != NULL)
 		*is_on = a.le_autoconnect != 0;
+	return (0);
+}
+
+int
+hci_le_extended(struct hci *h, bool *known)
+{
+	struct ng_btsocket_hci_raw_node_le_extended x;
+
+	*known = false;
+	memset(&x, 0, sizeof(x));
+	if (IOCTL(h->fd, SIOC_HCI_RAW_NODE_SET_LE_EXTENDED, &x) != 0 ||
+	    IOCTL(h->fd, SIOC_HCI_RAW_NODE_GET_LE_EXTENDED, &x) != 0)
+		return (errno == EINVAL || errno == ENOTTY ? 0 : errno);
+	*known = true;
 	return (0);
 }
 

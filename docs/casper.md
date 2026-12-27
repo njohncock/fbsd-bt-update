@@ -101,10 +101,14 @@ command `adapter_detach` take it down; that was dropped.
 
 Allowed ioctls: `SIOC_HCI_RAW_NODE_` `INIT`, `GET_STATE`, `GET_BDADDR`,
 `GET_FEATURES`, `GET_BUFFER`, `GET_CON_LIST`, `GET_ROLE_SWITCH`,
-`SET_ROLE_SWITCH`, `GET_LE_AUTOCONNECT` and `SET_LE_AUTOCONNECT`. The last two
-come with our kernel changes (K58); without them no device could reconnect by
-itself. Stock modules lack them, which is also how `bluetoothd` can tell that it
-runs on the wrong ones.
+`SET_ROLE_SWITCH`, `GET_LE_AUTOCONNECT`, `SET_LE_AUTOCONNECT`,
+`GET_LE_EXTENDED` and `SET_LE_EXTENDED`. The auto-connect pair comes with our
+kernel changes (K58); without them no device could reconnect by itself. Stock
+modules lack them, which is also how `bluetoothd` can tell that it runs on the
+wrong ones. The extended pair (K309) says whether the kernel connects with LE
+Extended Create Connection; `bluetoothd` turns it off at start, and a kernel
+that does not know it (`EINVAL`) is one that does not read LE Enhanced
+Connection Complete either.
 
 **Everything after this is `bluetoothd`'s work:** reset, reading the address
 and buffer sizes, name, class. These are HCI commands on the socket it now

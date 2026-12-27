@@ -924,28 +924,44 @@ process_le_params(ng_hci_unit_p unit, u_int16_t ocf,
  * background initiation (not tried again until the next LE Connection
  * Complete event or auto-connect setting, so a controller that keeps
  * refusing it does not loop). A refused command from the RAW hook is not
- * ours: nothing changes.
+ * ours: nothing changes. LE Extended Create Connection (7.8.66) is
+ * refused the same way; its parameters are in another order.
  */
 static void
 le_create_connection_refused(ng_hci_unit_p unit, int status,
-    struct mbuf **mcpp)
+    struct mbuf **mcpp, int extended)
 {
-	ng_hci_le_create_connection_cp	*cp = NULL;
-	ng_hci_unit_con_p		 con = NULL;
-	int				 link_type;
+	ng_hci_le_create_connection_cp		*cp = NULL;
+	ng_hci_le_extended_create_connection_cp	*xp = NULL;
+	ng_hci_unit_con_p			 con = NULL;
+	int					 link_type;
+	u_int8_t				 policy, type;
+	bdaddr_t				 addr;
 
-	if (*mcpp == NULL || (*mcpp)->m_pkthdr.len < sizeof(*cp))
+	if (*mcpp == NULL || (*mcpp)->m_pkthdr.len <
+	    (extended? sizeof(*xp) : sizeof(*cp)))
 		return;
-	NG_HCI_M_PULLUP(*mcpp, sizeof(*cp));
+	NG_HCI_M_PULLUP(*mcpp, extended? sizeof(*xp) : sizeof(*cp));
 	if (*mcpp == NULL)
 		return;
-	cp = mtod(*mcpp, ng_hci_le_create_connection_cp *);
+	if (extended) {
+		xp = mtod(*mcpp, ng_hci_le_extended_create_connection_cp *);
+		policy = xp->filter_policy;
+		type = xp->peer_addr_type;
+		bcopy(&xp->peer_addr, &addr, sizeof(addr));
+	} else {
+		cp = mtod(*mcpp, ng_hci_le_create_connection_cp *);
+		policy = cp->filter_policy;
+		type = cp->peer_addr_type;
+		bcopy(&cp->peer_addr, &addr, sizeof(addr));
+	}
 
 	NG_HCI_WARN(
-"%s: %s - LE Create Connection refused, status=%#x, filter policy=%d\n",
-		__func__, NG_NODE_NAME(unit->node), status, cp->filter_policy);
+"%s: %s - LE %sCreate Connection refused, status=%#x, filter policy=%d\n",
+		__func__, NG_NODE_NAME(unit->node), extended? "Extended " : "",
+		status, policy);
 
-	if (cp->filter_policy != 0) {
+	if (policy != 0) {
 		/* As in le_connection_complete(): off, not retried at once. */
 		if (unit->le_initiating && unit->le_background) {
 			unit->le_initiating = 0;
@@ -955,13 +971,12 @@ le_create_connection_refused(ng_hci_unit_p unit, int status,
 		return;
 	}
 
-	link_type = (cp->peer_addr_type)? NG_HCI_LINK_LE_RANDOM :
-	    NG_HCI_LINK_LE_PUBLIC;
+	link_type = (type)? NG_HCI_LINK_LE_RANDOM : NG_HCI_LINK_LE_PUBLIC;
 	LIST_FOREACH(con, &unit->con_list, next)
 		if (con->link_type == link_type &&
 		    con->state == NG_HCI_CON_W4_CONN_COMPLETE &&
 		    !(con->flags & NG_HCI_CON_LE_DEFERRED) &&
-		    bcmp(&con->bdaddr, &cp->peer_addr, sizeof(bdaddr_t)) == 0)
+		    bcmp(&con->bdaddr, &addr, sizeof(bdaddr_t)) == 0)
 			break;
 	if (con == NULL)
 		return;
@@ -987,8 +1002,11 @@ process_le_status(ng_hci_unit_p unit,ng_hci_command_status_ep *ep,
 
 	switch (NG_HCI_OCF(ep->opcode)){
 	case NG_HCI_OCF_LE_CREATE_CONNECTION:
+	case NG_HCI_OCF_LE_EXTENDED_CREATE_CONNECTION:
 		if (ep->status != 0)
-			le_create_connection_refused(unit, ep->status, &mcp);
+			le_create_connection_refused(unit, ep->status, &mcp,
+			    NG_HCI_OCF(ep->opcode) ==
+			    NG_HCI_OCF_LE_EXTENDED_CREATE_CONNECTION);
 		break;
 
 	case NG_HCI_OCF_LE_CONNECTION_UPDATE:

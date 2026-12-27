@@ -175,6 +175,7 @@ typedef struct ng_hci_unit {
 	ng_hci_node_le_autoconnect_ep	le_autoconnect;	/* setting */
 	u_int8_t			le_initiating;	/* one is pending */
 	u_int8_t			le_background;	/* and it is ours */
+	ng_hci_node_le_extended_ep	le_extended;	/* 7.8.66, not 7.8.12 */
 
 	ng_hci_node_stat_ep		stat;           /* statistic */
 #define NG_HCI_STAT_CMD_SENT(s)		(s).cmd_sent ++

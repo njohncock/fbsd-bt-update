@@ -483,31 +483,85 @@ le_advertizing_report(ng_hci_unit_p unit, struct mbuf *event)
 	return (error);
 } /* inquiry_result */
 
+/*
+ * What LE Connection Complete (7.7.65.1) and LE Enhanced Connection
+ * Complete (7.7.65.10) both say, as le_con_done() takes it.
+ */
+struct le_con_info {
+	u_int8_t	status;
+	u_int16_t	handle;		/* as on the wire, little-endian */
+	u_int8_t	role;
+	u_int8_t	address_type;	/* 0x00 to 0x03 */
+	bdaddr_t	address;
+};
+
+/* Unreadable: the end of the pending initiation, not an event lost. */
+static int
+le_con_unreadable(ng_hci_unit_p unit)
+{
+	unit->le_initiating = 0;
+	unit->le_background = 0;
+	ng_hci_le_initiate(unit, 0);
+	return (ENOBUFS);
+}
+
+static int le_con_done(ng_hci_unit_p, struct mbuf *,
+    const struct le_con_info *);
+
 static int le_connection_complete(ng_hci_unit_p unit, struct mbuf *event)
 {
-	int			 error = 0;
-
 	ng_hci_le_connection_complete_ep	*ep = NULL;
+	struct le_con_info			 ci;
+
+	NG_HCI_M_PULLUP(event, sizeof(*ep));
+	if (event == NULL)
+		return (le_con_unreadable(unit));
+	ep = mtod(event, ng_hci_le_connection_complete_ep *);
+	ci.status = ep->status;
+	ci.handle = ep->handle;
+	ci.role = ep->role;
+	ci.address_type = ep->address_type;
+	bcopy(&ep->address, &ci.address, sizeof(ci.address));
+	return (le_con_done(unit, event, &ci));
+}
+
+/*
+ * LE Enhanced Connection Complete [v1] (7.7.65.10): sent instead of LE
+ * Connection Complete when both are unmasked, and the answer to LE
+ * Extended Create Connection (7.8.66). Its Peer_Address_Type 0x02 and
+ * 0x03 are a resolved private address, given as the identity address,
+ * public or random (static); the private addresses are not used.
+ */
+static int le_enh_connection_complete(ng_hci_unit_p unit, struct mbuf *event)
+{
+	ng_hci_le_enh_conn_compl_ep	*ep = NULL;
+	struct le_con_info		 ci;
+
+	NG_HCI_M_PULLUP(event, sizeof(*ep));
+	if (event == NULL)
+		return (le_con_unreadable(unit));
+	ep = mtod(event, ng_hci_le_enh_conn_compl_ep *);
+	ci.status = ep->status;
+	ci.handle = ep->connection_handle;
+	ci.role = ep->role;
+	ci.address_type = ep->peer_addr_type;
+	bcopy(&ep->peer_addr, &ci.address, sizeof(ci.address));
+	return (le_con_done(unit, event, &ci));
+}
+
+static int
+le_con_done(ng_hci_unit_p unit, struct mbuf *event,
+    const struct le_con_info *ep)
+{
+	int			 error = 0;
 	ng_hci_unit_con_p	 con = NULL;
 	int link_type, background, peripheral;
 	uint8_t uclass[3] = {0,0,0};//dummy uclass
 
 	background = unit->le_initiating && unit->le_background;
 
-	NG_HCI_M_PULLUP(event, sizeof(*ep));
-	if (event == NULL) {
-		/*
-		 * Unreadable: take it as the end of the pending LE Create
-		 * Connection, rather than wait for an event already lost.
-		 */
-		unit->le_initiating = 0;
-		unit->le_background = 0;
-		ng_hci_le_initiate(unit, 0);
-		return (ENOBUFS);
-	}
-
-	ep = mtod(event, ng_hci_le_connection_complete_ep *);
-	link_type = (ep->address_type)? NG_HCI_LINK_LE_RANDOM :
+	/* 0x01 and 0x03 random, 0x00 and 0x02 public (7.7.65.10) */
+	link_type = (ep->address_type & 0x01)? NG_HCI_LINK_LE_RANDOM :
 	  NG_HCI_LINK_LE_PUBLIC;
 
 	/*
@@ -665,6 +719,9 @@ le_event(ng_hci_unit_p unit, struct mbuf *event)
 	switch(lep->subevent_code){
 	case NG_HCI_LEEV_CON_COMPL:
 		le_connection_complete(unit, event);
+		break;
+	case NG_HCI_LEEV_ENH_CONN_COMPL:
+		le_enh_connection_complete(unit, event);
 		break;
 	case NG_HCI_LEEV_ADVREP:
 		le_advertizing_report(unit, event);

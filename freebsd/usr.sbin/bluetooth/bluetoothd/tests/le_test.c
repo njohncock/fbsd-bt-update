@@ -93,6 +93,8 @@ fake_setsockopt(int fd __unused, int level __unused, int name __unused,
 }
 
 static bool k_on, k_bdaddr_fails;
+static int k_ext_error = EINVAL;	/* 0: the kernel has F6c1's setting */
+static int k_ext = -1;
 static ng_hci_node_con_ep k_cons[4];
 static uint32_t k_ncons;
 
@@ -100,6 +102,7 @@ static int
 fake_ioctl(int fd __unused, unsigned long req, void *data)
 {
 	struct ng_btsocket_hci_raw_node_le_autoconnect *a = data;
+	struct ng_btsocket_hci_raw_node_le_extended *x = data;
 	struct ng_btsocket_hci_raw_con_list *cl = data;
 	struct ng_btsocket_hci_raw_node_bdaddr *b = data;
 	uint32_t i;
@@ -117,6 +120,17 @@ fake_ioctl(int fd __unused, unsigned long req, void *data)
 		return (0);
 	case SIOC_HCI_RAW_NODE_SET_LE_AUTOCONNECT:
 		k_on = a->le_autoconnect != 0;
+		return (0);
+	case SIOC_HCI_RAW_NODE_GET_LE_EXTENDED:
+	case SIOC_HCI_RAW_NODE_SET_LE_EXTENDED:
+		if (k_ext_error != 0) {
+			errno = k_ext_error;
+			return (-1);
+		}
+		if (req == SIOC_HCI_RAW_NODE_SET_LE_EXTENDED)
+			k_ext = x->le_extended;
+		else
+			x->le_extended = k_ext < 0 ? 0 : k_ext;
 		return (0);
 	case SIOC_HCI_RAW_NODE_GET_CON_LIST:
 		for (i = 0; i < k_ncons && i < cl->num_connections; i++)
@@ -446,6 +460,46 @@ start(void)
 #define	CALL(x)	do { in_call++; x; in_call--; } while (0)
 
 /* --- Tests --- */
+
+ATF_TC_WITHOUT_HEAD(start_masks_enhanced);
+ATF_TC_BODY(start_masks_enhanced, tc)
+{
+	uint8_t p[16];
+	struct le *l;
+
+	hci_setsockopt = fake_setsockopt;
+	hci_ioctl = fake_ioctl;
+	hci_clock = fake_clock;
+	le_attach = fake_attach;
+	le_l2cap = fake_l2cap;
+	le_sockerror = fake_sockerror;
+	le_send = fake_send;
+	nevs = ev_next = 0;
+	k_bdaddr_fails = false;
+	attach_error = 0;
+	/* A kernel with F6c1: extended off, bit 9 on (7.8.1). */
+	k_ext_error = 0, k_ext = 1;
+	CALL(l = le_new("ubt0", 9, on_event, NULL));
+	ATF_REQUIRE(l != NULL);
+	ATF_CHECK_EQ(k_ext, 0);
+	cmd(OP_MASK, NULL);
+	complete(l, OP_MASK, 0);
+	ATF_REQUIRE_EQ(cmd(OP_LE_MASK, p), 8);
+	ATF_CHECK_EQ(le64dec(p), 0x21fULL);
+	complete(l, OP_LE_MASK, 0);
+	cmd(OP_LE_BUFFER, NULL);
+	complete(l, OP_LE_BUFFER, 0);
+	ev_done(9, 0);
+	no_more_events();
+	le_free(l);
+
+	/* Another error from the kernel ends the start. */
+	nevs = ev_next = 0;
+	k_ext_error = ENXIO;
+	CALL(l = le_new("ubt0", 9, on_event, NULL));
+	ATF_CHECK(l == NULL);
+	k_ext_error = EINVAL, k_ext = -1;
+}
 
 ATF_TC_WITHOUT_HEAD(start_masks);
 ATF_TC_BODY(start_masks, tc)
@@ -3206,6 +3260,7 @@ ATF_TC_BODY(damaged_reports, tc)
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, start_masks);
+	ATF_TP_ADD_TC(tp, start_masks_enhanced);
 	ATF_TP_ADD_TC(tp, connect_without_key);
 	ATF_TP_ADD_TC(tp, connect_with_key);
 	ATF_TP_ADD_TC(tp, key_missing);

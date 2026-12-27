@@ -1498,6 +1498,58 @@ ng_hci_process_con_timeout(node_p node, hook_p hook, void *arg1, int con_handle)
  * event refusing it.
  */
 
+/*
+ * Queue LE Extended Create Connection [v1] (7.8.66) with the same
+ * parameters as the legacy command, on the LE 1M PHY only (Initiating_PHYs
+ * bit 0): a controller in the extended mode refuses the legacy one
+ * (Vol 4 Part E, 3.1.1).
+ */
+static int
+ng_hci_le_send_create_ext(ng_hci_unit_p unit, ng_hci_unit_con_p con,
+    const ng_hci_le_create_connection_cp *lp)
+{
+	struct le_ext_con_req {
+		ng_hci_cmd_pkt_t			 hdr;
+		ng_hci_le_extended_create_connection_cp	 cp;
+	} __attribute__ ((packed))			*req = NULL;
+	struct mbuf					*m = NULL;
+
+	MGETHDR(m, M_NOWAIT, MT_DATA);
+	if (m == NULL)
+		return (ENOBUFS);
+
+	m->m_pkthdr.len = m->m_len = sizeof(*req);
+	req = mtod(m, struct le_ext_con_req *);
+	bzero(req, sizeof(*req));
+	req->hdr.type = NG_HCI_CMD_PKT;
+	req->hdr.length = sizeof(req->cp);
+	req->hdr.opcode = htole16(NG_HCI_OPCODE(NG_HCI_OGF_LE,
+				NG_HCI_OCF_LE_EXTENDED_CREATE_CONNECTION));
+
+	req->cp.filter_policy = lp->filter_policy;
+	req->cp.own_address_type = lp->own_address_type;
+	req->cp.peer_addr_type = lp->peer_addr_type;
+	bcopy(&lp->peer_addr, &req->cp.peer_addr, sizeof(req->cp.peer_addr));
+	req->cp.initiating_phys = NG_HCI_LE_PHY_1M;
+	req->cp.scan_interval = lp->scan_interval;
+	req->cp.scan_window = lp->scan_window;
+	req->cp.conn_interval_min = lp->conn_interval_min;
+	req->cp.conn_interval_max = lp->conn_interval_max;
+	req->cp.conn_latency = lp->conn_latency;
+	req->cp.supervision_timeout = lp->supervision_timeout;
+	req->cp.min_ce_length = lp->min_ce_length;
+	req->cp.max_ce_length = lp->max_ce_length;
+
+	NG_BT_MBUFQ_ENQUEUE(&unit->cmdq, m);
+	unit->le_initiating = 1;
+	unit->le_background = (con == NULL)? 1 : 0;
+
+	if (!(unit->state & NG_HCI_UNIT_COMMAND_PENDING))
+		ng_hci_send_command(unit);
+
+	return (0);
+} /* ng_hci_le_send_create_ext */
+
 /* Queue LE Create Connection: to con, or, with con NULL, the background one. */
 static int
 ng_hci_le_send_create(ng_hci_unit_p unit, ng_hci_unit_con_p con)
@@ -1555,6 +1607,13 @@ ng_hci_le_send_create(ng_hci_unit_p unit, ng_hci_unit_con_p con)
 	req->cp.min_ce_length = htole16(1);
 	req->cp.max_ce_length = htole16(1);
 
+	if (unit->le_extended) {
+		int error = ng_hci_le_send_create_ext(unit, con, &req->cp);
+
+		NG_FREE_M(m);
+		return (error);
+	}
+
 	NG_BT_MBUFQ_ENQUEUE(&unit->cmdq, m);
 	unit->le_initiating = 1;
 	unit->le_background = (con == NULL)? 1 : 0;
@@ -1565,18 +1624,26 @@ ng_hci_le_send_create(ng_hci_unit_p unit, ng_hci_unit_con_p con)
 	return (0);
 } /* ng_hci_le_send_create */
 
-/* Whether an LE Create Connection waits in the command queue, not yet sent. */
+/*
+ * Whether an LE Create Connection, legacy or extended, waits in the
+ * command queue, not yet sent.
+ */
 int
 ng_hci_le_create_queued(ng_hci_unit_p unit)
 {
 	struct mbuf	*m;
+	u_int16_t	 op;
 
-	for (m = unit->cmdq.head; m != NULL; m = m->m_nextpkt)
-		if (m->m_len >= sizeof(ng_hci_cmd_pkt_t) &&
-		    mtod(m, ng_hci_cmd_pkt_t *)->opcode ==
-		    htole16(NG_HCI_OPCODE(NG_HCI_OGF_LE,
-		    NG_HCI_OCF_LE_CREATE_CONNECTION)))
+	for (m = unit->cmdq.head; m != NULL; m = m->m_nextpkt) {
+		if (m->m_len < sizeof(ng_hci_cmd_pkt_t))
+			continue;
+		op = mtod(m, ng_hci_cmd_pkt_t *)->opcode;
+		if (op == htole16(NG_HCI_OPCODE(NG_HCI_OGF_LE,
+		    NG_HCI_OCF_LE_CREATE_CONNECTION)) ||
+		    op == htole16(NG_HCI_OPCODE(NG_HCI_OGF_LE,
+		    NG_HCI_OCF_LE_EXTENDED_CREATE_CONNECTION)))
 			return (1);
+	}
 
 	return (0);
 } /* ng_hci_le_create_queued */
@@ -1663,4 +1730,5 @@ ng_hci_le_reset(ng_hci_unit_p unit)
 	unit->le_autoconnect = 0;
 	unit->le_initiating = 0;
 	unit->le_background = 0;
+	unit->le_extended = 0;
 } /* ng_hci_le_reset */

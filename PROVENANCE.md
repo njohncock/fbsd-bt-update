@@ -6368,6 +6368,49 @@ Connection, for socket connects and the background list
 So extended scanning in bluetoothd needs the kernel to connect with the
 extended command first.
 
+#### K309. F6c1: the kernel and bluetoothd (2026-12-27, Tested on simulated devices; the kernel compiled and read)
+As D171, with Core (S1) Vol 4 Part E 3.1.1, 7.8.1, 7.8.12, 7.8.13, 7.8.66 and
+7.7.65.1 and 7.7.65.10, looked up for this. The kernel (`ng_hci`):
+`NGM_HCI_NODE_GET_LE_EXTENDED` and `SET_LE_EXTENDED` (123, 124), with raw
+socket ioctls, the set privileged and, like auto-connect's, not answered;
+refused with `EBUSY` while an initiation is pending (the owner's choice,
+this session), cleared by a reset. When on, `ng_hci_le_send_create()`
+sends LE Extended Create Connection [v1] (OCF 0x0043; 7.8.66: Initiating_PHYs
+0x01, LE 1M only, so one of each arrayed parameter) with the legacy
+command's values. Its refusal is handled as the legacy one's, reading
+either layout; LE Create Connection Cancel serves both (7.8.13), and a
+queued command of either kind counts as queued. LE Enhanced Connection
+Complete [v1] (subevent 0x0A, 31 octets with the code) is handled with
+LE Connection Complete's body, split for both: Peer_Address_Type 0x02
+and 0x03 (resolved, given as the identity) taken as public and random,
+the private addresses not used. `tools/build-modules.sh`: built, no
+warnings. Not run yet. bluetoothd: `hci_le_extended()` turns the setting
+off and reads it back; `EINVAL` or `ENOTTY` mean a kernel without it;
+`le_new` then adds bit 9 of the LE event mask (7.8.1) only on a kernel
+with it, and logs which; `hci.c` decodes subevent 0x0A as 0x01, damaged
+if not 31 octets, or, on success, Role over 1 or Peer_Address_Type over 3;
+priv.c allows the two ioctls. Tests: hci_test enhanced_event and
+le_extended_probe, le_test start_masks_enhanced; 310 of 311 pass, plain
+and under ASan and UBSan with no reports (sandbox_test:drop skipped as
+always). Not handled: LE Enhanced Connection Complete v2 (0x29), not
+unmasked.
+
+#### K310. F6c1 on the laptop: the plan (2026-12-27)
+Running `kernel.btupdate`. Each root step asked. (1) Copy the running
+`ng_hci.ko` and `ng_btsocket.ko` in `/boot/kernel.btupdate` to `.prev`
+beside them, then put K309's two in place; install bluetoothd. (2)
+Restart into `kernel.btupdate` from the boot menu. If it fails, the
+normal kernel starts by itself (testing.md section 4), and the `.prev`
+files are put back from it. (3) The log says the kernel reads LE
+Enhanced Connection Complete; the mouse and K580 reconnect; the speaker
+plays; the K580 paired again; a suspend and resume. (4) With `bth`
+stopped and the adapter reset, a program of the session's, as root and
+not in the repository, sets the event masks with LE Meta and bit 9,
+turns extended connections on, and opens an ATT channel to the K580
+read from its record (address not printed), with a read-only monitor
+showing the commands' opcodes; then the adapter is reset and `bth`
+started again.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

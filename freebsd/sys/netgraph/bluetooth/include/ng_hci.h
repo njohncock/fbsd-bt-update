@@ -730,6 +730,21 @@ typedef struct {
 	u_int16_t	le_free; /* number of free LE packets */
 } ng_hci_node_le_buffer_ep;
 
+/*
+ * How the node makes LE connections: 0, LE Create Connection (Vol 4
+ * Part E, 7.8.12); 1, LE Extended Create Connection [v1] (7.8.66), which
+ * a controller with the LE Feature (Extended Advertising) takes. Since
+ * its last reset a controller takes only one of the two kinds of
+ * advertising command, legacy or extended (3.1.1), so user space, which
+ * knows what else it sends, chooses. Off by default and after HCI_Reset.
+ * Refused with EBUSY while an LE connection is being initiated; through
+ * the raw socket, whose set is not answered, a refusal shows in the
+ * value read back.
+ */
+#define NGM_HCI_NODE_GET_LE_EXTENDED		123 /* HCI -> User */
+#define NGM_HCI_NODE_SET_LE_EXTENDED		124 /* User -> HCI */
+typedef u_int16_t	ng_hci_node_le_extended_ep;
+
 #define	NGM_HCI_NODE_LIST_NAMES			200 /* HCI -> User */
 
 /**************************************************************************
@@ -1734,6 +1749,30 @@ typedef struct {
 	u_int16_t min_ce_length;
 	u_int16_t max_ce_length;
 }__attribute__((packed)) ng_hci_le_create_connection_cp;
+/* No return parameters. */
+/*
+ * LE Extended Create Connection [v1] (Vol 4 Part E, 7.8.66), with one
+ * PHY in Initiating_PHYs, so one of each arrayed parameter. Answered as
+ * LE Create Connection is, with a Command Status, then an LE Enhanced
+ * Connection Complete event (7.7.65.10).
+ */
+#define NG_HCI_OCF_LE_EXTENDED_CREATE_CONNECTION	0x0043
+#define NG_HCI_LE_PHY_1M				0x01
+typedef struct {
+	u_int8_t filter_policy;
+	u_int8_t own_address_type;
+	u_int8_t peer_addr_type;
+	bdaddr_t peer_addr;
+	u_int8_t initiating_phys;
+	u_int16_t scan_interval;
+	u_int16_t scan_window;
+	u_int16_t conn_interval_min;
+	u_int16_t conn_interval_max;
+	u_int16_t conn_latency;
+	u_int16_t supervision_timeout;
+	u_int16_t min_ce_length;
+	u_int16_t max_ce_length;
+}__attribute__((packed)) ng_hci_le_extended_create_connection_cp;
 /* No return parameters. */
 #define NG_HCI_OCF_LE_CREATE_CONNECTION_CANCEL		0x000e
 /*No command parameter*/	

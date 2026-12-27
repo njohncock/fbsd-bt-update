@@ -101,9 +101,14 @@ klog(char c)
 	}
 }
 
+/* The kernel's extended connections (F6c1): 0 known, else the errno. */
+static int k_ext_error = EINVAL;
+static int k_ext = -1;			/* last set, -1 none */
+
 static int
 fake_ioctl(int fd __unused, unsigned long req, void *data)
 {
+	struct ng_btsocket_hci_raw_node_le_extended *x = data;
 	struct ng_btsocket_hci_raw_node_le_autoconnect *a = data;
 	struct ng_btsocket_hci_raw_con_list *l = data;
 	uint32_t i;
@@ -121,6 +126,18 @@ fake_ioctl(int fd __unused, unsigned long req, void *data)
 			k_on = a->le_autoconnect != 0;
 			klog(k_on ? '1' : '0');
 		}
+		return (0);
+	}
+	if (req == SIOC_HCI_RAW_NODE_GET_LE_EXTENDED ||
+	    req == SIOC_HCI_RAW_NODE_SET_LE_EXTENDED) {
+		if (k_ext_error != 0) {
+			errno = k_ext_error;
+			return (-1);
+		}
+		if (req == SIOC_HCI_RAW_NODE_SET_LE_EXTENDED)
+			k_ext = x->le_extended;
+		else
+			x->le_extended = k_ext < 0 ? 0 : k_ext;
 		return (0);
 	}
 	if (req == SIOC_HCI_RAW_NODE_GET_CON_LIST) {
@@ -454,6 +471,87 @@ ATF_TC_BODY(damaged_events, tc)
 	    hci_damaged(h), want);
 	ATF_CHECK_EQ_MSG(n_conn + n_disc + n_enc + n_adv, 0,
 	    "conn %d disc %d enc %d adv %d", n_conn, n_disc, n_enc, n_adv);
+	hci_free(h);
+}
+
+/* LE Enhanced Connection Complete [v1] (7.7.65.10): 31 octets. */
+static const uint8_t le_enh[31] = {
+	NG_HCI_LEEV_ENH_CONN_COMPL, 0x00, 0x42, 0x30,	/* handle, flags */
+	0x00, 0x03, 1, 2, 3, 4, 5, 0xc6,		/* Central, 0x03 */
+	9, 9, 9, 9, 9, 9, 8, 8, 8, 8, 8, 8,		/* the RPAs */
+	0x18, 0x00, 0x02, 0x00, 0x90, 0x01, 0x00 };
+
+ATF_TC_WITHOUT_HEAD(enhanced_event);
+ATF_TC_BODY(enhanced_event, tc)
+{
+	static const uint8_t type_of[4] = { 0, 1, 0, 1 };
+	uint8_t p[40];
+	struct hci *h;
+	unsigned want = 0;
+	int t;
+
+	h = setup();
+	memcpy(p, le_enh, sizeof(le_enh));
+	for (t = 0; t < 4; t++) {
+		p[5] = t;
+		n_conn = 0;
+		event(h, NG_HCI_EVENT_LE, p, sizeof(le_enh));
+		ATF_REQUIRE_EQ(n_conn, 1);
+		ATF_CHECK_EQ(seen_conn.status, 0);
+		ATF_CHECK_EQ(seen_conn.handle, 0x042);
+		ATF_CHECK_EQ(seen_conn.role, 0);
+		ATF_CHECK_EQ(seen_conn.peer_type, type_of[t]);
+		ATF_CHECK(memcmp(seen_conn.peer, le_enh + 6, 6) == 0);
+		ATF_CHECK_EQ(seen_conn.interval, 0x18);
+		ATF_CHECK_EQ(seen_conn.latency, 2);
+		ATF_CHECK_EQ(seen_conn.timeout, 0x190);
+	}
+	/* A failure: its fields need not be valid (7.7.65.10). */
+	p[1] = 0x3e, p[4] = 0xff, p[5] = 0xff;
+	n_conn = 0;
+	event(h, NG_HCI_EVENT_LE, p, sizeof(le_enh));
+	ATF_CHECK(n_conn == 1 && seen_conn.status == 0x3e);
+	ATF_CHECK_EQ(hci_damaged(h), 0);
+	n_conn = 0;
+	memcpy(p, le_enh, sizeof(le_enh));
+	event(h, NG_HCI_EVENT_LE, p, 30), want++;
+	event(h, NG_HCI_EVENT_LE, p, 32), want++;
+	p[4] = 2;				/* Role */
+	event(h, NG_HCI_EVENT_LE, p, 31), want++;
+	p[4] = 0, p[5] = 4;			/* Peer_Address_Type */
+	event(h, NG_HCI_EVENT_LE, p, 31), want++;
+	p[5] = 0, p[2] = 0x00, p[3] = 0x0f;	/* handle 0xF00 */
+	event(h, NG_HCI_EVENT_LE, p, 31), want++;
+	ATF_CHECK_EQ(n_conn, 0);
+	ATF_CHECK_EQ(hci_damaged(h), want);
+	hci_free(h);
+}
+
+ATF_TC_WITHOUT_HEAD(le_extended_probe);
+ATF_TC_BODY(le_extended_probe, tc)
+{
+	struct hci *h;
+	bool known;
+
+	h = setup();
+	/* A stock kernel: unknown ioctl, EINVAL; not an error. */
+	k_ext_error = EINVAL, k_ext = -1;
+	known = true;
+	ATF_CHECK_EQ(hci_le_extended(h, &known), 0);
+	ATF_CHECK(!known);
+	k_ext_error = ENOTTY, known = true;
+	ATF_CHECK_EQ(hci_le_extended(h, &known), 0);
+	ATF_CHECK(!known);
+	/* Ours: turned off, and known. */
+	k_ext_error = 0, k_ext = 1;
+	ATF_CHECK_EQ(hci_le_extended(h, &known), 0);
+	ATF_CHECK(known);
+	ATF_CHECK_EQ(k_ext, 0);
+	/* Anything else is the caller's. */
+	k_ext_error = ENXIO;
+	ATF_CHECK_EQ(hci_le_extended(h, &known), ENXIO);
+	ATF_CHECK(!known);
+	k_ext_error = EINVAL, k_ext = -1;
 	hci_free(h);
 }
 
@@ -1153,6 +1251,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, filter);
 	ATF_TP_ADD_TC(tp, good_events);
 	ATF_TP_ADD_TC(tp, damaged_events);
+	ATF_TP_ADD_TC(tp, enhanced_event);
+	ATF_TP_ADD_TC(tp, le_extended_probe);
 	ATF_TP_ADD_TC(tp, random_bytes);
 	ATF_TP_ADD_TC(tp, commands);
 	ATF_TP_ADD_TC(tp, queue_and_arguments);
