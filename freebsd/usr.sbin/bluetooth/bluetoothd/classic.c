@@ -63,6 +63,8 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	OP_INQUIRY_MODE		OPCODE(OGF_BASEBAND, 0x0045)	/* 7.3.50 */
 #define	OP_SSP_READ		OPCODE(OGF_BASEBAND, 0x0055)	/* 7.3.58 */
 #define	OP_SSP_WRITE		OPCODE(OGF_BASEBAND, 0x0056)	/* 7.3.59 */
+#define	OP_SCAN_READ		OPCODE(OGF_BASEBAND, 0x0019)	/* 7.3.17 */
+#define	OP_SCAN_WRITE		OPCODE(OGF_BASEBAND, 0x001a)	/* 7.3.18 */
 
 #define	EV_INQUIRY_DONE		0x01	/* 7.7.1 */
 #define	EV_NAME			0x07	/* 7.7.7 */
@@ -84,7 +86,14 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	KQ_WAKE			1
 #define	KQ_TIMER		2
 
-enum step { S_NONE, S_SSP, S_SSP_WRITE, S_MODE };
+/*
+ * The set-up, in order (G2b1, D155, K284): Simple Pairing Mode read; if
+ * off, Scan_Enable read and, if not 0, set to 0, since the adapter refuses
+ * the write while it is connectable (GAP: "prior to entering Connectable
+ * Mode"); the mode written; Scan_Enable put back; the inquiry mode.
+ */
+enum step { S_NONE, S_SSP, S_SCAN_READ, S_SCAN_OFF, S_SSP_WRITE,
+    S_SCAN_BACK, S_MODE };
 
 struct named {
 	uint8_t		addr[6];
@@ -104,6 +113,8 @@ struct classic {
 	uint32_t		 start_req;
 	bool			 ready;
 	bool			 ssp_off;	/* read as off: to be written */
+	bool			 scan_known;	/* scan read, to be put back */
+	uint8_t			 scan;		/* Scan_Enable as it was */
 
 	bool			 want;		/* scanning asked for */
 	bool			 inquiring;	/* Inquiry under way */
@@ -212,13 +223,14 @@ setup_done(void *arg, int error, uint8_t status, const uint8_t *ret,
     size_t len)
 {
 	struct classic *c = arg;
+	bool ok = error == 0 && status == 0;
 
 	if (c->freeing)
 		return;
-	if (c->step == S_SSP) {
-		/* Read first: written only when off (G2b1, D155). */
+	switch (c->step) {
+	case S_SSP:
 		c->ssp_off = false;
-		if (error == 0 && status == 0 && len >= 2 && ret[1] <= 1) {
+		if (ok && len >= 2 && ret[1] <= 1) {
 			if (ret[1] == 0)
 				c->ssp_off = true;
 			else
@@ -227,32 +239,44 @@ setup_done(void *arg, int error, uint8_t status, const uint8_t *ret,
 		} else
 			log_msg(LOG_NOTICE, "classic: Secure Simple Pairing "
 			    "mode not read (status %#x)", status);
-		next_step(c);
-		return;
-	}
-	if (c->step == S_SSP_WRITE) {
-		/*
-		 * Refused, as with links up (K279, K281): PIN pairing only
-		 * until the adapter is reset.  Inquiry does not need it.
-		 */
-		if (error == 0 && status == 0)
+		break;
+	case S_SCAN_READ:
+		/* Not read: the write is tried as it is. */
+		c->scan_known = ok && len >= 2 && ret[1] <= 3;
+		if (c->scan_known)
+			c->scan = ret[1];
+		break;
+	case S_SCAN_OFF:
+		if (!ok)		/* still connectable: nothing to undo */
+			c->scan_known = false;
+		break;
+	case S_SSP_WRITE:
+		if (ok)
 			log_msg(LOG_INFO, "classic: Secure Simple Pairing "
 			    "turned on");
 		else
 			log_msg(LOG_WARNING, "classic: the adapter refused "
 			    "Secure Simple Pairing (status %#x): PIN pairing "
 			    "only until it is reset", status);
-		next_step(c);
-		return;
-	}
-	if (error == 0 && status != 0)
-		error = EIO;
-	if (error != 0) {
-		log_msg(LOG_WARNING, "classic: the adapter refused extended "
-		    "inquiry (status %#x): no Classic devices", status);
-		c->step = S_NONE;
-		done(c, c->start_req, error);
-		return;
+		break;
+	case S_SCAN_BACK:
+		if (!ok)
+			log_msg(LOG_WARNING, "classic: scanning not put back "
+			    "to %#x (status %#x): not connectable over Classic "
+			    "until the adapter is reset", c->scan, status);
+		break;
+	default:			/* S_MODE */
+		if (error == 0 && status != 0)
+			error = EIO;
+		if (error != 0) {
+			log_msg(LOG_WARNING, "classic: the adapter refused "
+			    "extended inquiry (status %#x): no Classic devices",
+			    status);
+			c->step = S_NONE;
+			done(c, c->start_req, error);
+			return;
+		}
+		break;
 	}
 	next_step(c);
 }
@@ -262,26 +286,51 @@ next_step(struct classic *c)
 {
 	uint8_t p[1];
 	uint16_t op;
-	size_t n;
+	size_t n = 0;
 	int error;
 
 	switch (c->step) {
 	case S_NONE:
 		c->step = S_SSP;
 		op = OP_SSP_READ;
-		n = 0;
 		break;
 	case S_SSP:
 		if (c->ssp_off) {
-			/* 7.3.59: Simple_Pairing_Mode 0x01, enabled */
-			c->step = S_SSP_WRITE;
-			op = OP_SSP_WRITE;
-			p[0] = 0x01;
+			c->scan_known = false;
+			c->step = S_SCAN_READ;
+			op = OP_SCAN_READ;
+			break;
+		}
+		goto mode;
+	case S_SCAN_READ:
+		if (c->scan_known && c->scan != 0) {
+			c->step = S_SCAN_OFF;
+			op = OP_SCAN_WRITE;
+			p[0] = 0x00;		/* no scans */
+			n = 1;
+			break;
+		}
+		c->scan_known = false;		/* nothing to put back */
+		/* FALLTHROUGH */
+	case S_SCAN_OFF:
+		/* 7.3.59: Simple_Pairing_Mode 0x01, enabled */
+		c->step = S_SSP_WRITE;
+		op = OP_SSP_WRITE;
+		p[0] = 0x01;
+		n = 1;
+		break;
+	case S_SSP_WRITE:
+		if (c->scan_known) {
+			/* Back as it was, whether the write took or not. */
+			c->step = S_SCAN_BACK;
+			op = OP_SCAN_WRITE;
+			p[0] = c->scan;
 			n = 1;
 			break;
 		}
 		/* FALLTHROUGH */
-	case S_SSP_WRITE:
+	case S_SCAN_BACK:
+	mode:
 		c->step = S_MODE;
 		op = OP_INQUIRY_MODE;
 		p[0] = INQUIRY_MODE_EIR;

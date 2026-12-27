@@ -5824,6 +5824,28 @@ Simple Pairing Mode while page scan is on, and accepts it with page scan
 off whatever the LE links. The mode stays on until the adapter is next
 reset.
 
+#### K285. G2b1: scanning off around the write, the code (2026-12-27, Tested with the simulated adapter)
+After K284. `classic.c`, when Simple Pairing Mode is read as off: Read
+Scan Enable (Vol 4 Part E 7.3.17, OCF 0x0019, returning Status and
+Scan_Enable 0x00 to 0x03, read in `refs/Core_v7.0.pdf`); if it is not
+0x00, Write Scan Enable 0x00 (7.3.18, OCF 0x001A); then Write Simple
+Pairing Mode on; then Write Scan Enable back to the value read, whether
+the mode write took or not. A Scan_Enable not read, or a reserved value,
+means the mode write is tried as it is and nothing is put back; scanning
+not turned off means nothing is put back; a put-back refused is logged
+as a warning ("not connectable over Classic until the adapter is
+reset"). Not handled: `bluetoothd` stopping between turning scanning off
+and putting it back would leave it off until the next adapter reset.
+The set-up is now one table of steps (`setup_done`, `next_step`). Tests:
+`classic_test` 18 (`setup_scan_off`, `setup_scan_unread`,
+`setup_scan_stays` and `setup_scan_not_back` new; the others with
+Scan_Enable 0x02 as base leaves it); 274 of 275 pass, plain and under
+ASan and UBSan with no reports, `sandbox_test:drop` skipped as always.
+On the laptop, each root step asked: `tools/install-bth.sh` (only
+`bluetoothd`), then `service bluetooth restart ubt0`; expected "Secure
+Simple Pairing turned on", and `hccontrol read_scan_enable` 0x2
+afterwards; both HID devices back by themselves.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

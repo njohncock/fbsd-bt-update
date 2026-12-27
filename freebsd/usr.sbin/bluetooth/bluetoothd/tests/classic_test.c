@@ -57,6 +57,8 @@
 #define	OP_INQ_MODE	OP(0x03, 0x0045)	/* 7.3.50 */
 #define	OP_SSP_READ	OP(0x03, 0x0055)	/* 7.3.58 */
 #define	OP_SSP_WRITE	OP(0x03, 0x0056)	/* 7.3.59 */
+#define	OP_SCAN_READ	OP(0x03, 0x0019)	/* 7.3.17 */
+#define	OP_SCAN_WRITE	OP(0x03, 0x001a)	/* 7.3.18 */
 #define	EV_COMPL	0x0e			/* 7.7.14 */
 #define	EV_STATUS	0x0f			/* 7.7.15 */
 #define	EV_INQ_DONE	0x01			/* 7.7.1 */
@@ -244,16 +246,38 @@ inquiry_mode(struct classic *c)
 	(void)c;
 }
 
-/* Read as off: written on (G2b1, D155). */
+/*
+ * Read as off: Scan_Enable read, set to 0 if it is not, then the mode
+ * written on (G2b1, D155, K284).
+ */
 static void
-ssp_write(struct classic *c)
+ssp_write(struct classic *c, uint8_t scan)
 {
 	uint8_t p[8];
 
 	complete2(c, OP_SSP_READ, 0, 0x00);
+	ATF_CHECK_EQ(cmd(OP_SCAN_READ, p), 0);
+	complete2(c, OP_SCAN_READ, 0, scan);
+	if (scan != 0) {
+		/* 7.3.18: Scan_Enable 0x00, no scans */
+		ATF_REQUIRE_EQ(cmd(OP_SCAN_WRITE, p), 1);
+		ATF_CHECK_EQ(p[0], 0x00);
+		complete(c, OP_SCAN_WRITE, 0);
+	}
 	/* 7.3.59: Simple_Pairing_Mode 0x01, enabled */
 	ATF_REQUIRE_EQ(cmd(OP_SSP_WRITE, p), 1);
 	ATF_CHECK_EQ(p[0], 0x01);
+}
+
+/* Scan_Enable put back as it was. */
+static void
+scan_back(struct classic *c, uint8_t scan, uint8_t status)
+{
+	uint8_t p[8];
+
+	ATF_REQUIRE_EQ(cmd(OP_SCAN_WRITE, p), 1);
+	ATF_CHECK_EQ(p[0], scan);
+	complete(c, OP_SCAN_WRITE, status);
 }
 
 /* Set up: Simple Pairing Mode read and written, then the inquiry mode. */
@@ -263,8 +287,9 @@ start(void)
 	struct classic *c = start_only();
 	uint8_t p[8];
 
-	ssp_write(c);
+	ssp_write(c, 0x02);		/* base: connectable (K284) */
 	complete(c, OP_SSP_WRITE, 0);
+	scan_back(c, 0x02, 0);
 	/* 7.3.50: Inquiry_Mode 0x02, with RSSI or extended */
 	ATF_CHECK_EQ(cmd(OP_INQ_MODE, p), 1);
 	ATF_CHECK_EQ(p[0], 0x02);
@@ -351,8 +376,9 @@ ATF_TC_BODY(setup_ssp_refused, tc)
 {
 	struct classic *c = start_only();
 
-	ssp_write(c);
+	ssp_write(c, 0x02);
 	complete(c, OP_SSP_WRITE, 0x0c);	/* Command Disallowed */
+	scan_back(c, 0x02, 0);			/* put back all the same */
 	inquiry_mode(c);
 	no_more_events();
 	complete(c, OP_INQ_MODE, 0);
@@ -360,6 +386,92 @@ ATF_TC_BODY(setup_ssp_refused, tc)
 	no_command();
 	/* Scanning works without it. */
 	scan_on(c, 2);
+	classic_free(c);
+	no_more_events();
+}
+
+/* Scanning already off: nothing turned off, nothing put back. */
+ATF_TC_WITHOUT_HEAD(setup_scan_off);
+ATF_TC_BODY(setup_scan_off, tc)
+{
+	struct classic *c = start_only();
+
+	ssp_write(c, 0x00);
+	complete(c, OP_SSP_WRITE, 0);
+	inquiry_mode(c);
+	complete(c, OP_INQ_MODE, 0);
+	done_ev(1, 0);
+	no_command();
+	classic_free(c);
+	no_more_events();
+}
+
+/* Scan_Enable not read: the write tried as it is, nothing put back. */
+ATF_TC_WITHOUT_HEAD(setup_scan_unread);
+ATF_TC_BODY(setup_scan_unread, tc)
+{
+	struct classic *c = start_only();
+	uint8_t p[8];
+
+	complete2(c, OP_SSP_READ, 0, 0x00);
+	ATF_CHECK_EQ(cmd(OP_SCAN_READ, p), 0);
+	complete(c, OP_SCAN_READ, 0x01);
+	ATF_REQUIRE_EQ(cmd(OP_SSP_WRITE, p), 1);
+	complete(c, OP_SSP_WRITE, 0x0c);
+	inquiry_mode(c);
+	complete(c, OP_INQ_MODE, 0);
+	done_ev(1, 0);
+	classic_free(c);
+	/* A reserved value is not read either. */
+	c = start_only();
+	complete2(c, OP_SSP_READ, 0, 0x00);
+	ATF_CHECK_EQ(cmd(OP_SCAN_READ, p), 0);
+	complete2(c, OP_SCAN_READ, 0, 0x04);
+	ATF_REQUIRE_EQ(cmd(OP_SSP_WRITE, p), 1);
+	complete(c, OP_SSP_WRITE, 0);
+	inquiry_mode(c);
+	complete(c, OP_INQ_MODE, 0);
+	done_ev(1, 0);
+	no_command();
+	classic_free(c);
+	no_more_events();
+}
+
+/* Scanning not turned off: the write tried, nothing to put back. */
+ATF_TC_WITHOUT_HEAD(setup_scan_stays);
+ATF_TC_BODY(setup_scan_stays, tc)
+{
+	struct classic *c = start_only();
+	uint8_t p[8];
+
+	complete2(c, OP_SSP_READ, 0, 0x00);
+	ATF_CHECK_EQ(cmd(OP_SCAN_READ, p), 0);
+	complete2(c, OP_SCAN_READ, 0, 0x03);
+	ATF_REQUIRE_EQ(cmd(OP_SCAN_WRITE, p), 1);
+	complete(c, OP_SCAN_WRITE, 0x0c);
+	ATF_REQUIRE_EQ(cmd(OP_SSP_WRITE, p), 1);
+	complete(c, OP_SSP_WRITE, 0x0c);
+	inquiry_mode(c);
+	complete(c, OP_INQ_MODE, 0);
+	done_ev(1, 0);
+	no_command();
+	classic_free(c);
+	no_more_events();
+}
+
+/* Scanning not put back: logged, the set-up still ends well. */
+ATF_TC_WITHOUT_HEAD(setup_scan_not_back);
+ATF_TC_BODY(setup_scan_not_back, tc)
+{
+	struct classic *c = start_only();
+
+	ssp_write(c, 0x03);
+	complete(c, OP_SSP_WRITE, 0);
+	scan_back(c, 0x03, 0x0c);
+	inquiry_mode(c);
+	complete(c, OP_INQ_MODE, 0);
+	done_ev(1, 0);
+	no_command();
 	classic_free(c);
 	no_more_events();
 }
@@ -678,6 +790,10 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, setup_refused);
 	ATF_TP_ADD_TC(tp, setup_ssp_refused);
 	ATF_TP_ADD_TC(tp, setup_ssp_on);
+	ATF_TP_ADD_TC(tp, setup_scan_off);
+	ATF_TP_ADD_TC(tp, setup_scan_unread);
+	ATF_TP_ADD_TC(tp, setup_scan_stays);
+	ATF_TP_ADD_TC(tp, setup_scan_not_back);
 	ATF_TP_ADD_TC(tp, setup_ssp_odd);
 	ATF_TP_ADD_TC(tp, attach_fails);
 	ATF_TP_ADD_TC(tp, free_cancels);
