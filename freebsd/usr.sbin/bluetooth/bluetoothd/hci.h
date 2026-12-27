@@ -53,6 +53,8 @@
 #define	_HCI_H_
 
 #include <sys/types.h>
+#include <sys/socket.h>
+
 #include <stdbool.h>
 #include <stdint.h>
 

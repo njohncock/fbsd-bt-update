@@ -57,17 +57,6 @@ int (*le_l2cap)(const uint8_t *, const uint8_t *, int, int, bool, int *) =
     priv_l2cap_connect;
 int (*le_sockerror)(int) = sys_sockerror;
 ssize_t (*le_send)(int, const void *, size_t, int) = send;
-#define	ATTACH		le_attach
-#define	L2CAP		le_l2cap
-#define	SOCKERROR	le_sockerror
-#define	SEND		le_send
-#define	ADAPTER_ID	le_adapter_id_fn
-#else
-#define	ATTACH		priv_adapter_attach
-#define	L2CAP		priv_l2cap_connect
-#define	SOCKERROR	sys_sockerror
-#define	SEND		send
-#define	ADAPTER_ID	priv_adapter_id
 #endif
 
 static void	cmd_done(void *arg, int error, uint8_t status,

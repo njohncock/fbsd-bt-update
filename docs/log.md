@@ -5116,6 +5116,19 @@ K326: within today's spread, and R2 does not touch the engine); the K580's
 `state=5` line came with its reconnect, as K316. No other kernel message.
 The owner found both working.
 
+#### K331. Two loose ends of R1 tidied (2026-12-27, Tested on simulated devices)
+A small fix (D179), agreed in the session. `hci.h` now includes
+`<sys/socket.h>`, and `le_impl.h`'s include of it for `hci.h` (K325) is
+gone. A correction to K325: `hci.h` uses `socklen_t` only in its test
+hooks, under `HCI_TESTING`, so only the test build of the engine broke,
+never `bluetoothd`; the old `hci.h` compiled alone without `HCI_TESTING`
+and failed with it, and the new one compiles alone either way, as does
+`le_impl.h`. And `le.c` no longer repeats the ten test-hook `#define`s and
+their `#else` that `le_impl.h` holds (K323): its `#ifdef LE_TESTING` keeps
+only the five pointers. 318 of 319, plain and under ASan and UBSan, no
+report. `bluetoothd` SHA-256 begins `38a4c345eabf53f9`. Not run on the
+laptop: no code a running `bluetoothd` uses changed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

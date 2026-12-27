@@ -34,9 +34,6 @@
 #ifndef _LE_IMPL_H_
 #define _LE_IMPL_H_
 
-#include <sys/types.h>
-#include <sys/socket.h>	/* socklen_t, for hci.h */
-
 #include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
