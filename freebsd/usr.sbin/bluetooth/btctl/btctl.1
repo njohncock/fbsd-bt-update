@@ -147,6 +147,17 @@ answers
 .Ql no-device ,
 scan again, or pair by name.
 .Pp
+A keyboard pairs with a code:
+.Nm
+prints, for example,
+.Ql Type 042917 on the device, then Enter. ;
+type those six digits on the keyboard and press Enter.
+The code is new for each pairing.
+A program that cannot show a code can still pair a keyboard, and is then
+warned that the device calls itself a keyboard but used no code.
+A Classic keyboard that uses Secure Simple Pairing cannot be paired yet;
+one that asks for a PIN can, as below.
+.Pp
 Without
 .Fl -pin ,
 .Cm pair

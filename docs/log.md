@@ -5728,6 +5728,19 @@ With the owner's agreement, as root: `install-bth.sh` replaced only
 found the mouse and the K580 both working. Neither new limit was met in
 use: no client was closed, and no pairing was made.
 
+#### K363. The keyboard code in settings.md and btctl(1) (2026-12-28)
+
+The owner asked how a keyboard's code appears and whether the manual
+pages say so: they did not, since settings.md did not. As a small fix,
+agreed: a paragraph in settings.md's pairing section and the same in
+`btctl.1` under `pair`: `btctl` prints "Type 042917 on the device, then
+Enter.", the code is new for each pairing, a program that cannot show a
+code is warned when a keyboard pairs without one, and a Classic keyboard
+using Secure Simple Pairing cannot be paired yet (G2b2c). Checked against
+`btctl.c` (the message, and that `btctl` always sets `can-show`) and
+`le_pair.c`. `mandoc -Tlint -Wwarning` quiet. The installed page is
+replaced at the next `install-bth.sh`.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -5933,3 +5946,4 @@ for, and are proposals until the owner or a test changes them.
 | D207 | The sandbox review's items 1 to 3 done as a small fix (K359, K360). Left open: item 4 (resource limits, to be planned in docs/tasks.md if wanted), 5 (store directory mode), 6 (adapter name in `main()`), 7 (`-z now`), and the adapter directory's unneeded `CAP_MKDIRAT` (2026-12-28) | 3.6 | K359, K360 |
 | D208 | G2b2c planned (proposed): Numeric Comparison in Classic pairing, from K361 item 1; the owner agreed items 2 and 3 of K361 as small fixes and item 1 to be planned (2026-12-28) | 3.13; client.md 6 | K361 |
 | D209 | G2b2c agreed by the owner as written in docs/tasks.md (2026-12-28) | 3.13 | D208 |
+| D210 | User Passkey Notification added to G2b2c, by the owner: a Classic keyboard's code shown as the existing `show-code` question; tested only with the simulated adapter for want of a Classic keyboard; the event mask looked at if the adapter does not deliver it (2026-12-28) | 3.13 | D208, D209, K363 |

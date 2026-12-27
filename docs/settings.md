@@ -22,6 +22,14 @@ neither and lists both with their IDs: pair one by its ID instead. `-y`
 agrees in advance for a device that pairs without a code; without it,
 `btctl` asks.
 
+**A keyboard pairs with a code.** `btctl` prints, for example,
+`Type 042917 on the device, then Enter.`: type those six digits on the
+keyboard and press Enter. The code is new for each pairing. A program that
+cannot show a code can still pair a keyboard, and is then warned that the
+device calls itself a keyboard but used no code. A Classic keyboard that
+uses Secure Simple Pairing cannot be paired yet (task G2b2c); one that asks
+for a PIN can, as below.
+
 **Or scan, then pair by ID:**
 
 ```sh
