@@ -5323,6 +5323,14 @@ afresh with a repeated `ENGINE_SECURED` counting once, and a failed setup
 not timed. 232 of 233 pass, plain and under ASan and UBSan with no
 reports, `sandbox_test:drop` skipped as always.
 
+#### K264. F4a on the laptop: the plan (2026-12-27)
+On `kernel.btupdate`, with K263's build (`tools/install-bth.sh -n`:
+only `bluetoothd` changes). Each root step asked first. (0) Install and
+restart `bth`: one reading for each device as it reconnects. (1) Each
+device switched off, then on after a few seconds, and woken with a key or
+a click, three times each, the number chosen by the owner. The times are
+read from `daemon.log`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
