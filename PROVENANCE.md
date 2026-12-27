@@ -5718,6 +5718,23 @@ does, is left until the laptop shows the mode. Tests: `classic_test`
 changed); 268 of 269 pass, plain and under ASan and UBSan with no
 reports, `sandbox_test:drop` skipped as always.
 
+#### K280. G2a on the laptop: the results (2026-12-27, Tested)
+As K278, with K279's build. (0) As root, `tools/install-bth.sh` (only
+`bluetoothd`), then at 13:41:31 `service bth restart`: the new
+`bluetoothd` (pid 75650) logged "Secure Simple Pairing is off in the
+adapter", so K279's refused write was not for the mode being on; the
+inquiry mode was accepted (no Classic warning, no failed command in
+the kernel's log); address resolution on for 1 device; both HID devices
+back by themselves (mouse 352 ms, K580 697 ms). (1) The UE BOOM 2 in
+pairing mode, `btctl scan 20` as the user at 13:42:15: listed as
+`headset`, "UE BOOM 2", Classic; also two other Classic devices nearby
+by their classes ("Smart TV" `speaker`, "TV" `audio`) and LE
+advertisers; some devices listed twice, each `found` being printed (at
+most once a second for each). Whether the speaker's name came from its
+inquiry data or a later name request is not known. No failed command,
+no new log line. (2) The owner: mouse and keyboard work, during the
+scan and after. Addresses were hidden and are not recorded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
