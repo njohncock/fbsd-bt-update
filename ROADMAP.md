@@ -132,9 +132,9 @@ The exact interface is specified in [docs/bthid.md](docs/bthid.md). An LE periph
 
 ### 3.4 Non-HID Profiles & Audio Routing
 * **Scope:** Music playback (A2DP) and media buttons (AVRCP). Headset microphones and calls (HFP) are a future goal: they need voice transfers, which `ng_ubt(4)` lists as broken, and `ng_ubt` is used as it is (1).
-* **Music First, Handoff Second:** `virtual_oss` already plays to paired headphones over its own connections, so at first it is left alone and needs only the Classic engine's pairing. The handoff below comes afterwards, and brings cleaner reconnects.
+* **Music Through Unmodified `virtual_oss`:** `virtual_oss` plays to paired headphones over its own connections, and needs only the Classic engine's pairing and its securing of links to paired devices (G3, K293). `virtual_oss` is not changed (D164).
 * **Codecs:** Those `virtual_oss` already has (SBC, AAC). None that need a special licence.
-* **Audio Handoff (`SCM_RIGHTS`):** `bluetoothd` keeps the AVDTP signalling channel and passes only the media transport socket FD to `virtual_oss` via `SCM_RIGHTS`, with control notifications for pause, sample-rate change and replacement FD on reconnect. **This needs a `virtual_oss` change:** its Bluetooth backend currently does its own SDP query and opens both the signalling and the media channel.
+* **No Audio Handoff (D164):** a handoff, `bluetoothd` keeping the AVDTP signalling channel and passing only the media socket to `virtual_oss` via `SCM_RIGHTS`, was planned here. It needed a `virtual_oss` change, since its Bluetooth backend does its own SDP query and opens both channels, so it is dropped. Volume following through AVRCP, which went with it, is not planned.
 * **On Disconnect, Stay Silent:** Sound does not move to the system speaker when headphones or a speaker disconnect. It resumes when they return, since `virtual_oss` keeps retrying the same device; the user can choose another output by hand. To be revisited once sound works (section 4, Revisit Later).
 * **AVRCP Target:** `PASSTHROUGH` and `SetAbsoluteVolume` only; anything else is answered "not implemented" so headsets do not drop the stream.
 * **Direct `PF_BLUETOOTH` Compatibility:** Serial (`rfcomm_sppd`), OBEX, and PAN tools continue operating directly over `ng_btsocket` while benefiting from `bluetoothd`'s pairing and controller lifecycle management.
@@ -178,7 +178,7 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 
 **Consequences elsewhere**
 * `libsdp` opens its own connections, so it needs a small addition to use a socket that is already open.
-* `bluetoothd` does not start `virtual_oss`, since the sandbox cannot run programs. `virtual_oss` runs separately and connects to `/var/run/bluetoothd.sock`.
+* `bluetoothd` does not start `virtual_oss`, since the sandbox cannot run programs. `virtual_oss` runs separately, unmodified, and opens its own connections (D164).
 * Saved devices are written through a directory descriptor opened at startup. Hotplug and resume use service calls.
 
 ### 3.7 Side by Side First, Replacement Later
@@ -435,7 +435,7 @@ Begun on 2026-12-27 with a Classic speaker, before Phase 2b's step 4 and the res
 A quick check on 2026-12-23 found nothing in the design that blocks Classic. Known points for this phase: the engine must check encryption itself (K56); devices call us, so we listen before connecting; the HID descriptor comes from SDP, which needs the small `libsdp` addition; and it is open whether headphones that call us need a listener while `virtual_oss` still makes its own connections.
 
 1. Implement the Classic engine: Inquiry, Link Key authentication, SSP with the pairing agent, legacy PIN pairing, Classic HID framing. First check the pending FreeBSD work on SSP noted by `fbsd-ble`. Show on hardware that the kernel accepts the SSP events (D118). Then dual-mode bonds and CTKD, which need both engines. Done: the engine beside LE, and Inquiry with names and classes in `btctl scan` (G2a, D154); Secure Simple Pairing is turned on at each attach, with page scan off around the write and put back (G2b1, D156); `btctl pair` pairs a Classic device by SSP Just Works, link keys are saved, and each link to a paired device is authenticated and encrypted, so unmodified `virtual_oss` played a tone on the UE BOOM 2 (G2b2a, D158).
-2. Confirm that unmodified `virtual_oss` plays to headphones paired by `bluetoothd` (done: music on the UE BOOM 2 while LE devices are used, and back by itself after a drop-out, G3, D160). Then add minimal AVRCP Target (`PSM 0x0017`; what the UE BOOM 2 sends is known, G4a, D163; put off until a device sends PASS THROUGH), and last the `virtual_oss` FD handoff, including the `libsdp` addition.
+2. Confirm that unmodified `virtual_oss` plays to headphones paired by `bluetoothd` (done: music on the UE BOOM 2 while LE devices are used, and back by itself after a drop-out, G3, D160). Then add minimal AVRCP Target (`PSM 0x0017`; what the UE BOOM 2 sends is known, G4a, D163; put off until a device sends PASS THROUGH). The `virtual_oss` FD handoff is dropped: `virtual_oss` is not changed (D164).
 3. Add resume recovery and run multi-adapter / suspend-resume stress tests, on the test system and on `CURRENT`, including killing `bluetoothd` and `bluetoothd.casper` with devices connected.
 4. Compatibility check (3.9): run the existing base tools, and settings and pairings from a stock system, against the new stack. Nothing in base is replaced until this passes.
 5. Prepare the move into base (3.7): patches, manual pages, and the retirement of `hcsecd` and `bthidd`.

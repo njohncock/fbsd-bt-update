@@ -184,7 +184,7 @@ and returns `hid`. Rights: read, write, event, and only the four ioctls of
 | `hid-control` | Classic, PSM 0x0011 | Yes | Yes | Classic engine |
 | `hid-interrupt` | Classic, PSM 0x0013 | Yes | Yes | Classic engine |
 | `avctp` | Classic, PSM 0x0017 | Yes | Yes | Media buttons |
-| `avdtp` | Classic, PSM 0x0019 | Yes | Undecided | Audio handoff |
+| `avdtp` | Classic, PSM 0x0019 | Yes | Undecided | Not needed: the audio handoff is dropped, `virtual_oss` opens its own (D164) |
 
 **A row is switched on in the change that first needs it.** Until then it is
 refused like any unknown name. In version 0, therefore, `l2cap_listen` always
