@@ -46,10 +46,14 @@ LIBADD.client_test+=	bluetooth nv casper usbhid
 .if ${MK_OPENSSL} != "no"
 # The engine pairs through le_pairing.c, so it needs OpenSSL too.
 ATF_TESTS_C+=	le_test
-SRCS.le_test=	le_test.c smp_peer.c simdev.c simmouse.c le.c hci.c log.c \
-		priv.c le_pairing.c le_crypto.c hogp.c gatt.c att.c ad.c
-CFLAGS.le.c+=	-DLE_TESTING -DHCI_TESTING -DLE_PAIRING_TESTING \
+SRCS.le_test=	le_test.c smp_peer.c simdev.c simmouse.c le.c le_conn.c \
+		le_pair.c le_hid.c le_browse.c hci.c log.c priv.c le_pairing.c \
+		le_crypto.c hogp.c gatt.c att.c ad.c
+# The engine's files, as one (le_impl.h); flags per file, as below.
+.for f in le le_conn le_pair le_hid le_browse
+CFLAGS.${f}.c+=	-DLE_TESTING -DHCI_TESTING -DLE_PAIRING_TESTING \
 		-DATT_TESTING -I${SRCTOP}/sys
+.endfor
 CFLAGS.le_test.c+=	-DLE_TESTING -DHCI_TESTING -DLE_PAIRING_TESTING \
 		-DATT_TESTING -I${SRCTOP}/sys -DOPENSSL_API_COMPAT=0x30000000L
 CFLAGS.le_pairing.c+=	-DLE_PAIRING_TESTING

@@ -4,7 +4,8 @@
 
 PROG=	bluetoothd
 SRCS=	bluetoothd.c client.c daemon.c hid.c hid_abilities.c hid_release.c \
-	device_store.c le.c hci.c log.c priv.c sandbox.c stack.c le_pairing.c \
+	device_store.c le.c le_conn.c le_pair.c le_hid.c le_browse.c hci.c \
+	log.c priv.c sandbox.c stack.c le_pairing.c \
 	le_crypto.c hogp.c gatt.c att.c ad.c classic.c
 MAN=
 

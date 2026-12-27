@@ -4968,6 +4968,30 @@ References to PROVENANCE.md in README.md, CLAUDE.md, eight documents and
 four comments in code and scripts now name docs/log.md where the entry
 moved; the code comments changed only.
 
+#### K323. R1, commit 1: `le.c` split, in its old order (2026-12-27, Tested on simulated devices)
+As D183. `le.c` (2,593 lines, 110 functions) became `le.c` (set-up, the
+event queue, commands, the start sequence, scanning and advertising reports;
+32 functions), `le_conn.c` (29), `le_pair.c` (18), `le_hid.c` (15) and
+`le_browse.c` (16), each function in its old relative order with its
+comment and its section marker, and the tables of callbacks (`hci_ops`,
+`gatt_ops`, `pairing_ops`, `hogp_ops`) beside the functions they stood by.
+`le_impl.h` holds the constants, `struct conn`, `struct ctx`, `struct le`,
+the two `_Static_assert`s, the test-hook macros and the prototypes of the
+32 helpers now shared between files: 31 found by a scan of the bodies, and
+`sys_sockerror`, reached only through the `SOCKERROR` macro, found by the
+first build. Six of them clashed with static functions of the same name
+in `classic.c`, `client.c`, `daemon.c` or `hogp.c` and were prefixed:
+`done`, `queue`, `rearm`, `pair_done`, `on_disconnected`, `on_encryption`
+became `le_` names. New files carry the licence header and a file comment.
+The Makefiles of `bluetoothd` and `le_test` list the new files, the test
+flags given to each of them. Done by a script; checks: a second script
+found each of the 110 functions once, unchanged but for `static` and the
+six names (shown to catch a changed `return` first); the constants,
+structures, test hooks and callback tables found unchanged; no new line
+over 80 columns. Built as K156, no warnings: 318 of 319, `sandbox_test:drop`
+skipped; the same under ASan and UBSan as K161, no report. `bluetoothd`
+SHA-256 begins `226354e809b3877c`. Not run on the laptop.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
