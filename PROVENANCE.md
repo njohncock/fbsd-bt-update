@@ -1840,6 +1840,19 @@ our code: `gatt.h`'s `GATT_PROP_NOTIFY`, `GATT_PROP_INDICATE`,
 `att.c` confirms each indication after passing it on and ignores
 ATT_MULTIPLE_HANDLE_VALUE_NTF, which we never enable.
 
+#### K356. A build within the same second (2026-12-28, Read)
+Found in K349 and met again in K353: a source edited by a script in the
+same second as its object was built was not rebuilt. The cause is in
+FreeBSD's `make`: `contrib/bmake/dir.c` (`releng/15.1`, about lines 424
+to 432) keeps each file's `st_mtime`, whole seconds, so the two times are
+equal and the object counts as up to date. No Makefile rule can tell them
+apart, and `make` is not this project's, so nothing is changed in the
+build: docs/settings.md now says that a script editing a file straight
+after a build removes that file's object first, or waits a second, as
+K349 and K353 did. K332's other problem, shared test objects left stale
+by a changed header, was already mended in K336. A small fix as D179,
+agreed in the session; only read and written, nothing built.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
