@@ -96,6 +96,10 @@ uint64_t (*hci_clock)(void) = mono_ms;
 #define	LEN_STATUS		4	/* 7.7.15 */
 #define	LEN_LE_CONN		19	/* 7.7.65.1, with the subevent code */
 #define	LEN_LE_ENH_CONN		31	/* 7.7.65.10, v1, the same */
+#define	LEEV_EXT_ADV		0x0d	/* 7.7.65.13 */
+#define	EXT_ADV_FIXED		24	/* its fixed octets for each report */
+#define	EXT_ADV_REPORTS_MAX	10
+#define	EXT_ADV_DATA_MAX	229
 #define	HANDLE_MAX		0x0eff
 
 struct cmd {
@@ -349,6 +353,64 @@ get_handle(struct hci *h, const uint8_t *p, uint16_t *handle)
 	return (true);
 }
 
+/*
+ * HCI_LE_Extended_Advertising_Report (7.7.65.13), after the subevent code:
+ * Num_Reports, then each field for all reports in turn, as the legacy
+ * report (K136): Event_Type[i] (2 octets), Address_Type[i], Address[i],
+ * Primary_PHY[i], Secondary_PHY[i], Advertising_SID[i], TX_Power[i],
+ * RSSI[i], Periodic_Advertising_Interval[i] (2), Direct_Address_Type[i],
+ * Direct_Address[i], Data_Length[i], Data[i].  A report whose data is
+ * not complete (Event_Type bits 5 and 6) is dropped, its reassembly left
+ * to task F6c2b; one with no address (0xFF), or a reserved type, skipped.
+ */
+static void
+ext_adv(struct hci *h, const uint8_t *p, size_t len)
+{
+	struct hci_ext_adv r;
+	const uint8_t *et, *at, *ad, *rs, *dl, *dd;
+	size_t n, i, want, data;
+	uint16_t type;
+
+	if (len < 1 || (n = p[0]) < 1 || n > EXT_ADV_REPORTS_MAX ||
+	    len < (want = 1 + n * EXT_ADV_FIXED)) {
+		h->damaged++;
+		return;
+	}
+	et = p + 1;
+	at = et + 2 * n;
+	ad = at + n;
+	rs = ad + HCI_ADDR_SIZE * n + 4 * n;	/* past PHYs, SID, TX_Power */
+	dl = rs + n + 2 * n + n + HCI_ADDR_SIZE * n;	/* past the direct */
+	dd = dl + n;
+	for (i = 0, data = 0; i < n; i++) {
+		if (dl[i] > EXT_ADV_DATA_MAX) {
+			h->damaged++;
+			return;
+		}
+		data += dl[i];
+	}
+	if (len != want + data) {
+		h->damaged++;
+		return;
+	}
+	if (h->ops->ext_adv == NULL)
+		return;
+	for (i = 0; i < n; dd += dl[i], i++) {
+		type = le16dec(et + 2 * i);
+		if ((type & 0x0060) != 0 || at[i] > 0x03)
+			continue;
+		memset(&r, 0, sizeof(r));
+		r.event_type = type;
+		/* 0x02 and 0x03: resolved, given as the identity (F5b) */
+		r.addr_type = at[i] & 0x01;
+		memcpy(r.addr, ad + HCI_ADDR_SIZE * i, HCI_ADDR_SIZE);
+		r.rssi = (int8_t)rs[i];
+		r.data = dl[i] > 0 ? dd : NULL;
+		r.data_len = dl[i];
+		h->ops->ext_adv(h->arg, &r);
+	}
+}
+
 static void
 le_event(struct hci *h, const uint8_t *p, size_t len)
 {
@@ -419,6 +481,9 @@ le_event(struct hci *h, const uint8_t *p, size_t len)
 	case NG_HCI_LEEV_ADVREP:
 		if (h->ops->adv_report != NULL)
 			h->ops->adv_report(h->arg, p + 1, len - 1);
+		break;
+	case LEEV_EXT_ADV:
+		ext_adv(h, p + 1, len - 1);
 		break;
 	default:
 		break;		/* not asked for: ignored (5.4.4) */
@@ -578,6 +643,22 @@ hci_le_extended(struct hci *h, bool *known)
 	    IOCTL(h->fd, SIOC_HCI_RAW_NODE_GET_LE_EXTENDED, &x) != 0)
 		return (errno == EINVAL || errno == ENOTTY ? 0 : errno);
 	*known = true;
+	return (0);
+}
+
+int
+hci_le_extended_set(struct hci *h, bool on, bool *is_on)
+{
+	struct ng_btsocket_hci_raw_node_le_extended x;
+
+	memset(&x, 0, sizeof(x));
+	x.le_extended = on ? 1 : 0;
+	if (IOCTL(h->fd, SIOC_HCI_RAW_NODE_SET_LE_EXTENDED, &x) != 0)
+		return (errno);
+	memset(&x, 0, sizeof(x));
+	if (IOCTL(h->fd, SIOC_HCI_RAW_NODE_GET_LE_EXTENDED, &x) != 0)
+		return (errno);
+	*is_on = x.le_extended != 0;
 	return (0);
 }
 

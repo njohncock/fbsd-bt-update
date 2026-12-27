@@ -6485,6 +6485,48 @@ cancel, and frees LE subevents it does not know; base's `rc.d/bluetooth`
 sends no LE command; bluetoothd sets the reconnect list only after its LE
 start sequence ends (`daemon.c`, E_START).
 
+#### K313. F6c2: extended scanning in bluetoothd (2026-12-27, Tested on simulated devices)
+As D173, from K312. `le.c`: on a kernel with F6c1's setting, the LE start
+sequence goes on after LE Read Buffer Size with LE Read Local Supported
+Features Page 0 (OCF 0x0003); with bit 12 (octet 1, bit 4), LE Set
+Extended Scan Parameters (OCF 0x0041; own address public, no filter, LE
+1M, active, 0x0060 and 0x0030, as the legacy scan) is the test. Accepted:
+the kernel's setting is set on with the new `hci_le_extended_set()` and
+read back, and the engine scans with it and LE Set Extended Scan Enable
+(OCF 0x0042; Enable, Filter_Duplicates 1, Duration and Period 0; Enable 0
+to stop); if the kernel did not take the setting, scanning stays extended,
+as the adapter now refuses legacy commands, and a warning says connecting
+fails until a reset. Refused with 0x0C, or any other failure on the way:
+legacy, as before. One info line says which, with the reason. The LE event
+mask gains bit 12 with bit 9. `hci.c`: subevent 0x0D decoded, arrayed by
+Num_Reports (1 to 10, 24 fixed octets each, data up to 229), the whole
+event refused and counted as damaged if any length is wrong; each report
+whose data status is complete and whose address type is 0x00 to 0x03
+(0x02 and 0x03 taken as 0 and 1) goes to a new `ext_adv` callback, put
+last in `hci_ops`; `le.c` turns it into a found device as the legacy one
+(connectable from Event_Type bit 0). Tests: `hci_test` ext_adv_report and
+le_extended_set; `le_test` ext_mode_chosen, ext_mode_legacy,
+ext_scan_reports, start_masks_enhanced changed for the features step;
+315 of 316 pass, plain and under ASan and UBSan with no reports
+(sandbox_test:drop skipped as always). Deliberate faults, one at a time:
+the RSSI read from the wrong field, incomplete reports kept, a refused
+test taken as extended, a missing feature bit ignored and duplicates not
+filtered were each caught; a refused test logged without its own reason
+was not, as it still chooses legacy. bluetoothd's SHA-256 begins
+f4ce4ed733a60041. Not done: data split over reports (F6c2b).
+
+#### K314. F6c2 on the laptop: the plan (2026-12-27)
+On `kernel.btupdate`, no kernel change. Each root step asked. (1) `service
+bth stop`; `tools/install-bth.sh` (only bluetoothd changes, the old one
+kept in `/var/backups/bth`); `service bluetooth restart ubt0`, so that no
+legacy command has been sent; `service bth start`. The log should say
+"le: extended scanning and connections". (2) The mouse and the K580
+reconnect, through the kernel's extended background connection; the
+speaker plays; `btctl scan` lists devices. (3) F6b1's phone steps:
+nRF Connect advertising a readable value; found by name; `btctl
+connect`, `gatt list`, `gatt read`. Way back: the old bluetoothd from
+`/var/backups/bth`, an adapter reset and `service bth start`.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

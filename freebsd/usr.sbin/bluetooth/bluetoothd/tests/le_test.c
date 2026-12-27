@@ -67,6 +67,9 @@
 #define	OP_ENC		LEOP(NG_HCI_OCF_LE_START_ENCRYPTION)
 #define	OP_SCAN_PARAMS	LEOP(NG_HCI_OCF_LE_SET_SCAN_PARAMETERS)
 #define	OP_SCAN		LEOP(NG_HCI_OCF_LE_SET_SCAN_ENABLE)
+#define	OP_LE_FEATURES	LEOP(0x0003)	/* 7.8.3 */
+#define	OP_EXT_PARAMS	LEOP(0x0041)	/* 7.8.64 */
+#define	OP_EXT_SCAN	LEOP(0x0042)	/* 7.8.65 */
 #define	OP_CLEAR	LEOP(NG_HCI_OCF_LE_CLEAR_WHITE_LIST)
 #define	OP_ADD		LEOP(NG_HCI_OCF_LE_ADD_DEVICE_TO_WHITE_LIST)
 #define	OP_DISCON	OP(NG_HCI_OGF_LINK_CONTROL, NG_HCI_OCF_DISCON)
@@ -95,6 +98,7 @@ fake_setsockopt(int fd __unused, int level __unused, int name __unused,
 static bool k_on, k_bdaddr_fails;
 static int k_ext_error = EINVAL;	/* 0: the kernel has F6c1's setting */
 static int k_ext = -1;
+static bool k_ext_refuse;		/* a set ignored, as EBUSY (F6c1) */
 static ng_hci_node_con_ep k_cons[4];
 static uint32_t k_ncons;
 
@@ -127,8 +131,10 @@ fake_ioctl(int fd __unused, unsigned long req, void *data)
 			errno = k_ext_error;
 			return (-1);
 		}
-		if (req == SIOC_HCI_RAW_NODE_SET_LE_EXTENDED)
-			k_ext = x->le_extended;
+		if (req == SIOC_HCI_RAW_NODE_SET_LE_EXTENDED) {
+			if (!k_ext_refuse)
+				k_ext = x->le_extended;
+		}
 		else
 			x->le_extended = k_ext < 0 ? 0 : k_ext;
 		return (0);
@@ -333,6 +339,19 @@ complete(struct le *l, uint16_t op, uint8_t status)
 	event(l, NG_HCI_EVENT_COMMAND_COMPL, p, 4);
 }
 
+/* Command Complete with return parameters after the status. */
+static void
+complete_ret(struct le *l, uint16_t op, uint8_t status, const uint8_t *ret,
+    size_t len)
+{
+	uint8_t p[64] = { 1 };
+
+	le16enc(p + 1, op);
+	p[3] = status;
+	memcpy(p + 4, ret, len);
+	event(l, NG_HCI_EVENT_COMMAND_COMPL, p, 4 + len);
+}
+
 static void
 status_ev(struct le *l, uint16_t op, uint8_t status)
 {
@@ -485,11 +504,15 @@ ATF_TC_BODY(start_masks_enhanced, tc)
 	cmd(OP_MASK, NULL);
 	complete(l, OP_MASK, 0);
 	ATF_REQUIRE_EQ(cmd(OP_LE_MASK, p), 8);
-	ATF_CHECK_EQ(le64dec(p), 0x21fULL);
+	ATF_CHECK_EQ(le64dec(p), 0x121fULL);	/* and 12 (F6c2) */
 	complete(l, OP_LE_MASK, 0);
 	cmd(OP_LE_BUFFER, NULL);
 	complete(l, OP_LE_BUFFER, 0);
+	/* No LE Extended Advertising: legacy, the kernel's setting off */
+	cmd(OP_LE_FEATURES, NULL);
+	complete_ret(l, OP_LE_FEATURES, 0, "\xff\x0f\0\0\0\0\0\0", 8);
 	ev_done(9, 0);
+	ATF_CHECK_EQ(k_ext, 0);
 	no_more_events();
 	le_free(l);
 
@@ -498,6 +521,185 @@ ATF_TC_BODY(start_masks_enhanced, tc)
 	k_ext_error = ENXIO;
 	CALL(l = le_new("ubt0", 9, on_event, NULL));
 	ATF_CHECK(l == NULL);
+	k_ext_error = EINVAL, k_ext = -1;
+}
+
+/*
+ * A start on a kernel with F6c1's setting, to the end of the test of
+ * 3.1.1: the features (bit 12 or not, or the command's status), then, if
+ * sent, LE Set Extended Scan Parameters answered with probe.
+ */
+static struct le *
+start_ext(bool bit12, uint8_t feat_status, int probe)
+{
+	uint8_t f[8] = { 0xff, 0x00 }, p[16];
+	struct le *l;
+
+	hci_setsockopt = fake_setsockopt;
+	hci_ioctl = fake_ioctl;
+	hci_clock = fake_clock;
+	le_attach = fake_attach;
+	le_l2cap = fake_l2cap;
+	le_sockerror = fake_sockerror;
+	le_send = fake_send;
+	nevs = ev_next = 0;
+	k_bdaddr_fails = false;
+	attach_error = 0;
+	k_ext_error = 0, k_ext = 0;
+	if (bit12)
+		f[1] = 0x10;			/* bit 12: octet 1, bit 4 */
+	CALL(l = le_new("ubt0", 1, on_event, NULL));
+	ATF_REQUIRE(l != NULL);
+	cmd(OP_MASK, NULL);
+	complete(l, OP_MASK, 0);
+	cmd(OP_LE_MASK, NULL);
+	complete(l, OP_LE_MASK, 0);
+	cmd(OP_LE_BUFFER, NULL);
+	complete(l, OP_LE_BUFFER, 0);
+	cmd(OP_LE_FEATURES, NULL);
+	complete_ret(l, OP_LE_FEATURES, feat_status, f, sizeof(f));
+	if (probe >= 0) {
+		/* Public, no filter, LE 1M; active, 60 ms, 30 ms (7.8.64) */
+		ATF_REQUIRE_EQ(cmd(OP_EXT_PARAMS, p), 8);
+		ATF_CHECK(memcmp(p, "\x00\x00\x01\x01\x60\x00\x30\x00",
+		    8) == 0);
+		complete(l, OP_EXT_PARAMS, (uint8_t)probe);
+	}
+	ev_done(1, 0);
+	no_more_events();
+	cmd(0, NULL);
+	return (l);
+}
+
+/* A scan, on and off, with the commands of the mode chosen. */
+static void
+scan_both_ways(struct le *l, bool ext)
+{
+	uint8_t p[16];
+
+	CALL(le_scan(l, 2, true));
+	if (ext) {
+		ATF_REQUIRE_EQ(cmd(OP_EXT_PARAMS, p), 8);
+		complete(l, OP_EXT_PARAMS, 0);
+		/* Enable, Filter_Duplicates, Duration 0, Period 0 (7.8.65) */
+		ATF_REQUIRE_EQ(cmd(OP_EXT_SCAN, p), 6);
+		ATF_CHECK(memcmp(p, "\x01\x01\0\0\0\0", 6) == 0);
+		complete(l, OP_EXT_SCAN, 0);
+	} else {
+		ATF_REQUIRE_EQ(cmd(OP_SCAN_PARAMS, p), 7);
+		complete(l, OP_SCAN_PARAMS, 0);
+		ATF_REQUIRE_EQ(cmd(OP_SCAN, p), 2);
+		complete(l, OP_SCAN, 0);
+	}
+	ev_done(2, 0);
+	CALL(le_scan(l, 3, false));
+	if (ext) {
+		ATF_REQUIRE_EQ(cmd(OP_EXT_SCAN, p), 6);
+		ATF_CHECK(memcmp(p, "\0\0\0\0\0\0", 6) == 0);
+		complete(l, OP_EXT_SCAN, 0);
+	} else {
+		ATF_REQUIRE_EQ(cmd(OP_SCAN, p), 2);
+		ATF_CHECK(p[0] == 0);
+		complete(l, OP_SCAN, 0);
+	}
+	ev_done(3, 0);
+	no_more_events();
+}
+
+ATF_TC_WITHOUT_HEAD(ext_mode_chosen);
+ATF_TC_BODY(ext_mode_chosen, tc)
+{
+	struct le *l;
+
+	/* Bit 12 and the test accepted: extended, the kernel's setting on */
+	l = start_ext(true, 0, 0);
+	ATF_CHECK_EQ(k_ext, 1);
+	scan_both_ways(l, true);
+	le_free(l);
+
+	/* The kernel keeps its setting (EBUSY): extended all the same, as
+	 * the adapter now takes nothing legacy (3.1.1) */
+	k_ext_refuse = true;
+	l = start_ext(true, 0, 0);
+	ATF_CHECK_EQ(k_ext, 0);
+	scan_both_ways(l, true);
+	le_free(l);
+	k_ext_refuse = false;
+	k_ext_error = EINVAL, k_ext = -1;
+}
+
+ATF_TC_WITHOUT_HEAD(ext_mode_legacy);
+ATF_TC_BODY(ext_mode_legacy, tc)
+{
+	struct le *l;
+
+	/* The test refused: legacy commands came first (3.1.1) */
+	l = start_ext(true, 0, 0x0c);
+	ATF_CHECK_EQ(k_ext, 0);
+	scan_both_ways(l, false);
+	le_free(l);
+	/* Another refusal of the test */
+	l = start_ext(true, 0, 0x12);
+	ATF_CHECK_EQ(k_ext, 0);
+	scan_both_ways(l, false);
+	le_free(l);
+	/* No bit 12; the features not read: no test */
+	l = start_ext(false, 0, -1);
+	scan_both_ways(l, false);
+	le_free(l);
+	l = start_ext(true, 0x01, -1);
+	ATF_CHECK_EQ(k_ext, 0);
+	scan_both_ways(l, false);
+	le_free(l);
+	k_ext_error = EINVAL, k_ext = -1;
+}
+
+/* Reports in the extended mode reach the daemon as found devices. */
+ATF_TC_WITHOUT_HEAD(ext_scan_reports);
+ATF_TC_BODY(ext_scan_reports, tc)
+{
+	/* One report: legacy ADV_IND, random, a name and an appearance */
+	static const uint8_t rep1[] = { 0x0d, 1, 0x13, 0x00, 0x01,
+	    1, 2, 3, 4, 5, 6, 0x01, 0x00, 0xff, 0x7f, 0xc4, 0, 0, 0,
+	    0, 0, 0, 0, 0, 0, 11, 6, 0x09, 'P', 'h', 'o', 'n', 'e', 3,
+	    0x19, 0xc2, 0x03 };
+	/* An extended, not connectable; then an incomplete one, dropped */
+	static const uint8_t rep2[] = { 0x0d, 1, 0x00, 0x00, 0x02,
+	    7, 7, 7, 7, 7, 7, 0x01, 0x02, 0x03, 0x7f, 0x7f, 0, 0, 0,
+	    0, 0, 0, 0, 0, 0, 0 };
+	static const uint8_t rep3[] = { 0x0d, 1, 0x21, 0x00, 0x00,
+	    8, 8, 8, 8, 8, 8, 0x01, 0x00, 0xff, 0x7f, 0xc0, 0, 0, 0,
+	    0, 0, 0, 0, 0, 0, 0 };
+	uint8_t p[16];
+	const struct engine_event *e;
+	struct le *l;
+
+	l = start_ext(true, 0, 0);
+	event(l, NG_HCI_EVENT_LE, rep1, sizeof(rep1));	/* not scanning */
+	no_more_events();
+	CALL(le_scan(l, 2, true));
+	cmd(OP_EXT_PARAMS, p);
+	complete(l, OP_EXT_PARAMS, 0);
+	cmd(OP_EXT_SCAN, p);
+	complete(l, OP_EXT_SCAN, 0);
+	ev_done(2, 0);
+	event(l, NG_HCI_EVENT_LE, rep1, sizeof(rep1));
+	if ((e = ev(ENGINE_FOUND)) != NULL) {
+		ATF_CHECK(e->found.addr_type == 1 && e->found.connectable);
+		ATF_CHECK(memcmp(e->found.addr, rep1 + 5, 6) == 0);
+		ATF_CHECK(e->found.name_len == 5 &&
+		    memcmp(e->found.name, "Phone", 5) == 0);
+		ATF_CHECK(e->found.has_appearance &&
+		    e->found.appearance == 0x03c2);
+		ATF_CHECK_EQ(e->found.rssi, (int8_t)0xc4);
+	}
+	event(l, NG_HCI_EVENT_LE, rep2, sizeof(rep2));
+	if ((e = ev(ENGINE_FOUND)) != NULL)
+		ATF_CHECK(e->found.addr_type == 0 && !e->found.connectable &&
+		    e->found.rssi == 127 && e->found.name_len == 0);
+	event(l, NG_HCI_EVENT_LE, rep3, sizeof(rep3));
+	no_more_events();
+	le_free(l);
 	k_ext_error = EINVAL, k_ext = -1;
 }
 
@@ -3271,6 +3473,9 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, reconnect_resolving);
 	ATF_TP_ADD_TC(tp, open_links);
 	ATF_TP_ADD_TC(tp, scan);
+	ATF_TP_ADD_TC(tp, ext_mode_chosen);
+	ATF_TP_ADD_TC(tp, ext_mode_legacy);
+	ATF_TP_ADD_TC(tp, ext_scan_reports);
 	ATF_TP_ADD_TC(tp, free_cancels);
 	ATF_TP_ADD_TC(tp, arguments_and_limits);
 	ATF_TP_ADD_TC(tp, pair_just_works);

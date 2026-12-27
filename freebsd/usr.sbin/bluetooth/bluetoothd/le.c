@@ -102,6 +102,20 @@ ssize_t (*le_send)(int, const void *, size_t, int) = send;
  */
 #define	LE_EVENT_MASK		0x1fULL
 #define	LE_EVENT_ENH_CONN	(1ULL << 9)
+/* Bit 12, LE Extended Advertising Report (7.8.1), with bit 9 (F6c2) */
+#define	LE_EVENT_EXT_ADV	(1ULL << 12)
+
+/*
+ * Extended scanning (task F6c2, K312): LE Set Extended Scan Parameters
+ * (7.8.64) and Enable (7.8.65), chosen at start when the adapter has LE
+ * feature bit 12, LE Extended Advertising (Vol 6 Part B 4.6), read with
+ * LE Read Local Supported Features Page 0 (7.8.3).
+ */
+#define	OCF_LE_READ_FEATURES	0x0003
+#define	OCF_LE_EXT_SCAN_PARAMS	0x0041
+#define	OCF_LE_EXT_SCAN_ENABLE	0x0042
+#define	LE_FEATURE_EXT_ADV	12
+#define	LE_PHY_1M		0x01
 
 /* Scan: active, 30 ms in every 60 ms (7.8.10; Judgement, K136) */
 #define	SCAN_INTERVAL		0x0060	/* 0.625 ms: 60 ms */
@@ -111,6 +125,7 @@ ssize_t (*le_send)(int, const void *, size_t, int) = send;
 #define	ERR_KEY_MISSING		0x06	/* PIN or Key Missing */
 #define	ERR_MIC_FAILURE		0x3d	/* Connection Terminated: MIC */
 #define	ERR_UNSPECIFIED		0x1f	/* Unspecified Error */
+#define	ERR_DISALLOWED		0x0c	/* Command Disallowed, 2.12 */
 #define	ERR_USER_ENDED		0x13	/* Remote User Terminated Connection,
 					   Vol 1 Part F, 2.19 */
 
@@ -174,8 +189,8 @@ struct conn {
 };
 
 /* What an hci_cmd() or hci_reconnect_set() callback needs to find. */
-enum ctx_kind { X_MASK, X_LE_MASK, X_LE_BUFFER, X_SCAN_PARAMS, X_SCAN,
-    X_ENC, X_LIST, X_DISCON };
+enum ctx_kind { X_MASK, X_LE_MASK, X_LE_BUFFER, X_FEATURES, X_EXT_PROBE,
+    X_SCAN_PARAMS, X_SCAN, X_ENC, X_LIST, X_DISCON };
 
 struct ctx {
 	struct le	*l;
@@ -194,6 +209,7 @@ struct le {
 	uint32_t		 node_id;	/* the graph's (D108) */
 	uint32_t		 next_gen;	/* layouts, for clients (F6b1) */
 	bool			 enh;	/* the kernel reads 7.7.65.10 (F6c1) */
+	bool			 ext;	/* extended scanning and connections */
 	char			 name[ENGINE_NAME_MAX + 1];	/* GAP */
 	bool			 freeing;
 	uint32_t		 next_id;
@@ -228,12 +244,14 @@ static void	on_le_connected(void *, const struct hci_le_conn *);
 static void	on_disconnected(void *, uint16_t, uint8_t, uint8_t);
 static void	on_encryption(void *, uint16_t, uint8_t, bool);
 static void	on_adv(void *, const uint8_t *, size_t);
+static void	on_ext_adv(void *, const struct hci_ext_adv *);
 static void	pair_link(struct le *, struct conn *);
 static void	pair_encrypted(struct le *, struct conn *, uint8_t);
 static int	conn_timeout(struct le *);
 
 static const struct hci_ops hci_ops = {
 	on_le_connected, on_disconnected, on_encryption, on_adv, NULL,
+	on_ext_adv,
 };
 
 /* --- Events, delivered from le_run() --- */
@@ -561,16 +579,106 @@ scan_end(struct le *l, int error)
 	done(l, l->scan_req, error);
 }
 
+/*
+ * The scan parameters, as now in either mode: active, SCAN_INTERVAL and
+ * SCAN_WINDOW, the public address, no filter; extended on LE 1M only.
+ */
+static int
+scan_params(struct le *l, enum ctx_kind kind, uint32_t req)
+{
+	uint8_t p[8];
+
+	if (!l->ext && kind != X_EXT_PROBE) {
+		/* LE_Scan_Type, Interval, Window, Own_Address_Type, Policy */
+		p[0] = 1;
+		le16enc(p + 1, SCAN_INTERVAL);
+		le16enc(p + 3, SCAN_WINDOW);
+		p[5] = 0;
+		p[6] = 0;
+		return (command(l, kind, req, 0, NG_HCI_OPCODE(NG_HCI_OGF_LE,
+		    NG_HCI_OCF_LE_SET_SCAN_PARAMETERS), p, 7));
+	}
+	/* Own_Address_Type, Scanning_Filter_Policy, Scanning_PHYs, then
+	 * Scan_Type, Scan_Interval, Scan_Window for the one PHY (7.8.64) */
+	p[0] = 0;
+	p[1] = 0;
+	p[2] = LE_PHY_1M;
+	p[3] = 1;
+	le16enc(p + 4, SCAN_INTERVAL);
+	le16enc(p + 6, SCAN_WINDOW);
+	return (command(l, kind, req, 0, NG_HCI_OPCODE(NG_HCI_OGF_LE,
+	    OCF_LE_EXT_SCAN_PARAMS), p, 8));
+}
+
+/* Scanning on, with duplicates filtered, or off. */
+static int
+scan_enable(struct le *l, uint32_t req, bool on)
+{
+	uint8_t p[6];
+
+	if (!l->ext) {
+		p[0] = on ? 1 : 0;	/* LE_Scan_Enable */
+		p[1] = on ? 1 : 0;	/* Filter_Duplicates */
+		return (command(l, X_SCAN, req, 0, NG_HCI_OPCODE(
+		    NG_HCI_OGF_LE, NG_HCI_OCF_LE_SET_SCAN_ENABLE), p, 2));
+	}
+	/* Enable, Filter_Duplicates, Duration 0 and Period 0: until
+	 * disabled (7.8.65) */
+	memset(p, 0, sizeof(p));
+	p[0] = on ? 1 : 0;
+	p[1] = on ? 1 : 0;
+	return (command(l, X_SCAN, req, 0, NG_HCI_OPCODE(NG_HCI_OGF_LE,
+	    OCF_LE_EXT_SCAN_ENABLE), p, sizeof(p)));
+}
+
+/* The end of the start sequence, in the mode chosen; why, if legacy. */
 static void
-cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret __unused,
-    size_t len __unused)
+start_done(struct le *l, uint32_t req, const char *why)
+{
+	if (l->ext)
+		log_msg(LOG_INFO, "le: extended scanning and connections");
+	else if (why != NULL)
+		log_msg(LOG_INFO, "le: legacy scanning and connections: %s",
+		    why);
+	l->starting = false;
+	done(l, req, 0);
+}
+
+/*
+ * The test of 3.1.1: LE Set Extended Scan Parameters was accepted, so no
+ * legacy command has been sent since the last reset, and none may be:
+ * the kernel connects with LE Extended Create Connection from now on.
+ */
+static void
+ext_chosen(struct le *l, uint32_t req)
+{
+	bool on = false;
+	int error;
+
+	l->ext = true;
+	if ((error = hci_le_extended_set(l->hci, true, &on)) != 0 || !on)
+		log_msg(LOG_WARNING, "le: the kernel did not take extended "
+		    "connections (%d): connecting fails until the adapter is "
+		    "reset", error);
+	start_done(l, req, NULL);
+}
+
+static void
+cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret,
+    size_t len)
 {
 	struct ctx *x = arg;
 	struct le *l = x->l;
 	struct conn *c;
-	uint8_t p[2];
 
 	if (l->freeing) {
+		free(x);
+		return;
+	}
+	/* Refused, the test says legacy commands came first (3.1.1). */
+	if (x->kind == X_EXT_PROBE && error == 0 && status == ERR_DISALLOWED) {
+		start_done(l, x->req, "the adapter has had legacy commands "
+		    "since its last reset");
 		free(x);
 		return;
 	}
@@ -584,7 +692,8 @@ cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret __unused,
 		if (error == 0)
 			error = set_mask(l, X_LE_MASK, NG_HCI_OPCODE(
 			    NG_HCI_OGF_LE, NG_HCI_OCF_LE_SET_EVENT_MASK),
-			    LE_EVENT_MASK | (l->enh ? LE_EVENT_ENH_CONN : 0));
+			    LE_EVENT_MASK | (l->enh ? LE_EVENT_ENH_CONN |
+			    LE_EVENT_EXT_ADV : 0));
 		if (error != 0) {
 			l->starting = false;
 			done(l, x->req, error);
@@ -609,16 +718,34 @@ cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret __unused,
 		if (error != 0)
 			log_msg(LOG_WARNING, "le: LE Read Buffer Size failed " \
 			    "(%d); LE data shares the ACL buffer", error);
-		l->starting = false;
-		done(l, x->req, 0);
+		/* A stock kernel connects only with the legacy command. */
+		if (!l->enh)
+			start_done(l, x->req, NULL);
+		else if ((error = command(l, X_FEATURES, x->req, 0,
+		    NG_HCI_OPCODE(NG_HCI_OGF_LE, OCF_LE_READ_FEATURES), NULL,
+		    0)) != 0)
+			start_done(l, x->req, "LE features not read");
+		break;
+	case X_FEATURES:
+		/* Status, then LE_Features, bit 0 first (7.8.3) */
+		if (error != 0 || len < 9)
+			start_done(l, x->req, "LE features not read");
+		else if ((ret[1 + LE_FEATURE_EXT_ADV / 8] &
+		    (1 << (LE_FEATURE_EXT_ADV % 8))) == 0)
+			start_done(l, x->req, "the adapter has no extended "
+			    "advertising");
+		else if ((error = scan_params(l, X_EXT_PROBE, x->req)) != 0)
+			start_done(l, x->req, "the test was not sent");
+		break;
+	case X_EXT_PROBE:
+		if (error == 0)
+			ext_chosen(l, x->req);
+		else
+			start_done(l, x->req, "the test failed");
 		break;
 	case X_SCAN_PARAMS:
 		if (error == 0) {
-			p[0] = 1;	/* LE_Scan_Enable */
-			p[1] = 1;	/* Filter_Duplicates */
-			error = command(l, X_SCAN, x->req, 0, NG_HCI_OPCODE(
-			    NG_HCI_OGF_LE, NG_HCI_OCF_LE_SET_SCAN_ENABLE), p,
-			    sizeof(p));
+			error = scan_enable(l, x->req, true);
 			if (error == 0)
 				l->scanning = true;
 		}
@@ -1916,6 +2043,29 @@ on_adv(void *arg, const uint8_t *p, size_t len)
 	}
 }
 
+/*
+ * One report of LE Extended Advertising Report (7.7.65.13), legacy PDUs
+ * included, as hci.c gives it: complete, with an address.
+ */
+static void
+on_ext_adv(void *arg, const struct hci_ext_adv *r)
+{
+	struct le *l = arg;
+	struct engine_event e;
+
+	if (!l->scanning)
+		return;
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_FOUND;
+	e.found.addr_type = r->addr_type;
+	memcpy(e.found.addr, r->addr, ENGINE_ADDR_SIZE);
+	e.found.rssi = r->rssi;
+	e.found.connectable = (r->event_type & 0x0001) != 0;
+	if (r->data_len > 0)
+		ad_parse(r->data, r->data_len, &e.found);
+	queue(l, &e);
+}
+
 /* --- Calls --- */
 
 struct le *
@@ -2043,7 +2193,6 @@ le_run(struct le *l)
 int
 le_scan(struct le *l, uint32_t req, bool on)
 {
-	uint8_t p[7];
 	int error;
 
 	if (l->scan_busy) {
@@ -2058,20 +2207,10 @@ le_scan(struct le *l, uint32_t req, bool on)
 	l->scan_req = req;
 	if (on) {
 		hci_scanning(l->hci, true);
-		/* LE_Scan_Type, Interval, Window, Own_Address_Type, Policy */
-		p[0] = 1;
-		le16enc(p + 1, SCAN_INTERVAL);
-		le16enc(p + 3, SCAN_WINDOW);
-		p[5] = 0;
-		p[6] = 0;
-		error = command(l, X_SCAN_PARAMS, req, 0, NG_HCI_OPCODE(
-		    NG_HCI_OGF_LE, NG_HCI_OCF_LE_SET_SCAN_PARAMETERS), p, 7);
+		error = scan_params(l, X_SCAN_PARAMS, req);
 	} else {
 		l->scanning = false;
-		p[0] = 0;
-		p[1] = 0;
-		error = command(l, X_SCAN, req, 0, NG_HCI_OPCODE(
-		    NG_HCI_OGF_LE, NG_HCI_OCF_LE_SET_SCAN_ENABLE), p, 2);
+		error = scan_enable(l, req, false);
 	}
 	if (error != 0)
 		scan_end(l, error);

@@ -1292,7 +1292,7 @@ on_event(void *arg, uint8_t code, const uint8_t *p, size_t len)
 }
 
 static const struct hci_ops ops = { NULL, on_disconnected, on_encryption,
-    NULL, on_event };
+    NULL, on_event, NULL };
 
 /* --- Calls --- */
 

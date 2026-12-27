@@ -195,7 +195,26 @@ op_adv(void *arg __unused, const uint8_t *p __unused, size_t len)
 	n_adv++;
 }
 
-static const struct hci_ops ops = { op_conn, op_disc, op_enc, op_adv, NULL };
+/* Up to four reports of an LE Extended Advertising Report, copied. */
+static struct ext_seen {
+	struct hci_ext_adv	r;
+	uint8_t			data[229];
+} ext_seen[4];
+static int n_ext;
+
+static void
+op_ext(void *arg __unused, const struct hci_ext_adv *r)
+{
+	if (n_ext < 4) {
+		ext_seen[n_ext].r = *r;
+		if (r->data_len > 0)
+			memcpy(ext_seen[n_ext].data, r->data, r->data_len);
+	}
+	n_ext++;
+}
+
+static const struct hci_ops ops = { op_conn, op_disc, op_enc, op_adv, NULL,
+    op_ext };
 
 /* --- Commands' and lists' ends --- */
 
@@ -524,6 +543,176 @@ ATF_TC_BODY(enhanced_event, tc)
 	event(h, NG_HCI_EVENT_LE, p, 31), want++;
 	ATF_CHECK_EQ(n_conn, 0);
 	ATF_CHECK_EQ(hci_damaged(h), want);
+	hci_free(h);
+}
+
+/*
+ * LE Extended Advertising Report (7.7.65.13) as an adapter sends it: the
+ * subevent code, Num_Reports, then each field for all reports in turn.
+ */
+struct xrep {
+	uint16_t	type;
+	uint8_t		at;
+	uint8_t		addr0;		/* the address: addr0, then 1 to 5 */
+	int8_t		rssi;
+	uint8_t		dl;
+	const char	*data;
+};
+
+static size_t
+ext_event(uint8_t *b, const struct xrep *r, size_t n)
+{
+	size_t i, k = 0;
+	int j;
+
+	b[k++] = 0x0d;
+	b[k++] = (uint8_t)n;
+	for (i = 0; i < n; i++, k += 2)
+		le16enc(b + k, r[i].type);
+	for (i = 0; i < n; i++)
+		b[k++] = r[i].at;
+	for (i = 0; i < n; i++)
+		for (j = 0; j < 6; j++)
+			b[k++] = j == 0 ? r[i].addr0 : (uint8_t)j;
+	for (i = 0; i < n; i++)
+		b[k++] = 0x01;			/* Primary_PHY: LE 1M */
+	for (i = 0; i < n; i++)
+		b[k++] = 0x00;			/* Secondary_PHY */
+	for (i = 0; i < n; i++)
+		b[k++] = 0xff;			/* Advertising_SID: none */
+	for (i = 0; i < n; i++)
+		b[k++] = 0x7f;			/* TX_Power */
+	for (i = 0; i < n; i++)
+		b[k++] = (uint8_t)r[i].rssi;
+	for (i = 0; i < n; i++, k += 2)
+		le16enc(b + k, 0);		/* no periodic advertising */
+	for (i = 0; i < n; i++)
+		b[k++] = 0;			/* Direct_Address_Type */
+	for (i = 0; i < n; i++)
+		for (j = 0; j < 6; j++)
+			b[k++] = 0xee;		/* Direct_Address */
+	for (i = 0; i < n; i++)
+		b[k++] = r[i].dl;
+	for (i = 0; i < n; i++) {
+		memcpy(b + k, r[i].data, r[i].dl);
+		k += r[i].dl;
+	}
+	return (k);
+}
+
+ATF_TC_WITHOUT_HEAD(ext_adv_report);
+ATF_TC_BODY(ext_adv_report, tc)
+{
+	/* ADV_IND as a legacy PDU (Table 7.1), random, a name */
+	static const struct xrep one[] = {
+		{ 0x0013, 0x01, 0xa1, -60, 6, "\x05\x09Phon" } };
+	/* Two: an extended connectable one, public; a SCAN_RSP */
+	static const struct xrep two[] = {
+		{ 0x0001, 0x00, 0xb1, -40, 3, "\x02\x01\x06" },
+		{ 0x001b, 0x03, 0xb2, -41, 0, "" } };
+	/* Skipped: anonymous, reserved type, incomplete, truncated */
+	static const struct xrep skip[] = {
+		{ 0x0001, 0xff, 0xc1, -50, 0, "" },
+		{ 0x0001, 0x04, 0xc2, -50, 0, "" },
+		{ 0x0021, 0x00, 0xc3, -50, 2, "\x01\x09" },
+		{ 0x0041, 0x00, 0xc4, -50, 0, "" } };
+	static const struct xrep resolved[] = {
+		{ 0x0013, 0x02, 0xd1, 127, 0, "" },
+		{ 0x0013, 0x01, 0xd2, -1, 0, "" } };
+	struct xrep big[1] = { { 0x0013, 0x00, 0xe1, -9, 229, NULL } };
+	static char fill[230];
+	uint8_t b[300];
+	struct hci *h;
+	size_t len;
+	unsigned want = 0;
+
+	h = setup();
+	n_ext = 0;
+	len = ext_event(b, one, 1);
+	ATF_CHECK_EQ(len, 2 + 24 + 6);
+	event(h, NG_HCI_EVENT_LE, b, len);
+	ATF_REQUIRE_EQ(n_ext, 1);
+	ATF_CHECK_EQ(ext_seen[0].r.event_type, 0x0013);
+	ATF_CHECK_EQ(ext_seen[0].r.addr_type, 1);
+	ATF_CHECK(ext_seen[0].r.addr[0] == 0xa1 && ext_seen[0].r.addr[5] == 5);
+	ATF_CHECK_EQ(ext_seen[0].r.rssi, -60);
+	ATF_CHECK_EQ(ext_seen[0].r.data_len, 6);
+	ATF_CHECK(memcmp(ext_seen[0].data, "\x05\x09Phon", 6) == 0);
+
+	n_ext = 0;
+	len = ext_event(b, two, 2);
+	event(h, NG_HCI_EVENT_LE, b, len);
+	ATF_REQUIRE_EQ(n_ext, 2);
+	ATF_CHECK(ext_seen[0].r.addr[0] == 0xb1 &&
+	    ext_seen[0].r.addr_type == 0 && ext_seen[0].r.rssi == -40 &&
+	    ext_seen[0].r.data_len == 3 &&
+	    memcmp(ext_seen[0].data, "\x02\x01\x06", 3) == 0);
+	ATF_CHECK(ext_seen[1].r.addr[0] == 0xb2 &&
+	    ext_seen[1].r.addr_type == 1 && ext_seen[1].r.rssi == -41 &&
+	    ext_seen[1].r.event_type == 0x001b &&
+	    ext_seen[1].r.data_len == 0 && ext_seen[1].r.data == NULL);
+
+	n_ext = 0;
+	len = ext_event(b, skip, 4);
+	event(h, NG_HCI_EVENT_LE, b, len);
+	ATF_CHECK_EQ(n_ext, 0);
+
+	/* 0x02 and 0x03 resolved: the identity's type; RSSI as given */
+	n_ext = 0;
+	len = ext_event(b, resolved, 2);
+	event(h, NG_HCI_EVENT_LE, b, len);
+	ATF_REQUIRE_EQ(n_ext, 2);
+	ATF_CHECK(ext_seen[0].r.addr_type == 0 && ext_seen[0].r.rssi == 127);
+	ATF_CHECK(ext_seen[1].r.addr_type == 1 && ext_seen[1].r.rssi == -1);
+
+	/* The longest data, 229 octets, in one report */
+	memset(fill, 'x', sizeof(fill));
+	big[0].data = fill;
+	n_ext = 0;
+	len = ext_event(b, big, 1);
+	event(h, NG_HCI_EVENT_LE, b, len);
+	ATF_CHECK(n_ext == 1 && ext_seen[0].r.data_len == 229);
+	ATF_CHECK_EQ(hci_damaged(h), 0);
+
+	/* Damaged: each refused whole, nothing reported */
+	n_ext = 0;
+	b[0] = 0x0d;
+	event(h, NG_HCI_EVENT_LE, b, 1), want++;	/* no Num_Reports */
+	len = ext_event(b, one, 1);
+	b[1] = 0;					/* no reports */
+	event(h, NG_HCI_EVENT_LE, b, len), want++;
+	b[1] = 11;					/* over 10 */
+	event(h, NG_HCI_EVENT_LE, b, len), want++;
+	b[1] = 2;			/* two claimed, one there */
+	event(h, NG_HCI_EVENT_LE, b, len), want++;
+	b[1] = 1;
+	event(h, NG_HCI_EVENT_LE, b, len - 1), want++;	/* data short */
+	b[len] = 0;
+	event(h, NG_HCI_EVENT_LE, b, len + 1), want++;	/* one too many */
+	event(h, NG_HCI_EVENT_LE, b, 20), want++;	/* fixed part cut */
+	big[0].dl = 230;
+	len = ext_event(b, big, 1);			/* over 229 */
+	event(h, NG_HCI_EVENT_LE, b, len), want++;
+	ATF_CHECK_EQ(n_ext, 0);
+	ATF_CHECK_EQ(hci_damaged(h), want);
+	hci_free(h);
+}
+
+ATF_TC_WITHOUT_HEAD(le_extended_set);
+ATF_TC_BODY(le_extended_set, tc)
+{
+	struct hci *h;
+	bool on;
+
+	h = setup();
+	k_ext_error = 0, k_ext = 0;
+	ATF_CHECK_EQ(hci_le_extended_set(h, true, &on), 0);
+	ATF_CHECK(on && k_ext == 1);
+	ATF_CHECK_EQ(hci_le_extended_set(h, false, &on), 0);
+	ATF_CHECK(!on && k_ext == 0);
+	k_ext_error = ENXIO;
+	ATF_CHECK_EQ(hci_le_extended_set(h, true, &on), ENXIO);
+	k_ext_error = EINVAL, k_ext = -1;
 	hci_free(h);
 }
 
@@ -1253,6 +1442,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, damaged_events);
 	ATF_TP_ADD_TC(tp, enhanced_event);
 	ATF_TP_ADD_TC(tp, le_extended_probe);
+	ATF_TP_ADD_TC(tp, le_extended_set);
+	ATF_TP_ADD_TC(tp, ext_adv_report);
 	ATF_TP_ADD_TC(tp, random_bytes);
 	ATF_TP_ADD_TC(tp, commands);
 	ATF_TP_ADD_TC(tp, queue_and_arguments);

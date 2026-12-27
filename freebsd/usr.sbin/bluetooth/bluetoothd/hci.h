@@ -77,6 +77,20 @@ struct hci_le_conn {
 	uint16_t	timeout;		/* 10 ms */
 };
 
+/*
+ * One usable report of HCI_LE_Extended_Advertising_Report (7.7.65.13):
+ * complete data, an address given.  data points into the event, valid
+ * only during the call.
+ */
+struct hci_ext_adv {
+	uint16_t	event_type;		/* bit 0 connectable */
+	uint8_t		addr_type;		/* 0 public, 1 random */
+	uint8_t		addr[HCI_ADDR_SIZE];	/* LSB first */
+	int8_t		rssi;			/* 127: not available */
+	const uint8_t	*data;
+	size_t		data_len;		/* 0 to 229 */
+};
+
 /* An open LE link, from the kernel's connection list. */
 struct hci_link {
 	uint16_t	handle;
@@ -112,6 +126,8 @@ struct hci_ops {
 	void	(*adv_report)(void *arg, const uint8_t *p, size_t len);
 	/* Any other event asked for with hci_listen(): code, parameters */
 	void	(*event)(void *arg, uint8_t code, const uint8_t *p, size_t len);
+	/* Each usable report of HCI_LE_Extended_Advertising_Report */
+	void	(*ext_adv)(void *arg, const struct hci_ext_adv *r);
 };
 
 /*
@@ -186,6 +202,14 @@ int		 hci_reconnect_set(struct hci *h, const struct hci_device *devs,
  * Returns 0 or another errno.
  */
 int		 hci_le_extended(struct hci *h, bool *known);
+
+/*
+ * Sets the kernel's extended connections on or off and reads it back into
+ * *is_on (task F6c2).  The kernel refuses a change while an LE connection
+ * is being initiated, which shows only in what is read back.  0 or an
+ * errno.
+ */
+int		 hci_le_extended_set(struct hci *h, bool on, bool *is_on);
 
 /* The adapter's address, LSB first, from the kernel.  0 or an errno. */
 int		 hci_bdaddr(struct hci *h, uint8_t addr[HCI_ADDR_SIZE]);
