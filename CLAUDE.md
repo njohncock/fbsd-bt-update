@@ -18,7 +18,9 @@ the document for the task at hand.
 ## Sources (strict; the full rules are in PROVENANCE.md)
 
 - Only Bluetooth SIG specifications, FreeBSD's source, public-domain material
-  and code under BSD, MIT, ISC or Apache 2.0, checked file by file.
+  and code under BSD, MIT, ISC or Apache 2.0, checked file by file. Also
+  documents a SIG specification names as normative and the SIG hosts, such
+  as the 1394 TA's AV/C documents (D162).
 - Never open, search for or quote GPL code or pages about it: no BlueZ, no
   Linux kernel Bluetooth or `uhid`. Never use `takawata/FreeBSD-BLE` or its
   derivatives. See the exclusions list.
@@ -61,6 +63,6 @@ the document for the task at hand.
 
 | What | Where |
 | --- | --- |
-| Specifications: Core v7.0, HOGP v1.2, HIDS v1.1, Assigned Numbers, DIS v1.2, DI V12r00, CSS v16 | `refs/`, ignored by git. Check them against the checksums in PROVENANCE.md, section 3 |
+| Specifications: Core v7.0, HOGP v1.2, HIDS v1.1, Assigned Numbers, DIS v1.2, DI V12r00, CSS v16, AVRCP v1.6.3, AVCTP V14, AV/C General 4.1, AV/C Panel Subunit 1.1 | `refs/`, ignored by git. Check them against the checksums in PROVENANCE.md, section 3 |
 | FreeBSD source, `main` and `releng/15.1` | A clone beside this one, at the commits in section 3 |
 | `fbsd-ble` | A clone beside this one, **including the branch `claude/quirky-maxwell-l69d71`** (docs/reuse.md) |

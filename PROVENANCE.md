@@ -16,7 +16,10 @@ Original code and changes in this repository are BSD-2-Clause
 
 1. **Allowed sources.** Bluetooth SIG specifications, the FreeBSD source
    tree, public-domain material, and code under BSD-2-Clause, BSD-3-Clause,
-   MIT, ISC or Apache-2.0.
+   MIT, ISC or Apache-2.0. Since D162 also documents of other bodies that
+   a Bluetooth SIG specification names as normative references and the
+   SIG hosts, such as the 1394 Trade Association's AV/C documents, on the
+   terms of rule 12.
 2. **No GPL or other copyleft code.** It is not copied, translated or
    referenced. That includes BlueZ and the Linux kernel's Bluetooth code,
    and pages that reproduce them.
@@ -76,6 +79,8 @@ Original code and changes in this repository are BSD-2-Clause
 | S16 | Supplement to the Bluetooth Core Specification (CSS) | v16, version date 2026-11-02, 44 pages, file `CSS_v16.pdf`, SHA-256 `835d97b23d8d3a19c5b09ef14e594d78fbea1a975d4e7552139c8e3853e31847`. Defines the AD data types | | |
 | S17 | Audio/Video Remote Control Profile (AVRCP) | v1.6.3, version date 2024-10-01, 170 pages, file `AVRCP_v1.6.3.pdf`, SHA-256 `f4e78bc362486d0deada429dbd573bfe4c5072289cf48a2e2f12b9beba0bc5da`. Takes the PASS THROUGH command and its operation_ids from the AV/C Panel Subunit Specification v1.1 (its reference [2]), and AV/C frames from the AV/C General Specification v4.0 or v4.1 ([1]), both 1394 Trade Association documents hosted at bluetooth.com/specifications | © Bluetooth SIG | Media buttons, task G4 |
 | S18 | Audio/Video Control Transport Protocol (AVCTP) | V14, adopted 2012-07-24, 33 pages, file `AVCTP_SPEC_V14.pdf`, SHA-256 `a438d9720d300aed460354a9fd345bf9ccb5d6716a86e8604ecb0ff0c9c7d12d` | © Bluetooth SIG | Media buttons, task G4 |
+| S19 | AV/C Digital Interface Command Set General Specification | Version 4.1, TA Document 2001012, 108 pages, file `AVC Digital Interface Command Set - General Specification, Version 4.1, Document No 2001012.pdf`, SHA-256 `04678ca934e6a1670b8635ebbd2db4ba08334976d3c7e2d652c787765d7d96d3`, from bluetooth.com/specifications. AVRCP's reference [1] (S17) | © 1394 Trade Association, all rights reserved; admitted by D162, used as rule 12 says | AV/C frames for media buttons, task G4 |
+| S20 | AV/C Panel Subunit Specification | Version 1.1, TA Document 2001001, 2001-05-08, 159 pages, file `AVC Panel Subunit, Version 1.1, Document No 2001001.pdf`, SHA-256 `3de69b14f4216f49ec7cd3be7e63526ef0e604c930c8c1ec27f87993b068166b`, from bluetooth.com/specifications. AVRCP's reference [2] (S17) | © 1394 Trade Association, all rights reserved; admitted by D162, used as rule 12 says | The PASS THROUGH command and its operation_ids, task G4 |
 
 ### 3.1 Hardware tests
 
@@ -6294,6 +6299,7 @@ for, and are proposals until the owner or a test changes them.
 | D159 | G3 planned, by the owner: sound through unmodified `virtual_oss` as a laptop test with no code planned: music while the K580 and mouse are used, then the speaker switched off and on during play; a "Playing sound" section in docs/settings.md; done when both pass, the log has no warnings and the section is written, ticking three Phase 3 checklist boxes | Phase 3, 2; checklists.md, Phase 3 | K294, D158 |
 | D160 | G3 done, by the owner: unmodified `virtual_oss` played music to the UE BOOM 2 without stutters while the K580 and mouse were used, and the sound stopped and came back by itself when the speaker was switched off and on, with no warnings (K295); "Playing sound" in settings.md. Three Phase 3 checklist boxes ticked. Caveats: a generated tune, not a recording; the speaker standing in for headphones; each step run once | Phase 3, 2; checklists.md, Phase 3 | K294, K295, D159 |
 | D161 | The AVRCP task split, by the owner: G4a finds out (the specifications, what the UE BOOM 2 sends when its buttons are pressed, seen with a read-only monitor of L2CAP channel requests) and plans G4b, the code. Specifications AVRCP v1.6.3 and AVCTP V14 supplied by the owner (S17, S18) | Phase 3, 2; 3.4 | S17, S18 |
+| D162 | Admitted as sources, by the owner: documents of other bodies that a Bluetooth SIG specification names as normative references and the SIG hosts, here the 1394 Trade Association's AV/C General Specification 4.1 and AV/C Panel Subunit Specification 1.1, named by AVRCP v1.6.3 (S19, S20). Used as the SIG's specifications are: formats and constants looked up and cited by section, no text copied, the files kept out of git (rule 12). Rule 1 extended | Rules 1, 12 | S17, S19, S20 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
