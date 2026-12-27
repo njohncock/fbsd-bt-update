@@ -5489,6 +5489,42 @@ step; both work, the owner says. Not seen on hardware: Service Changed, a
 different hash or a changed Report Map, none of which these devices can
 show; those rest on K267 to K269's tests.
 
+#### K272. F5a: private addresses, the reading (2026-12-27, Read; Tested, read-only)
+As D149. Read in `refs/Core_v7.0.pdf`: Vol 3 Part C 10.7 (two privacy
+modes; with Controller-based privacy "all incoming events from the
+Controller to the Host will use the peer's device identity, if the peer's
+device address has been resolved"; local or peer IRK all zeros where not
+used); Vol 6 Part B 4.3.1, 4.3.4 and 4.7 ("The Filter Accept List and
+filter policies set by the Host are applied to the associated Identity
+Address once the Resolvable Private Address has been resolved"; "the
+Address returned to the Host is the peer device's Identity Address"; in
+network privacy mode the Controller accepts only the peer's RPAs, in
+device privacy mode its Identity Address as well); Vol 4 Part E 7.8.38
+LE Add Device To Resolving List (OCF 0x0027: Peer_Identity_Address_Type
+0x00 public or 0x01 random static, Peer_Identity_Address, Peer_IRK,
+Local_IRK; the entry starts in network privacy mode; not while address
+resolution is enabled and scanning, advertising or a create connection
+is pending), 7.8.44 LE Set Address Resolution Enable (OCF 0x002D, the
+same restriction), 7.8.77 LE Set Privacy Mode (OCF 0x004E, 0x01 device
+privacy mode), 7.7.65.1 (the LE Connection Complete event gives only
+types 0x00 and 0x01, and is not sent if the Enhanced one is unmasked)
+and 7.7.65.10 (types 0x02 and 0x03 for a resolved RPA). Read in S1a:
+`ng_hci_evnt.c:471`, `le_connection_complete()`, handles only the LE
+Connection Complete event and keys the connection by its address and
+type (0 public, else random); the Enhanced event is not handled, and
+`hci.c` does not unmask it. `le.c:1577` already accepts advertising
+report address types up to 0x03. On the laptop, as root, read-only, the
+owner agreeing: `hccontrol read_local_supported_commands` on `ubt0hci`
+lists LE Add Device To, Remove Device From and Clear Resolving List,
+Read Resolving List Size, Set Address Resolution Enable, Set Privacy
+Mode and Set Resolvable Private Address Timeout; the LE features include
+LL Privacy. The two saved devices: the mouse public, no IRK; the K580
+random static, with an IRK. So the K580 gave an IRK but advertises with
+its identity address: with resolution on and the default network
+privacy mode it would no longer be accepted. Judgement: controller
+resolution, (A), needs no kernel change; device privacy mode for every
+entry.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
