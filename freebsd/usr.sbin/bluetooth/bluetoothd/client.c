@@ -86,6 +86,7 @@ struct client {
 	bool		hello;
 	bool		watch;
 	int		nevents;	/* counted events waiting */
+	size_t		reply_bytes;	/* replies waiting, in bytes */
 	uint64_t	lost;		/* events dropped since the last told */
 	size_t		inlen;
 	uint8_t		in[CLIENT_IN_MAX];
@@ -252,6 +253,13 @@ append(struct client *cl, nvlist_t *nvl, bool counted)
 		free(data);
 		return;
 	}
+	/* Section 9: a client that does not read its replies is closed. */
+	if (!counted && cl->reply_bytes + len > CLIENT_REPLIES_BYTES_MAX) {
+		log_msg(LOG_WARNING, "client: replies not read; closed");
+		free(data);
+		cl->dead = true;
+		return;
+	}
 	if ((m = malloc(sizeof(*m) + len)) == NULL) {
 		free(data);
 		cl->dead = true;
@@ -265,6 +273,8 @@ append(struct client *cl, nvlist_t *nvl, bool counted)
 	STAILQ_INSERT_TAIL(&cl->out, m, next);
 	if (counted)
 		cl->nevents++;
+	else
+		cl->reply_bytes += len;
 }
 
 /*
@@ -295,6 +305,8 @@ flush(struct clients *c, struct client *cl)
 		STAILQ_REMOVE_HEAD(&cl->out, next);
 		if (m->counted)
 			cl->nevents--;
+		else
+			cl->reply_bytes -= m->len;
 		free(m);
 		/* Room again: one lost event says how many (section 7). */
 		if (cl->lost > 0 && cl->nevents < CLIENT_EVENTS_MAX) {

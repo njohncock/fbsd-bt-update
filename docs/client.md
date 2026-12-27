@@ -396,6 +396,7 @@ delay another, or a mouse.
 | Clients | 64, of which 16 are kept for Control |
 | Unfinished requests for each client | 16 |
 | Waiting events for each client | 256 |
+| Replies waiting for each client, not yet read | 256 KiB; past that the client is closed |
 | GATT watches for each client, answered or waiting | 16 |
 | Watched handles for each device, all clients together | 16 |
 

@@ -5664,6 +5664,62 @@ showed the same descriptors and rights as K359, nothing inherited, and
 the two Casper processes unchanged. The mouse was usable 212 ms after its
 link came up, the K580 980 ms after its own; the owner found both working.
 
+#### K361. Review of the code that takes outside input; items 2 and 3 as small fixes (2026-12-28)
+
+A read-only review, at the owner's request, of what reads from the radio
+(`hci.c`, `le.c`, `ad.c`, `classic.c`, `att.c`, `gatt.c`, `hogp.c`,
+`le_pairing.c`, `le_pair.c`, `hid_abilities.c`, `hid_release.c`), from
+local users (`client.c`) and from disk (`device_store.c`, the settings
+file). No memory-safety fault was found: every parser checks the whole
+layout before reading, discovery always moves forward, pairing checks
+the peer's public key, refuses a reflected key or confirm and the debug
+key, compares in constant time and asks for 16-byte keys, and pairing a
+remote device starts is refused in both engines. Seven findings:
+
+1. Classic pairing says DisplayYesNo but never shows the Numeric_Value,
+   which Core Vol 4 Part E 7.7.42 says such a host "shall display"; with
+   a peer that requires MITM protection and has a display, Vol 3 Part C
+   Table 5.7 gives Numeric Comparison with both confirming and an
+   authenticated key, saved as authenticated (`daemon_pair.c`). Medium.
+2. A pairing that gives a paired device's identity address took over
+   that record and replaced its keys, whatever their strength. Low to
+   medium: the user has to pair with the other device first.
+3. Replies to a client that does not read were queued without limit (only
+   events were limited): any local user could grow `bluetoothd`'s memory.
+4. A peer may repeat the ATT MTU exchange, also to a smaller MTU;
+   `gatt.c`'s comment says it only grows. No overflow: buffers are full
+   size.
+5. Classic links do not check the encryption key size (KNOB); nothing
+   uses Classic data yet.
+6. Legacy LE pairing is accepted without Secure Connections (by design,
+   for older devices).
+7. Read By UUID does not check that the first pair's handle is in range.
+
+The owner agreed items 2 and 3 as small fixes, then item 1 to be
+planned.
+
+Item 3: replies waiting for one client are limited to 256 KiB
+(`CLIENT_REPLIES_BYTES_MAX`); past that the client is closed and the log
+says so. client.md section 9 has the limit. Test
+`client_test:replies_unread`: a View client with a small buffer sends
+`devices` without reading; it is closed well before its 20000 requests,
+and another client is still answered.
+
+Item 2: `save_paired()` refuses with EAUTH ("rejected") a pairing that
+would replace a paired record's key by a weaker one: none, or
+unauthenticated for authenticated, or without Secure Connections for
+with; the log says to forget the device first. An equal or stronger key
+still replaces it, as after a reset, with a notice in the log. Test
+`daemon_test:pairing_identity`.
+
+`kyua test` 334 of 335, `sandbox_test:drop` skipped (needs root); under
+ASan and UBSan the same, no reports. Three deliberate faults, each
+caught: no reply limit (`replies_unread`); no strength check, and the
+Secure Connections part removed (`pairing_identity`, at the reply and the
+kept key). Objects removed before each build (K356). Faults were applied
+with paths written out: a removal through shell variables was refused by
+a safety check and not run. `bluetoothd` built, `f0fc206ca7ccf143`, not yet installed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

@@ -1927,6 +1927,52 @@ ATF_TC_BODY(slow_client, tc)
 	teardown();
 }
 
+/*
+ * Replies a client does not read: past CLIENT_REPLIES_BYTES_MAX it is
+ * closed, and others notice nothing.
+ */
+ATF_TC_WITHOUT_HEAD(replies_unread);
+ATF_TC_BODY(replies_unread, tc)
+{
+	nvlist_t *m;
+	void *buf;
+	size_t len;
+	int s, a, i, size, closed, got;
+
+	setup();
+	s = conn(1000);
+	size = 4096;
+	ATF_REQUIRE_EQ(0, setsockopt(s, SOL_SOCKET, SO_RCVBUF, &size,
+	    sizeof(size)));
+	hello(s);
+	a = conn(0);
+	hello(a);
+	m = req(2, "devices");
+	ATF_REQUIRE((buf = nvlist_pack(m, &len)) != NULL);
+	nvlist_destroy(m);
+	/* Each reply is small: far more than the limit's worth is asked. */
+	closed = 0;
+	for (i = 0; i < 20000 && !closed; i++) {
+		if (send(s, buf, len, MSG_EOR | MSG_NOSIGNAL) !=
+		    (ssize_t)len)
+			closed = 1;
+		if (i % 32 == 31)
+			turn();
+	}
+	free(buf);
+	turn();
+	/* What was sent comes, then the end, well before all 20000. */
+	for (got = 0; (m = get(s)) != NULL; got++)
+		nvlist_destroy(m);
+	ATF_CHECK_MSG(got < 20000 - 1, "%d replies", got);
+	ATF_CHECK_EQ(0, recv(s, &size, 1, MSG_DONTWAIT));
+	put(a, req(3, "devices"));
+	expect_done(a, 3, "ok");
+	close(s);
+	close(a);
+	teardown();
+}
+
 /* --- Watches (task F6b2b, D201) --- */
 
 #define	DEV_A1	"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
@@ -2596,6 +2642,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, pieces);
 	ATF_TP_ADD_TC(tp, damaged);
 	ATF_TP_ADD_TC(tp, slow_client);
+	ATF_TP_ADD_TC(tp, replies_unread);
 	ATF_TP_ADD_TC(tp, descriptors);
 	ATF_TP_ADD_TC(tp, names);
 	ATF_TP_ADD_TC(tp, group_control);

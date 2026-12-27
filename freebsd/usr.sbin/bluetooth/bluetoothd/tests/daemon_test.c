@@ -717,6 +717,25 @@ ev_keys(uint32_t req, uint32_t dev, uint8_t fill)
 	fake_event(e);
 }
 
+/* Keys with an identity address, as LE pairing gives them. */
+static void
+ev_keys_id(uint32_t req, uint32_t dev, uint8_t fill, const uint8_t *addr,
+    bool authenticated, bool sc)
+{
+	struct engine_event *e = mk(ENGINE_KEYS, dev);
+
+	e->req = req;
+	e->keys.key.present = true;
+	memset(e->keys.key.ltk, fill, ENGINE_KEY_SIZE);
+	e->keys.key.size = 16;
+	e->keys.key.sc = sc;
+	e->keys.key.authenticated = authenticated;
+	e->keys.has_id = true;
+	e->keys.id_type = ENGINE_ADDR_RANDOM;
+	memcpy(e->keys.id_addr, addr, ENGINE_ADDR_SIZE);
+	fake_event(e);
+}
+
 /* A known device's record, as saved. */
 static void
 read_rec(const uint8_t *id, struct device_store_device *r)
@@ -817,6 +836,62 @@ ATF_TC_BODY(pairing, tc)
 	check_reply(21, 0);
 	ATF_CHECK_EQ(2, (int)daemon_devices(D, list, 8));
 	no_more();
+	stop();
+}
+
+/*
+ * A pairing whose identity address is a paired device's (K361): its key is
+ * replaced by an equal or stronger one, never by a weaker one.
+ */
+ATF_TC_WITHOUT_HEAD(pairing_identity);
+ATF_TC_BODY(pairing_identity, tc)
+{
+	struct device_store_device a, b, r;
+	uint8_t id[DAEMON_ID_SIZE], id2[DAEMON_ID_SIZE], id3[DAEMON_ID_SIZE];
+	char name[DEVICE_STORE_NAME_SIZE];
+
+	mkrec(&a, 0xa1, true, true, "Keyboard");
+	a.ltk.authenticated = 1;
+	preload(&a);
+	mkrec(&b, 0xb2, true, true, "Mouse");
+	preload(&b);
+	start();
+	/* Just Works claiming the keyboard, paired with a passkey: no. */
+	find_new(0x66, id);
+	ATF_CHECK_EQ(0, daemon_pair(D, 20, id, true, true));
+	ev_keys_id(fake.pair_req, fake.pair_dev.dev, 0x77, a.addr, false,
+	    true);
+	ev(ENGINE_SECURED, fake.pair_dev.dev);
+	ev_done(fake.pair_req, 0);
+	run();
+	check_reply(20, EAUTH);
+	read_rec(a.id, &r);
+	ATF_CHECK_EQ(0x40 + 0xa1, r.ltk.key[0]);
+	ATF_CHECK(r.ltk.authenticated);
+	file_of(id, name);
+	ATF_CHECK(faccessat(dirfd_, name, F_OK, 0) != 0);
+	/* Without Secure Connections, claiming the mouse's: no. */
+	find_new(0x67, id2);
+	ATF_CHECK_EQ(0, daemon_pair(D, 21, id2, true, true));
+	ev_keys_id(fake.pair_req, fake.pair_dev.dev, 0x78, b.addr, false,
+	    false);
+	ev(ENGINE_SECURED, fake.pair_dev.dev);
+	ev_done(fake.pair_req, 0);
+	run();
+	check_reply(21, EAUTH);
+	read_rec(b.id, &r);
+	ATF_CHECK_EQ(0x40 + 0xb2, r.ltk.key[0]);
+	/* As strong as the mouse's: its key is replaced, as after a reset. */
+	find_new(0x68, id3);
+	ATF_CHECK_EQ(0, daemon_pair(D, 22, id3, true, true));
+	ev_keys_id(fake.pair_req, fake.pair_dev.dev, 0x79, b.addr, false,
+	    true);
+	ev(ENGINE_SECURED, fake.pair_dev.dev);
+	ev_done(fake.pair_req, 0);
+	run();
+	check_reply(22, 0);
+	read_rec(b.id, &r);
+	ATF_CHECK_EQ(0x79, r.ltk.key[0]);
 	stop();
 }
 
@@ -3932,6 +4007,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, starting);
 	ATF_TP_ADD_TC(tp, scanning);
 	ATF_TP_ADD_TC(tp, pairing);
+	ATF_TP_ADD_TC(tp, pairing_identity);
 	ATF_TP_ADD_TC(tp, found_kept_while_pairing);
 	ATF_TP_ADD_TC(tp, needs_confirmation);
 	ATF_TP_ADD_TC(tp, pairing_not_saved);

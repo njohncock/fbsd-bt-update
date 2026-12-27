@@ -48,7 +48,8 @@
  * Saves what a pairing gave, before success is told (engine.md, 5):
  * 0 or an errno.  The record keeps the found device's ID.  A device that
  * gave an identity address is saved under it, in the record that already
- * has it if there is one.
+ * has it if there is one: that record's key is replaced, but never by a
+ * weaker one (EAUTH), since any device may claim any identity address.
  */
 static int
 save_paired(struct daemon *d, struct dev *v)
@@ -63,6 +64,17 @@ save_paired(struct daemon *d, struct dev *v)
 		t = v;
 	if (t != v && !t->known)
 		t = v;
+	if (t != v && t->rec.ltk.have && (!k->key.present ||
+	    (t->rec.ltk.authenticated && !k->key.authenticated) ||
+	    (t->rec.ltk.sc && !k->key.sc))) {
+		log_msg(LOG_WARNING, "pairing refused: the device gave the "
+		    "identity address of a paired device, with a weaker key; "
+		    "forget that device first to pair it again");
+		return (EAUTH);
+	}
+	if (t != v)
+		log_msg(LOG_NOTICE, "pairing: the device gave the identity "
+		    "address of a paired device, whose keys it replaces");
 	if (t->known)
 		r = t->rec;
 	else {
