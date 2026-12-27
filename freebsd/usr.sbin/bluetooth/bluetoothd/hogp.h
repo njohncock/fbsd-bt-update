@@ -117,6 +117,22 @@ struct hogp	*hogp_new(struct gatt_client *gc, const struct hogp_ops *ops,
 		    void *arg);
 void		 hogp_free(struct hogp *h);
 int		 hogp_start(struct hogp *h);
+
+/*
+ * The cache (task F4b, D147).  hogp_start_cached() starts from one made
+ * by hogp_cache(), or returns -1 if it is not one, and the caller then
+ * uses hogp_start().  It reads the Database Hash, if the device has one,
+ * and discovers the device instead if the hash differs.  A Service
+ * Changed indication, during setup or after it, makes it discover the
+ * device again, and call ready() again.  hogp_discovered() says that the
+ * last setup discovered the device, and hogp_cache() then writes the
+ * cache into buf: its length, or 0 if there is none or it does not fit.
+ */
+#define	HOGP_CACHE_MAX	8192
+int		 hogp_start_cached(struct hogp *h, const uint8_t *cache,
+		    size_t len);
+int		 hogp_discovered(const struct hogp *h);
+size_t		 hogp_cache(const struct hogp *h, uint8_t *buf, size_t size);
 const struct hogp_info *hogp_info(const struct hogp *h);
 
 /* Service index, or NULL if there is none with that index. */

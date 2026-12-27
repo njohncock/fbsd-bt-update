@@ -389,6 +389,73 @@ ATF_TC_BODY(read_long, tc)
 	gatt_free(c);
 }
 
+/* Read Using Characteristic UUID (Part G 4.8.2), for the Database Hash */
+static void
+cut_pair(uint8_t *pdu, size_t *len)
+{
+	if (pdu[0] == 0x09)
+		*len -= 1;	/* the pair ends past the PDU */
+}
+
+static void
+short_length(uint8_t *pdu, size_t *len __unused)
+{
+	if (pdu[0] == 0x09)
+		pdu[1] = 1;	/* shorter than a handle */
+}
+
+ATF_TC_WITHOUT_HEAD(read_uuid);
+ATF_TC_BODY(read_uuid, tc)
+{
+	static const uint8_t hash[16] = {
+		1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+	};
+	struct gatt_client *c;
+	struct sattr *svc;
+
+	mouse_db();
+	svc = simdev_service("\x01\x18", 2);
+	simdev_characteristic(GATT_PROP_READ, 0x2b2a, NULL, hash,
+	    sizeof(hash));
+	simdev_end_service(svc);
+	reset_results();
+	c = client(23);
+	ATF_REQUIRE(gatt_read_uuid(c, 0x0001, 0xffff, 0x2b2a, on_read,
+	    NULL) == 0);
+	simdev_run(c);
+	ATF_CHECK_EQ(1, R.done);
+	ATF_CHECK_EQ(0, R.error);
+	ATF_REQUIRE_EQ(16, R.len);
+	ATF_CHECK(memcmp(R.value, hash, 16) == 0);
+	ATF_CHECK_EQ(0x08, S.last[0]);		/* Read By Type */
+	ATF_CHECK_EQ(0x2b2a, le16dec(&S.last[5]));
+	/* None: Attribute Not Found, for the caller to tell apart */
+	reset_results();
+	ATF_REQUIRE(gatt_read_uuid(c, 0x0001, 0xffff, 0x2bff, on_read,
+	    NULL) == 0);
+	simdev_run(c);
+	ATF_CHECK_EQ(ATT_ERR_ATTRIBUTE_NOT_FOUND, R.error);
+	ATF_CHECK_EQ(0, R.len);
+	/* A range the request cannot have */
+	ATF_CHECK_EQ(-1, gatt_read_uuid(c, 0, 0xffff, 0x2b2a, on_read, NULL));
+	ATF_CHECK_EQ(-1, gatt_read_uuid(c, 9, 8, 0x2b2a, on_read, NULL));
+	/* Responses that do not hold together */
+	S.corrupt = cut_pair;
+	reset_results();
+	ATF_REQUIRE(gatt_read_uuid(c, 0x0001, 0xffff, 0x2b2a, on_read,
+	    NULL) == 0);
+	simdev_run(c);
+	ATF_CHECK_EQ(GATT_ERR_PROTOCOL, R.error);
+	S.corrupt = short_length;
+	reset_results();
+	ATF_REQUIRE(gatt_read_uuid(c, 0x0001, 0xffff, 0x2b2a, on_read,
+	    NULL) == 0);
+	simdev_run(c);
+	ATF_CHECK_EQ(GATT_ERR_PROTOCOL, R.error);
+	S.corrupt = NULL;
+	gatt_free(c);
+}
+
 ATF_TC_WITHOUT_HEAD(read_errors);
 ATF_TC_BODY(read_errors, tc)
 {
@@ -502,6 +569,36 @@ ATF_TC_BODY(write_cccd, tc)
 	simdev_run(c);
 	ATF_CHECK_EQ(3, S.db[h_vendor - 1].len);
 	ATF_CHECK(memcmp(S.db[h_vendor - 1].value, "abc", 3) == 0);
+	gatt_free(c);
+}
+
+/* gatt_forget(): dropped, nothing written, and wanted afresh later */
+ATF_TC_WITHOUT_HEAD(forget);
+ATF_TC_BODY(forget, tc)
+{
+	struct gatt_client *c;
+	struct gatt_sub *s;
+
+	mouse_db();
+	reset_results();
+	c = client(23);
+	ATF_REQUIRE((s = gatt_subscribe(c, h_report, h_cccd, GATT_CCC_NOTIFY,
+	    cb_value, NULL, on_done, NULL)) != NULL);
+	simdev_run(c);
+	ATF_CHECK_EQ(GATT_CCC_NOTIFY, le16dec(S.db[h_cccd - 1].value));
+	S.requests = 0;
+	gatt_forget(c, s);
+	simdev_run(c);
+	ATF_CHECK_EQ(0, S.requests);
+	ATF_CHECK_EQ(GATT_CCC_NOTIFY, le16dec(S.db[h_cccd - 1].value));
+	gatt_forget(c, NULL);
+	/* Subscribed again, it is written again: nothing is assumed */
+	le16enc(S.db[h_cccd - 1].value, 0);
+	ATF_REQUIRE((s = gatt_subscribe(c, h_report, h_cccd, GATT_CCC_NOTIFY,
+	    cb_value, NULL, on_done, NULL)) != NULL);
+	simdev_run(c);
+	ATF_CHECK_EQ(1, S.requests);
+	ATF_CHECK_EQ(GATT_CCC_NOTIFY, le16dec(S.db[h_cccd - 1].value));
 	gatt_free(c);
 }
 
@@ -1189,6 +1286,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, discover_descriptors);
 	ATF_TP_ADD_TC(tp, read_long);
 	ATF_TP_ADD_TC(tp, read_errors);
+	ATF_TP_ADD_TC(tp, read_uuid);
+	ATF_TP_ADD_TC(tp, forget);
 	ATF_TP_ADD_TC(tp, mtu_exchange);
 	ATF_TP_ADD_TC(tp, write_cccd);
 	ATF_TP_ADD_TC(tp, notifications);

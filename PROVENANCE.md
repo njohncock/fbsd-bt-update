@@ -5377,6 +5377,39 @@ turns notifications off at the device when it can (`hogp.h`), as when
 store.md sections 4 to 6 the file `<id>.cache`, its limit of 65536
 bytes, deletion when damaged, and deletion by `forget`.
 
+#### K267. F4b, part 1: the cache in `hogp.c` (2026-12-27, Tested with the simulated device)
+As D147. `gatt.c`: `gatt_read_uuid()`, Read Using Characteristic UUID
+(Core Vol 3 Part G 4.8.2: a Read By Type Request over the range; the
+first pair of the response, Part F 3.4.4.2, Table 3.16 and 3.17), for
+the Database Hash, which Part G 7.3 says to read only that way; and
+`gatt_forget()`, which drops a subscription writing nothing, since after
+Service Changed the old handles may mean something else (Part G 2.5.2).
+`hogp.c`: also discovers the GATT service (0x1801, Assigned Numbers), its
+Service Changed (0x2A05) with its CCC, and the Database Hash (0x2B2A),
+which it reads; turns on Service Changed indications, a refusal not
+ending setup. A Service Changed indication makes it forget what it
+found and discover the device again, at once after setup or at the end
+of the current phase during it, then call `ready()` again.
+`hogp_cache()` writes, after a discovery, the hash, the Service Changed
+handles, the PnP ID, each HID service's HID Information and Report Map,
+and each usable report's handles, ID and type, in our own versioned
+format with FNV-1 of the rest at its end (`sys/fnv_hash.h`, public
+domain, Peter Wemm). `hogp_start_cached()` refuses anything that is not
+one whole cache, leaving nothing behind; otherwise it reads the hash if
+there was one, discovers instead if it differs, and turns on every
+Input Report's notifications as D147 says. Tests: `gatt_test:read_uuid`
+(found, not found, bad ranges, malformed responses), `gatt_test:forget`;
+`hogp_test:cache_used` (5 requests, all writes, and reports as from a
+discovered device), `cache_hash` (6 requests with the same hash; a
+different one discovered, its new cache then used), `service_changed`
+(after setup, and during a start from the cache), `cache_damaged` (cut
+at every length, every byte changed, 2000 random caches; refused, the
+device can still be discovered; no cache before setup or into a buffer
+too small). The tests' simulated device first had to answer what
+`hogp_free()` sent before the next connection began. 238 of 239 pass,
+plain and under ASan and UBSan with no reports. Not yet used by the
+engine or the daemon.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

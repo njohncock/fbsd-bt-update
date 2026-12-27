@@ -33,6 +33,7 @@
 
 #include <sys/param.h>
 #include <sys/endian.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <atf-c.h>
@@ -116,7 +117,7 @@ ATF_TC_BODY(setup_mouse, tc)
 	simmouse();
 	setup();
 	ATF_REQUIRE_EQ(1, R.ready);
-	ATF_CHECK_EQ(0, R.error);
+	ATF_CHECK_EQ_MSG(0, R.error, "error %d, phase %s", R.error, hogp_phase(hp));
 	info = hogp_info(hp);
 	ATF_CHECK_EQ(1, info->nservices);
 	ATF_CHECK(info->have_battery);
@@ -477,6 +478,264 @@ ATF_TC_BODY(send_failure_at_start, tc)
 	teardown();
 }
 
+/* --- The cache (task F4b, D147) --- */
+
+static uint8_t	cache[HOGP_CACHE_MAX];
+static size_t	cache_len;
+
+/*
+ * The connection ends with the device answering what hogp_free() sent,
+ * so that no answer reaches the next connection.
+ */
+static void
+end_conn(void)
+{
+	hogp_free(hp);
+	simdev_run(gc);
+	gatt_free(gc);
+}
+
+/* The Service Changed value's handle (Part G 7.1). */
+static uint16_t
+sc_handle(void)
+{
+	int i;
+
+	for (i = 0; i < S.n; i++)
+		if (S.db[i].type == 0x2a05)
+			return (S.db[i].handle);
+	return (0);
+}
+
+/* The mouse, with a Database Hash in a second GATT service. */
+static void
+mouse_with_hash(uint8_t fill)
+{
+	struct sattr *svc;
+	uint8_t hash[16];
+
+	simmouse();
+	memset(hash, fill, sizeof(hash));
+	svc = simdev_service("\x01\x18", 2);
+	simdev_characteristic(GATT_PROP_READ, 0x2b2a, NULL, hash,
+	    sizeof(hash));
+	simdev_end_service(svc);
+}
+
+static void
+set_hash(uint8_t fill)
+{
+	int i;
+
+	for (i = 0; i < S.n; i++)
+		if (S.db[i].type == 0x2b2a)
+			memset(S.db[i].value, fill, 16);
+}
+
+/* Discovered, then its cache kept, the connection ended. */
+static void
+discover_and_keep(void)
+{
+	setup();
+	ATF_REQUIRE_EQ(0, R.error);
+	ATF_REQUIRE(hogp_discovered(hp));
+	cache_len = hogp_cache(hp, cache, sizeof(cache));
+	ATF_REQUIRE(cache_len > 0);
+	end_conn();
+}
+
+/* A new connection, started from the cache. */
+static int
+start_cached(void)
+{
+	memset(&R, 0, sizeof(R));
+	R.index = -1;
+	S.requests = 0;
+	ATF_REQUIRE((gc = gatt_new(&gops, NULL, 23, "host", 0)) != NULL);
+	ATF_REQUIRE((hp = hogp_new(gc, &hops, NULL)) != NULL);
+	return (hogp_start_cached(hp, cache, cache_len));
+}
+
+static void
+indicate(uint16_t handle, const char *v, size_t len)
+{
+	uint8_t p[64];
+
+	p[0] = 0x1d;
+	le16enc(&p[1], handle);
+	memcpy(&p[3], v, len);
+	gatt_input(gc, p, 3 + len);
+}
+
+ATF_TC_WITHOUT_HEAD(cache_used);
+ATF_TC_BODY(cache_used, tc)
+{
+	const struct hogp_service *svc;
+	const struct hogp_info *info;
+	int i;
+
+	simmouse();
+	discover_and_keep();
+	for (i = 0; i < 4; i++)		/* as hogp_free() leaves them */
+		le16enc(S.db[h_cccd[i] - 1].value, 0);
+	ATF_REQUIRE_EQ(0, start_cached());
+	simdev_run(gc);
+	ATF_REQUIRE_EQ(1, R.ready);
+	ATF_CHECK_EQ_MSG(0, R.error, "error %d, phase %s", R.error, hogp_phase(hp));
+	ATF_CHECK(!hogp_discovered(hp));
+	ATF_CHECK_EQ(0, hogp_cache(hp, cache, sizeof(cache)));
+	/* Only the writes: 4 Input Reports and Service Changed */
+	ATF_CHECK_EQ(5, S.requests);
+	for (i = 0; i < 4; i++)
+		ATF_CHECK_EQ(GATT_CCC_NOTIFY,
+		    le16dec(S.db[h_cccd[i] - 1].value));
+	info = hogp_info(hp);
+	ATF_CHECK_EQ(1, info->nservices);
+	ATF_CHECK(info->have_battery);
+	ATF_CHECK(info->have_pnp);
+	ATF_CHECK_EQ(0x1235, info->vendor_id);
+	ATF_CHECK_EQ(0xaa22, info->product_id);
+	ATF_REQUIRE((svc = hogp_service(hp, 0)) != NULL);
+	ATF_CHECK(svc->usable);
+	ATF_CHECK_EQ(4, svc->ninput);
+	ATF_CHECK_EQ(1, svc->noutput);
+	ATF_CHECK_EQ(0x0101, svc->bcd_hid);
+	ATF_REQUIRE_EQ(sizeof(map), svc->report_map_len);
+	ATF_CHECK(memcmp(svc->report_map, map, sizeof(map)) == 0);
+	/* Reports come as from a discovered device */
+	notify(h_report[1], "\x01\x02\x00\x03\x00\x00\x00", 7);
+	ATF_REQUIRE_EQ(1, R.npackets);
+	ATF_CHECK(memcmp(R.packet, "\x01\x01\x02\x00\x03\x00\x00\x00",
+	    8) == 0);
+	end_conn();
+}
+
+ATF_TC_WITHOUT_HEAD(cache_hash);
+ATF_TC_BODY(cache_hash, tc)
+{
+
+	mouse_with_hash(0x11);
+	discover_and_keep();
+	/* The same hash: one read by UUID, then the writes */
+	ATF_REQUIRE_EQ(0, start_cached());
+	simdev_run(gc);
+	ATF_CHECK_EQ(1, R.ready);
+	ATF_CHECK_EQ_MSG(0, R.error, "error %d, phase %s", R.error, hogp_phase(hp));
+	ATF_CHECK(!hogp_discovered(hp));
+	ATF_CHECK_EQ(6, S.requests);
+	end_conn();
+	/* Another hash: discovered instead, once ready */
+	set_hash(0x22);
+	ATF_REQUIRE_EQ(0, start_cached());
+	simdev_run(gc);
+	ATF_CHECK_EQ(1, R.ready);
+	ATF_CHECK_EQ_MSG(0, R.error, "error %d, phase %s", R.error, hogp_phase(hp));
+	ATF_CHECK(hogp_discovered(hp));
+	ATF_CHECK(S.requests > 20);
+	cache_len = hogp_cache(hp, cache, sizeof(cache));
+	ATF_CHECK(cache_len > 0);
+	end_conn();
+	/* The new cache holds the new hash */
+	ATF_REQUIRE_EQ(0, start_cached());
+	simdev_run(gc);
+	ATF_CHECK(!hogp_discovered(hp));
+	end_conn();
+}
+
+ATF_TC_WITHOUT_HEAD(service_changed);
+ATF_TC_BODY(service_changed, tc)
+{
+	uint16_t h_sc;
+
+	simmouse();
+	setup();
+	ATF_REQUIRE_EQ(1, R.ready);
+	ATF_REQUIRE((h_sc = sc_handle()) != 0);
+	ATF_CHECK_EQ(GATT_CCC_INDICATE, le16dec(S.db[h_sc].value));
+	/* Part G 2.5.2: found again, and ready again */
+	S.requests = 0;
+	indicate(h_sc, "\x01\x00\xff\xff", 4);
+	simdev_run(gc);
+	ATF_CHECK_EQ(2, R.ready);
+	ATF_CHECK_EQ_MSG(0, R.error, "error %d, phase %s", R.error, hogp_phase(hp));
+	ATF_CHECK(hogp_discovered(hp));
+	ATF_CHECK(S.requests > 20);
+	notify(h_report[1], "\x01\x02\x00\x03\x00\x00\x00", 7);
+	ATF_CHECK_EQ(1, R.npackets);
+	/* A range that cannot be is not one (gatt.c) */
+	indicate(h_sc, "\x05\x00\x01\x00", 4);
+	simdev_run(gc);
+	ATF_CHECK_EQ(2, R.ready);
+	end_conn();
+	/* During a setup from the cache: discovered instead */
+	simmouse();
+	discover_and_keep();
+	ATF_REQUIRE_EQ(0, start_cached());
+	indicate(sc_handle(), "\x01\x00\xff\xff", 4);
+	simdev_run(gc);
+	ATF_CHECK_EQ(1, R.ready);
+	ATF_CHECK_EQ_MSG(0, R.error, "error %d, phase %s", R.error, hogp_phase(hp));
+	ATF_CHECK(hogp_discovered(hp));
+	end_conn();
+}
+
+/* Anything that is not a whole cache is refused, and nothing is left. */
+ATF_TC_WITHOUT_HEAD(cache_damaged);
+ATF_TC_BODY(cache_damaged, tc)
+{
+	uint8_t good[HOGP_CACHE_MAX];
+	size_t len, i;
+	int round;
+
+	simmouse();
+	discover_and_keep();
+	memcpy(good, cache, cache_len);
+	len = cache_len;
+	ATF_REQUIRE((gc = gatt_new(&gops, NULL, 23, "host", 0)) != NULL);
+	for (i = 0; i < len; i++) {
+		ATF_REQUIRE((hp = hogp_new(gc, &hops, NULL)) != NULL);
+		ATF_CHECK_EQ_MSG(-1, hogp_start_cached(hp, good, i),
+		    "cut to %zu", i);
+		hogp_free(hp);
+		memcpy(cache, good, len);
+		cache[i] ^= 0x40;
+		ATF_REQUIRE((hp = hogp_new(gc, &hops, NULL)) != NULL);
+		ATF_CHECK_EQ_MSG(-1, hogp_start_cached(hp, cache, len),
+		    "byte %zu", i);
+		hogp_free(hp);
+	}
+	srandom(7);
+	for (round = 0; round < 2000; round++) {
+		for (i = 0; i < len; i++)
+			cache[i] = (uint8_t)random();
+		if (round % 2 == 0)
+			memcpy(cache, "BTHC\x01", 5);
+		ATF_REQUIRE((hp = hogp_new(gc, &hops, NULL)) != NULL);
+		ATF_CHECK_EQ(-1, hogp_start_cached(hp, cache,
+		    (size_t)random() % (len + 1)));
+		hogp_free(hp);
+	}
+	/* Refused, it can still be discovered */
+	ATF_REQUIRE((hp = hogp_new(gc, &hops, NULL)) != NULL);
+	ATF_CHECK_EQ(-1, hogp_start_cached(hp, good, len - 1));
+	memset(&R, 0, sizeof(R));
+	ATF_REQUIRE_EQ(0, hogp_start(hp));
+	simdev_run(gc);
+	ATF_CHECK_EQ(1, R.ready);
+	ATF_CHECK_EQ_MSG(0, R.error, "error %d, phase %s", R.error, hogp_phase(hp));
+	end_conn();
+	/* Not before setup ends, nor into too small a buffer */
+	simmouse();
+	ATF_REQUIRE((gc = gatt_new(&gops, NULL, 23, "host", 0)) != NULL);
+	ATF_REQUIRE((hp = hogp_new(gc, &hops, NULL)) != NULL);
+	ATF_CHECK_EQ(0, hogp_cache(hp, cache, sizeof(cache)));
+	ATF_REQUIRE_EQ(0, hogp_start(hp));
+	simdev_run(gc);
+	ATF_CHECK_EQ(0, hogp_cache(hp, cache, len - 1));
+	ATF_CHECK_EQ(len, hogp_cache(hp, cache, len));
+	end_conn();
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 
@@ -494,6 +753,10 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, free_turns_off);
 	ATF_TP_ADD_TC(tp, timeout_during_setup);
 	ATF_TP_ADD_TC(tp, send_failure_at_start);
+	ATF_TP_ADD_TC(tp, cache_used);
+	ATF_TP_ADD_TC(tp, cache_hash);
+	ATF_TP_ADD_TC(tp, service_changed);
+	ATF_TP_ADD_TC(tp, cache_damaged);
 
 	return (atf_no_error());
 }

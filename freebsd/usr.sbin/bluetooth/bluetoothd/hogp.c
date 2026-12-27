@@ -37,6 +37,7 @@
 
 #include <sys/param.h>
 #include <sys/endian.h>
+#include <sys/fnv_hash.h>	/* public domain, Peter Wemm */
 #include <stdlib.h>
 #include <string.h>
 
@@ -53,14 +54,19 @@
 #define	UUID_PNP_ID			0x2a50
 #define	UUID_REPORT_REFERENCE		0x2908
 #define	UUID_EXTERNAL_REPORT_REFERENCE	0x2907
+#define	UUID_GATT_SERVICE		0x1801
+#define	UUID_SERVICE_CHANGED		0x2a05	/* Core Vol 3 Part G 7.1 */
+#define	UUID_DATABASE_HASH		0x2b2a	/* Part G 7.3 */
+#define	HASH_SIZE			16	/* uint128, Table 7.8 */
 
 #define	MAX_CHARS	64
 #define	MAX_EXT_REFS	8
 
-enum svc_kind { SVC_HID, SVC_DIS, SVC_BATTERY };
+enum svc_kind { SVC_HID, SVC_DIS, SVC_BATTERY, SVC_GATT };
 
 enum phase {
 	PH_IDLE,
+	PH_CHECK,		/* from a cache: its Database Hash */
 	PH_SERVICES,
 	PH_CHARACTERISTICS,
 	PH_DESCRIPTORS,
@@ -125,6 +131,14 @@ struct hogp {
 	int			 nreports;
 	uint16_t		 pnp_vh;
 	struct hogp_info	 info;
+
+	/* The GATT service (Part G 7) and the cache (D147) */
+	uint16_t		 sc_vh, sc_cccd, hash_vh;
+	int			 have_hash;
+	uint8_t			 hash[HASH_SIZE];
+	struct gatt_sub		*sc_sub;
+	int			 from_cache;	/* this setup was not discovery */
+	int			 stale;		/* Service Changed came */
 };
 
 static void	next_phase(struct hogp *h);
@@ -156,9 +170,17 @@ hogp_free(struct hogp *h)
 		return;
 	for (i = 0; i < h->nreports; i++)
 		gatt_unsubscribe(h->gc, h->reports[i].sub);
+	gatt_unsubscribe(h->gc, h->sc_sub);
 	for (i = 0; i < h->nhids; i++)
 		free(h->hids[i].map);
 	free(h);
+}
+
+int
+hogp_discovered(const struct hogp *h)
+{
+
+	return (h->phase == PH_DONE && !h->from_cache);
 }
 
 const struct hogp_info *
@@ -172,7 +194,8 @@ const char *
 hogp_phase(const struct hogp *h)
 {
 	static const char *const names[] = {
-		[PH_IDLE] = "start", [PH_SERVICES] = "services",
+		[PH_IDLE] = "start", [PH_CHECK] = "check",
+		[PH_SERVICES] = "services",
 		[PH_CHARACTERISTICS] = "characteristics",
 		[PH_DESCRIPTORS] = "descriptors", [PH_READS] = "reads",
 		[PH_NOTIFICATIONS] = "notifications", [PH_DONE] = "done",
@@ -190,10 +213,17 @@ hogp_service(const struct hogp *h, int index)
 	return (&h->hids[index].info);
 }
 
+static void	rediscover(struct hogp *h);
+
 static void
 finish(struct hogp *h, int error)
 {
 
+	/* Service Changed during setup: what was found may be void. */
+	if (h->stale && error == 0) {
+		rediscover(h);
+		return;
+	}
 	h->ended_in = h->phase;
 	h->phase = PH_DONE;
 	h->ops->ready(h->arg, error);
@@ -250,6 +280,15 @@ on_service(void *arg, uint16_t start, uint16_t end,
 		h->info.have_battery = 1;
 	if (h->nsvcs == HOGP_MAX_SERVICES)
 		return;
+	if (u == UUID_GATT_SERVICE) {
+		s = &h->svcs[h->nsvcs++];
+		s->h = h;
+		s->kind = SVC_GATT;
+		s->start = start;
+		s->end = end;
+		s->hid = NULL;
+		return;
+	}
 	/*
 	 * Services arrive in handle order, so a HID Service's index is the
 	 * number found before it.  Once one is left out for lack of room,
@@ -272,16 +311,24 @@ on_service(void *arg, uint16_t start, uint16_t end,
 	}
 }
 
+static void
+start_discovery(struct hogp *h)
+{
+
+	h->from_cache = 0;
+	h->phase = PH_SERVICES;
+	h->pending = 1;			/* held until everything is started */
+	START(h, gatt_discover_services(h->gc, on_service, on_done, h));
+	done(h, 0);
+}
+
 int
 hogp_start(struct hogp *h)
 {
 
 	if (h->phase != PH_IDLE)
 		return (-1);
-	h->phase = PH_SERVICES;
-	h->pending = 1;			/* held until everything is started */
-	START(h, gatt_discover_services(h->gc, on_service, on_done, h));
-	done(h, 0);
+	start_discovery(h);
 	return (0);
 }
 
@@ -379,6 +426,15 @@ on_hid_done(void *arg, int error)
 }
 
 static void
+on_sc_desc(void *arg, uint16_t handle, const struct gatt_uuid *uuid)
+{
+	struct hogp *h = arg;
+
+	if (gatt_uuid_is16(uuid, GATT_UUID_CCC))
+		h->sc_cccd = handle;
+}
+
+static void
 start_descriptors(struct hogp *h)
 {
 	struct hchar *c;
@@ -388,6 +444,17 @@ start_descriptors(struct hogp *h)
 
 	for (i = 0; i < h->nchars; i++) {
 		c = &h->chars[i];
+		if (c->kind == SVC_GATT && c->uuid == UUID_SERVICE_CHANGED &&
+		    h->sc_vh == 0) {
+			h->sc_vh = c->vh;
+			START(h, gatt_discover_descriptors(h->gc, c->vh + 1,
+			    c->end, on_sc_desc, on_done, h));
+			continue;
+		}
+		if (c->kind == SVC_GATT && c->uuid == UUID_DATABASE_HASH) {
+			h->hash_vh = c->vh;
+			continue;
+		}
 		if (c->kind == SVC_DIS && c->uuid == UUID_PNP_ID) {
 			h->pnp_vh = c->vh;
 			continue;
@@ -501,6 +568,19 @@ on_map(void *arg, int error, const uint8_t *v, size_t len)
 	done(hid->h, error < 0 ? error : 0);
 }
 
+/* The Database Hash, if the device has one (Part G 7.3). */
+static void
+on_hash(void *arg, int error, const uint8_t *v, size_t len)
+{
+	struct hogp *h = arg;
+
+	if (error == 0 && len == HASH_SIZE) {
+		memcpy(h->hash, v, HASH_SIZE);
+		h->have_hash = 1;
+	}
+	done(h, error < 0 ? error : 0);
+}
+
 static void
 start_reads(struct hogp *h)
 {
@@ -508,6 +588,10 @@ start_reads(struct hogp *h)
 	struct hhid *hid;
 	int i, j;
 
+	/* Part G 7.3: always by its UUID, over the whole range */
+	if (h->hash_vh != 0)
+		START(h, gatt_read_uuid(h->gc, 0x0001, 0xffff,
+		    UUID_DATABASE_HASH, on_hash, h));
 	for (i = 0; i < h->nreports; i++) {
 		r = &h->reports[i];
 		if (r->ref != 0)
@@ -533,6 +617,29 @@ static void	on_report(void *arg, uint16_t handle, const uint8_t *value,
 		    size_t len, int indication);
 
 /*
+ * Service Changed (Part G 2.5.2): what was found is void.  During setup
+ * the setup ends first; afterwards the device is found again at once,
+ * and ready() is called again.
+ */
+static void
+on_changed(void *arg, uint16_t start __unused, uint16_t end __unused)
+{
+	struct hogp *h = arg;
+
+	h->stale = 1;
+	if (h->phase == PH_DONE && h->ended_in == PH_NOTIFICATIONS)
+		rediscover(h);
+}
+
+/* The watch's own write: a device that refuses it still works. */
+static void
+on_sc_done(void *arg, int error)
+{
+
+	done(arg, error < 0 ? error : 0);
+}
+
+/*
  * Enable the Input Reports of every service that has a Report Map.  A
  * service without one, or without an Input Report, is left out, and the
  * device is used if any service is left.
@@ -544,6 +651,16 @@ start_notifications(struct hogp *h)
 	struct hhid *hid;
 	int i, usable = 0;
 
+	if (h->sc_vh != 0 && h->sc_cccd != 0 && h->sc_sub == NULL) {
+		h->pending++;
+		h->sc_sub = gatt_watch_changed(h->gc, h->sc_vh, h->sc_cccd,
+		    on_changed, h, on_sc_done, h);
+		if (h->sc_sub == NULL)
+			h->pending--;
+	}
+	for (i = 0; i < h->nhids; i++)
+		h->hids[i].info.ninput = h->hids[i].info.noutput =
+		    h->hids[i].info.usable = 0;
 	for (i = 0; i < h->nreports; i++) {
 		r = &h->reports[i];
 		hid = r->hid;
@@ -578,9 +695,21 @@ next_phase(struct hogp *h)
 		finish(h, h->error);
 		return;
 	}
+	/*
+	 * Service Changed, or a cache whose hash differs: nothing more is
+	 * asked of handles that may be void (Part G 2.5.2).
+	 */
+	if (h->stale) {
+		rediscover(h);
+		return;
+	}
 	/* Hold the count at 1 while starting, so nothing ends the phase */
 	h->pending = 1;
 	switch (h->phase) {
+	case PH_CHECK:
+		h->phase = PH_NOTIFICATIONS;
+		start_notifications(h);
+		break;
 	case PH_SERVICES:
 		if (h->info.nservices == 0) {
 			finish(h, HOGP_ERR_NO_HID_SERVICE);
@@ -670,4 +799,291 @@ hogp_output(struct hogp *h, int index, const uint8_t *report, size_t len)
 	if (out->props & GATT_PROP_WRITE_NO_RSP)
 		return (gatt_write_cmd(h->gc, out->vh, data, len));
 	return (gatt_write(h->gc, out->vh, data, len, NULL, NULL));
+}
+
+/* --- Finding the device again, and the cache (task F4b, D147) --- */
+
+/* Back to nothing found, keeping the Service Changed watch. */
+static void
+reset(struct hogp *h)
+{
+	int i;
+
+	for (i = 0; i < h->nreports; i++)
+		gatt_forget(h->gc, h->reports[i].sub);
+	for (i = 0; i < h->nhids; i++)
+		free(h->hids[i].map);
+	memset(h->svcs, 0, sizeof(h->svcs));
+	memset(h->chars, 0, sizeof(h->chars));
+	memset(h->reports, 0, sizeof(h->reports));
+	for (i = 0; i < HOGP_MAX_SERVICES; i++) {
+		memset(&h->hids[i], 0, sizeof(h->hids[i]));
+		h->hids[i].h = h;
+		h->hids[i].index = i;
+	}
+	h->nsvcs = h->nhids = h->nchars = h->nreports = 0;
+	h->pnp_vh = h->hash_vh = 0;
+	h->have_hash = 0;
+	memset(&h->info, 0, sizeof(h->info));
+	h->error = 0;
+	h->stale = 0;
+}
+
+static void
+rediscover(struct hogp *h)
+{
+
+	reset(h);
+	start_discovery(h);
+}
+
+/*
+ * The cache, little-endian: "BTHC", version 1, flags (bit 0: a hash),
+ * the hash, the Service Changed value and CCC handles, nservices,
+ * have_battery, the PnP ID (have, source, vendor, product, version);
+ * nhids, and for each: bcdHID, country, flags, the Report Map's length
+ * and bytes; nreports, and for each usable one: its service, value
+ * handle, CCC handle, properties, Report ID and type; then FNV-1 of all
+ * before it.  Read back only if every part holds.
+ */
+#define	CACHE_MAGIC	"BTHC"
+#define	CACHE_VERSION	1
+
+struct cbuf {
+	uint8_t		*p;
+	size_t		 size, len;
+	int		 bad;
+};
+
+static void
+put(struct cbuf *b, const void *v, size_t n)
+{
+
+	if (b->bad || n > b->size - b->len) {
+		b->bad = 1;
+		return;
+	}
+	memcpy(b->p + b->len, v, n);
+	b->len += n;
+}
+
+static void
+put8(struct cbuf *b, uint8_t v)
+{
+
+	put(b, &v, 1);
+}
+
+static void
+put16(struct cbuf *b, uint16_t v)
+{
+	uint8_t e[2];
+
+	le16enc(e, v);
+	put(b, e, 2);
+}
+
+size_t
+hogp_cache(const struct hogp *h, uint8_t *buf, size_t size)
+{
+	struct cbuf b = { buf, size, 0, 0 };
+	const struct hreport *r;
+	const struct hhid *hid;
+	uint8_t sum[4];
+	int i, n;
+
+	if (!hogp_discovered(h))
+		return (0);
+	put(&b, CACHE_MAGIC, 4);
+	put8(&b, CACHE_VERSION);
+	put8(&b, h->have_hash ? 1 : 0);
+	put(&b, h->hash, HASH_SIZE);
+	put16(&b, h->sc_vh);
+	put16(&b, h->sc_cccd);
+	put8(&b, (uint8_t)MIN(h->info.nservices, 255));
+	put8(&b, h->info.have_battery ? 1 : 0);
+	put8(&b, h->info.have_pnp ? 1 : 0);
+	put8(&b, h->info.vendor_id_source);
+	put16(&b, h->info.vendor_id);
+	put16(&b, h->info.product_id);
+	put16(&b, h->info.version);
+	put8(&b, (uint8_t)h->nhids);
+	for (i = 0; i < h->nhids; i++) {
+		hid = &h->hids[i];
+		put16(&b, hid->info.bcd_hid);
+		put8(&b, hid->info.country_code);
+		put8(&b, hid->info.flags);
+		put16(&b, hid->map != NULL ?
+		    (uint16_t)hid->info.report_map_len : 0);
+		if (hid->map != NULL)
+			put(&b, hid->map, hid->info.report_map_len);
+	}
+	for (i = n = 0; i < h->nreports; i++)
+		n += h->reports[i].usable ? 1 : 0;
+	put8(&b, (uint8_t)n);
+	for (i = 0; i < h->nreports; i++) {
+		r = &h->reports[i];
+		if (!r->usable)
+			continue;
+		put8(&b, (uint8_t)r->hid->index);
+		put16(&b, r->vh);
+		put16(&b, r->cccd);
+		put8(&b, r->props);
+		put8(&b, r->id);
+		put8(&b, r->type);
+	}
+	if (b.bad)
+		return (0);
+	le32enc(sum, fnv_32_buf(buf, b.len, FNV1_32_INIT));
+	put(&b, sum, 4);
+	return (b.bad ? 0 : b.len);
+}
+
+struct cread {
+	const uint8_t	*p;
+	size_t		 len, pos;
+	int		 bad;
+};
+
+static const uint8_t *
+take(struct cread *c, size_t n)
+{
+	const uint8_t *v;
+
+	if (c->bad || n > c->len - c->pos) {
+		c->bad = 1;
+		return (NULL);
+	}
+	v = c->p + c->pos;
+	c->pos += n;
+	return (v);
+}
+
+static uint8_t
+take8(struct cread *c)
+{
+	const uint8_t *v = take(c, 1);
+
+	return (v != NULL ? v[0] : 0);
+}
+
+static uint16_t
+take16(struct cread *c)
+{
+	const uint8_t *v = take(c, 2);
+
+	return (v != NULL ? le16dec(v) : 0);
+}
+
+/* Fills h from a cache, or returns -1 leaving h as it was found. */
+static int
+load(struct hogp *h, const uint8_t *cache, size_t len)
+{
+	struct cread c = { cache, len, 0, 0 };
+	struct hreport *r;
+	struct hhid *hid;
+	const uint8_t *v;
+	uint16_t ml;
+	int i, n, flags;
+
+	if (len < 4 + 4 || le32dec(cache + len - 4) !=
+	    fnv_32_buf(cache, len - 4, FNV1_32_INIT))
+		return (-1);
+	c.len = len - 4;
+	if ((v = take(&c, 4)) == NULL || memcmp(v, CACHE_MAGIC, 4) != 0 ||
+	    take8(&c) != CACHE_VERSION)
+		return (-1);
+	flags = take8(&c);
+	if ((v = take(&c, HASH_SIZE)) == NULL || (flags & ~1) != 0)
+		return (-1);
+	h->have_hash = flags & 1;
+	memcpy(h->hash, v, HASH_SIZE);
+	h->sc_vh = take16(&c);
+	h->sc_cccd = take16(&c);
+	h->info.nservices = take8(&c);
+	h->info.have_battery = take8(&c) != 0;
+	h->info.have_pnp = take8(&c) != 0;
+	h->info.vendor_id_source = take8(&c);
+	h->info.vendor_id = take16(&c);
+	h->info.product_id = take16(&c);
+	h->info.version = take16(&c);
+	n = take8(&c);
+	if (c.bad || n < 1 || n > HOGP_MAX_SERVICES || n > h->info.nservices)
+		goto bad;
+	for (i = 0; i < n; i++) {
+		hid = &h->hids[i];
+		hid->info.bcd_hid = take16(&c);
+		hid->info.country_code = take8(&c);
+		hid->info.flags = take8(&c);
+		ml = take16(&c);
+		if (ml > GATT_MAX_VALUE || (v = take(&c, ml)) == NULL)
+			goto bad;
+		if (ml > 0) {
+			if ((hid->map = malloc(ml)) == NULL)
+				goto bad;
+			memcpy(hid->map, v, ml);
+			hid->info.report_map = hid->map;
+			hid->info.report_map_len = ml;
+		}
+		h->nhids = i + 1;
+	}
+	n = take8(&c);
+	if (c.bad || n > HOGP_MAX_REPORTS)
+		goto bad;
+	for (i = 0; i < n; i++) {
+		r = &h->reports[i];
+		if ((v = take(&c, 1)) == NULL || v[0] >= h->nhids)
+			goto bad;
+		r->hid = &h->hids[v[0]];
+		r->vh = take16(&c);
+		r->cccd = take16(&c);
+		r->props = take8(&c);
+		r->id = take8(&c);
+		r->type = take8(&c);
+		r->usable = 1;
+		h->nreports = i + 1;
+		if (c.bad || r->vh == 0 || r->type < HOGP_REPORT_INPUT ||
+		    r->type > HOGP_REPORT_FEATURE)
+			goto bad;
+	}
+	if (c.pos != c.len)
+		goto bad;
+	return (0);
+bad:
+	reset(h);
+	h->sc_vh = h->sc_cccd = 0;
+	memset(h->hash, 0, sizeof(h->hash));
+	return (-1);
+}
+
+/* The hash now, against the one the cache was made with. */
+static void
+on_check(void *arg, int error, const uint8_t *v, size_t len)
+{
+	struct hogp *h = arg;
+
+	if (error < 0) {
+		done(h, error);
+		return;
+	}
+	if (error != 0 || len != HASH_SIZE ||
+	    memcmp(v, h->hash, HASH_SIZE) != 0)
+		h->stale = 1;		/* finish() discovers instead */
+	done(h, 0);
+}
+
+int
+hogp_start_cached(struct hogp *h, const uint8_t *cache, size_t len)
+{
+
+	if (h->phase != PH_IDLE || load(h, cache, len) != 0)
+		return (-1);
+	h->from_cache = 1;
+	h->phase = PH_CHECK;
+	h->pending = 1;
+	if (h->have_hash)
+		START(h, gatt_read_uuid(h->gc, 0x0001, 0xffff,
+		    UUID_DATABASE_HASH, on_check, h));
+	done(h, 0);
+	return (0);
 }

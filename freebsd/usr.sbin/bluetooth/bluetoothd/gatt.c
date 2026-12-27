@@ -56,6 +56,7 @@ enum op_type {
 	OP_CHARACTERISTICS,
 	OP_DESCRIPTORS,
 	OP_READ,
+	OP_READ_UUID,
 	OP_WRITE,
 };
 
@@ -353,7 +354,7 @@ op_done(struct att_bearer *b __unused, struct att_trans *t, int error)
 {
 	struct gatt_op *op = op_of(t);
 
-	if (op->type == OP_READ) {
+	if (op->type == OP_READ || op->type == OP_READ_UUID) {
 		if (error == 0)
 			op->read_done(op->cbarg, 0, op->buf, op->len);
 		else
@@ -406,6 +407,14 @@ op_start(struct att_bearer *b, struct att_trans *t)
 			le16enc(&pdu[3], op->len);
 			att_request(b, pdu, 5);
 		}
+		break;
+	case OP_READ_UUID:
+		/* Part G 4.8.2: Read By Type over the range, the UUID */
+		pdu[0] = ATT_READ_BY_TYPE_REQ;
+		le16enc(&pdu[1], op->start);
+		le16enc(&pdu[3], op->end);
+		le16enc(&pdu[5], op->handle);
+		att_request(b, pdu, 7);
 		break;
 	case OP_WRITE:
 		pdu[0] = ATT_WRITE_REQ;
@@ -532,6 +541,29 @@ gatt_read(struct gatt_client *c, uint16_t handle, gatt_read_cb *done,
 		return (-1);
 	}
 	op->handle = handle;
+	op->read_done = done;
+	return (op_queue(c, op));
+}
+
+int
+gatt_read_uuid(struct gatt_client *c, uint16_t start, uint16_t end,
+    uint16_t uuid, gatt_read_cb *done, void *cbarg)
+{
+	struct gatt_op *op;
+
+	if (start == 0 || start > end) {
+		errno = EINVAL;
+		return (-1);
+	}
+	if ((op = op_new(c, OP_READ_UUID, cbarg)) == NULL)
+		return (-1);
+	if ((op->buf = malloc(GATT_MAX_VALUE)) == NULL) {
+		op_free(op);
+		return (-1);
+	}
+	op->start = start;
+	op->end = end;
+	op->handle = uuid;
 	op->read_done = done;
 	return (op_queue(c, op));
 }
@@ -740,6 +772,17 @@ op_response(struct att_bearer *b, struct att_trans *t, int error,
 		return (got_descriptors(op, p, n));
 	case OP_READ:
 		return (got_value(b, op, p, n));
+	case OP_READ_UUID:
+		/*
+		 * Part F 3.4.4.2: Length, then whole handle-value pairs of
+		 * that length; the first pair's value is the one read.
+		 */
+		if (n < 2 || p[1] < 2 || n < 2 + (size_t)p[1] ||
+		    p[1] - 2 > GATT_MAX_VALUE)
+			return (GATT_ERR_PROTOCOL);
+		op->len = p[1] - 2;
+		memcpy(op->buf, &p[4], op->len);
+		return (0);
 	case OP_WRITE:
 		return (n == 1 ? 0 : GATT_ERR_PROTOCOL);
 	}
@@ -1147,6 +1190,28 @@ gatt_unsubscribe(struct gatt_client *c, struct gatt_sub *s)
 			TAILQ_REMOVE(&c->cccs, e, next);
 			free(e);
 		}
+	}
+}
+
+void
+gatt_forget(struct gatt_client *c, struct gatt_sub *s)
+{
+	struct gatt_ccc *e;
+	uint16_t handle;
+
+	if (s == NULL || s->removed)
+		return;
+	handle = s->handle;
+	if (c->delivering > 0)
+		s->removed = 1;
+	else {
+		TAILQ_REMOVE(&c->subs, s, next);
+		free(s);
+	}
+	/* Nothing is written: the handles may mean something else now. */
+	if ((e = ccc_find(c, handle)) != NULL && ccc_wanted(c, handle) == 0) {
+		TAILQ_REMOVE(&c->cccs, e, next);
+		free(e);
 	}
 }
 

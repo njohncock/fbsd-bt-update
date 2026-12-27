@@ -143,6 +143,13 @@ int		 gatt_discover_descriptors(struct gatt_client *c,
 		    gatt_done_cb *done, void *cbarg);
 int		 gatt_read(struct gatt_client *c, uint16_t handle,
 		    gatt_read_cb *done, void *cbarg);
+/*
+ * Read Using Characteristic UUID (Part G 4.8.2): the first value of that
+ * 16-bit UUID within start to end; ATT_ERR_ATTRIBUTE_NOT_FOUND if none.
+ */
+int		 gatt_read_uuid(struct gatt_client *c, uint16_t start,
+		    uint16_t end, uint16_t uuid, gatt_read_cb *done,
+		    void *cbarg);
 int		 gatt_write(struct gatt_client *c, uint16_t handle,
 		    const uint8_t *value, size_t len, gatt_done_cb *done,
 		    void *cbarg);
@@ -175,6 +182,12 @@ struct gatt_sub	*gatt_watch_changed(struct gatt_client *c, uint16_t handle,
 		    uint16_t ccc_handle, gatt_changed_cb *changed, void *arg,
 		    gatt_done_cb *done, void *cbarg);
 void		 gatt_unsubscribe(struct gatt_client *c, struct gatt_sub *s);
+/*
+ * gatt_forget() drops a subscription as gatt_unsubscribe() does, but
+ * writes nothing to the device, for handles a Service Changed indication
+ * has made void (Part G 2.5.2).
+ */
+void		 gatt_forget(struct gatt_client *c, struct gatt_sub *s);
 
 /* Input, and the transaction timer (monotonic seconds, 0 = stopped) */
 void		 gatt_input(struct gatt_client *c, const uint8_t *pdu,
