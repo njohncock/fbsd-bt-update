@@ -6411,6 +6411,50 @@ read from its record (address not printed), with a read-only monitor
 showing the commands' opcodes; then the adapter is reset and `bth`
 started again.
 
+#### K311. F6c1 on the laptop: the results (2026-12-27, Tested)
+As K310, each root step asked. (1) Installed: the two modules match
+K309's build by SHA-256, with the `.prev` copies beside them; bluetoothd
+likewise. (2) Started on `kernel.btupdate` at 18:24; bluetoothd logged
+"le: the kernel reads LE Enhanced Connection Complete". (3) Once woken,
+the mouse was usable 798 ms after its link came up and the K580 1016 ms
+after it. The log does not name the event; by 7.7.65.10, with both
+unmasked only the enhanced one is sent, so it was used, but that was not
+seen on the wire. The speaker: `virtual_oss` as settings.md, the link
+key given and the link encrypted, the generated tune of K295 played 56 s
+(one minute chosen by the owner): fine, no stutters, by the owner. The
+K580 forgotten and paired again: the first try found it, then failed
+with `unreachable` within about 20 s, with no link and no log line, its
+cause not known (bluetoothd answers `unreachable` for any connect error it
+does not name, so the log does not say); the second connected and showed
+a code, which was not typed in time (`timed-out`); the third paired, kind
+`keyboard`, with a new `bthid`. At that pairing the kernel warned that LE
+Set Address Resolution Enable (7.8.44, OCF 0x002D) failed with Command
+Disallowed (0x0C), which 7.8.44 requires while scanning or a create
+connection is pending, as during `btctl pair`; bluetoothd waited and
+retried as designed and logged resolution on 2 s later. A suspend and
+resume: the adapter came back after 15 s, as at two resumes this morning
+on the earlier build, then the mouse after 757 ms and the K580 after
+1003 ms; both worked, by the owner. (4) `bth` stopped, the adapter reset
+(first try), and a program of the session, not in the repository, run as
+root for 30 s (chosen by the owner): Set Event Mask with bluetoothd's value
+and LE Set Event Mask 0x21F both succeeded; the setting set on read 1; on
+opening an ATT channel to the K580 the kernel sent LE Extended Create
+Connection (0x2043, 26 octets, as 7.8.66 v1 with one PHY), answered by a
+Command Status of 0x00 and, 0.88 s later, LE Enhanced Connection Complete
+with status 0x00, role Central and peer address type 1, and the socket was
+connected; then an LE Connection Update completed; the setting set off
+read 0; the link was gone afterwards; no kernel message. The program
+closed the socket after 5.9 s rather than the intended 2, a flaw in it, not
+in the kernel. Then the adapter reset (base's first reset failed and its
+retry worked, as K286) and `bth` started; both devices back within about
+1 s of their links, by the owner. Not explained, new with this build:
+`ng_btsocket_l2cap_data_input: No connected socket found ... state=5` at
+each of the K580's three reconnects (18:26, 18:36, 18:42), not at its
+pairing nor at any of its four reconnects earlier the same day on the
+previous build. State 5 is `NG_BTSOCKET_L2CAP_W4_ENC_CHANGE`
+(`ng_btsocket_l2cap.h`): a packet came for a socket still waiting for
+encryption and was dropped. The K580 worked each time.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
