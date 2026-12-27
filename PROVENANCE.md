@@ -5674,6 +5674,19 @@ Noticed for G2b: `paired` counts only an LE key. Tests: `classic_test`
 programs the install build had not rebuilt; the counts above come after
 `make clean` in the tests directory.
 
+#### K278. G2a on the laptop: the plan (2026-12-27)
+On `kernel.btupdate`, with K277's build. (0) As root,
+`tools/install-bth.sh` (only `bluetoothd` and `btctl` change, the old
+ones kept in `/var/backups/bth/`), then `service bth restart`; expected:
+no Classic warning in `daemon.log`, both HID devices back by themselves.
+From then on the adapter has Simple Pairing Mode on, which a Host may not
+turn off again (7.3.59): it lasts until the adapter is reset or loses
+power. (1) The UE BOOM 2 in pairing mode, `btctl scan` as the user for 20
+seconds; expected: the speaker listed as Classic, kind `headset` (its
+class, K276), with its name if it gives one; the mouse and keyboard
+working during the inquiry. (2) Both HID devices type and move. Device
+addresses are not recorded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
