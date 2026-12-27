@@ -288,6 +288,12 @@ done
 The `-m` path is absolute: `make -C` changes directory first, and a
 relative one would then point nowhere (K256).
 
+`make` compares file times to the second, so a file changed in the same
+second as its object was built is not rebuilt. Only a script is that
+quick: one that edits a file straight after a build, such as a test of a
+deliberate fault, removes that file's object first, or waits a second
+(K356).
+
 **To install it,** from there, as root:
 
 ```sh
