@@ -4889,6 +4889,69 @@ If it does not wake: hold the power button. The next boot is the normal
 kernel, where `bth` stops harmlessly (K244); `kernel.btupdate` is chosen
 again from the boot menu.
 
+#### K248. F2 on the laptop, step 1: the results (2026-12-27, Tested; a kernel fault, Read)
+Step (0) of K247: the owner restarted at 10:24 onto `kernel.btupdate`
+(`kern.bootfile` `/boot/kernel.btupdate/kernel`); `bluetoothd` started on
+`ubt0` at 10:25:25 under `bth`. Both devices connected when woken
+(10:26:48 the mouse, "KM BT5.0", `bthid0`; 10:26:54 the keyboard, "Logi
+K580 Keyboard", `bthid1`); the owner said the keyboard typed and the
+mouse moved.
+
+Before the suspend, 10:27:00: `kern.boottime` 1798329296.375558;
+`bluetoothd` pid 5604; under `bthid0`, `hidbus4` with `hms1`, `hkbd2`,
+`hcons1`, `hsctrl0`; under `bthid1`, `hidbus5` with `hkbd3`, `hcons2`,
+`hsctrl1`; `daemon.log` held only "started on ubt0" and the two
+"bthid: created" lines.
+
+Step (1). `acpiconf -s 3` at 10:27:54 (rc.suspend's "suspend at
+10:27:54"); the owner woke it with the power button; rc.resume's
+"resumed at 10:28:15". At 10:28:15 the USB bus detached `ubt0` and
+the laptop's other USB devices, and attached them again; `ubt0` at
+10:28:17, `ubt0hci` up by 10:28:29 (three `ng_hci_drv_rcvdata` "could
+not forward HCI ACL data packet" lines, state 0x1 then 0x5, before
+`bluetoothd` had attached). No `iwmbtfw` lines: the adapter kept its
+firmware. `bluetoothd` kept pid 5604 and logged, at 10:28:15, "le:
+device 2: ATT send failed: Broken pipe" and the same for device 1, and
+then nothing: no "set up again" or "has gone", no "is back", up to
+10:31. It sat in `kqread` with 0.04 s of CPU time in all. Neither device
+worked, the owner said. The input devices stayed under the same
+`bthid`s. `kern.boottime` after waking: 1798329306.194079, 9.82 s later,
+across about 21 s asleep by the log; this settles neither way K246 (2)'s
+question, and `ntpd` was restarted at 10:28:29. As K247 says, the test
+stopped here.
+
+The cause, read in S1a: the 5-second check (`daemon.c:709`) is a
+periodic `EVFILT_TIMER`, and the kernel parks one that expires while its
+process is stopped. In `filt_timerexpire_l()` (`kern_event.c:869` to
+881), if `P_SHOULDSTOP(p)`, the timer goes on `p->p_kqtim_stop` and its
+callout is not set again; only `kqtimer_proc_continue()` sets it again,
+called from `tdsendsignal()` for `SIGCONT` (`kern_sig.c:2577`) and from
+`ptrace` (`sys_process.c:883`). `stop_all_proc()` stops each process
+with `thread_single(p, SINGLE_ALLPROC)` (`kern_proc.c:3589`), which
+sets `P_STOPPED_SINGLE`, part of `P_STOPPED` and so of `P_SHOULDSTOP`
+(`sys/proc.h:852`, 853); `resume_all_proc()` ends it with
+`thread_single_end()` (3628) and never calls `kqtimer_proc_continue()`.
+So a check falling due between the two, here very likely while the USB
+devices were resuming, stops the timer until `bluetoothd` is sent
+`SIGCONT`. K246 (1) and (2) missed this: K31's `stop_all_proc()` was
+read, but not what it does to timers. The one-shot timer in `le.c:319`
+is not parked: `filt_timerexpire_l()` activates an `EV_ONESHOT` timer
+before the stopped check (`kern_event.c:843`).
+
+S1 already has the fix: commit `d36369e0f0f5`, "kern: restart process
+timers in resume_all_proc()", 2026-12-15, by Roger Pau Monné, reviewed
+by kib, PR 301530, "MFC after: 1 week", an ancestor of S1's commit. It
+calls `itimer_proc_continue()` and `kqtimer_proc_continue()` in
+`resume_all_proc()` (`kern_proc.c:3629` to 3635 in S1). Its message
+names the same fault, seen with `ntpd` after a Xen migration. It is not
+in S1a; 15.1 users have the fault until it is merged and released.
+
+Confirmed, on the owner's word, at 10:31:09: `kill -CONT 5604` as root.
+`bluetoothd` logged at once "ubt0 was set up again; attaching again"
+and "ubt0 is back", the parked check being overdue; the same pid, the
+same input devices under the same `bthid`s; the owner said both devices
+worked again. No addresses recorded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
