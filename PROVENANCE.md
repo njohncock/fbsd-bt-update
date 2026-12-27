@@ -4964,6 +4964,36 @@ runs `rc.resume` on waking (`/etc/devd.conf` line 98), after
 `resume_all_proc()`, so no timer can be parked again after it. Checked
 by `diff` and `sh -n`; not yet run by a resume.
 
+#### K250. F2 on the laptop, step 1 again: the results (2026-12-27, Tested)
+With K249's line in `/etc/rc.resume`. Before, 10:38:12: `kern.boottime`
+1798329305.364037 (0.83 s earlier than at 10:31, probably `ntpd`);
+`bluetoothd` pid 5604; the same input devices under each `bthid` as in
+K248; the owner said both devices worked.
+
+`acpiconf -s 3` at 10:38:35; woken by the power button; "resumed at
+10:39:00". At 10:39:00 `ubt0` detached and `bluetoothd` logged the two
+"ATT send failed: Broken pipe" lines of K248. 10:39:02, "ubt0 has gone;
+waiting for it", and `ubt0` attached again in the same second; no
+`iwmbtfw` lines. 10:39:14, the three `ng_hci_drv_rcvdata` lines of K248
+(state 0x1, then 0x5): `ubt0hci` was there, 12 s after the attach, as in
+K248 (10:28:17 to 10:28:29); that time is `rc.d/bluetooth`'s, not
+measured further. 10:39:17, "ubt0 is back", at the next check. After:
+pid 5604, the same `hidbus` and input devices under the same `bthid`s
+(O2), no other lines from `bluetoothd`; `kern.boottime`
+1798329323.225844, 17.86 s later, across about 25 s asleep by the log.
+The owner said both devices worked again, without pairing, and took
+"over 10 seconds" to come back.
+
+Not shown: that the line was needed this time. `rc.resume` does not log
+the `pkill`, and the check may not have fallen due while processes were
+stopped. A suspend after which `bluetoothd` logs neither "has gone" nor
+"set up again" would show the line failing.
+
+From "resumed at" to "is back", 17 s: 2 s until `ubt0` returned, 12 s
+until its graph was ready, 3 s until the check. Only the last is
+`bluetoothd`'s, at most 5 s (D107); settings.md's optional `devd` rule
+(D134) would remove it, not the rest. No addresses recorded.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
