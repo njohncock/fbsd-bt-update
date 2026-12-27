@@ -669,12 +669,15 @@ on_changed(void *arg, uint16_t start __unused, uint16_t end __unused)
 		rediscover(h);
 }
 
-/* The watch's own write: a device that refuses it still works. */
+/*
+ * The end of a procedure not waited for (task S1, D198): the Service
+ * Changed and Battery Level CCC writes.  A device that refuses one still
+ * works, and a closed link ends the connection anyway.  It may end after
+ * ready(), even after rediscover(), so it never touches the count.
+ */
 static void
-on_sc_done(void *arg, int error)
+on_late_done(void *arg __unused, int error __unused)
 {
-
-	done(arg, error < 0 ? error : 0);
 }
 
 /* GSS 3.30: one uint8, 0 to 100; other values are reserved. */
@@ -691,9 +694,9 @@ on_bat_read(void *arg, int error, const uint8_t *v, size_t len)
 {
 	struct hogp *h = arg;
 
+	/* Not waited for either: no done() (task S1) */
 	if (error == 0)
 		battery_value(h, v, len);
-	done(h, error < 0 ? error : 0);
 }
 
 static void
@@ -706,7 +709,8 @@ on_bat_notify(void *arg, uint16_t handle __unused, const uint8_t *v,
 
 /*
  * The Battery Level, read at every setup, from the cache too, and
- * notified if the device can (BAS 3.1.1).
+ * notified if the device can (BAS 3.1.1).  Not counted: see
+ * start_notifications().
  */
 static void
 start_battery(struct hogp *h)
@@ -715,21 +719,24 @@ start_battery(struct hogp *h)
 	if (h->bat_vh == 0 || h->ops->battery == NULL)
 		return;
 	if (h->bat_props & GATT_PROP_READ)
-		START(h, gatt_read(h->gc, h->bat_vh, on_bat_read, h));
+		(void)gatt_read(h->gc, h->bat_vh, on_bat_read, h);
 	if ((h->bat_props & GATT_PROP_NOTIFY) && h->bat_cccd != 0 &&
-	    h->bat_sub == NULL) {
-		h->pending++;
+	    h->bat_sub == NULL)
 		h->bat_sub = gatt_subscribe(h->gc, h->bat_vh, h->bat_cccd,
-		    GATT_CCC_NOTIFY, on_bat_notify, h, on_bat_done, h);
-		if (h->bat_sub == NULL)
-			h->pending--;
-	}
+		    GATT_CCC_NOTIFY, on_bat_notify, h, on_late_done, h);
 }
 
 /*
  * Enable the Input Reports of every service that has a Report Map.  A
  * service without one, or without an Input Report, is left out, and the
  * device is used if any service is left.
+ *
+ * Then the Service Changed watch and the battery, queued after the Input
+ * Reports and not counted, so that ready() waits only for the Input
+ * Reports: ATT has one request outstanding at a time (Core Vol 3 Part F
+ * 3.3.2), and each would cost a round trip (task S1, D198).  The watch is
+ * still in place before any answer can arrive, since nothing is received
+ * until this returns.
  */
 static void
 start_notifications(struct hogp *h)
@@ -738,14 +745,6 @@ start_notifications(struct hogp *h)
 	struct hhid *hid;
 	int i, usable = 0;
 
-	if (h->sc_vh != 0 && h->sc_cccd != 0 && h->sc_sub == NULL) {
-		h->pending++;
-		h->sc_sub = gatt_watch_changed(h->gc, h->sc_vh, h->sc_cccd,
-		    on_changed, h, on_sc_done, h);
-		if (h->sc_sub == NULL)
-			h->pending--;
-	}
-	start_battery(h);
 	for (i = 0; i < h->nhids; i++)
 		h->hids[i].info.ninput = h->hids[i].info.noutput =
 		    h->hids[i].info.usable = 0;
@@ -771,6 +770,10 @@ start_notifications(struct hogp *h)
 				h->error = GATT_ERR_CLOSED;
 		}
 	}
+	if (h->sc_vh != 0 && h->sc_cccd != 0 && h->sc_sub == NULL)
+		h->sc_sub = gatt_watch_changed(h->gc, h->sc_vh, h->sc_cccd,
+		    on_changed, h, on_late_done, h);
+	start_battery(h);
 	if (!usable && h->error == 0)
 		h->error = HOGP_ERR_NO_REPORTS;
 }

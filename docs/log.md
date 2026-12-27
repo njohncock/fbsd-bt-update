@@ -5384,6 +5384,56 @@ dropped and "Data before encryption dropped" did not appear; the race
 behind K316's line did not happen on this connection. The K580 typed
 again. The level was set back to 3. The new line is still not seen.
 
+#### K349. S1: the battery and Service Changed after ready (2026-12-27, Tested on simulated devices)
+Task S1 (D198, D199). `hogp.c`: `start_notifications()` subscribes the
+Input Reports first, counted in `pending` as before, then calls
+`gatt_watch_changed()` and `start_battery()`, which are no longer
+counted: the Battery Level read and both CCC writes end in their own
+callbacks (`on_late_done()`, and `on_bat_read()` without `done()`), which
+never touch the count, since they may end after `ready`, even after
+`rediscover()`. A battery value is still passed on. Before, a failure to
+queue the battery read set `GATT_ERR_CLOSED`; now it is ignored, as a
+failed battery or Service Changed subscription already was. Changed from
+the plan as first written: the Service Changed watch cannot be both
+registered before and queued after the Input Reports, since one call does
+both; called right after them, it is still registered before any answer
+can arrive, since sending delivers nothing. docs/tasks.md corrected.
+`hogp_free()` is called only just before `gatt_free()`, which calls back
+nobody, so a late end cannot reach a freed `hogp`. Tests: `hogp_test`
+records the answered requests and battery values at the first `ready`:
+`cache_used` 4 of its 7 requests (the Input Reports), `cache_hash` 5 of
+8, `battery_read` no battery value yet; the new `late_after_rediscover`
+sends a Service Changed indication from the simulated device just after
+`ready`, while the three procedures wait, and checks that discovery runs
+again to one more `ready`, without error, with 4 usable Input Reports,
+the battery read and a report passed on. `le_test:hid_drops` dropped the
+link after every request of a full setup, expecting only DISCONNECTED;
+now it finds the answers until HID_SERVICE (the full count less 3) and
+drops after each of those. Built with `WARNS=6` from clean, no warnings:
+`kyua test` 325 of 326, `sandbox_test:drop` skipped (needs root); the
+same under ASan and UBSan as K161, no sanitizer report. Three deliberate
+faults, one at a time, each caught: a late battery read calling `done()`
+(`late_after_rediscover`), the Service Changed write counted again
+(`cache_used`, `cache_hash`, `late_after_rediscover`), the battery read
+counted again (`battery_read`, `cache_used`). Found while doing so: a
+rebuild within the same second as an edit was not made, since `make`
+compares times to the second, so each fault was built after removing the
+objects. `bluetoothd` built with settings.md's command, no warnings:
+SHA-256 begins `74a3fc0ab54e1057`. Not run on the laptop yet.
+
+#### K350. S1 on the laptop: the plan (2026-12-27, Plan)
+Written down, committed and pushed before anything starts. The laptop is
+on `kernel.btupdate` with the mouse and K580 connected; K348's times, from
+that boot, are the comparison (mouse 473 ms, K580 653 ms to read the HID
+services). Each root step asked first. (0) As root, `tools/install-bth.sh`
+(only `bluetoothd` changes, from `bad1971a0d278420` to `74a3fc0ab54e1057`,
+the old one kept in `/var/backups/bth/`), then `service bth restart`; both
+devices reconnect. (1) The owner turns each device off and on, a few times
+each; the "usable ... HID services read in" lines are read from
+`/var/log/messages`. (2) `btctl devices` shows the K580's battery; typing
+and the mouse work. To go back: `/var/backups/bth/bluetoothd` reinstalled,
+then `service bth restart`.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

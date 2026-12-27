@@ -53,6 +53,8 @@ static struct {
 	int		npackets;
 	int		index;		/* the last report's service */
 	int		nbattery, battery;	/* task F6a */
+	int		requests_at_ready;	/* task S1 */
+	int		nbattery_at_ready;
 } R;
 
 static const struct gatt_ops gops = { simdev_send, NULL };
@@ -63,6 +65,10 @@ on_ready(void *arg __unused, int error)
 
 	R.ready++;
 	R.error = error;
+	if (R.ready == 1) {		/* the first setup's */
+		R.requests_at_ready = S.requests;
+		R.nbattery_at_ready = R.nbattery;
+	}
 }
 
 static void
@@ -599,6 +605,8 @@ ATF_TC_BODY(cache_used, tc)
 	 * battery: its read, refused, and its CCC write (task F6a).
 	 */
 	ATF_CHECK_EQ(7, S.requests);
+	/* Ready once the 4 Input Reports are written (task S1) */
+	ATF_CHECK_EQ(4, R.requests_at_ready);
 	for (i = 0; i < 4; i++)
 		ATF_CHECK_EQ(GATT_CCC_NOTIFY,
 		    le16dec(S.db[h_cccd[i] - 1].value));
@@ -636,6 +644,7 @@ ATF_TC_BODY(cache_hash, tc)
 	ATF_CHECK_EQ_MSG(0, R.error, "error %d, phase %s", R.error, hogp_phase(hp));
 	ATF_CHECK(!hogp_discovered(hp));
 	ATF_CHECK_EQ(8, S.requests);		/* with the battery's two */
+	ATF_CHECK_EQ(5, R.requests_at_ready);	/* the hash and 4 (S1) */
 	end_conn();
 	/* Another hash: discovered instead, once ready */
 	set_hash(0x22);
@@ -840,6 +849,7 @@ ATF_TC_BODY(battery_read, tc)
 	setup();
 	ATF_REQUIRE_EQ(1, R.ready);
 	ATF_CHECK_EQ(0, R.error);
+	ATF_CHECK_EQ(0, R.nbattery_at_ready);	/* read after ready (S1) */
 	ATF_CHECK_EQ(1, R.nbattery);
 	ATF_CHECK_EQ(85, R.battery);
 	/* BAS 3.1.1: notifications turned on, and followed */
@@ -942,12 +952,62 @@ ATF_TC_BODY(battery_cached, tc)
 	end_conn();
 }
 
+/*
+ * Task S1: the Service Changed and battery procedures end after ready().
+ * A Service Changed indication just after ready() starts discovery again
+ * while they are outstanding; their late ends leave the new setup alone.
+ */
+static int	sc_sent;
+
+static void
+sc_after_ready(uint8_t *r __unused, size_t *n __unused)
+{
+
+	if (R.ready == 1 && !sc_sent) {
+		sc_sent = 1;
+		indicate(sc_handle(), "\x01\x00\xff\xff", 4);
+	}
+}
+
+ATF_TC_WITHOUT_HEAD(late_after_rediscover);
+ATF_TC_BODY(late_after_rediscover, tc)
+{
+	const struct hogp_service *svc;
+	uint16_t bh;
+
+	simmouse();
+	ATF_REQUIRE((bh = battery_handle()) != 0);
+	simdev_find(bh)->read_error = 0;
+	discover_and_keep();
+	sc_sent = 0;
+	S.corrupt = sc_after_ready;
+	ATF_REQUIRE_EQ(0, start_cached());
+	simdev_run(gc);
+	S.corrupt = NULL;
+	ATF_REQUIRE(sc_sent);
+	ATF_CHECK_EQ(4, R.requests_at_ready);
+	/* Found again and ready again, once, as after any Service Changed */
+	ATF_CHECK_EQ(2, R.ready);
+	ATF_CHECK_EQ_MSG(0, R.error, "error %d, phase %s", R.error,
+	    hogp_phase(hp));
+	ATF_CHECK(hogp_discovered(hp));
+	ATF_REQUIRE((svc = hogp_service(hp, 0)) != NULL);
+	ATF_CHECK(svc->usable);
+	ATF_CHECK_EQ(4, svc->ninput);
+	ATF_CHECK(R.nbattery >= 1);
+	ATF_CHECK_EQ(85, R.battery);
+	notify(h_report[1], "\x01\x02\x00\x03\x00\x00\x00", 7);
+	ATF_CHECK_EQ(1, R.npackets);
+	end_conn();
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, battery_read);
 	ATF_TP_ADD_TC(tp, battery_read_refused);
 	ATF_TP_ADD_TC(tp, battery_odd);
 	ATF_TP_ADD_TC(tp, battery_cached);
+	ATF_TP_ADD_TC(tp, late_after_rediscover);
 
 	ATF_TP_ADD_TC(tp, setup_mouse);
 	ATF_TP_ADD_TC(tp, input_packets);

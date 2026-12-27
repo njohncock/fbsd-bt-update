@@ -2758,14 +2758,25 @@ ATF_TC_BODY(hid_drops, tc)
 {
 	static const uint8_t move[3] = { 1, 2, 3 };
 	struct le *l;
-	int full, k;
+	int full, ready, k;
 
 	simmouse();
 	l = secured_mouse();
 	gatt_pump(l, -1);
 	full = nanswered;
 	le_free(l);
-	for (k = 0; k < full; k++) {
+	/*
+	 * The setup is the answers until HID_SERVICE: the Service Changed
+	 * and battery writes and the battery read come after it (task S1).
+	 */
+	simmouse();
+	l = secured_mouse();
+	for (ready = 0; ready < full && ev_next == nevs; )
+		gatt_pump(l, ++ready);
+	ATF_REQUIRE(ev_next < nevs);
+	ATF_CHECK_EQ(full - 3, ready);
+	le_free(l);
+	for (k = 0; k < ready; k++) {
 		simmouse();
 		l = secured_mouse();
 		gatt_pump(l, k);
