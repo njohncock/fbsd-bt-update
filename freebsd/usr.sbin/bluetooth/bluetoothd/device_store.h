@@ -167,6 +167,22 @@ void	device_store_file(const uint8_t id[DEVICE_STORE_ID_SIZE],
  */
 int	device_store_save(int dirfd, const struct device_store_device *d);
 
+/*
+ * A device's GATT cache, "<id>.cache" (store.md section 5): bytes from
+ * the engine, not looked into here.  Saved as a device file is; deleted,
+ * 0 also if there was none; read only as store.md section 4 says, into
+ * buf of size bytes: its length, or -1 with errno ENOENT (none), EPERM
+ * (not ours, logged) or EFBIG (empty or longer than size: deleted, as a
+ * damaged cache is, and logged).
+ */
+#define	DEVICE_STORE_CACHE_MAX	65536	/* store.md, section 4 */
+
+int	device_store_cache_save(int dirfd,
+	    const uint8_t id[DEVICE_STORE_ID_SIZE], const uint8_t *cache,
+	    size_t len);
+int	device_store_cache_delete(int dirfd,
+	    const uint8_t id[DEVICE_STORE_ID_SIZE]);
+
 /* Delete a device's files; 0 if none are left, or -1 with errno. */
 int	device_store_forget(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE]);
 
@@ -183,6 +199,9 @@ typedef void	device_store_log_cb(void *arg, const char *file,
 		    const char *what);
 
 int	device_store_load(int dirfd, uid_t uid, device_store_found_cb *found,
+	    device_store_log_cb *log, void *arg);
+ssize_t	device_store_cache_load(int dirfd, uid_t uid,
+	    const uint8_t id[DEVICE_STORE_ID_SIZE], uint8_t *buf, size_t size,
 	    device_store_log_cb *log, void *arg);
 
 /*

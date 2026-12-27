@@ -766,7 +766,7 @@ int
 device_store_forget(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE])
 {
 	static const char *const suffixes[] = {
-		".cache", ".device.tmp", ".device"
+		".cache.tmp", ".cache", ".device.tmp", ".device"
 	};
 	char name[DEVICE_STORE_NAME_SIZE];
 	size_t i;
@@ -777,6 +777,34 @@ device_store_forget(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE])
 			return (-1);
 	}
 	return (fsync(dirfd));
+}
+
+/* --- The GATT cache (store.md section 5, task F4b) --- */
+
+int
+device_store_cache_save(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE],
+    const uint8_t *cache, size_t len)
+{
+	char tmp[DEVICE_STORE_NAME_SIZE], name[DEVICE_STORE_NAME_SIZE];
+
+	if (len == 0 || len > DEVICE_STORE_CACHE_MAX) {
+		errno = EINVAL;
+		return (-1);
+	}
+	device_store_file(id, ".cache.tmp", tmp);
+	device_store_file(id, ".cache", name);
+	return (save_text(dirfd, tmp, name, (const char *)cache, (int)len));
+}
+
+int
+device_store_cache_delete(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE])
+{
+	char name[DEVICE_STORE_NAME_SIZE];
+
+	device_store_file(id, ".cache", name);
+	if (unlinkat(dirfd, name, 0) != 0)
+		return (errno == ENOENT ? 0 : -1);
+	return (0);
 }
 
 /* --- Reading a directory --- */
@@ -939,7 +967,8 @@ device_store_load(int dirfd, uid_t uid, device_store_found_cb *found,
 	}
 	rewinddir(dir);
 	while ((e = readdir(dir)) != NULL) {
-		if (our_name(e->d_name, ".device.tmp", id)) {
+		if (our_name(e->d_name, ".device.tmp", id) ||
+		    our_name(e->d_name, ".cache.tmp", id)) {
 			/* Never finished (section 3), so never confirmed */
 			if (unlinkat(dirfd, e->d_name, 0) == 0)
 				LOG(e->d_name, "unfinished, deleted");
@@ -1125,4 +1154,47 @@ device_store_adapter_load(int dirfd, uid_t uid, struct device_store_adapter *a,
 	if (r != 0)
 		put_aside(dirfd, DEVICE_STORE_ADAPTER_FILE, why, log, arg);
 	return (0);
+}
+
+/* read_ours() leaves errno as it was when it logs: whether it did. */
+struct cache_log {
+	device_store_log_cb	*log;
+	void			*arg;
+	int			 logged;
+};
+
+static void
+cache_log(void *arg, const char *file, const char *what)
+{
+	struct cache_log *c = arg;
+
+	c->logged = 1;
+	if (c->log != NULL)
+		c->log(c->arg, file, what);
+}
+
+ssize_t
+device_store_cache_load(int dirfd, uid_t uid,
+    const uint8_t id[DEVICE_STORE_ID_SIZE], uint8_t *buf, size_t size,
+    device_store_log_cb *log, void *arg)
+{
+	struct cache_log c = { log, arg, 0 };
+	char name[DEVICE_STORE_NAME_SIZE];
+	struct stat st;
+	ssize_t n;
+
+	device_store_file(id, ".cache", name);
+	if ((n = read_ours(dirfd, uid, name, (char *)buf, size, &st,
+	    cache_log, &c)) < 0) {
+		errno = c.logged ? EPERM : ENOENT;
+		return (-1);
+	}
+	/* store.md section 4: a damaged cache is deleted */
+	if (n == 0 || st.st_size > (off_t)size || st.st_size != n) {
+		if (unlinkat(dirfd, name, 0) == 0)
+			LOG(name, "damaged, deleted");
+		errno = EFBIG;
+		return (-1);
+	}
+	return (n);
 }

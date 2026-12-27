@@ -130,15 +130,22 @@ the device has one.
 | Device | May the cache be used? |
 | --- | --- |
 | Paired | Yes, until the device says that its services changed |
-| Known but not paired | Only after reading the Database Hash and finding it equal |
+| Known but not paired | Only after reading the Database Hash and finding it equal. *Not made yet: only paired devices are reconnected, so only they have a cache (D146, D147).* |
 | Not paired, and has no hash | No |
+
+It is saved as a device file is (section 3), through `<id>.cache.tmp`. The
+engine's format starts with a version and ends with a checksum, and anything
+it does not accept is deleted and the layout read again. It is also deleted
+when the device is paired again, since a new bond may mean the device was
+reset (D147).
 
 **The hash does not cover everything.** It leaves out the *contents* of the
 HID descriptor, and the entries that give each report its number and type
 (K54). A mouse with new firmware could therefore keep its hash and speak
 differently. So the engine starts at once from the cache, and once after each
-start of `bluetoothd` it reads the descriptor and report list again in the
-background. If they differ, the input device is made again.
+start of `bluetoothd`, and each time the adapter comes back, it reads the
+descriptor and report list again after the device is usable. If they differ,
+the device's layout is read again and its input device made again.
 
 ## 6. Changes
 

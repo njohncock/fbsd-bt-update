@@ -52,6 +52,7 @@
 #include "device_store.h"
 #include "fake_le.h"
 #include "hid.h"
+#include "le.h"
 
 #define	DIR_NAME	"001122aabbcc"	/* fake_le.c's adapter */
 #define	EVENTS_MAX	512
@@ -1589,6 +1590,116 @@ pair_one(uint32_t req, const uint8_t id[DAEMON_ID_SIZE], bool code)
  * without a code is warned of; with one, or a mouse, or a device that
  * advertised nothing, is not.  The advertised kind is saved.
  */
+/* A cache file in the adapter's directory, as the daemon would save it. */
+static void
+put_cache(const uint8_t *id, const char *text, mode_t mode)
+{
+	char name[DEVICE_STORE_NAME_SIZE], path[64 + DEVICE_STORE_NAME_SIZE];
+	int fd;
+
+	if (mkdir(DIR_NAME, 0700) != 0)
+		ATF_REQUIRE_EQ(EEXIST, errno);
+	device_store_file(id, ".cache", name);
+	(void)snprintf(path, sizeof(path), "%s/%s", DIR_NAME, name);
+	ATF_REQUIRE((fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, mode)) >=
+	    0);
+	ATF_REQUIRE(fchmod(fd, mode) == 0);
+	ATF_REQUIRE_EQ((ssize_t)strlen(text), write(fd, text, strlen(text)));
+	close(fd);
+}
+
+/* The cache file's bytes as a string, "" if there is none. */
+static const char *
+got_cache(const uint8_t *id)
+{
+	static char buf[64];
+	char name[DEVICE_STORE_NAME_SIZE];
+	ssize_t n;
+	int fd;
+
+	device_store_file(id, ".cache", name);
+	if ((fd = openat(dirfd_, name, O_RDONLY)) < 0)
+		return ("");
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	buf[n > 0 ? n : 0] = '\0';
+	return (buf);
+}
+
+static const char *
+fake_cache(uint32_t dev)
+{
+	static char buf[ENGINE_CACHE_MAX + 1];
+	size_t n;
+
+	n = le_cache_get(NULL, dev, (uint8_t *)buf);
+	buf[n] = '\0';
+	return (buf);
+}
+
+/*
+ * Task F4b (D147): the caches of paired devices given to each new engine;
+ * saved and deleted as the engine says; deleted by forget and by pairing
+ * again; others, and damaged files, not given.
+ */
+ATF_TC_WITHOUT_HEAD(gatt_cache);
+ATF_TC_BODY(gatt_cache, tc)
+{
+	struct device_store_device a, b, c;
+	uint8_t id[DAEMON_ID_SIZE];
+	uint32_t n;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	mkrec(&b, 0xb1, false, false, "Unpaired");
+	mkrec(&c, 0xc1, true, true, "Damaged");
+	preload(&a);
+	preload(&b);
+	preload(&c);
+	put_cache(a.id, "first", 0600);
+	put_cache(b.id, "other", 0600);
+	put_cache(c.id, "", 0600);
+	start();
+	n = num_of(0xa1);
+	ATF_CHECK_EQ(1, fake.ncache_set);
+	ATF_CHECK_STREQ("first", fake_cache(n));
+	ATF_CHECK_STREQ("", fake_cache(num_of(0xc1)));
+	ATF_CHECK_STREQ("", got_cache(c.id));	/* deleted */
+	ATF_CHECK_STREQ("other", got_cache(b.id));	/* left */
+	/* Made anew by the engine: saved */
+	(void)le_cache_set(NULL, n, (const uint8_t *)"second", 6);
+	ev(ENGINE_CACHE, n);
+	run();
+	ATF_CHECK_STREQ("second", got_cache(a.id));
+	/* Dropped by the engine: deleted */
+	(void)le_cache_set(NULL, n, NULL, 0);
+	ev(ENGINE_CACHE, n);
+	run();
+	ATF_CHECK_STREQ("", got_cache(a.id));
+	/* Forgotten: the file and the engine's copy */
+	(void)le_cache_set(NULL, n, (const uint8_t *)"third", 5);
+	ev(ENGINE_CACHE, n);
+	run();
+	ATF_CHECK_STREQ("third", got_cache(a.id));
+	ATF_CHECK_EQ(0, daemon_forget(D, 30, a.id));
+	run();
+	ATF_CHECK_STREQ("", got_cache(a.id));
+	ATF_CHECK_STREQ("", fake_cache(n));
+	iE = nE;		/* the device removed: seen elsewhere */
+	/* Paired again: a cache under the same ID goes */
+	find_app(0x61, true, 0x03c2, id);
+	put_cache(id, "stale", 0600);
+	ATF_CHECK_STREQ("stale", got_cache(id));
+	ATF_CHECK_EQ(DAEMON_W_NONE, pair_one(31, id, false));
+	ATF_CHECK_STREQ("", got_cache(id));
+	stop();
+	/* Open to others: not used, left alone */
+	put_cache(c.id, "open", 0644);
+	start();
+	ATF_CHECK_STREQ("", fake_cache(num_of(0xc1)));
+	ATF_CHECK_STREQ("open", got_cache(c.id));
+	stop();
+}
+
 ATF_TC_WITHOUT_HEAD(pair_kind);
 ATF_TC_BODY(pair_kind, tc)
 {
@@ -2827,6 +2938,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, hid_release_refused);
 	ATF_TP_ADD_TC(tp, hid_abilities);
 	ATF_TP_ADD_TC(tp, pair_kind);
+	ATF_TP_ADD_TC(tp, gatt_cache);
 	ATF_TP_ADD_TC(tp, ready_time);
 	ATF_TP_ADD_TC(tp, adapter_waits);
 	ATF_TP_ADD_TC(tp, adapter_gone);

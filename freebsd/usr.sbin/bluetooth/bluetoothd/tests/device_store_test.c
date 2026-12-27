@@ -920,6 +920,76 @@ ATF_TC_BODY(load_temporary, tc)
 	close(dirfd);
 }
 
+/*
+ * The GATT cache (task F4b): saved and read back as bytes; read only as
+ * section 4 says; an empty or too long one deleted; an unfinished one
+ * deleted by a load; all of it deleted by forget.
+ */
+ATF_TC_WITHOUT_HEAD(cache_files);
+ATF_TC_BODY(cache_files, tc)
+{
+	static uint8_t big[DEVICE_STORE_CACHE_MAX + 1], buf[64];
+	struct device_store_device a;
+	char na[DEVICE_STORE_NAME_SIZE], nc[DEVICE_STORE_NAME_SIZE];
+	char tmp[DEVICE_STORE_NAME_SIZE];
+	int dirfd;
+
+	dirfd = fresh_dir();
+	le_device(&a);
+	saved(dirfd, &a, na);
+	device_store_file(a.id, ".cache", nc);
+	memset(&L, 0, sizeof(L));
+	ATF_CHECK_EQ(-1, device_store_cache_load(dirfd, getuid(), a.id, buf,
+	    sizeof(buf), on_log, NULL));
+	ATF_CHECK_EQ(ENOENT, errno);
+	ATF_CHECK_EQ(0, device_store_cache_save(dirfd, a.id,
+	    (const uint8_t *)"\0\1cache", 7));
+	ATF_CHECK_EQ(7, device_store_cache_load(dirfd, getuid(), a.id, buf,
+	    sizeof(buf), on_log, NULL));
+	ATF_CHECK(memcmp(buf, "\0\1cache", 7) == 0);
+	/* Longer than the buffer given: damaged, deleted */
+	ATF_CHECK_EQ(-1, device_store_cache_load(dirfd, getuid(), a.id, buf,
+	    4, on_log, NULL));
+	ATF_CHECK_EQ(EFBIG, errno);
+	ATF_CHECK(!exists(dirfd, nc));
+	ATF_CHECK(logged(nc));
+	/* Empty: the same */
+	put_file(dirfd, nc, "", 0, 0600);
+	ATF_CHECK_EQ(-1, device_store_cache_load(dirfd, getuid(), a.id, buf,
+	    sizeof(buf), on_log, NULL));
+	ATF_CHECK(!exists(dirfd, nc));
+	/* Open to others: not used, left alone */
+	put_file(dirfd, nc, "abc", 3, 0644);
+	ATF_CHECK_EQ(-1, device_store_cache_load(dirfd, getuid(), a.id, buf,
+	    sizeof(buf), on_log, NULL));
+	ATF_CHECK_EQ(EPERM, errno);
+	ATF_CHECK(exists(dirfd, nc));
+	/* Delete: also when there is none */
+	ATF_CHECK_EQ(0, device_store_cache_delete(dirfd, a.id));
+	ATF_CHECK(!exists(dirfd, nc));
+	ATF_CHECK_EQ(0, device_store_cache_delete(dirfd, a.id));
+	/* What cannot be saved */
+	ATF_CHECK_EQ(-1, device_store_cache_save(dirfd, a.id, big, 0));
+	ATF_CHECK_EQ(-1, device_store_cache_save(dirfd, a.id, big,
+	    sizeof(big)));
+	ATF_CHECK_EQ(EINVAL, errno);
+	ATF_CHECK_EQ(0, device_store_cache_save(dirfd, a.id, big,
+	    sizeof(big) - 1));
+	/* Unfinished: deleted by a load, which the cache does not disturb */
+	device_store_file(a.id, ".cache.tmp", tmp);
+	put_file(dirfd, tmp, "x", 1, 0600);
+	ATF_CHECK_EQ(1, load(dirfd, getuid()));
+	ATF_CHECK(!exists(dirfd, tmp));
+	ATF_CHECK(logged(tmp));
+	ATF_CHECK(exists(dirfd, nc));
+	/* Forget: the cache and an unfinished one too */
+	put_file(dirfd, tmp, "x", 1, 0600);
+	ATF_CHECK_EQ(0, device_store_forget(dirfd, a.id));
+	ATF_CHECK(!exists(dirfd, nc) && !exists(dirfd, tmp) &&
+	    !exists(dirfd, na));
+	close(dirfd);
+}
+
 /* Row 2: a damaged file is renamed to .damaged, the rest goes on */
 ATF_TC_WITHOUT_HEAD(load_damaged);
 ATF_TC_BODY(load_damaged, tc)
@@ -1475,6 +1545,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, forget);
 	ATF_TP_ADD_TC(tp, load_good_and_empty);
 	ATF_TP_ADD_TC(tp, load_temporary);
+	ATF_TP_ADD_TC(tp, cache_files);
 	ATF_TP_ADD_TC(tp, load_damaged);
 	ATF_TP_ADD_TC(tp, load_newer);
 	ATF_TP_ADD_TC(tp, load_owner_and_mode);

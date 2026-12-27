@@ -572,6 +572,48 @@ load_devices(struct daemon *d, const uint8_t addr[ENGINE_ADDR_SIZE])
 }
 
 /*
+ * GATT caches (store.md section 5, task F4b, D147): the engine keeps
+ * them while it runs, the store across runs.  Each new engine is given
+ * those of the paired devices.
+ */
+static void
+give_caches(struct daemon *d)
+{
+	static uint8_t buf[ENGINE_CACHE_MAX];
+	ssize_t n;
+	int i;
+
+	for (i = 0; i < DEVS_MAX; i++) {
+		struct dev *v = &d->devs[i];
+
+		if (!v->used || !v->known || !v->rec.ltk.have)
+			continue;
+		n = device_store_cache_load(d->dirfd, geteuid(), v->rec.id,
+		    buf, sizeof(buf), store_log, d);
+		if (n > 0 && le_cache_set(d->le, v->num, buf, (size_t)n) != 0)
+			log_msg(LOG_WARNING, "a GATT cache not used: %m");
+	}
+	explicit_bzero(buf, sizeof(buf));
+}
+
+/* The engine's cache of v changed: saved, or deleted if it has none. */
+static void
+cache_changed(struct daemon *d, struct dev *v)
+{
+	static uint8_t buf[ENGINE_CACHE_MAX];
+	size_t len;
+
+	if (!v->known || d->le == NULL || d->dirfd < 0)
+		return;
+	if ((len = le_cache_get(d->le, v->num, buf)) > 0) {
+		if (device_store_cache_save(d->dirfd, v->rec.id, buf,
+		    len) != 0)
+			log_msg(LOG_WARNING, "a GATT cache not saved: %m");
+	} else if (device_store_cache_delete(d->dirfd, v->rec.id) != 0)
+		log_msg(LOG_WARNING, "a GATT cache not deleted: %m");
+}
+
+/*
  * Attaches to the adapter's graph, as /etc/rc.d/bluetooth built it
  * (D103).  0, or an errno: ENXIO while there is no graph.
  */
@@ -606,6 +648,7 @@ attach(struct daemon *d)
 		    strerror(error));
 		goto fail;
 	}
+	give_caches(d);
 	(void)strlcpy(d->default_name, le_name(d->le),
 	    sizeof(d->default_name));
 	if (d->named || d->saved.name_len > 0) {
@@ -999,6 +1042,13 @@ save_paired(struct daemon *d, struct dev *v)
 		explicit_bzero(&r, sizeof(r));
 		return (error);
 	}
+	/* A new bond: the device may have been reset (D147). */
+	if (device_store_cache_delete(d->dirfd, r.id) != 0)
+		log_msg(LOG_WARNING, "a GATT cache not deleted: %m");
+	if (d->le != NULL) {
+		(void)le_cache_set(d->le, v->num, NULL, 0);
+		(void)le_cache_set(d->le, t->num, NULL, 0);
+	}
 	if (t != v) {
 		/* The link is v's: the record takes its number. */
 		t->num = v->num;
@@ -1357,6 +1407,9 @@ handle(struct daemon *d, const struct engine_event *ev)
 			hid_input(d->hid, v->num, ev->report.index,
 			    ev->report.data, ev->report.len);
 		break;
+	case ENGINE_CACHE:
+		cache_changed(d, v);
+		break;
 	default:
 		break;
 	}
@@ -1506,6 +1559,8 @@ daemon_forget(struct daemon *d, uint32_t req,
 		return (0);
 	}
 	hid_remove(d->hid, v->num);
+	if (d->le != NULL)
+		(void)le_cache_set(d->le, v->num, NULL, 0);
 	/* A forgotten device keeps no link (store.md, section 6). */
 	if (d->le == NULL)
 		;		/* no adapter, no link */

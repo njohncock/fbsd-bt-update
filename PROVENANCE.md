@@ -5437,6 +5437,28 @@ made again the same; taken away; bad arguments) and
 ASan and UBSan with no reports. The daemon does not yet save or give
 caches.
 
+#### K269. F4b, part 3: the cache in the daemon and the store (2026-12-27, Tested with the fake engine)
+As D147, on K268. `device_store.c`: `device_store_cache_save()` (as a
+device file is saved, through `<id>.cache.tmp`),
+`device_store_cache_load()` (read only as store.md section 4 says; empty
+or longer than the buffer deleted as damaged and logged) and
+`device_store_cache_delete()`; a load also deletes an unfinished
+`.cache.tmp`, and forget deletes it too. The limit stays store.md's 65536
+bytes; the engine's own is 8192. `daemon.c`: each new engine, at every
+attach, is given the caches of the paired devices; `ENGINE_CACHE` saves
+the engine's copy, or deletes the file when the engine has none; forget
+also drops the engine's copy; pairing again deletes the file and the
+engine's copies, as D147 says. store.md section 5 says this, and that
+the "known but not paired" row is not made. Found by the new test, not
+shipped: `read_ours()` leaves `errno` as it was when it refuses a file, so
+a refused cache after an earlier `ENOENT` read as "none"; the cache load
+now tells the two apart by whether it logged. Tests:
+`device_store_test:cache_files`, `daemon_test:gatt_cache` (given at
+start for paired devices only; damaged deleted; open to others left and
+not used; saved and deleted on `ENGINE_CACHE`; forget; paired again).
+243 of 244 pass, plain and under ASan and UBSan with no reports. Not yet
+run on the laptop.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
