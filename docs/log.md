@@ -5304,6 +5304,20 @@ the strings section itself was not compared. 324 of 325 plain and under
 ASan and UBSan, no report; `btctl`'s own tests 5 of 5. Laptop check
 next.
 
+#### K345. Q4, Q5 and Q6 on the laptop (2026-12-27, Tested)
+As D193, one check for the three; each root step asked first: `bth`
+stopped, `install-bth.sh` (`bluetoothd` SHA-256 begins
+`bad1971a0d278420`, as built; `btctl` `eee334851d5be387`, byte for byte
+the one installed at F6b2a, as Q6 changed nothing compiled), `service
+bluetooth restart ubt0` (failed once, then worked, as K286; the kernel's
+`HCI_Reset` timeout and the usual `could not forward` lines with it),
+`bth` started at 22:27:10, its start as before. The mouse was usable 761
+ms after its link came up, the K580 1026 ms, its `state=5` line as K316;
+the owner found both working. As the owner's user: `btctl devices` listed
+the three devices, the speaker marked `classic`; `btctl scan 5` printed
+seven lines; `btctl gatt list` on the K580 gave its layout, 45 lines,
+from GAP onwards.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
