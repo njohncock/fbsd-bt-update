@@ -5459,6 +5459,16 @@ not used; saved and deleted on `ENGINE_CACHE`; forget; paired again).
 243 of 244 pass, plain and under ASan and UBSan with no reports. Not yet
 run on the laptop.
 
+#### K270. F4b on the laptop: the plan (2026-12-27)
+On `kernel.btupdate`, with K269's build. (0) As root,
+`tools/install-bth.sh` and `service bth restart`: both links taken over,
+read fully once, their caches saved. (1) Three wakes for each device, as
+K264: "HID services read in" expected well under F4a's 1 s and 2.1 s
+(K265). (2) `service bth restart` again: the caches given from the files
+and checked once; both quick, no warnings. (3) As root, the K580's
+`.cache` deleted and `bth` restarted: read fully once, the file made
+again. Anything unexpected stops the test.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
