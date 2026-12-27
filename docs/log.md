@@ -5376,6 +5376,14 @@ therefore not seen; the line itself was not checked at level 4. The
 out-of-memory alerts in `ng_hci_ulpi.c` remain checked by reading only.
 The speaker was not tried.
 
+Then, asked first, `net.bluetooth.l2cap.sockets.seq.debug_level` was
+raised to 4 as root and the owner turned the K580 off and on. Its channel
+was closed and opened again (L2CA_Connect response, result 0), and the
+data that followed arrived on the connected channel, so nothing was
+dropped and "Data before encryption dropped" did not appear; the race
+behind K316's line did not happen on this connection. The K580 typed
+again. The level was set back to 3. The new line is still not seen.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
