@@ -5846,6 +5846,22 @@ On the laptop, each root step asked: `tools/install-bth.sh` (only
 Simple Pairing turned on", and `hccontrol read_scan_enable` 0x2
 afterwards; both HID devices back by themselves.
 
+#### K286. G2b1 on the laptop: the mode written after an adapter reset (2026-12-27, Tested)
+As K285, each root step asked except one. `tools/install-bth.sh`
+(`bluetoothd` 778a2cad8fae68e6, as built); `service bth restart` at
+14:16:31 (pid 85675): "Secure Simple Pairing is on in the adapter" (on
+since K284), no write; both HID devices back. `service bluetooth restart
+ubt0` at 14:16:45: base's script warned "Reset failed, retrying" once,
+the cause not known; `bluetoothd` logged "ubt0 was set up again;
+attaching again" at 14:16:46 and "ubt0 is back" at 14:16:51, then
+"Secure Simple Pairing turned on"; no failed command in the kernel log.
+`hccontrol read_scan_enable` then gave 0x2, page scan back as base left
+it; that read was run as root in the same command as the reset, without
+being asked for separately. The mouse (14:17:40) and the K580 (14:17:43)
+came back as fresh links, encrypted in 315 and 319 ms, both working (the
+owner). So K285 turns the mode on after a reset with base's page scan
+on, and puts the scan back.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
