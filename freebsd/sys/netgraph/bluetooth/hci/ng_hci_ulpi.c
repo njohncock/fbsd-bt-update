@@ -1656,8 +1656,12 @@ ng_hci_le_cancel(ng_hci_unit_p unit)
 	struct mbuf		*m = NULL;
 
 	MGETHDR(m, M_NOWAIT, MT_DATA);
-	if (m == NULL)
+	if (m == NULL) {
+		NG_HCI_ALERT(
+"%s: %s - no mbuf for LE Create Connection Cancel; a waiting request " \
+"waits for its timeout\n", __func__, NG_NODE_NAME(unit->node));
 		return;
+	}
 
 	m->m_pkthdr.len = m->m_len = sizeof(*hdr);
 	hdr = mtod(m, ng_hci_cmd_pkt_t *);
@@ -1702,11 +1706,18 @@ ng_hci_le_initiate(ng_hci_unit_p unit, int background)
 	if (oldest != NULL) {
 		if (ng_hci_le_send_create(unit, oldest) == 0)
 			oldest->flags &= ~NG_HCI_CON_LE_DEFERRED;
+		else
+			NG_HCI_ALERT(
+"%s: %s - no mbuf for LE Create Connection; the request waits for the " \
+"next LE event or its timeout\n", __func__, NG_NODE_NAME(unit->node));
 		return;
 	}
 
-	if (background && unit->le_autoconnect)
-		ng_hci_le_send_create(unit, NULL);
+	if (background && unit->le_autoconnect &&
+	    ng_hci_le_send_create(unit, NULL) != 0)
+		NG_HCI_ALERT(
+"%s: %s - no mbuf for the background LE Create Connection; auto-connect " \
+"waits for the next LE event\n", __func__, NG_NODE_NAME(unit->node));
 } /* ng_hci_le_initiate */
 
 /* NGM_HCI_NODE_SET_LE_AUTOCONNECT */

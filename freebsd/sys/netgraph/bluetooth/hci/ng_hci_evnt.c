@@ -505,50 +505,6 @@ le_con_unreadable(ng_hci_unit_p unit)
 	return (ENOBUFS);
 }
 
-static int le_con_done(ng_hci_unit_p, struct mbuf *,
-    const struct le_con_info *);
-
-static int le_connection_complete(ng_hci_unit_p unit, struct mbuf *event)
-{
-	ng_hci_le_connection_complete_ep	*ep = NULL;
-	struct le_con_info			 ci;
-
-	NG_HCI_M_PULLUP(event, sizeof(*ep));
-	if (event == NULL)
-		return (le_con_unreadable(unit));
-	ep = mtod(event, ng_hci_le_connection_complete_ep *);
-	ci.status = ep->status;
-	ci.handle = ep->handle;
-	ci.role = ep->role;
-	ci.address_type = ep->address_type;
-	bcopy(&ep->address, &ci.address, sizeof(ci.address));
-	return (le_con_done(unit, event, &ci));
-}
-
-/*
- * LE Enhanced Connection Complete [v1] (7.7.65.10): sent instead of LE
- * Connection Complete when both are unmasked, and the answer to LE
- * Extended Create Connection (7.8.66). Its Peer_Address_Type 0x02 and
- * 0x03 are a resolved private address, given as the identity address,
- * public or random (static); the private addresses are not used.
- */
-static int le_enh_connection_complete(ng_hci_unit_p unit, struct mbuf *event)
-{
-	ng_hci_le_enh_conn_compl_ep	*ep = NULL;
-	struct le_con_info		 ci;
-
-	NG_HCI_M_PULLUP(event, sizeof(*ep));
-	if (event == NULL)
-		return (le_con_unreadable(unit));
-	ep = mtod(event, ng_hci_le_enh_conn_compl_ep *);
-	ci.status = ep->status;
-	ci.handle = ep->connection_handle;
-	ci.role = ep->role;
-	ci.address_type = ep->peer_addr_type;
-	bcopy(&ep->peer_addr, &ci.address, sizeof(ci.address));
-	return (le_con_done(unit, event, &ci));
-}
-
 static int
 le_con_done(ng_hci_unit_p unit, struct mbuf *event,
     const struct le_con_info *ep)
@@ -584,7 +540,7 @@ le_con_done(ng_hci_unit_p unit, struct mbuf *event,
 	 * The background connection failed (other than by our cancel):
 	 * switch auto-connect off rather than retry at once, which a
 	 * controller failing the same way again would turn into a loop.
-	 * The user space that set it (hcsecd) sets it again on its next
+	 * The user space that set it (bluetoothd) sets it again on its next
 	 * check.
 	 */
 	if (background && ep->status != 0 &&
@@ -693,6 +649,47 @@ out:
 
 	return (error);
 
+}
+
+static int le_connection_complete(ng_hci_unit_p unit, struct mbuf *event)
+{
+	ng_hci_le_connection_complete_ep	*ep = NULL;
+	struct le_con_info			 ci;
+
+	NG_HCI_M_PULLUP(event, sizeof(*ep));
+	if (event == NULL)
+		return (le_con_unreadable(unit));
+	ep = mtod(event, ng_hci_le_connection_complete_ep *);
+	ci.status = ep->status;
+	ci.handle = ep->handle;
+	ci.role = ep->role;
+	ci.address_type = ep->address_type;
+	bcopy(&ep->address, &ci.address, sizeof(ci.address));
+	return (le_con_done(unit, event, &ci));
+}
+
+/*
+ * LE Enhanced Connection Complete [v1] (7.7.65.10): sent instead of LE
+ * Connection Complete when both are unmasked, and the answer to LE
+ * Extended Create Connection (7.8.66). Its Peer_Address_Type 0x02 and
+ * 0x03 are a resolved private address, given as the identity address,
+ * public or random (static); the private addresses are not used.
+ */
+static int le_enh_connection_complete(ng_hci_unit_p unit, struct mbuf *event)
+{
+	ng_hci_le_enh_conn_compl_ep	*ep = NULL;
+	struct le_con_info		 ci;
+
+	NG_HCI_M_PULLUP(event, sizeof(*ep));
+	if (event == NULL)
+		return (le_con_unreadable(unit));
+	ep = mtod(event, ng_hci_le_enh_conn_compl_ep *);
+	ci.status = ep->status;
+	ci.handle = ep->connection_handle;
+	ci.role = ep->role;
+	ci.address_type = ep->peer_addr_type;
+	bcopy(&ep->peer_addr, &ci.address, sizeof(ci.address));
+	return (le_con_done(unit, event, &ci));
 }
 
 static int le_connection_update(ng_hci_unit_p unit, struct mbuf *event)

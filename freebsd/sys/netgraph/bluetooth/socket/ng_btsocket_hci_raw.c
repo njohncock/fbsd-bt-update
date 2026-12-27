@@ -1376,7 +1376,10 @@ ng_btsocket_hci_raw_control(struct socket *so, u_long cmd, void *data,
 				&p->le_extended, sizeof(p->le_extended));
 		} break;
 
-	/* Not answered: a refusal (EBUSY) shows in the value read back. */
+	/*
+	 * Not answered: a refusal (EBUSY) shows in the value read back,
+	 * which bluetoothd reads after every set.
+	 */
 	case SIOC_HCI_RAW_NODE_SET_LE_EXTENDED: {
 		struct ng_btsocket_hci_raw_node_le_extended	*p =
 			(struct ng_btsocket_hci_raw_node_le_extended *) data;

@@ -1494,6 +1494,25 @@ ng_btsocket_l2cap_data_input(struct mbuf *m, hook_p hook)
 
 		mtx_lock(&pcb->pcb_mtx);
 
+		/*
+		 * A channel that asked for encryption waits for it before
+		 * taking data. A device may send some first, such as an ATT
+		 * notification as soon as the link is up: it is dropped,
+		 * which is expected, so it is not logged as an error.
+		 */
+		if (pcb->state == NG_BTSOCKET_L2CAP_W4_ENC_CHANGE) {
+			NG_BTSOCKET_L2CAP_INFO(
+"%s: Data before encryption dropped, src bdaddr=%x:%x:%x:%x:%x:%x, " \
+"dcid=%d\n",			__func__,
+				rt->src.b[5], rt->src.b[4], rt->src.b[3],
+				rt->src.b[2], rt->src.b[1], rt->src.b[0],
+				hdr->dcid);
+
+			mtx_unlock(&pcb->pcb_mtx);
+			mtx_unlock(&ng_btsocket_l2cap_sockets_mtx);
+			goto drop;
+		}
+
 		if (pcb->state != NG_BTSOCKET_L2CAP_OPEN) {
 			NG_BTSOCKET_L2CAP_ERR(
 "%s: No connected socket found, src bdaddr=%x:%x:%x:%x:%x:%x, dcid=%d, " \

@@ -5331,6 +5331,32 @@ their hooks, and the first was set inside the OpenSSL block though
 `WITHOUT_OPENSSL`: 12 programs, now with `classic_test` and
 `stack_test` (10 before the change), 235 of 235 pass.
 
+#### K347. Kernel review fixes and the quieter `state=5` message (2026-12-27, Compiled)
+A small fix (D179), agreed in the session after a read-only review of the
+kernel changes, with D195. `ng_hci_ulpi.c`: `ng_hci_le_cancel()` and
+`ng_hci_le_initiate()` log an alert when no mbuf can be had for LE Create
+Connection Cancel, a deferred LE Create Connection or the background one,
+saying what then waits; nothing else changes. `ng_hci_evnt.c`:
+`le_con_done()` moved above its two callers, its forward declaration
+removed, and a comment's "hcsecd" made "bluetoothd". The raw socket's
+`SET_LE_EXTENDED` comment says that `bluetoothd` reads the value back
+after every set; the ioctl still is not answered, since answering it needs
+a node reply and a new helper, an interface change gaining nothing today.
+`ng_btsocket_l2cap.c`: data on a channel waiting for encryption
+(`W4_ENC_CHANGE`) is still dropped, now logged at the info level as "Data
+before encryption dropped", hidden by default; other states keep the
+error. Built with `tools/build-modules.sh` against `../freebsd-src-15.1`,
+0 warnings. The disassembly of `ng_hci_evnt.o` and `ng_hci_cmds.o` is
+identical before and after (the object rebuilt after the edit);
+`ng_hci_ulpi.o` differs, as the new log lines must. The new strings are in
+`ng_hci.ko` (3) and `ng_btsocket.ko` (1). Found while planning, not
+changed: stock `ng_btsocket_hci_raw_send_sync_ngmsg()` sets EINVAL for a
+reply that does not match and then returns 0, so a GET ioctl can report
+success with the caller's buffer unchanged. The out-of-memory lines are
+checked by reading only. Next, the boot test of docs/testing.md section 6:
+`ng_hci.ko` and `ng_btsocket.ko` replaced in `/boot/kernel.btupdate`,
+the old ones kept beside them, then a restart into `kernel.btupdate`.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -5521,3 +5547,4 @@ for, and are proposals until the owner or a test changes them.
 | D192 | Task Q3 (review C1) done, by the owner (K340, K341): `hci_codes.h` holds what `ng_hci.h` lacks, each error code is defined once, `classic.c` uses `ng_hci.h`'s names, and the compiled code is unchanged. Left for later: adding the missing names to `ng_hci.h` itself, as a kernel change. |
 | D193 | Tasks Q4, Q5 and Q6 (review C2, C3 and C4) agreed by the owner, to be done one at a time in that order with one laptop check after all three. Q4 has two clock hooks, not the review's one, because the tests drive seconds and milliseconds separately; `btctl` keeps its own clock. Q6 leaves the key names as text. |
 | D194 | Tasks Q4, Q5 and Q6 (review C2, C3 and C4) done, by the owner, after the shared laptop check (K342 to K345): one clock module with two hooks, `client.c` dispatching through its table, and `client_proto.h` shared by `btctl` and the daemon. Left as agreed: `btctl` keeps its own clock; key names stay as text. |
+| D195 | The K580's `state=5` message: D176's "change nothing" reversed by the owner. Data that comes before encryption on a channel that asked for it is still dropped, logged at the info level, not as an error; done with the review's small kernel fixes as one small fix (K347). Decided by the owner | 3.7 | K316, K347, D176, D179 |
