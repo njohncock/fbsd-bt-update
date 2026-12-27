@@ -5585,6 +5585,44 @@ device" again; mouse 146 ms, K580 591 ms; both work, the owner says. Not
 seen on hardware: a device that changes its private address, as neither
 device does (D149); that rests on K273's simulated tests.
 
+#### K276. G1: Classic pairing and sound, the reading (2026-12-27, Read; Tested, read-only)
+As D152. Read in `refs/Core_v7.0.pdf`, Vol 4 Part E: 7.7.23 Link Key
+Request (0x17, BD_ADDR; answered by 7.1.10 Link Key Request Reply, OCF
+0x000B, or 7.1.11 Negative Reply, 0x000C, before the remote LMP
+timeout); 7.7.24 Link Key Notification (0x18, BD_ADDR, Link_Key, Key_Type:
+0x04 and 0x05 unauthenticated and authenticated from P-192, 0x07 and 0x08
+from P-256, the latter only with Secure Connections host support); 7.7.40
+IO Capability Request (0x31), 7.7.41 Response (0x32; IO_Capability 0x00
+to 0x03, Authentication_Requirements 0x00 to 0x05), 7.7.42 User
+Confirmation Request (0x33, a Numeric_Value up to 999999; a Host with no
+input and no output replies with the Reply), 7.7.43 User Passkey Request
+(0x34), 7.7.44 Remote OOB Data Request (0x35), 7.7.45 Simple Pairing
+Complete (0x36); 7.1.29 IO Capability Request Reply (OCF 0x002B), 7.1.30
+User Confirmation Request Reply (0x002C), 7.1.36 IO Capability Request
+Negative Reply (0x0034, never with reason 0x37); 7.3.59 Write Simple
+Pairing Mode (OCF 0x0056; disabled by default; a Host shall not disable
+it; before paging where pairing is intended); 7.3.1 Set Event Mask: the
+default is bits 0 to 44, so Extended Inquiry Result (bit 46) and the SSP
+events (bits 48 to 53) must be asked for; Link Key Request and
+Notification (22, 23) are in the default. Section locations for Inquiry
+(7.1.1), Create Connection (7.1.5), Remote Name Request (7.1.19) and the
+Extended Inquiry Result (7.7.38) noted for G2a. Read in this tree and S1a:
+`ng_hci_evnt.c:107-131` passes every SSP and link key event on unchanged,
+answering none; `rc.d/bluetooth` writes neither Simple Pairing Mode nor
+an event mask; `bluetoothd`'s mask (`le.c:90`) is the default plus LE
+Meta. Base's `lib/virtual_oss/bt` (BSD licence, Hans Petter Selasky and
+others, checked in `bt.c`'s header) finds the A2DP PSM by SDP
+(`bt.c:327`) and opens two L2CAP connections itself (`bt.c:497-542`),
+asking for no encryption; a speaker's own authentication arrives as a
+Link Key Request. `virtual_oss(8)`: `-P /dev/bluetooth/<address>`. On the
+laptop, as root, read-only, the owner agreeing: base `hccontrol` has no
+command to read Simple Pairing Mode, so it stays "off" by reading; one
+inquiry, only classes and names printed, found three audio/video devices:
+"Smart TV" (2c:04:14), "TV" (0c:24:3c) and one of class 24:04:04 that did
+not answer a Remote Name Request, taken to be the UE BOOM 2 (in pairing
+mode). A first try printed nothing: its class parsing failed and the
+scratch files were deleted.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -5746,6 +5784,7 @@ for, and are proposals until the owner or a test changes them.
 | D150 | F5b: controller-based resolution, (A), as K272 found the AX201 supports it and the kernel needs no change: the resolving list written inside the reconnect-list sequence, every entry in device privacy mode, our own address staying public; planned in full in docs/tasks.md | Phase 2b; checklists.md, private address box | K272, D149 |
 | D151 | Task F5b done, and with it F5, by the owner's decision on K273 to K275: the tests pass (248 of 249, plain and under ASan and UBSan); on the laptop resolution on for the K580, which reconnected after a wake and a restart in device privacy mode, and the mouse unaffected; the checklist's private address box ticked on simulated tests, as D149 allowed. Caveats: a changing private address never seen on hardware; the list size not read, and the list taken as empty until a device with an IRK needs it (K273) | Phase 2b; checklists.md, private address box | K272–K275, D149, D150 |
 | D152 | Phase 3 begins before Phase 2b's F6 to F8, which wait, by the owner's choice: a Classic speaker (UE BOOM 2, unpaired) is the first device. Track G: G1 finds out (no code), G2 the smallest Classic engine (inquiry, Just Works SSP, link keys saved and answered), G3 unmodified `virtual_oss` plays to it (roadmap 3.4, "Music First"). The letter C was taken by the first tasks. Also: the checklist box for waking without reading the GATT layout, met by K271, ticked now; it was missed at D148 | Phase 3, 1 and 2; 3.4 | D118, D133, D148 |
+| D153 | G2 split: G2a, `classic.c` as a second engine with its own raw HCI socket, the adapter set up for SSP and extended inquiry, and a Classic scan; G2b, Just Works SSP pairing with the owner's agreement and link keys saved and answered. Planned in full in docs/tasks.md | Phase 3, 1; 3.13 | K276, D152 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

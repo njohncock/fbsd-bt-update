@@ -430,6 +430,8 @@ Something that can be used day to day for LE devices.
 4. Read a non-HID BLE device through `btctl`, using only the generic GATT interface, to prove that the engine does not depend on HID.
 
 ### Phase 3: Classic Engine, Audio & Hardening
+Begun on 2026-12-27 with a Classic speaker, before Phase 2b's step 4 and the rest of its tasks (D152).
+
 A quick check on 2026-12-23 found nothing in the design that blocks Classic. Known points for this phase: the engine must check encryption itself (K56); devices call us, so we listen before connecting; the HID descriptor comes from SDP, which needs the small `libsdp` addition; and it is open whether headphones that call us need a listener while `virtual_oss` still makes its own connections.
 
 1. Implement the Classic engine: Inquiry, Link Key authentication, SSP with the pairing agent, legacy PIN pairing, Classic HID framing. First check the pending FreeBSD work on SSP noted by `fbsd-ble`. Show on hardware that the kernel accepts the SSP events (D118). Then dual-mode bonds and CTKD, which need both engines.
