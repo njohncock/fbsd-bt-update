@@ -45,10 +45,17 @@
 #include <dev/hid/bthid.h>
 
 #include "hid.h"
+#include "hid_release.h"
 #include "log.h"
 #include "priv.h"
 
 #define	SOURCE_USB	2	/* PnP ID Vendor ID Source, the USB-IF */
+
+/* The last input report of one report ID, for releasing (section 6). */
+struct last {
+	uint16_t	len;		/* 0: none yet */
+	uint8_t		data[ENGINE_HID_MAX];
+};
 
 enum state {
 	S_ATTACHING,		/* created; READY not yet read */
@@ -67,6 +74,9 @@ struct inst {
 	uint8_t		map[ENGINE_HID_MAX];
 	size_t		out_len;	/* the newest output report */
 	uint8_t		out[BTHID_MAX_REPORT];
+	bool		rel_ok;		/* the map passed hid_release_check() */
+	struct hid_release_info rel;
+	struct last	*last;		/* one for each of rel.input */
 };
 
 struct hid {
@@ -114,6 +124,7 @@ inst_close(struct inst *in)
 {
 	if (in->fd >= 0)
 		close(in->fd);	/* also leaves the kqueue */
+	free(in->last);
 	memset(in, 0, sizeof(*in));
 	in->fd = -1;
 }
@@ -253,6 +264,71 @@ create(struct hid *h, struct inst *in, const char *device_id,
 	return (0);
 }
 
+/*
+ * Whether held keys can be released for this map, and room for the last
+ * report of each input report ID.  If not, the device works as before
+ * and nothing is released (D141).
+ */
+static void
+release_setup(struct inst *in, const char *device_id)
+{
+	int error;
+
+	error = hid_release_check(in->map, in->map_len, &in->rel);
+	if (error == 0 && in->rel.ninput > 0 &&
+	    (in->last = calloc((size_t)in->rel.ninput,
+	    sizeof(*in->last))) == NULL)
+		error = ENOMEM;
+	if (error != 0) {
+		log_msg(LOG_WARNING, "bthid: %s: held keys will not be "
+		    "released: %s", device_id, error == EINVAL ?
+		    "Report Map not understood" : strerror(error));
+		return;
+	}
+	in->rel_ok = in->last != NULL;
+}
+
+/* Keeps a report as the last of its report ID. */
+static void
+release_keep(struct inst *in, const uint8_t *report, size_t len)
+{
+	uint8_t id;
+	int j;
+
+	if (!in->rel_ok || len > sizeof(in->last[0].data))
+		return;
+	id = in->rel.ids ? report[0] : 0;
+	for (j = 0; j < in->rel.ninput; j++)
+		if (in->rel.input[j] == id) {
+			memcpy(in->last[j].data, report, len);
+			in->last[j].len = (uint16_t)len;
+			return;
+		}
+}
+
+/* Writes what lets go of everything held (section 6). */
+static void
+release_all(struct inst *in)
+{
+	uint8_t out[ENGINE_HID_MAX];
+	struct last *l;
+	int j;
+
+	if (!in->rel_ok)
+		return;
+	for (j = 0; j < in->rel.ninput; j++) {
+		l = &in->last[j];
+		if (l->len == 0 || !hid_release_report(in->map, in->map_len,
+		    &in->rel, l->data, l->len, out))
+			continue;
+		if (write(in->fd, out, l->len) < 0) {
+			log_msg(LOG_WARNING, "bthid: release: %m");
+			return;
+		}
+		memcpy(l->data, out, l->len);
+	}
+}
+
 int
 hid_attach(struct hid *h, uint32_t dev, const char *device_id,
     const uint8_t *name, size_t name_len, const struct engine_hid_service *s)
@@ -304,6 +380,7 @@ hid_attach(struct hid *h, uint32_t dev, const char *device_id,
 		return (error);
 	}
 	in->used = true;
+	release_setup(in, device_id);
 	return (0);
 }
 
@@ -315,6 +392,7 @@ hid_input(struct hid *h, uint32_t dev, int index, const uint8_t *report,
 
 	if ((in = find(h, dev, index)) == NULL || len == 0)
 		return;
+	release_keep(in, report, len);
 	if (write(in->fd, report, len) >= 0)
 		return;
 	if (errno == ENXIO) {
@@ -333,8 +411,13 @@ hid_link_down(struct hid *h, uint32_t dev)
 		if (!h->inst[i].used || h->inst[i].dev != dev)
 			continue;
 		/* Dropped before READY: drivers may be wrong; make again. */
-		if (h->inst[i].state != S_READY ||
-		    set_link(&h->inst[i], false) != 0)
+		if (h->inst[i].state != S_READY) {
+			inst_close(&h->inst[i]);
+			continue;
+		}
+		if (h->inst[i].link)
+			release_all(&h->inst[i]);
+		if (set_link(&h->inst[i], false) != 0)
 			inst_close(&h->inst[i]);
 	}
 }

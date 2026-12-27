@@ -5072,6 +5072,58 @@ report IDs, or a variable item of more than 255 fields, cannot be laid
 out by `libusbhid`; what then is decided before the code. No fault in
 `libusbhid` is fixed here.
 
+#### K253. F3a, part 2: the code and its tests (2026-12-27, Tested; part of it Read)
+Read, adding to K252 (4): `hid_set_data()` (`data.c:82` to 118) runs its
+loop to `end = (hpos + hsize) / 8 - offs` inclusive, so for a field that
+ends on a byte boundary it reads and writes back the byte after the
+field, past the report if the field is its last; and for a byte-aligned
+32-bit field `end` is 4 and `mask >> (i*8)` shifts a 32-bit value by 32,
+undefined in C, which on amd64 shifts by 0 and clears that next byte.
+`hid_get_data()` reads the same extra byte (66, 67). So the new code
+uses `libusbhid` only to parse, and sets bits itself.
+
+`bluetoothd/hid_release.c` and `.h`, new. `hid_release_check()` refuses
+a map (D141): with a Report Count above 255 anywhere, found by walking
+the items as `parse.c` reads them (268 to 309, including its reading of
+a long item's size as two bytes); with more than 63 report IDs; with a
+Report ID above 255; with an input field before the first Report ID
+when IDs are used; with an input item of negative size or count, of
+more than 8192 bits, or a non-constant one over 32 bits. It lists the
+input report IDs. `hid_release_report()` copies the last report and,
+for each non-constant input field of its ID that the report reaches:
+arrays, relative values and one-bit values to 0; a value with a null
+state to its logical maximum plus one, or else its minimum minus one,
+if it fits the field, signed as `hid_get_data()` takes it (`data.c:74`),
+otherwise unchanged; any other absolute value unchanged; bits least
+significant first, the order of `data.c:63` to 70. It says whether the
+result differs from the last, so that a report holding nothing is not
+written (bthid.md section 6). `hid_start_parse()`'s unchecked
+`malloc()` (K252 (2)) cannot be checked from outside; it is a crash only
+when memory runs out.
+
+`hid.c`: each instance checks its map when made, logs once "held keys
+will not be released" if refused, and keeps the last input report of
+each input report ID; `hid_link_down()` writes the release reports of a
+READY instance whose link is up, then sets the link down. Both
+Makefiles add `hid_release.c` and `usbhid`.
+
+Tests: `hid_release_test`, new, 9 cases: a mouse with padding, a
+keyboard with report ID 1 (modifiers, a constant byte kept, a key
+array), a gamepad (hat to 8, the stick kept, bthid.md test 8), null
+states (1 to 8; 0 to 15, none free; signed -7 to 7, to -8), two report
+IDs, a short report, the refusals (Report Count 256 refused and 255
+taken; sizes 33 and -1; ID 256; a mixed map; 63 IDs taken, 64 refused),
+a long item, and 20,000 rounds of random and damaged maps and reports
+with a guard byte after each report. `daemon_test`, 2 new cases: the
+release reports waiting in the fake `/dev/bthid` when the link is set
+down, one for each report ID that held something, none on the next drop;
+and a refused map, whose device works and gets nothing on a drop. Built
+as K156, no warnings: `kyua test` 225 of 226, `sandbox_test:drop`
+skipped as before (needs root). The same under ASan and UBSan as K161,
+46 compile commands with the flags, `obj/san`: 225 of 226, no sanitizer
+report. `bluetoothd` SHA-256 begins `e3d4aefac4fcd385`. Not run on the
+laptop; the owner's devices' Report Maps are not yet in the tests.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -5221,6 +5273,7 @@ for, and are proposals until the owner or a test changes them.
 | D138 | The kernel fault of K248, parked periodic timers after `resume_all_proc()`, is worked around only while testing on 15.1: it is fixed in `CURRENT` (`d36369e0f0f5`), which the code is written against, and 16.0 will have it. The workaround is one line in the laptop's `/etc/rc.resume` sending `SIGCONT` to `bluetoothd` (K249), outside the repository and removed when the laptop moves to 16 (docs/testing.md, section 1). Not chosen: a one-shot check timer in `bluetoothd`, a 15.1 workaround in code meant for `CURRENT`; upstream's fix in `kernel.btupdate`, a kernel rebuild and restart for the same result. Roadmap 3.7's list of 15.1 differences gains it. Step (1) of K247 is repeated, then (2) and (3). Decided by the owner | 3.7 | K246, K247, K248, K249, D137 |
 | D139 | Task F2 is done, by the owner's decision (K246, K248 to K251): after `acpiconf -s 3` and the power button, `ubt0` left and returned, `bluetoothd` logged it going and back with the same pid, and both devices came back without pairing, with the same input devices, `hms1` kept while the mouse was off; 17 s and 19 s from "resumed at" to "is back", 12 s of it `rc.d/bluetooth`'s. Two suspends in a row with D138's workaround are enough for "several", by the owner; long runs stay with Phase 3, step 3. Not shown: that the `rc.resume` line rescued a parked timer in either run. No code changed, so no tests. The 12 s noted in docs/tasks.md, section 7, for after F2. The checklist box "Both survive laptop suspend and resume" ticked. Decided by the owner | 3.7 | K246, K248, K249, K250, K251, D137, D138 |
 | D140 | Task F3 split into F3a, held keys released when a device drops out (D86, bthid.md section 6), planned in full in docs/tasks.md, and F3b, E6c's abilities, planned after it. The Report Map is read with base's `libusbhid`, not a parser of our own: BSD-2-Clause in every file, written by Lennart Augustsson for NetBSD in 1999 to 2001 and imported into FreeBSD on 2000-06-11 (`9e2046dfecbb`), maintained in FreeBSD since; base's `bthidd` links it; the kernel's `sys/dev/hid/hid.c` comes from the same NetBSD code. Read in S1, not yet checked in detail (F3a's reading). HID constants are cited from `sys/dev/hid/hid.h`; the USB-IF's HID specification and Usage Tables are not added. `keyboard-without-code` goes by the advertised `kind`, since ordinary mice declare a keyboard in their Report Map (K17). The tests may hold the owner's two devices' Report Maps, which carry no addresses or keys. Decided by the owner | client.md 6; bthid.md 6 | K17, K236, D86, D120, D133 |
+| D141 | A Report Map that `libusbhid` cannot lay out (K252 (3) and (2): a variable item of more than 255 fields, more than 63 report IDs) releases nothing: the device works as before and `bluetoothd` logs one warning. Found by counting report IDs and by a walk of the item headers of our own for any Report Count above 255. Not chosen: patching `libusbhid` as the kernel was (`7d5c3cf5c4aa`), which would make `bluetoothd` on 15.1 depend on a changed base library; ignoring it. Releasing at wrong positions could move a stick or touch point, which bthid.md section 6 forbids. Decided by the owner | bthid.md 6 | K252, K253, D140 |
 
 The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per

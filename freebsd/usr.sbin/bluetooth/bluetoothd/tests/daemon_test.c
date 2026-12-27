@@ -33,6 +33,7 @@
  */
 
 #include <sys/param.h>
+#include <sys/ioctl.h>
 #include <sys/nv.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -79,6 +80,7 @@ struct fb {
 	uint64_t	vendor, product, version;
 	int		nlink;
 	uint32_t	link[16];
+	int		queued_at_down;	/* reports waiting when set down */
 	int		nanswer;
 	struct bthid_answer ans[16];
 };
@@ -185,10 +187,17 @@ fb_ioctl(int fd, unsigned long cmd, void *arg)
 		ncreate++;
 		return (0);
 	}
-	case BTHID_SET_LINK:
+	case BTHID_SET_LINK: {
+		int q;
+
 		ATF_REQUIRE(f->nlink < 16);
 		f->link[f->nlink++] = *(uint32_t *)arg;
+		if (*(uint32_t *)arg == 0) {
+			ATF_REQUIRE(ioctl(f->peer, FIONREAD, &q) == 0);
+			f->queued_at_down = q;
+		}
 		return (0);
+	}
 	case BTHID_ANSWER:
 		ATF_REQUIRE(f->nanswer < 16);
 		f->ans[f->nanswer++] = *(struct bthid_answer *)arg;
@@ -1207,6 +1216,130 @@ ATF_TC_BODY(hid_sleep, tc)
 	ATF_CHECK_EQ(0, daemon_inputs(D, a.id));
 	(void)mouse_ready(0xa1);
 	ATF_CHECK_EQ(3, ncreate);
+	no_more();
+	stop();
+}
+
+/* A keyboard with report ID 1 and a gamepad with report ID 2 (F3a). */
+static const uint8_t MAP_KG[] = {
+	0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x85, 0x01,
+	0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01,
+	0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+	0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65,
+	0x19, 0x00, 0x29, 0x65, 0x81, 0x00, 0xc0,
+	0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x85, 0x02,
+	0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x75, 0x04, 0x95, 0x01,
+	0x81, 0x42, 0x81, 0x01,
+	0x09, 0x30, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x01,
+	0x81, 0x02, 0xc0,
+};
+/* Its Report Count of 256 cannot be laid out by libusbhid (D141). */
+static const uint8_t MAP_256[] = {
+	0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x05, 0x07,
+	0x19, 0x00, 0x29, 0xff, 0x15, 0x00, 0x25, 0x01,
+	0x75, 0x01, 0x96, 0x00, 0x01, 0x81, 0x02, 0xc0,
+};
+
+static uint32_t
+ready_with(uint8_t b, const uint8_t *map, size_t len)
+{
+	uint32_t n = num_of(b);
+
+	ev(ENGINE_CONNECTED, n);
+	ev(ENGINE_SECURED, n);
+	ev_service(n, 0, map, len, 2);
+	ev(ENGINE_HID_READY, n);
+	run();
+	iE = nE;
+	return (n);
+}
+
+/*
+ * Task F3a, bthid.md section 6 and test 8: on a drop, what is held is
+ * let go before the link is set down, one report for each report ID
+ * that held something; the stick stays where it was; nothing is written
+ * again on the next drop; a map libusbhid cannot lay out releases
+ * nothing.
+ */
+ATF_TC_WITHOUT_HEAD(hid_release);
+ATF_TC_BODY(hid_release, tc)
+{
+	struct device_store_device a;
+	uint8_t buf[ENGINE_HID_MAX];
+	uint32_t n;
+
+	mkrec(&a, 0xa1, true, true, "Keyboard");
+	preload(&a);
+	start();
+	n = ready_with(0xa1, MAP_KG, sizeof(MAP_KG));
+	ATF_REQUIRE_EQ(1, ncreate);
+	fb_record(&FB[0], BTHID_OP_READY, 0, 0, NULL, 0);
+	run();
+	/* Shift and A held; the hat pressed and the stick to one side. */
+	ev_report(n, 0, "\x01\x02\x04\x00\x00\x00\x00\x00", 8);
+	ev_report(n, 0, "\x02\x03\xe0", 3);
+	run();
+	ATF_CHECK_EQ(8, fb_report(&FB[0], buf, sizeof(buf)));
+	ATF_CHECK_EQ(3, fb_report(&FB[0], buf, sizeof(buf)));
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	(void)next(DAEMON_DEVICE);
+	ATF_REQUIRE_EQ(1, FB[0].nlink);
+	ATF_CHECK_EQ(0, FB[0].link[0]);
+	ATF_CHECK_MSG(FB[0].queued_at_down > 0,
+	    "release written after the link was set down");
+	ATF_REQUIRE_EQ(8, fb_report(&FB[0], buf, sizeof(buf)));
+	ATF_CHECK(memcmp(buf, "\x01\x00\x00\x00\x00\x00\x00\x00", 8) == 0);
+	ATF_REQUIRE_EQ(3, fb_report(&FB[0], buf, sizeof(buf)));
+	ATF_CHECK(memcmp(buf, "\x02\x08\xe0", 3) == 0);
+	ATF_CHECK_EQ(-1, fb_report(&FB[0], buf, sizeof(buf)));
+	/* Back, nothing pressed since: the next drop writes nothing. */
+	(void)ready_with(0xa1, MAP_KG, sizeof(MAP_KG));
+	ATF_CHECK_EQ(1, ncreate);
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	(void)next(DAEMON_DEVICE);
+	ATF_CHECK_EQ(3, FB[0].nlink);
+	ATF_CHECK_EQ(-1, fb_report(&FB[0], buf, sizeof(buf)));
+	/* Only the report ID that held something is written. */
+	(void)ready_with(0xa1, MAP_KG, sizeof(MAP_KG));
+	ev_report(n, 0, "\x01\x00\x05\x00\x00\x00\x00\x00", 8);
+	run();
+	ATF_CHECK_EQ(8, fb_report(&FB[0], buf, sizeof(buf)));
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	(void)next(DAEMON_DEVICE);
+	ATF_REQUIRE_EQ(8, fb_report(&FB[0], buf, sizeof(buf)));
+	ATF_CHECK(memcmp(buf, "\x01\x00\x00\x00\x00\x00\x00\x00", 8) == 0);
+	ATF_CHECK_EQ(-1, fb_report(&FB[0], buf, sizeof(buf)));
+	no_more();
+	stop();
+}
+
+ATF_TC_WITHOUT_HEAD(hid_release_refused);
+ATF_TC_BODY(hid_release_refused, tc)
+{
+	struct device_store_device a;
+	uint8_t buf[ENGINE_HID_MAX], r[33];
+	uint32_t n;
+
+	mkrec(&a, 0xa1, true, true, "Keyboard");
+	preload(&a);
+	start();
+	n = ready_with(0xa1, MAP_256, sizeof(MAP_256));
+	ATF_REQUIRE_EQ(1, ncreate);
+	fb_record(&FB[0], BTHID_OP_READY, 0, 0, NULL, 0);
+	run();
+	memset(r, 0xff, sizeof(r));
+	ev_report(n, 0, r, sizeof(r));
+	run();
+	ATF_CHECK_EQ((ssize_t)sizeof(r), fb_report(&FB[0], buf, sizeof(buf)));
+	ev(ENGINE_DISCONNECTED, n);
+	run();
+	(void)next(DAEMON_DEVICE);
+	ATF_CHECK_EQ(1, FB[0].nlink);
+	ATF_CHECK_EQ(-1, fb_report(&FB[0], buf, sizeof(buf)));
+	ATF_CHECK_EQ(1, daemon_inputs(D, a.id));
 	no_more();
 	stop();
 }
@@ -2387,6 +2520,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, hid_mouse);
 	ATF_TP_ADD_TC(tp, hid_report_lengths);
 	ATF_TP_ADD_TC(tp, hid_sleep);
+	ATF_TP_ADD_TC(tp, hid_release);
+	ATF_TP_ADD_TC(tp, hid_release_refused);
 	ATF_TP_ADD_TC(tp, adapter_waits);
 	ATF_TP_ADD_TC(tp, adapter_gone);
 	ATF_TP_ADD_TC(tp, adapter_rebuilt);

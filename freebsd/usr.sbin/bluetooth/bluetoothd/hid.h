@@ -37,8 +37,8 @@
  * before the kernel said READY, is made again.  Output reports from the
  * kernel go to the device; while it sleeps the newest is kept, and it is
  * sent again when the device returns.  SET and GET are answered
- * EOPNOTSUPP until feature reports are done.  Releasing what is held when
- * a device sleeps (bthid.md, section 6) is a later task.
+ * EOPNOTSUPP until feature reports are done.  When the link drops, what
+ * was held is released first (bthid.md, section 6; hid_release.h).
  *
  * The descriptors are registered for reading in the daemon's kqueue,
  * whose events for them are passed to hid_io().

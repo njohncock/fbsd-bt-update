@@ -8,6 +8,9 @@ ATF_TESTS_C=	gatt_test
 SRCS.gatt_test=	gatt_test.c simdev.c gatt.c att.c
 ATF_TESTS_C+=	hogp_test
 SRCS.hogp_test=	hogp_test.c simdev.c simmouse.c hogp.c gatt.c att.c
+ATF_TESTS_C+=	hid_release_test
+SRCS.hid_release_test=	hid_release_test.c hid_release.c
+LIBADD.hid_release_test+=	usbhid
 ATF_TESTS_C+=	device_store_test
 SRCS.device_store_test=	device_store_test.c device_store.c
 CFLAGS.device_store.c+=	-DDEVICE_STORE_TESTING
@@ -25,20 +28,20 @@ CFLAGS.hci_test.c+=	-DHCI_TESTING -I${SRCTOP}/sys
 LIBADD.hci_test+=	bluetooth
 # The daemon, with a fake engine in place of le.c.
 ATF_TESTS_C+=	daemon_test
-SRCS.daemon_test=	daemon_test.c fake_le.c daemon.c hid.c device_store.c \
-			log.c priv.c
+SRCS.daemon_test=	daemon_test.c fake_le.c daemon.c hid.c hid_release.c \
+			device_store.c log.c priv.c
 CFLAGS.daemon.c+=	-DDAEMON_TESTING -DHID_TESTING -I${SRCTOP}/sys
 CFLAGS.hid.c+=	-DHID_TESTING -I${SRCTOP}/sys
 CFLAGS.daemon_test.c+=	-DDAEMON_TESTING -DHID_TESTING -I${SRCTOP}/sys
 CFLAGS.fake_le.c+=	-I${SRCTOP}/sys
-LIBADD.daemon_test+=	bluetooth nv casper
+LIBADD.daemon_test+=	bluetooth nv casper usbhid
 # The client socket, with the real daemon and the fake engine.
 ATF_TESTS_C+=	client_test
 SRCS.client_test=	client_test.c fake_le.c client.c daemon.c hid.c \
-			device_store.c log.c priv.c
+			hid_release.c device_store.c log.c priv.c
 CFLAGS.client.c+=	-DCLIENT_TESTING -I${SRCTOP}/sys
 CFLAGS.client_test.c+=	-DCLIENT_TESTING -DDAEMON_TESTING -I${SRCTOP}/sys
-LIBADD.client_test+=	bluetooth nv casper
+LIBADD.client_test+=	bluetooth nv casper usbhid
 .if ${MK_OPENSSL} != "no"
 # The engine pairs through le_pairing.c, so it needs OpenSSL too.
 ATF_TESTS_C+=	le_test
