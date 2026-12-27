@@ -99,6 +99,14 @@ struct fake {
 		uint8_t		buf[ENGINE_CACHE_MAX];
 	}			caches[8];
 	int			ncache_set;
+	/* The Classic engine (task G2a): its events go through fake_event */
+	bool			classic_live;
+	int			nclassic_new, nclassic_free;
+	int			classic_new_error;
+	uint32_t		classic_start_req;
+	int			nclassic_scan;
+	uint32_t		classic_scan_req;
+	bool			classic_scan_on;
 };
 
 extern struct fake	fake;

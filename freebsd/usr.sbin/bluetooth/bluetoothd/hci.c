@@ -120,6 +120,8 @@ enum rs_step {
 
 struct hci {
 	int			 fd;
+	struct ng_btsocket_hci_raw_filter filter;
+	bool			 listed;	/* hci_reconnect_set() used */
 	const struct hci_ops	*ops;
 	void			*arg;
 	unsigned		 damaged;
@@ -189,6 +191,7 @@ hci_new(int fd, const struct hci_ops *ops, void *arg)
 	if ((h = calloc(1, sizeof(*h))) == NULL)
 		return (NULL);
 	h->fd = fd;
+	h->filter = f;
 	h->ops = ops;
 	h->arg = arg;
 	/*
@@ -198,6 +201,24 @@ hci_new(int fd, const struct hci_ops *ops, void *arg)
 	 */
 	h->res_clean = true;
 	return (h);
+}
+
+int
+hci_listen(struct hci *h, const uint8_t *codes, size_t n)
+{
+	struct ng_btsocket_hci_raw_filter f = h->filter;
+	size_t i;
+
+	for (i = 0; i < n; i++) {
+		if (codes[i] == 0 || codes[i] > sizeof(f.event_mask) * 8)
+			return (EINVAL);
+		bit_set(f.event_mask, codes[i] - 1);
+	}
+	if (SETSOCKOPT(h->fd, SOL_HCI_RAW, SO_HCI_RAW_FILTER, &f,
+	    sizeof(f)) != 0)
+		return (errno);
+	h->filter = f;
+	return (0);
 }
 
 int
@@ -362,10 +383,12 @@ le_event(struct hci *h, const uint8_t *p, size_t len)
 			h->damaged++;
 			return;
 		}
-		h->ops->le_connected(h->arg, &c);
+		if (h->ops->le_connected != NULL)
+			h->ops->le_connected(h->arg, &c);
 		break;
 	case NG_HCI_LEEV_ADVREP:
-		h->ops->adv_report(h->arg, p + 1, len - 1);
+		if (h->ops->adv_report != NULL)
+			h->ops->adv_report(h->arg, p + 1, len - 1);
 		break;
 	default:
 		break;		/* not asked for: ignored (5.4.4) */
@@ -401,7 +424,7 @@ packet(struct hci *h, const uint8_t *b, size_t n)
 			h->damaged++;
 			break;
 		}
-		if (get_handle(h, p + 1, &handle))
+		if (get_handle(h, p + 1, &handle) && h->ops->disconnected)
 			h->ops->disconnected(h->arg, handle, p[0], p[3]);
 		break;
 	case NG_HCI_EVENT_ENCRYPTION_CHANGE:
@@ -410,7 +433,7 @@ packet(struct hci *h, const uint8_t *b, size_t n)
 			h->damaged++;
 			break;
 		}
-		if (get_handle(h, p + 1, &handle))
+		if (get_handle(h, p + 1, &handle) && h->ops->encryption)
 			h->ops->encryption(h->arg, handle, p[0], p[3] != 0);
 		break;
 	case NG_HCI_EVENT_ENC_KEY_REFRESH_COMPL:
@@ -419,13 +442,15 @@ packet(struct hci *h, const uint8_t *b, size_t n)
 			h->damaged++;
 			break;
 		}
-		if (get_handle(h, p + 1, &handle))
+		if (get_handle(h, p + 1, &handle) && h->ops->encryption)
 			h->ops->encryption(h->arg, handle, p[0], p[0] == 0);
 		break;
 	case NG_HCI_EVENT_LE:
 		le_event(h, p, len);
 		break;
 	default:
+		if (h->ops->event != NULL)
+			h->ops->event(h->arg, b[1], p, len);
 		break;
 	}
 }
@@ -866,6 +891,7 @@ hci_reconnect_set(struct hci *h, const struct hci_device *devs, size_t n,
 			rs_end(h, ECANCELED);
 		return (0);
 	}
+	h->listed = true;
 	memcpy(h->want, sorted, sizeof(h->want));
 	h->nwant = n;
 	h->rs_done = done;
@@ -989,7 +1015,8 @@ hci_free(struct hci *h)
 	 * off first (roadmap 3.10).  An error, as when the adapter is gone,
 	 * changes nothing.
 	 */
-	(void)autoconnect(h, 1, false, NULL);
+	if (h->listed)
+		(void)autoconnect(h, 1, false, NULL);
 	close(h->fd);
 	free(h);
 }

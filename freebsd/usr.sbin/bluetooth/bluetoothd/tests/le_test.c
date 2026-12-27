@@ -465,9 +465,9 @@ ATF_TC_BODY(start_masks, tc)
 	attach_error = 0;
 	CALL(l = le_new("ubt0", 9, on_event, NULL));
 	ATF_REQUIRE(l != NULL);
-	/* 7.3.1: bits 0 to 44 and 61; 7.8.1: bits 0 to 4, never bit 9. */
+	/* 7.3.1: bits 0 to 44, 46, 48 to 53 (G2a) and 61; 7.8.1: 0 to 4, not 9. */
 	ATF_REQUIRE_EQ(cmd(OP_MASK, p), 8);
-	ATF_CHECK_EQ(le64dec(p), 0x20001fffffffffffULL);
+	ATF_CHECK_EQ(le64dec(p), 0x203f5fffffffffffULL);
 	ATF_CHECK_EQ(nevs, 0);
 	complete(l, OP_MASK, 0);
 	ATF_REQUIRE_EQ(cmd(OP_LE_MASK, p), 8);

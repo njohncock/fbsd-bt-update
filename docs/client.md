@@ -283,7 +283,7 @@ the user has to start; it must never do that by itself.
 | --- | --- | --- |
 | `adapter` | Watchers | One adapter, or its address and `removed` |
 | `device` | Watchers | One device, or its ID and `removed`; [`warnings`] |
-| `found` | Scanning clients | `device`, `adapter`, `name`, `address`, `kind`, `signal`, `paired` |
+| `found` | Scanning clients | `device`, `adapter`, `name`, `address`, `kind`, `transport`, [`class`], `signal`, `paired` |
 | `question` | The pairing client | Section 6 |
 | `value` | GATT watchers | `device`, `handle`, `value` |
 | `gatt-changed` | GATT watchers | `device`; list again |
@@ -291,13 +291,19 @@ the user has to start; it must never do that by itself.
 
 An **adapter** is `address`, `unit` (such as `ubt0`), `name`, `on`,
 `default`. A **device** is `device`, `adapter`, `name`, [`alias`], `address`,
-`kind`, `paired`, `connected`, `reconnect`, [`abilities`], [`battery`].
+`kind`, `transport`, [`class`], `paired`, `connected`, `reconnect`,
+[`abilities`], [`battery`].
 
 - `connected` says whether the link is up now. A sleeping mouse shows false
   although its input device is still there (O2).
 - `kind` comes from what the device advertises, such as `mouse`, and is
   `unknown` if it says nothing. It is a claim, not a fact. It is saved at
-  pairing.
+  pairing. A Classic device claims it with its Class of Device: `headset`,
+  `speaker`, `headphones`, `audio`, `computer`, `phone`, and for
+  peripherals the words above (G2a).
+- `transport` is `le`, or `classic` for a device found by inquiry or saved
+  as Classic. `class` is its Class of Device as a number (Assigned Numbers
+  2.8), when found by inquiry.
 - `abilities` is a list of words, from the top-level collections of its
   Report Maps: `pointer`, `keyboard`, `gamepad`, `system-keys`,
   `consumer-keys`, `touch`, `pen`, in that order. It is left out when there

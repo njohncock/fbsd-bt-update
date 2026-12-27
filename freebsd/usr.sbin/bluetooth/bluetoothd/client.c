@@ -412,6 +412,8 @@ kind_word(const struct daemon_device *v)
 {
 	if (v->kind[0] != '\0')
 		return (v->kind);
+	if (!v->has_appearance && v->has_class)
+		return (daemon_class_word(v->class_of_device));
 	return (daemon_kind_word(v->has_appearance, v->appearance));
 }
 
@@ -457,6 +459,9 @@ device_nvl(struct clients *c, const struct daemon_device *v, bool found)
 	addr_text(v->addr, addr);
 	nvlist_add_string(nvl, "address", addr);
 	nvlist_add_string(nvl, "kind", kind_word(v));
+	nvlist_add_string(nvl, "transport", v->classic ? "classic" : "le");
+	if (v->has_class)
+		nvlist_add_number(nvl, "class", v->class_of_device);
 	nvlist_add_bool(nvl, "paired", v->paired);
 	if (!found)
 		add_abilities(nvl, v->abilities);

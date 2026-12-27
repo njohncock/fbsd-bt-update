@@ -33,6 +33,7 @@
 #include <unistd.h>
 
 #include "fake_le.h"
+#include "classic.h"
 #include "le.h"
 
 #define	QUEUE_MAX	256
@@ -314,5 +315,70 @@ le_disconnect(struct le *l, uint32_t req, uint32_t dev)
 	fake.ndisconnect++;
 	fake.disconnect_req = req;
 	fake.disconnect_dev = dev;
+	return (0);
+}
+
+/* --- The Classic engine (task G2a) --- */
+
+struct classic {
+	int	pipe[2];	/* never readable: events come through le's */
+};
+
+struct classic *
+classic_new(const char *adapter, uint32_t req, engine_event_fn *fn,
+    void *arg)
+{
+	struct classic *c;
+
+	(void)adapter;
+	(void)fn;
+	(void)arg;
+	fake.nclassic_new++;
+	if (fake.classic_new_error != 0) {
+		errno = fake.classic_new_error;
+		return (NULL);
+	}
+	if ((c = calloc(1, sizeof(*c))) == NULL)
+		return (NULL);
+	if (pipe2(c->pipe, O_NONBLOCK) != 0) {
+		free(c);
+		return (NULL);
+	}
+	fake.classic_live = true;
+	fake.classic_start_req = req;
+	return (c);
+}
+
+void
+classic_free(struct classic *c)
+{
+	if (c == NULL)
+		return;
+	close(c->pipe[0]);
+	close(c->pipe[1]);
+	free(c);
+	fake.classic_live = false;
+	fake.nclassic_free++;
+}
+
+int
+classic_fd(const struct classic *c)
+{
+	return (c->pipe[0]);
+}
+
+void
+classic_run(struct classic *c)
+{
+	(void)c;
+}
+
+int
+classic_scan(struct classic *c, uint32_t req, bool on)
+{
+	(void)c;
+	fake.nclassic_scan++;
+	fake.classic_scan_req = req;
+	fake.classic_scan_on = on;
 	return (0);
 }

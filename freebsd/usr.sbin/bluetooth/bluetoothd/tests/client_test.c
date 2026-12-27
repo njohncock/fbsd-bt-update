@@ -945,6 +945,8 @@ ATF_TC_BODY(scanning, tc)
 		ATF_CHECK_STREQ("found", nvlist_get_string(m, "event"));
 		ATF_CHECK_STREQ("Mouse", nvlist_get_string(m, "name"));
 		ATF_CHECK_STREQ("mouse", nvlist_get_string(m, "kind"));
+		ATF_CHECK_STREQ("le", nvlist_get_string(m, "transport"));
+		ATF_CHECK(!nvlist_exists_number(m, "class"));
 		ATF_CHECK_EQ(-50, (int64_t)nvlist_get_number(m, "signal"));
 		ATF_CHECK(!nvlist_get_bool(m, "paired"));
 		ATF_CHECK_STREQ("c0:00:00:00:00:55",
@@ -1873,8 +1875,57 @@ ATF_TC_BODY(no_group, tc)
 	teardown();
 }
 
+
+/* A device found by inquiry (task G2a): transport, class, its kind. */
+ATF_TC_WITHOUT_HEAD(found_classic);
+ATF_TC_BODY(found_classic, tc)
+{
+	struct engine_event e;
+	nvlist_t *m;
+	int a;
+
+	setup();
+	ev_done(fake.classic_start_req, 0);
+	turn();
+	a = conn(0);
+	hello(a);
+	put(a, req(2, "scan"));
+	turn();
+	ATF_CHECK_EQ(1, fake.nclassic_scan);
+	ev_done(fake.scan_req, 0);
+	ev_done(fake.classic_scan_req, 0);
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_FOUND;
+	e.found.classic = true;
+	e.found.has_class = true;
+	e.found.class_of_device = 0x240404;
+	e.found.addr[0] = 0x77;
+	e.found.addr[5] = 0x10;
+	e.found.rssi = -60;
+	e.found.name_len = 9;
+	memcpy(e.found.name, "UE BOOM 2", 9);
+	fake_event(&e);
+	turn();
+	/* The scan's reply and the found event, in either order. */
+	while ((m = get(a)) != NULL && !(nvlist_exists_string(m, "event") &&
+	    strcmp(nvlist_get_string(m, "event"), "found") == 0))
+		nvlist_destroy(m);
+	if (m != NULL) {
+		ATF_CHECK_STREQ("UE BOOM 2", nvlist_get_string(m, "name"));
+		ATF_CHECK_STREQ("headset", nvlist_get_string(m, "kind"));
+		ATF_CHECK_STREQ("classic", nvlist_get_string(m, "transport"));
+		ATF_CHECK_EQ(0x240404, nvlist_get_number(m, "class"));
+		ATF_CHECK_STREQ("10:00:00:00:00:77",
+		    nvlist_get_string(m, "address"));
+		nvlist_destroy(m);
+	} else
+		ATF_CHECK_MSG(false, "no found event");
+	teardown();
+}
+
 ATF_TP_ADD_TCS(tp)
 {
+	ATF_TP_ADD_TC(tp, found_classic);
 	ATF_TP_ADD_TC(tp, levels);
 	ATF_TP_ADD_TC(tp, devices);
 	ATF_TP_ADD_TC(tp, device_requests);

@@ -381,6 +381,9 @@ preload(const struct device_store_device *r)
 	close(fd);
 }
 
+/* classic_new() fails with it at the next start (task G2a). */
+static int classic_error;
+
 static void
 start_named(const char *name)
 {
@@ -397,6 +400,7 @@ start_named(const char *name)
 	info_version = BTHID_VERSION;
 	create_error = 0;
 	fake_reset();
+	fake.classic_new_error = classic_error;	/* G2a */
 	ATF_REQUIRE((storefd = open(".", O_RDONLY | O_DIRECTORY)) >= 0);
 	ATF_REQUIRE((D = daemon_new("ubt0", storefd, name, collect, NULL)) !=
 	    NULL);
@@ -2945,8 +2949,213 @@ ATF_TC_BODY(refreshing, tc)
 	stop();
 }
 
+
+/* --- The Classic engine beside it (task G2a) --- */
+
+static struct engine_event *
+mk_classic(uint8_t b, const char *name)
+{
+	struct engine_event *f = mk(ENGINE_FOUND, 0);
+
+	f->found.classic = true;
+	f->found.has_class = true;
+	f->found.class_of_device = 0x240404;	/* K276's speaker */
+	f->found.addr_type = ENGINE_ADDR_PUBLIC;
+	f->found.addr[0] = b;
+	f->found.rssi = -60;
+	f->found.connectable = true;
+	if (name != NULL) {
+		f->found.name_len = (uint8_t)strlen(name);
+		memcpy(f->found.name, name, f->found.name_len);
+	}
+	return (f);
+}
+
+/* Started with the adapter; scans beside LE once set up. */
+ATF_TC_WITHOUT_HEAD(classic_scan);
+ATF_TC_BODY(classic_scan, tc)
+{
+	const struct daemon_event *e;
+	uint8_t id[DAEMON_ID_SIZE];
+
+	start();
+	ATF_CHECK_EQ(1, fake.nclassic_new);
+	ATF_CHECK(fake.classic_live);
+	ev_done(fake.classic_start_req, 0);
+	run();
+	no_more();
+	ATF_CHECK_EQ(0, daemon_scan(D, 10, true));
+	ATF_CHECK(fake.scan_on);
+	ATF_CHECK_EQ(1, fake.nclassic_scan);
+	ATF_CHECK(fake.classic_scan_on);
+	ev_done(fake.scan_req, 0);
+	ev_done(fake.classic_scan_req, 0);
+	run();
+	check_reply(10, 0);		/* once: LE's end answers */
+	no_more();
+	fake_event(mk_classic(0x77, "UE BOOM 2"));
+	run();
+	if ((e = next(DAEMON_FOUND)) != NULL) {
+		ATF_CHECK(e->device.classic);
+		ATF_CHECK(e->device.has_class);
+		ATF_CHECK_EQ(0x240404, e->device.class_of_device);
+		ATF_CHECK_EQ(-60, e->device.rssi);
+		ATF_CHECK_EQ(9, e->device.name_len);
+		ATF_CHECK(!e->device.paired);
+		memcpy(id, e->device.id, sizeof(id));
+	}
+	/* Its name, asked later, keeps the signal and the class. */
+	now_ += 2;
+	{
+		struct engine_event *f = mk_classic(0x77, "UE BOOM 2!");
+
+		f->found.has_class = false;
+		f->found.rssi = 127;
+		fake_event(f);
+	}
+	run();
+	if ((e = next(DAEMON_FOUND)) != NULL) {
+		ATF_CHECK_EQ(-60, e->device.rssi);
+		ATF_CHECK_EQ(0x240404, e->device.class_of_device);
+		ATF_CHECK_EQ(10, e->device.name_len);
+	}
+	/* Classic pairing is G2b: refused, the LE engine not asked. */
+	ATF_CHECK_EQ(0, daemon_pair(D, 11, id, true, true));
+	run();
+	check_reply(11, ENOTSUP);
+	ATF_CHECK_EQ(0, fake.npair);
+	/* Off: both engines. */
+	ATF_CHECK_EQ(0, daemon_scan(D, 12, false));
+	ATF_CHECK_EQ(2, fake.nclassic_scan);
+	ATF_CHECK(!fake.classic_scan_on);
+	ev_done(fake.classic_scan_req, 0);
+	ev_done(fake.scan_req, 0);
+	run();
+	check_reply(12, 0);
+	no_more();
+	stop();
+	ATF_CHECK(!fake.classic_live);
+	ATF_CHECK_EQ(1, fake.nclassic_free);
+}
+
+/* The same address advertising too: one device, paired over LE. */
+ATF_TC_WITHOUT_HEAD(classic_dual);
+ATF_TC_BODY(classic_dual, tc)
+{
+	const struct daemon_event *e;
+	struct engine_event *f;
+	uint8_t id[DAEMON_ID_SIZE];
+
+	start();
+	ev_done(fake.classic_start_req, 0);
+	ATF_CHECK_EQ(0, daemon_scan(D, 10, true));
+	ev_done(fake.scan_req, 0);
+	ev_done(fake.classic_scan_req, 0);
+	fake_event(mk_classic(0x78, "Both"));
+	run();
+	check_reply(10, 0);
+	ATF_REQUIRE((e = next(DAEMON_FOUND)) != NULL);
+	memcpy(id, e->device.id, sizeof(id));
+	now_ += 2;
+	f = mk(ENGINE_FOUND, 0);
+	f->found.addr_type = ENGINE_ADDR_PUBLIC;
+	f->found.addr[0] = 0x78;
+	fake_event(f);
+	run();
+	if ((e = next(DAEMON_FOUND)) != NULL)
+		ATF_CHECK(memcmp(e->device.id, id, sizeof(id)) == 0);
+	ATF_CHECK_EQ(0, daemon_pair(D, 11, id, true, true));
+	ATF_CHECK_EQ(1, fake.npair);
+	stop();
+}
+
+/* An adapter that refuses the set-up: LE scans alone. */
+ATF_TC_WITHOUT_HEAD(classic_refused);
+ATF_TC_BODY(classic_refused, tc)
+{
+	start();
+	ev_done(fake.classic_start_req, EIO);
+	run();
+	ATF_CHECK_EQ(0, daemon_scan(D, 10, true));
+	ATF_CHECK_EQ(0, fake.nclassic_scan);
+	ev_done(fake.scan_req, 0);
+	run();
+	check_reply(10, 0);
+	no_more();
+	stop();
+}
+
+/* No Classic engine at all: the adapter is still used. */
+ATF_TC_WITHOUT_HEAD(classic_none);
+ATF_TC_BODY(classic_none, tc)
+{
+	classic_error = ENXIO;
+	start();
+	classic_error = 0;
+	ATF_CHECK_EQ(1, fake.nclassic_new);
+	ATF_CHECK(!fake.classic_live);
+	ATF_CHECK(fake.live);
+	ATF_CHECK_EQ(0, daemon_scan(D, 10, true));
+	ATF_CHECK_EQ(0, fake.nclassic_scan);
+	ev_done(fake.scan_req, 0);
+	run();
+	check_reply(10, 0);
+	stop();
+}
+
+/* Classic-only records are kept, and never reach the LE engine. */
+ATF_TC_WITHOUT_HEAD(classic_record);
+ATF_TC_BODY(classic_record, tc)
+{
+	struct device_store_device a;
+	struct daemon_device out[8];
+	size_t n;
+
+	mkrec(&a, 0xb1, false, true, "Speaker");
+	a.transport = DEVICE_STORE_CLASSIC;
+	a.addr_type = DEVICE_STORE_ADDR_PUBLIC;
+	a.addr[5] = 0x00;
+	a.link.have = 1;		/* a Classic key, not an LE one */
+	memset(a.link.key, 0x5b, sizeof(a.link.key));
+	preload(&a);
+	start();
+	n = daemon_devices(D, out, nitems(out));
+	ATF_REQUIRE_EQ(1, n);
+	ATF_CHECK(out[0].classic);
+	ATF_CHECK_EQ(0, fake.nlist);
+	stop();
+}
+
+/* Assigned Numbers 2.8.2: the kinds a Class of Device claims. */
+ATF_TC_WITHOUT_HEAD(class_words);
+ATF_TC_BODY(class_words, tc)
+{
+	ATF_CHECK_STREQ("headset", daemon_class_word(0x240404));
+	ATF_CHECK_STREQ("headset", daemon_class_word(0x000408));
+	ATF_CHECK_STREQ("speaker", daemon_class_word(0x240414));
+	ATF_CHECK_STREQ("headphones", daemon_class_word(0x240418));
+	ATF_CHECK_STREQ("audio", daemon_class_word(0x24043c));
+	ATF_CHECK_STREQ("computer", daemon_class_word(0x00010c));
+	ATF_CHECK_STREQ("phone", daemon_class_word(0x5a020c));
+	ATF_CHECK_STREQ("keyboard", daemon_class_word(0x000540));
+	ATF_CHECK_STREQ("mouse", daemon_class_word(0x000580));
+	ATF_CHECK_STREQ("keyboard", daemon_class_word(0x0005c0));
+	ATF_CHECK_STREQ("joystick", daemon_class_word(0x000504));
+	ATF_CHECK_STREQ("gamepad", daemon_class_word(0x000508));
+	ATF_CHECK_STREQ("tablet", daemon_class_word(0x000514));
+	ATF_CHECK_STREQ("hid", daemon_class_word(0x000500));
+	ATF_CHECK_STREQ("unknown", daemon_class_word(0x000000));
+	ATF_CHECK_STREQ("unknown", daemon_class_word(0x001f00));
+}
+
 ATF_TP_ADD_TCS(tp)
 {
+	ATF_TP_ADD_TC(tp, classic_scan);
+	ATF_TP_ADD_TC(tp, classic_dual);
+	ATF_TP_ADD_TC(tp, classic_refused);
+	ATF_TP_ADD_TC(tp, classic_none);
+	ATF_TP_ADD_TC(tp, classic_record);
+	ATF_TP_ADD_TC(tp, class_words);
 	ATF_TP_ADD_TC(tp, starting);
 	ATF_TP_ADD_TC(tp, scanning);
 	ATF_TP_ADD_TC(tp, pairing);

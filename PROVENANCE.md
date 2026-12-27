@@ -5623,6 +5623,57 @@ not answer a Remote Name Request, taken to be the UE BOOM 2 (in pairing
 mode). A first try printed nothing: its class parsing failed and the
 scratch files were deleted.
 
+#### K277. G2a: the Classic engine's set-up and scan, the code (2026-12-27, Tested with the simulated adapter)
+As D153. Looked up in `refs/Core_v7.0.pdf`, Vol 4 Part E: 7.1.1 Inquiry
+(OCF 0x0001; LAP, Inquiry_Length 0x01 to 0x30 × 1.28 s, Num_Responses 0
+unlimited); 7.1.2 Inquiry Cancel (0x0002); 7.1.19 Remote Name Request
+(0x0019; BD_ADDR, Page_Scan_Repetition_Mode, Reserved, Clock_Offset with
+bit 15 the valid flag); 7.3.50 Write Inquiry Mode (OGF 0x03, OCF 0x0045;
+0x02 RSSI or extended); 7.7.1 Inquiry Complete (0x01); 7.7.7 Remote Name
+Request Complete (0x07; Status, BD_ADDR, Remote_Name 248 octets); 7.7.33
+Inquiry Result with RSSI (0x22; each parameter for all responses in
+turn); 7.7.38 Extended Inquiry Result (0x2F; Num_Responses always 1,
+BD_ADDR, PSRM, Reserved, Class_Of_Device 3, Clock_Offset 2, RSSI, 240
+octets of EIR); Vol 3 Part C section 8, EIR data: the same length, type,
+data structures as advertising data, zeros after. Assigned Numbers: GIAC
+0x9E8B33; Class of Device 2.8 (Major Device Class bits 12 to 8, Minor
+bits 7 to 2; Audio/Video minors, Peripheral minors). Read in S1a:
+`ng_hci_main.c:1080-1096` queues every raw socket's commands in one queue
+of 12 and sends the next as the adapter has room, so two engines on two
+sockets cannot overrun it. Written: `classic.c` and `classic.h`, a second
+engine with its own raw socket (`priv_adapter_attach`, the same call as
+`le.c`), its own kqueue and the same events: at start Write Simple
+Pairing Mode on, then Write Inquiry Mode 0x02, ending the start request
+(EIO and a warning if refused, scanning then refused with ENOTSUP); a
+scan is GIAC inquiries of 10.24 s one after another until turned off;
+each response is `found` with `classic`, the class and the RSSI; a name
+from the EIR data, or else, after the inquiry, one Remote Name Request
+for each device in that scan (at most 16 waiting), told as a second
+`found`; off cancels the inquiry. Results of wrong length or count are
+dropped whole. `ad.c` takes `le.c`'s AD parser, unchanged, for both.
+`hci.c`: an `event` hook and `hci_listen()` for further event codes;
+NULL members of `hci_ops` are skipped; `hci_free()` turns the kernel's
+auto-connect off only if that socket set a reconnect list, so the Classic
+engine's end leaves LE's alone. `le.c`: the event mask adds bits 46 and
+48 to 53 (K276). The daemon: starts the Classic engine after LE's
+(without it, or if its set-up fails, LE goes on alone, with one warning);
+a scan asks both, LE's end answering the client, the Classic engine's
+failures only logged; found devices keep their class and whether they
+were seen by inquiry or advertising, one device for one public address;
+pairing a device seen only by inquiry is refused with ENOTSUP until G2b;
+Classic-only records are loaded, never given to the LE engine. Clients:
+devices gain `transport` (`le`, `classic`) and `class`; a Classic `kind`
+comes from the class (`headset`, `speaker`, `headphones`, `audio`,
+`computer`, `phone`, or the peripheral words); `btctl` marks Classic
+devices. client.md section 7 and engine.md sections 1 and 4 say so.
+Noticed for G2b: `paired` counts only an LE key. Tests: `classic_test`
+(11, with 2,000 random events and 20,000 random EIR blocks),
+`daemon_test` (6), `client_test` (1 new, 1 extended), `le_test`'s mask;
+266 of 267 pass, plain and under ASan and UBSan with no reports,
+`sandbox_test:drop` skipped as always. An earlier full run counted test
+programs the install build had not rebuilt; the counts above come after
+`make clean` in the tests directory.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

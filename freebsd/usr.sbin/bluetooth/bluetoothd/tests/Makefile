@@ -47,7 +47,7 @@ LIBADD.client_test+=	bluetooth nv casper usbhid
 # The engine pairs through le_pairing.c, so it needs OpenSSL too.
 ATF_TESTS_C+=	le_test
 SRCS.le_test=	le_test.c smp_peer.c simdev.c simmouse.c le.c hci.c log.c \
-		priv.c le_pairing.c le_crypto.c hogp.c gatt.c att.c
+		priv.c le_pairing.c le_crypto.c hogp.c gatt.c att.c ad.c
 CFLAGS.le.c+=	-DLE_TESTING -DHCI_TESTING -DLE_PAIRING_TESTING \
 		-DATT_TESTING -I${SRCTOP}/sys
 CFLAGS.le_test.c+=	-DLE_TESTING -DHCI_TESTING -DLE_PAIRING_TESTING \
@@ -55,6 +55,12 @@ CFLAGS.le_test.c+=	-DLE_TESTING -DHCI_TESTING -DLE_PAIRING_TESTING \
 CFLAGS.le_pairing.c+=	-DLE_PAIRING_TESTING
 CFLAGS.att.c+=	-DATT_TESTING
 LIBADD.le_test+=	bluetooth nv crypto casper
+# The Classic engine, with hci.c underneath (task G2a).
+ATF_TESTS_C+=	classic_test
+SRCS.classic_test=	classic_test.c classic.c ad.c hci.c log.c priv.c
+CFLAGS.classic.c+=	-DCLASSIC_TESTING -I${SRCTOP}/sys
+CFLAGS.classic_test.c+=	-DCLASSIC_TESTING -DHCI_TESTING -I${SRCTOP}/sys
+LIBADD.classic_test+=	bluetooth nv casper
 ATF_TESTS_C+=	le_crypto_test
 SRCS.le_crypto_test=	le_crypto_test.c le_crypto.c
 ATF_TESTS_C+=	le_pairing_test

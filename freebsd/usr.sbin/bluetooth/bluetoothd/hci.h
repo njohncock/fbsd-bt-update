@@ -110,6 +110,8 @@ struct hci_ops {
 		    bool on);
 	/* HCI_LE_Advertising_Report's parameters after the subevent code */
 	void	(*adv_report)(void *arg, const uint8_t *p, size_t len);
+	/* Any other event asked for with hci_listen(): code, parameters */
+	void	(*event)(void *arg, uint8_t code, const uint8_t *p, size_t len);
 };
 
 /*
@@ -132,8 +134,16 @@ typedef void	hci_reconnect_done_t(void *arg, int error, size_t added);
 
 struct hci;
 
-/* Takes fd, the raw HCI socket, and sets its event filter. NULL: errno. */
+/*
+ * Takes fd, the raw HCI socket, and sets its event filter. NULL: errno.
+ * ops members may be NULL: their events are then not handled.
+ */
 struct hci	*hci_new(int fd, const struct hci_ops *ops, void *arg);
+/*
+ * Also lets through the events with these codes, given to ops->event
+ * (the Classic engine, task G2a): 0, or an errno from the socket.
+ */
+int		 hci_listen(struct hci *h, const uint8_t *codes, size_t n);
 /*
  * Ends every request with ECANCELED, turns the kernel's auto-connect off
  * (E4a), then closes the socket.

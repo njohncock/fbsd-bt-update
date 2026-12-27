@@ -201,6 +201,9 @@ print_device(const nvlist_t *d)
 	    str(d, "name"));
 	if (nvlist_exists_string(d, "alias"))
 		printf("  (alias \"%s\")", nvlist_get_string(d, "alias"));
+	if (nvlist_exists_string(d, "transport") &&
+	    strcmp(nvlist_get_string(d, "transport"), "classic") == 0)
+		printf("  (classic)");
 	if (nvlist_exists_bool(d, "reconnect") &&
 	    !nvlist_get_bool(d, "reconnect"))
 		printf("  (reconnect off)");

@@ -70,6 +70,9 @@ struct daemon_device {
 	bool		key_refused;
 	bool		has_appearance;
 	uint16_t	appearance;
+	bool		classic;		/* BR/EDR: found or saved */
+	bool		has_class;		/* Class of Device, found */
+	uint32_t	class_of_device;
 	int8_t		rssi;			/* found only */
 	char		kind[DEVICE_STORE_KIND_MAX + 1];	/* saved, or "" */
 	char		abilities[DEVICE_STORE_ABILITIES_MAX + 1];  /* or "" */
@@ -197,6 +200,8 @@ bool		 daemon_adapter(const struct daemon *d,
  * "unknown".
  */
 const char	*daemon_kind_word(bool has_appearance, uint16_t appearance);
+/* The kind a Class of Device claims, or "unknown" (task G2a). */
+const char	*daemon_class_word(uint32_t class_of_device);
 void		 daemon_addr(const struct daemon *d,
 		    uint8_t addr[ENGINE_ADDR_SIZE]);
 /* The known devices, at most max; how many there are. */

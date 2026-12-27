@@ -178,7 +178,7 @@ op_adv(void *arg __unused, const uint8_t *p __unused, size_t len)
 	n_adv++;
 }
 
-static const struct hci_ops ops = { op_conn, op_disc, op_enc, op_adv };
+static const struct hci_ops ops = { op_conn, op_disc, op_enc, op_adv, NULL };
 
 /* --- Commands' and lists' ends --- */
 

@@ -5,7 +5,7 @@
 PROG=	bluetoothd
 SRCS=	bluetoothd.c client.c daemon.c hid.c hid_abilities.c hid_release.c \
 	device_store.c le.c hci.c log.c priv.c sandbox.c stack.c le_pairing.c \
-	le_crypto.c hogp.c gatt.c att.c
+	le_crypto.c hogp.c gatt.c att.c ad.c classic.c
 MAN=
 
 CFLAGS+=	-I${SRCTOP}/sys -DOPENSSL_API_COMPAT=0x30000000L

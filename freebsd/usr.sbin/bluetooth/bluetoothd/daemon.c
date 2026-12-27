@@ -49,6 +49,7 @@
 #include "daemon.h"
 #include "hid.h"
 #include "hid_abilities.h"
+#include "classic.h"
 #include "le.h"
 #include "log.h"
 
@@ -72,6 +73,10 @@ struct dev {
 	bool			drop;		/* its link ends once it is */
 	bool			has_appearance;
 	uint16_t		appearance;
+	bool			has_class;	/* found by inquiry (G2a) */
+	uint32_t		class_of_device;
+	bool			seen_classic;	/* found by inquiry */
+	bool			seen_le;	/* found advertising */
 	int8_t			rssi;
 	int64_t			linked_ms;	/* this link's, 0 once told */
 	int64_t			secured_ms;
@@ -82,7 +87,7 @@ struct dev {
 };
 
 enum ekind { E_START, E_SCAN, E_RECONNECT, E_PAIR, E_SEND, E_DISCONNECT,
-    E_CONNECT };
+    E_CONNECT, E_CLASSIC_START, E_CLASSIC_SCAN };
 
 struct ereq {
 	bool		used;
@@ -105,6 +110,8 @@ struct pairing {
 
 struct daemon {
 	struct le		*le;		/* NULL while there is no adapter */
+	struct classic		*classic;	/* NULL: none, or not started */
+	bool			 classic_ready;	/* set up for inquiry */
 	struct hid		*hid;
 	int			 kq;
 	int			 dirfd;		/* -1 until the first attach */
@@ -231,6 +238,59 @@ daemon_kind_word(bool has_appearance, uint16_t appearance)
 	}
 }
 
+/*
+ * Class of Device (Assigned Numbers 2.8.2): the Major Device Class in
+ * bits 12 to 8, the Minor in bits 7 to 2.  Audio/Video minors 0x01
+ * Wearable Headset, 0x02 Hands-free, 0x05 Loudspeaker, 0x06 Headphones;
+ * Peripheral bits 7 and 6 keyboard and pointing, bits 5 to 2 joystick
+ * 0x1, gamepad 0x2, digitizer tablet 0x5.
+ */
+const char *
+daemon_class_word(uint32_t class_of_device)
+{
+	unsigned major = (class_of_device >> 8) & 0x1f;
+	unsigned minor = (class_of_device >> 2) & 0x3f;
+
+	switch (major) {
+	case 0x01:
+		return ("computer");
+	case 0x02:
+		return ("phone");
+	case 0x04:
+		switch (minor) {
+		case 0x01:
+		case 0x02:
+			return ("headset");
+		case 0x05:
+			return ("speaker");
+		case 0x06:
+			return ("headphones");
+		default:
+			return ("audio");
+		}
+	case 0x05:
+		switch (minor >> 4) {
+		case 0x1:
+		case 0x3:
+			return ("keyboard");
+		case 0x2:
+			return ("mouse");
+		}
+		switch (minor & 0x0f) {
+		case 0x1:
+			return ("joystick");
+		case 0x2:
+			return ("gamepad");
+		case 0x5:
+			return ("tablet");
+		default:
+			return ("hid");
+		}
+	default:
+		return ("unknown");
+	}
+}
+
 static void
 info(const struct dev *v, struct daemon_device *o)
 {
@@ -248,6 +308,10 @@ info(const struct dev *v, struct daemon_device *o)
 	o->key_refused = v->key_refused;
 	o->has_appearance = v->has_appearance;
 	o->appearance = v->appearance;
+	o->has_class = v->has_class;
+	o->class_of_device = v->class_of_device;
+	o->classic = v->seen_classic || (v->known &&
+	    (v->rec.transport & DEVICE_STORE_CLASSIC) != 0);
 	o->rssi = v->rssi;
 	if (v->known) {
 		(void)strlcpy(o->kind, v->rec.kind, sizeof(o->kind));
@@ -522,8 +586,6 @@ store_found(void *arg, const struct device_store_device *rec)
 	struct daemon *d = arg;
 	struct dev *v;
 
-	if ((rec->transport & DEVICE_STORE_LE) == 0)
-		return;		/* Classic only: not yet */
 	if ((v = dev_new(d)) == NULL)
 		return;
 	v->known = true;
@@ -621,6 +683,34 @@ cache_changed(struct daemon *d, struct dev *v)
  * Attaches to the adapter's graph, as /etc/rc.d/bluetooth built it
  * (D103).  0, or an errno: ENXIO while there is no graph.
  */
+/*
+ * The Classic engine beside le.c (task G2a).  Without it, as on an adapter
+ * that refuses its set-up, LE goes on alone.
+ */
+static void
+classic_attach_now(struct daemon *d)
+{
+	struct kevent k;
+	struct ereq *r;
+
+	if ((r = ereq_new(d, E_CLASSIC_START)) == NULL)
+		return;
+	if ((d->classic = classic_new(d->adapter, r->num, on_engine,
+	    d)) == NULL) {
+		log_msg(LOG_WARNING, "%s: no Classic engine: %s", d->adapter,
+		    strerror(errno));
+		r->used = false;
+		return;
+	}
+	EV_SET(&k, classic_fd(d->classic), EVFILT_READ, EV_ADD, 0, 0, NULL);
+	if (kevent(d->kq, &k, 1, NULL, 0, NULL) != 0) {
+		log_msg(LOG_WARNING, "%s: no Classic engine: %s", d->adapter,
+		    strerror(errno));
+		classic_free(d->classic);
+		d->classic = NULL;
+	}
+}
+
 static int
 attach(struct daemon *d)
 {
@@ -668,6 +758,7 @@ attach(struct daemon *d)
 		error = errno;
 		goto fail;
 	}
+	classic_attach_now(d);
 	d->attach_error = 0;
 	return (0);
 fail:
@@ -689,6 +780,9 @@ detach(struct daemon *d)
 	size_t i;
 	int j;
 
+	classic_free(d->classic);	/* its last events, as le's */
+	d->classic = NULL;
+	d->classic_ready = false;
 	le_free(d->le);		/* its last events, queued by on_engine */
 	d->le = NULL;
 	for (i = 0; i < d->neq; i++) {
@@ -828,6 +922,7 @@ daemon_free(struct daemon *d)
 
 	if (d == NULL)
 		return;
+	classic_free(d->classic);
 	if (d->le != NULL)
 		le_free(d->le);	/* its last events are dropped below */
 	hid_free(d->hid);
@@ -939,7 +1034,18 @@ found(struct daemon *d, const struct engine_found *f)
 		v->has_appearance = true;
 		v->appearance = f->appearance;
 	}
-	v->rssi = f->rssi;
+	if (f->has_class) {
+		v->has_class = true;
+		v->class_of_device = f->class_of_device;
+	}
+	if (f->classic)
+		v->seen_classic = true;
+	else
+		v->seen_le = true;
+	if (f->classic && f->rssi == 127 && v->rssi != 127)
+		;			/* a name only: the signal stays */
+	else
+		v->rssi = f->rssi;
 	/* At most once a second for each device (client.md, 7). */
 	now = NOW();
 	if (now == v->found_at)
@@ -1176,6 +1282,13 @@ done(struct daemon *d, const struct engine_event *ev)
 		if (ev->error == 0 && !copy.on)
 			scan_ended(d);
 		reply(d, copy.req, ev->error);
+		break;
+	case E_CLASSIC_START:
+		/* LE goes on without it; classic.c has said why. */
+		d->classic_ready = ev->error == 0;
+		break;
+	case E_CLASSIC_SCAN:
+		/* Its own failures are logged; LE's scan answers. */
 		break;
 	case E_RECONNECT:
 		if (ev->error != 0 && ev->error != ECANCELED)
@@ -1435,9 +1548,16 @@ daemon_run(struct daemon *d)
 				daemon_check(d);
 				continue;
 			}
-			if (d->le != NULL &&
-			    (int)k[j].ident == le_fd(d->le)) {
-				le_run(d->le);
+			if ((d->le != NULL &&
+			    (int)k[j].ident == le_fd(d->le)) ||
+			    (d->classic != NULL &&
+			    (int)k[j].ident == classic_fd(d->classic))) {
+				/* Either engine: its events, then handled. */
+				if (d->le != NULL &&
+				    (int)k[j].ident == le_fd(d->le))
+					le_run(d->le);
+				else
+					classic_run(d->classic);
 				for (i = 0; i < d->neq; i++) {
 					handle(d, &d->eq[i]);
 					explicit_bzero(&d->eq[i],
@@ -1481,6 +1601,11 @@ daemon_scan(struct daemon *d, uint32_t req, bool on)
 		r->used = false;
 		return (error);
 	}
+	/* Classic inquiry beside it, when the adapter was set up (G2a). */
+	if (d->classic != NULL && d->classic_ready &&
+	    (r = ereq_new(d, E_CLASSIC_SCAN)) != NULL &&
+	    classic_scan(d->classic, r->num, on) != 0)
+		r->used = false;
 	return (0);
 }
 
@@ -1507,6 +1632,12 @@ daemon_pair(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE],
 	}
 	if ((v = by_id(d, id)) == NULL) {
 		reply(d, req, ENOENT);
+		return (0);
+	}
+	/* Classic pairing is task G2b. */
+	if (v->seen_classic && !v->seen_le && !(v->known &&
+	    (v->rec.transport & DEVICE_STORE_LE) != 0)) {
+		reply(d, req, ENOTSUP);
 		return (0);
 	}
 	if ((r = ereq_new(d, E_PAIR)) == NULL)

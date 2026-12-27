@@ -106,6 +106,9 @@ enum engine_question {
 };
 
 struct engine_found {
+	bool		classic;	/* by inquiry: BR/EDR, addr_type 0 */
+	bool		has_class;	/* Class of Device (Assigned Numbers) */
+	uint32_t	class_of_device;
 	uint8_t		addr_type;	/* as in the advertising report */
 	uint8_t		addr[ENGINE_ADDR_SIZE];
 	int8_t		rssi;		/* dBm; 127 if not known */

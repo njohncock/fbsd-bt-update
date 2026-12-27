@@ -16,8 +16,13 @@ to one program, so it can change at any time. Marks such as **K54** refer to
                         /                 \
                LE engine: does        Classic engine: does
                         \                 /
-                    hci.c: one control socket per adapter
+                 hci.c: a raw HCI socket for each engine
 ```
+
+Each engine has its own socket on the adapter (D153); the kernel queues their
+commands in one queue and sends them as the adapter has room
+(`ng_hci_main.c:1080-1096`, K277). The adapter has one event mask, which
+`le.c` sets for both.
 
 **The daemon decides, an engine does.** Whether to pair, reconnect or refuse
 is decided once, in the daemon, for every kind of device. An engine knows how
@@ -86,7 +91,7 @@ track of after an error or a restart.
 
 | Event | Carries |
 | --- | --- |
-| `found` | Address, name, claimed kind, signal |
+| `found` | Address, name, claimed kind, signal; for Classic, the Class of Device |
 | `connected`, `disconnected` | Device; the reason when it ends |
 | `secured` | The link is encrypted, and how strongly |
 | `key_refused` | The device no longer accepts our key |

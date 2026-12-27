@@ -45,6 +45,7 @@
 #include <syslog.h>
 #include <unistd.h>
 
+#include "ad.h"
 #include "gatt.h"
 #include "hci.h"
 #include "hogp.h"
@@ -86,8 +87,14 @@ ssize_t (*le_send)(int, const void *, size_t, int) = send;
 #define	ADAPTER_ID	priv_adapter_id
 #endif
 
-/* The default event mask (7.3.1, bits 0 to 44) and LE Meta, bit 61. */
-#define	EVENT_MASK		(0x00001fffffffffffULL | (1ULL << 61))
+/*
+ * The adapter's one event mask (7.3.1), for both engines: the default
+ * (bits 0 to 44), Extended Inquiry Result (46), the Secure Simple Pairing
+ * events IO Capability Request to Simple Pairing Complete (48 to 53),
+ * and LE Meta (61).  Task G2a, K276.
+ */
+#define	EVENT_MASK		(0x00001fffffffffffULL | (1ULL << 46) | \
+				    (0x3fULL << 48) | (1ULL << 61))
 /*
  * The LE default (7.8.1, bits 0 to 4).  Never bit 9: with it, the
  * controller sends LE Enhanced Connection Complete in place of the event
@@ -210,7 +217,7 @@ static void	pair_encrypted(struct le *, struct conn *, uint8_t);
 static int	conn_timeout(struct le *);
 
 static const struct hci_ops hci_ops = {
-	on_le_connected, on_disconnected, on_encryption, on_adv,
+	on_le_connected, on_disconnected, on_encryption, on_adv, NULL,
 };
 
 /* --- Events, delivered from le_run() --- */
@@ -1505,41 +1512,6 @@ att_read(struct le *l, struct conn *c)
 }
 
 /* --- Advertising reports (7.7.65.2) --- */
-
-/*
- * The AD structures of one report (Vol 3 Part C, section 11): a length
- * octet, not 0, then the AD type and its data.  A 0 length begins the
- * padding.  Names: AD types 0x09 and 0x08; Appearance: 0x19 (Assigned
- * Numbers).
- */
-static void
-ad_parse(const uint8_t *d, size_t len, struct engine_found *f)
-{
-	size_t i, n;
-	bool complete = false;
-
-	for (i = 0; i < len && d[i] != 0; i += 1 + d[i]) {
-		if (i + 1 + d[i] > len)
-			break;		/* the rest is malformed */
-		n = d[i] - 1u;
-		switch (d[i + 1]) {
-		case 0x09:
-		case 0x08:
-			if (complete || n > ENGINE_NAME_MAX)
-				break;
-			complete = d[i + 1] == 0x09;
-			memcpy(f->name, d + i + 2, n);
-			f->name_len = (uint8_t)n;
-			break;
-		case 0x19:
-			if (n == 2) {
-				f->has_appearance = true;
-				f->appearance = le16dec(d + i + 2);
-			}
-			break;
-		}
-	}
-}
 
 /*
  * Num_Reports, then each field for all reports in turn (Event_Type[i],
