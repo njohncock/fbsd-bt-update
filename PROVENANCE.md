@@ -5566,6 +5566,25 @@ restart` again: the list unchanged, not written, both back. If the K580
 does not reconnect, the previous `bluetoothd` from `/var/backups/bth/` is
 put back, the owner asked first. Anything unexpected stops the test.
 
+#### K275. F5b on the laptop: the results (2026-12-27, Tested)
+As K274. (0) As root, `tools/install-bth.sh` (bluetoothd
+`266d6a78aedd64dc`) and `service bth restart` at 13:04:08: "address
+resolution on for 1 device" (the K580); both links taken over, mouse
+91 ms, K580 698 ms, no warnings. (1) A first round of wakes left no
+disconnection or connection in the log, so the links never dropped and
+it tested nothing; done again with each device off for about 5 s: mouse
+usable 728 ms after its link came up (encryption 291 ms), K580 895 ms
+(336 ms), both working, the owner says. So the K580, random static with
+an IRK, was accepted by its identity address with resolution on: device
+privacy mode working on the AX201. A restart for step 2, sent with the
+reading of step 1 before the owner was asked, was stopped and did not
+run. (2) `service bth restart` at 13:06:22, asked first: K274 expected no
+new line, wrongly; a new engine does not know what the adapter holds and
+writes the list again, as K273's code does: "address resolution on for 1
+device" again; mouse 146 ms, K580 591 ms; both work, the owner says. Not
+seen on hardware: a device that changes its private address, as neither
+device does (D149); that rests on K273's simulated tests.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
