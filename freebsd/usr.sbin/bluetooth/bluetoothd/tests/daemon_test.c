@@ -3024,11 +3024,14 @@ ATF_TC_BODY(classic_scan, tc)
 		ATF_CHECK_EQ(0x240404, e->device.class_of_device);
 		ATF_CHECK_EQ(10, e->device.name_len);
 	}
-	/* Classic pairing is G2b: refused, the LE engine not asked. */
+	/* Paired by the Classic engine, not LE's (G2b2a). */
 	ATF_CHECK_EQ(0, daemon_pair(D, 11, id, true, true));
-	run();
-	check_reply(11, ENOTSUP);
+	ATF_CHECK_EQ(1, fake.nclassic_pair);
+	ATF_CHECK_EQ(0x77, fake.classic_pair_addr[0]);
 	ATF_CHECK_EQ(0, fake.npair);
+	ev_done(fake.classic_pair_req, ENOTCONN);
+	run();
+	check_reply(11, ENOTCONN);
 	/* Off: both engines. */
 	ATF_CHECK_EQ(0, daemon_scan(D, 12, false));
 	ATF_CHECK_EQ(2, fake.nclassic_scan);
@@ -3193,8 +3196,177 @@ ATF_TC_BODY(reconnect_after_classic, tc)
 	stop();
 }
 
+/* --- Classic pairing (G2b2a, D157) --- */
+
+/* The speaker found by inquiry, the Classic engine ready. */
+static void
+classic_found(uint8_t b, uint8_t *id)
+{
+	const struct daemon_event *e;
+
+	classic_hold = true;
+	start();
+	classic_hold = false;
+	ev_done(fake.classic_start_req, 0);
+	run();
+	no_more();
+	fake_event(mk_classic(b, "UE BOOM 2"));
+	run();
+	ATF_REQUIRE((e = next(DAEMON_FOUND)) != NULL);
+	memcpy(id, e->device.id, DAEMON_ID_SIZE);
+}
+
+static void
+ev_link_key(uint32_t req, uint8_t fill, uint8_t type)
+{
+	struct engine_event *e = mk(ENGINE_KEYS, fake.classic_pair_dev);
+
+	e->req = req;
+	e->keys.has_link = true;
+	memset(e->keys.link, fill, ENGINE_KEY_SIZE);
+	e->keys.link_type = type;
+	fake_event(e);
+}
+
+/* Agreement, the link key saved, given to the engine; paired. */
+ATF_TC_WITHOUT_HEAD(classic_pair_saved);
+ATF_TC_BODY(classic_pair_saved, tc)
+{
+	struct device_store_device r;
+	struct engine_event *g;
+	const struct daemon_event *e;
+	uint8_t id[DAEMON_ID_SIZE];
+
+	classic_found(0x77, id);
+	ATF_CHECK_EQ(1, fake.nclassic_keys);	/* at the start: none */
+	ATF_CHECK_EQ(0, (int)fake.classic_nkeys);
+	ATF_CHECK_EQ(0, daemon_pair(D, 30, id, true, true));
+	ATF_CHECK_EQ(1, fake.nclassic_pair);
+	g = mk(ENGINE_NEEDS_AGREEMENT, fake.classic_pair_dev);
+	g->req = fake.classic_pair_req;
+	fake_event(g);
+	run();
+	ATF_CHECK_EQ(1, fake.nclassic_answer);
+	ATF_CHECK(fake.classic_answer_yes);
+	ATF_CHECK_EQ(0, fake.nanswer);		/* not LE's */
+	ev_link_key(fake.classic_pair_req, 0x5a, 0x07);
+	ev_done(fake.classic_pair_req, 0);
+	run();
+	check_reply(30, 0);
+	read_rec(id, &r);
+	ATF_CHECK_EQ(DEVICE_STORE_CLASSIC, r.transport);
+	ATF_CHECK_EQ(DEVICE_STORE_ADDR_PUBLIC, r.addr_type);
+	ATF_CHECK_EQ(0x77, r.addr[0]);
+	ATF_CHECK(r.link.have);
+	ATF_CHECK_EQ(0x5a, r.link.key[0]);
+	ATF_CHECK_EQ(0x5a, r.link.key[15]);
+	ATF_CHECK(!r.link.authenticated);	/* 0x07: unauthenticated */
+	ATF_CHECK(r.link.sc);			/* from P-256 */
+	ATF_CHECK(!r.ltk.have);
+	ATF_CHECK_STREQ("headset", r.kind);
+	/* Given to the engine for its Link Key Requests. */
+	ATF_CHECK_EQ(2, fake.nclassic_keys);
+	ATF_CHECK_EQ(1, (int)fake.classic_nkeys);
+	ATF_CHECK_EQ(0x77, fake.classic_key_addr[0]);
+	ATF_CHECK_EQ(0x5a, fake.classic_key[0]);
+	ATF_CHECK_EQ(0, (int)fake.nlist);	/* not on LE's list */
+	ATF_REQUIRE((e = next(DAEMON_DEVICE)) != NULL);
+	ATF_CHECK(e->device.paired);
+	ATF_CHECK(e->device.classic);
+	stop();
+	/* After a restart: still paired, its key given again. */
+	classic_hold = true;
+	start();
+	classic_hold = false;
+	ev_done(fake.classic_start_req, 0);
+	run();
+	ATF_CHECK_EQ(1, (int)fake.classic_nkeys);
+	ATF_CHECK_EQ(0x5a, fake.classic_key[0]);
+	stop();
+}
+
+/* Without agreement: no, and needs-confirmation; nothing saved. */
+ATF_TC_WITHOUT_HEAD(classic_pair_agreement);
+ATF_TC_BODY(classic_pair_agreement, tc)
+{
+	struct engine_event *g;
+	char name[DEVICE_STORE_NAME_SIZE];
+	uint8_t id[DAEMON_ID_SIZE];
+
+	classic_found(0x78, id);
+	ATF_CHECK_EQ(0, daemon_pair(D, 31, id, true, false));
+	g = mk(ENGINE_NEEDS_AGREEMENT, fake.classic_pair_dev);
+	g->req = fake.classic_pair_req;
+	fake_event(g);
+	run();
+	ATF_CHECK_EQ(1, fake.nclassic_answer);
+	ATF_CHECK(!fake.classic_answer_yes);
+	ev_done(fake.classic_pair_req, EPERM);
+	run();
+	check_reply(31, ENEEDAUTH);
+	file_of(id, name);
+	ATF_CHECK(faccessat(dirfd_, name, F_OK, 0) != 0);
+	/* A done with no key is no pairing. */
+	ATF_CHECK_EQ(0, daemon_pair(D, 32, id, true, true));
+	ev_done(fake.classic_pair_req, 0);
+	run();
+	check_reply(32, EPROTO);
+	/* Not set up: refused. */
+	stop();
+	classic_hold = true;
+	start();
+	classic_hold = false;
+	ev_done(fake.classic_start_req, EIO);
+	run();
+	fake_event(mk_classic(0x78, "UE BOOM 2"));
+	run();
+	{
+		const struct daemon_event *e;
+
+		/* An unknown device's ID is new each start. */
+		ATF_REQUIRE((e = next(DAEMON_FOUND)) != NULL);
+		memcpy(id, e->device.id, DAEMON_ID_SIZE);
+	}
+	ATF_CHECK_EQ(0, daemon_pair(D, 33, id, true, true));
+	run();
+	check_reply(33, ENOTSUP);
+	stop();
+}
+
+/* Cancel goes to the Classic engine; forget takes its key back. */
+ATF_TC_WITHOUT_HEAD(classic_pair_cancel_forget);
+ATF_TC_BODY(classic_pair_cancel_forget, tc)
+{
+	uint8_t id[DAEMON_ID_SIZE];
+
+	classic_found(0x79, id);
+	ATF_CHECK_EQ(0, daemon_pair(D, 34, id, true, true));
+	ATF_CHECK_EQ(0, daemon_cancel(D, 34));
+	ATF_CHECK_EQ(1, fake.nclassic_cancel);
+	ATF_CHECK_EQ(0, fake.ncancel);		/* not LE's */
+	ev_done(fake.classic_pair_req, ECANCELED);
+	run();
+	check_reply(34, ECANCELED);
+	ATF_CHECK_EQ(0, daemon_pair(D, 35, id, true, true));
+	ev_link_key(fake.classic_pair_req, 0x11, 0x04);
+	ev_done(fake.classic_pair_req, 0);
+	run();
+	check_reply(35, 0);
+	ATF_CHECK(next(DAEMON_DEVICE) != NULL);		/* paired */
+	ATF_CHECK_EQ(1, (int)fake.classic_nkeys);
+	ATF_CHECK_EQ(0, daemon_forget(D, 36, id));
+	run();
+	ATF_CHECK(next(DAEMON_DEVICE) != NULL);		/* removed */
+	check_reply(36, 0);
+	ATF_CHECK_EQ(0, (int)fake.classic_nkeys);
+	stop();
+}
+
 ATF_TP_ADD_TCS(tp)
 {
+	ATF_TP_ADD_TC(tp, classic_pair_saved);
+	ATF_TP_ADD_TC(tp, classic_pair_agreement);
+	ATF_TP_ADD_TC(tp, classic_pair_cancel_forget);
 	ATF_TP_ADD_TC(tp, reconnect_after_classic);
 	ATF_TP_ADD_TC(tp, classic_scan);
 	ATF_TP_ADD_TC(tp, classic_dual);

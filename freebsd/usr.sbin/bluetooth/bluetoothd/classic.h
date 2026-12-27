@@ -27,8 +27,8 @@
 
 /*
  * The Classic (BR/EDR) engine, task G2a (D153): its own raw HCI socket on
- * the adapter, beside le.c's, and the same kind of events.  So far it sets
- * the adapter up for extended inquiry and finds devices by inquiry.
+ * the adapter, beside le.c's, and the same kind of events.  It sets the
+ * adapter up, finds devices by inquiry and pairs them (G2b2a).
  * Requests end with ENGINE_DONE, as le.c's do.
  */
 
@@ -55,6 +55,38 @@ struct classic	*classic_new(const char *adapter, uint32_t req,
 		    engine_event_fn *fn, void *arg);
 /* Ends what is waiting with ECANCELED, its events delivered first. */
 void		 classic_free(struct classic *c);
+/*
+ * Pairs with the device at addr, dev in its events (G2b2a, D157): Secure Simple Pairing
+ * with IO capability DisplayYesNo, no MITM protection, dedicated bonding
+ * (Vol 4 Part E 7.1.29); the inquiry pauses meanwhile.  On the way
+ * ENGINE_NEEDS_AGREEMENT, which waits for classic_answer(); then
+ * ENGINE_KEYS with the link key, and the done once the link is closed.
+ * A failure ends it with EAUTH (the device or the pairing failed, or a
+ * debug key was made), EPERM (the user said no), ENOTSUP (a PIN, passkey
+ * or out-of-band data asked for, or no set-up), ETIMEDOUT, ENOTCONN (not
+ * reached, or the link dropped), EALREADY (a link is up already), EIO,
+ * ECANCELED or EBUSY.
+ */
+int		 classic_pair(struct classic *c, uint32_t req, uint32_t dev,
+		    const uint8_t addr[6]);
+/* The user's answer to the ENGINE_NEEDS_AGREEMENT of pairing req. */
+int		 classic_answer(struct classic *c, uint32_t req, bool yes);
+/* Ends pairing req with ECANCELED.  ENOENT if it is not one. */
+int		 classic_cancel(struct classic *c, uint32_t req);
+
+/* A saved link key, for Link Key Request (7.7.23). */
+struct classic_key {
+	uint8_t		addr[6];		/* BD_ADDR, LSB first */
+	uint8_t		key[ENGINE_KEY_SIZE];
+};
+/*
+ * The keys to answer Link Key Request with, replacing those given before;
+ * a request for any other device, or for the one being paired, is
+ * declined.
+ */
+void		 classic_keys(struct classic *c, const struct classic_key *k,
+		    size_t n);
+
 /* A kqueue: readable when classic_run() has work. */
 int		 classic_fd(const struct classic *c);
 void		 classic_run(struct classic *c);

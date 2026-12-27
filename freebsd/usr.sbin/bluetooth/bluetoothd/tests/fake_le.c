@@ -390,3 +390,48 @@ classic_scan(struct classic *c, uint32_t req, bool on)
 	fake.classic_scan_on = on;
 	return (0);
 }
+
+int
+classic_pair(struct classic *c, uint32_t req, uint32_t dev,
+    const uint8_t addr[6])
+{
+	(void)c;
+	fake.nclassic_pair++;
+	fake.classic_pair_req = req;
+	fake.classic_pair_dev = dev;
+	memcpy(fake.classic_pair_addr, addr, 6);
+	return (0);
+}
+
+int
+classic_answer(struct classic *c, uint32_t req, bool yes)
+{
+	(void)c;
+	if (req != fake.classic_pair_req)
+		return (ENOENT);
+	fake.nclassic_answer++;
+	fake.classic_answer_yes = yes;
+	return (0);
+}
+
+int
+classic_cancel(struct classic *c, uint32_t req)
+{
+	(void)c;
+	if (req != fake.classic_pair_req)
+		return (ENOENT);
+	fake.nclassic_cancel++;
+	return (0);
+}
+
+void
+classic_keys(struct classic *c, const struct classic_key *k, size_t n)
+{
+	(void)c;
+	fake.nclassic_keys++;
+	fake.classic_nkeys = n;
+	if (n > 0) {
+		memcpy(fake.classic_key_addr, k[0].addr, 6);
+		memcpy(fake.classic_key, k[0].key, 16);
+	}
+}

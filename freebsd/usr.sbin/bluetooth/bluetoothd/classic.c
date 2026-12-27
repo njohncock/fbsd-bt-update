@@ -33,11 +33,13 @@
 #include <sys/param.h>
 #include <sys/endian.h>
 #include <sys/event.h>
+#include <sys/socket.h>
 
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "ad.h"
@@ -60,6 +62,18 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	OP_INQUIRY		OPCODE(OGF_LINK, 0x0001)	/* 7.1.1 */
 #define	OP_INQUIRY_CANCEL	OPCODE(OGF_LINK, 0x0002)	/* 7.1.2 */
 #define	OP_NAME			OPCODE(OGF_LINK, 0x0019)	/* 7.1.19 */
+#define	OP_CONNECT		OPCODE(OGF_LINK, 0x0005)	/* 7.1.5 */
+#define	OP_DISCONNECT		OPCODE(OGF_LINK, 0x0006)	/* 7.1.6 */
+#define	OP_KEY_REPLY		OPCODE(OGF_LINK, 0x000b)	/* 7.1.10 */
+#define	OP_KEY_NEG		OPCODE(OGF_LINK, 0x000c)	/* 7.1.11 */
+#define	OP_PIN_NEG		OPCODE(OGF_LINK, 0x000e)	/* 7.1.13 */
+#define	OP_AUTH			OPCODE(OGF_LINK, 0x0011)	/* 7.1.15 */
+#define	OP_IO_REPLY		OPCODE(OGF_LINK, 0x002b)	/* 7.1.29 */
+#define	OP_CONFIRM		OPCODE(OGF_LINK, 0x002c)	/* 7.1.30 */
+#define	OP_CONFIRM_NEG		OPCODE(OGF_LINK, 0x002d)	/* 7.1.31 */
+#define	OP_PASSKEY_NEG		OPCODE(OGF_LINK, 0x002f)	/* 7.1.33 */
+#define	OP_OOB_NEG		OPCODE(OGF_LINK, 0x0033)	/* 7.1.35 */
+#define	OP_IO_NEG		OPCODE(OGF_LINK, 0x0034)	/* 7.1.36 */
 #define	OP_INQUIRY_MODE		OPCODE(OGF_BASEBAND, 0x0045)	/* 7.3.50 */
 #define	OP_SSP_READ		OPCODE(OGF_BASEBAND, 0x0055)	/* 7.3.58 */
 #define	OP_SSP_WRITE		OPCODE(OGF_BASEBAND, 0x0056)	/* 7.3.59 */
@@ -67,7 +81,19 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	OP_SCAN_WRITE		OPCODE(OGF_BASEBAND, 0x001a)	/* 7.3.18 */
 
 #define	EV_INQUIRY_DONE		0x01	/* 7.7.1 */
+#define	EV_CONN_DONE		0x03	/* 7.7.3 */
+#define	EV_DISCONN_DONE		0x05	/* 7.7.5 */
+#define	EV_AUTH_DONE		0x06	/* 7.7.6 */
 #define	EV_NAME			0x07	/* 7.7.7 */
+#define	EV_PIN_REQ		0x16	/* 7.7.22 */
+#define	EV_KEY_REQ		0x17	/* 7.7.23 */
+#define	EV_KEY_NOTE		0x18	/* 7.7.24 */
+#define	EV_IO_REQ		0x31	/* 7.7.40 */
+#define	EV_IO_RESP		0x32	/* 7.7.41 */
+#define	EV_CONFIRM_REQ		0x33	/* 7.7.42 */
+#define	EV_PASSKEY_REQ		0x34	/* 7.7.43 */
+#define	EV_OOB_REQ		0x35	/* 7.7.44 */
+#define	EV_SSP_DONE		0x36	/* 7.7.45 */
 #define	EV_INQUIRY_RSSI		0x22	/* 7.7.33 */
 #define	EV_INQUIRY_EIR		0x2f	/* 7.7.38 */
 
@@ -80,6 +106,34 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	LEN_NAME		(1 + 6 + 248)
 #define	NAME_SIZE		248
 #define	CLOCK_VALID		0x8000	/* Clock_Offset_Valid_Flag */
+
+/* Pairing (G2b2a, D157) */
+#define	PACKET_TYPES		0xcc18	/* 7.1.5: DM1 DH1 DM3 DH3 DM5 DH5 */
+#define	PSRM_R1			0x01	/* when not seen in an inquiry */
+#define	IO_DISPLAY_YES_NO	0x01	/* 7.1.29 */
+#define	AUTH_DEDICATED		0x02	/* no MITM, dedicated bonding */
+#define	KEY_DEBUG		0x03	/* 7.7.24: Debug Combination Key */
+#define	ERR_AUTH_FAILURE	0x05	/* Vol 1 Part F */
+#define	ERR_EXISTS		0x0b	/* Connection Already Exists */
+#define	ERR_USER_ENDED		0x13	/* Remote User Terminated */
+#define	ERR_NOT_ALLOWED		0x18	/* Pairing Not Allowed */
+#define	ANSWER_SECONDS		25	/* within the LMP response timeout */
+#define	PAIR_MS			60000	/* from the link to its end */
+#define	KEYS_MAX		64
+
+#ifdef CLASSIC_TESTING
+#define	NOW()			hci_clock()
+#else
+static uint64_t
+now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ((uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000);
+}
+#define	NOW()			now_ms()
+#endif
 #define	NAMES_MAX		16
 #define	EVENTS_MAX		256
 
@@ -101,6 +155,12 @@ struct named {
 	uint16_t	clock;
 	uint32_t	cod;
 };
+
+/*
+ * A pairing: the inquiry paused (P_WAIT), Create Connection (P_CONNECT),
+ * authentication and its questions (P_AUTH), the link closed (P_CLOSE).
+ */
+enum pstate { P_NONE, P_WAIT, P_CONNECT, P_AUTH, P_CLOSE };
 
 struct classic {
 	engine_event_fn		*fn;
@@ -128,6 +188,27 @@ struct classic {
 	struct named		 asked[NAMES_MAX];	/* this scan */
 	size_t			 nasked;
 
+	/* Clock data of the devices last found, for Create Connection */
+	struct named		 seen[NAMES_MAX];
+	size_t			 nseen, seen_next;
+
+	/* The pairing (G2b2a) */
+	enum pstate		 ps;
+	uint32_t		 preq, pdev;
+	uint8_t			 paddr[6];
+	uint16_t		 handle;	/* in P_AUTH and P_CLOSE */
+	bool			 asking;	/* User Confirmation unanswered */
+	bool			 keyed;		/* the key was given */
+	int			 perror;	/* the first failure seen */
+	uint64_t		 deadline;	/* in P_AUTH, P_CLOSE */
+	uint64_t		 ask_until;	/* while asking */
+	bool			 stray;		/* cancelled while connecting */
+	uint8_t			 stray_addr[6];
+
+	/* Link keys to answer Link Key Request with */
+	struct classic_key	 keys[KEYS_MAX];
+	size_t			 nkeys;
+
 	struct engine_event	*ev;
 	size_t			 nev, evcap;
 };
@@ -135,6 +216,7 @@ struct classic {
 static void	next_step(struct classic *);
 static void	inquire(struct classic *);
 static void	name_next(struct classic *);
+static void	pair_go(struct classic *);
 
 /* --- Events for the daemon, delivered from classic_run() --- */
 
@@ -207,6 +289,15 @@ rearm(struct classic *c)
 	int t;
 
 	t = hci_timeout(c->hci);
+	if (c->ps == P_AUTH || c->ps == P_CLOSE) {
+		uint64_t now = NOW();
+		uint64_t end = c->asking && c->ask_until < c->deadline ?
+		    c->ask_until : c->deadline;
+		int p = end <= now ? 0 : (int)(end - now);
+
+		if (t < 0 || p < t)
+			t = p;
+	}
 	if (t == 0)
 		wake(c);
 	else if (t > 0) {
@@ -370,6 +461,19 @@ found(struct classic *c, const uint8_t *addr, uint32_t cod, int8_t rssi,
 	if (eir != NULL)
 		ad_parse(eir, eir_len, &e.found);
 	queue(c, &e);
+	for (i = 0; i < c->nseen; i++)
+		if (memcmp(c->seen[i].addr, addr, 6) == 0)
+			break;
+	if (i == c->nseen) {
+		if (c->nseen < NAMES_MAX)
+			c->nseen++;
+		else
+			i = c->seen_next++ % NAMES_MAX;
+	}
+	memcpy(c->seen[i].addr, addr, 6);
+	c->seen[i].psrm = psrm;
+	c->seen[i].clock = (clock & 0x7fff) | CLOCK_VALID;
+	c->seen[i].cod = cod;
 	if (e.found.name_len > 0)
 		return;
 	/* No name in the inquiry data: asked once in each scan. */
@@ -463,6 +567,8 @@ inquire(struct classic *c)
 	uint8_t p[5];
 	int error;
 
+	if (c->ps != P_NONE)
+		return;			/* paused for the pairing */
 	p[0] = GIAC & 0xff;
 	p[1] = (GIAC >> 8) & 0xff;
 	p[2] = (GIAC >> 16) & 0xff;
@@ -491,6 +597,10 @@ cancelled(void *arg, int error, uint8_t status, const uint8_t *ret,
 	c->inquiring = false;
 	if (c->scan_busy)
 		scan_end(c, error);
+	if (c->ps == P_WAIT)
+		pair_go(c);
+	else if (c->ps == P_NONE && c->want && !c->naming)
+		inquire(c);		/* a pairing cancelled meanwhile */
 }
 
 /* Inquiry Complete (7.7.1): names, then the next inquiry. */
@@ -499,6 +609,12 @@ inquiry_over(struct classic *c)
 {
 
 	c->inquiring = false;
+	if (c->ps != P_NONE) {
+		c->nnames = 0;
+		if (!c->naming && c->ps == P_WAIT)
+			pair_go(c);
+		return;
+	}
 	if (c->nnames > 0 && !c->naming)
 		name_next(c);
 	else if (!c->naming && c->want)
@@ -527,6 +643,13 @@ name_next(struct classic *c)
 	uint8_t p[10];
 	struct named *n;
 
+	if (c->ps != P_NONE) {		/* paused for the pairing */
+		c->nnames = 0;
+		c->naming = false;
+		if (c->ps == P_WAIT && !c->inquiring)
+			pair_go(c);
+		return;
+	}
 	if (c->nnames == 0 || !c->want) {
 		c->nnames = 0;
 		c->naming = false;
@@ -576,6 +699,344 @@ on_name(struct classic *c, const uint8_t *p, size_t len)
 	name_next(c);
 }
 
+/* --- Pairing (G2b2a, D157; Vol 4 Part E) --- */
+
+static void
+ignored(void *arg, int error, uint8_t status, const uint8_t *ret, size_t len)
+{
+	(void)arg;
+	(void)error;
+	(void)status;
+	(void)ret;
+	(void)len;
+}
+
+/* A reply that carries only BD_ADDR. */
+static void
+send_addr(struct classic *c, uint16_t op, const uint8_t *addr)
+{
+	(void)hci_cmd(c->hci, op, addr, 6, ignored, c);
+}
+
+static bool
+pairing_with(const struct classic *c, const uint8_t *addr)
+{
+	return ((c->ps == P_CONNECT || c->ps == P_AUTH) &&
+	    memcmp(c->paddr, addr, 6) == 0);
+}
+
+static void
+fail_once(struct classic *c, int error)
+{
+	if (c->perror == 0)
+		c->perror = error;
+}
+
+static void
+pair_end(struct classic *c, int error)
+{
+	uint32_t req = c->preq;
+
+	c->ps = P_NONE;
+	c->asking = false;
+	c->keyed = false;
+	c->perror = 0;
+	done(c, req, error);
+	if (c->want && !c->inquiring && !c->naming)
+		inquire(c);		/* the scan goes on */
+}
+
+static void
+closing(void *arg, int error, uint8_t status, const uint8_t *ret,
+    size_t len)
+{
+	struct classic *c = arg;
+
+	(void)ret;
+	(void)len;
+	/* No Disconnection Complete will come: the link is gone already. */
+	if (!c->freeing && c->ps == P_CLOSE && (error != 0 || status != 0))
+		pair_end(c, c->perror);
+}
+
+/* Ends the pairing with result once the link is closed (7.1.6). */
+static void
+pair_close(struct classic *c, int result)
+{
+	uint8_t p[3];
+
+	if (c->asking) {
+		send_addr(c, OP_CONFIRM_NEG, c->paddr);
+		c->asking = false;
+	}
+	c->perror = result;
+	c->ps = P_CLOSE;
+	c->deadline = NOW() + 5000;
+	le16enc(p, c->handle);
+	p[2] = ERR_USER_ENDED;
+	if (hci_cmd(c->hci, OP_DISCONNECT, p, sizeof(p), closing, c) != 0)
+		pair_end(c, result);
+}
+
+static void
+auth_started(void *arg, int error, uint8_t status, const uint8_t *ret,
+    size_t len)
+{
+	struct classic *c = arg;
+
+	(void)ret;
+	(void)len;
+	if (c->freeing || c->ps != P_AUTH || (error == 0 && status == 0))
+		return;
+	log_msg(LOG_WARNING, "classic: authentication not started (status "
+	    "%#x)", status);
+	pair_close(c, EIO);
+}
+
+static void
+connect_started(void *arg, int error, uint8_t status, const uint8_t *ret,
+    size_t len)
+{
+	struct classic *c = arg;
+
+	(void)ret;
+	(void)len;
+	if (c->freeing || c->ps != P_CONNECT || (error == 0 && status == 0))
+		return;
+	if (error == 0 && status == ERR_EXISTS)
+		pair_end(c, EALREADY);	/* a link is up: not paired here */
+	else
+		pair_end(c, error != 0 ? error : ENOTCONN);
+}
+
+/* Create Connection (7.1.5), once the inquiry and names have stopped. */
+static void
+pair_go(struct classic *c)
+{
+	uint8_t p[13];
+	size_t i;
+	int error;
+
+	if (c->ps != P_WAIT || c->inquiring || c->naming)
+		return;
+	memcpy(p, c->paddr, 6);
+	le16enc(p + 6, PACKET_TYPES);
+	p[8] = PSRM_R1;
+	p[9] = 0;			/* Reserved */
+	le16enc(p + 10, 0);		/* clock offset not valid */
+	for (i = 0; i < c->nseen; i++)
+		if (memcmp(c->seen[i].addr, c->paddr, 6) == 0) {
+			p[8] = c->seen[i].psrm;
+			le16enc(p + 10, c->seen[i].clock);
+		}
+	p[12] = 0x01;			/* Allow_Role_Switch */
+	c->ps = P_CONNECT;
+	if ((error = hci_cmd(c->hci, OP_CONNECT, p, sizeof(p),
+	    connect_started, c)) != 0)
+		pair_end(c, error);
+}
+
+/* Connection Complete (7.7.3): Status, handle, BD_ADDR, type, enc. */
+static void
+on_conn(struct classic *c, const uint8_t *p, size_t len)
+{
+	uint8_t q[3];
+
+	if (len != 11 || p[9] != 0x01)		/* ACL only */
+		return;
+	if (c->stray && memcmp(c->stray_addr, p + 3, 6) == 0) {
+		/* Cancelled while connecting: not left open. */
+		c->stray = false;
+		if (p[0] == 0) {
+			memcpy(q, p + 1, 2);
+			q[2] = ERR_USER_ENDED;
+			(void)hci_cmd(c->hci, OP_DISCONNECT, q, sizeof(q),
+			    ignored, c);
+		}
+		return;
+	}
+	if (c->ps != P_CONNECT || memcmp(c->paddr, p + 3, 6) != 0)
+		return;
+	if (p[0] != 0) {
+		log_msg(LOG_NOTICE, "classic: not connected (status %#x)",
+		    p[0]);
+		pair_end(c, ENOTCONN);
+		return;
+	}
+	c->handle = le16dec(p + 1) & 0x0fff;
+	c->ps = P_AUTH;
+	c->deadline = NOW() + PAIR_MS;
+	le16enc(q, c->handle);
+	if (hci_cmd(c->hci, OP_AUTH, q, 2, auth_started, c) != 0)
+		pair_close(c, EIO);
+}
+
+static void
+on_disconnected(void *arg, uint16_t handle, uint8_t status, uint8_t reason)
+{
+	struct classic *c = arg;
+
+	(void)reason;
+	if (c->freeing || status != 0 || handle != c->handle ||
+	    (c->ps != P_AUTH && c->ps != P_CLOSE))
+		return;
+	if (c->ps == P_AUTH)
+		fail_once(c, ENOTCONN);		/* dropped on the way */
+	pair_end(c, c->perror);
+}
+
+/* Authentication Complete (7.7.6): Status, handle. */
+static void
+on_auth(struct classic *c, const uint8_t *p, size_t len)
+{
+	if (len != 3 || c->ps != P_AUTH ||
+	    (le16dec(p + 1) & 0x0fff) != c->handle)
+		return;
+	if (p[0] == 0 && c->keyed)
+		pair_close(c, 0);
+	else
+		pair_close(c, c->perror != 0 ? c->perror : EAUTH);
+}
+
+/* Link Key Request (7.7.23): a fresh key while pairing, else the store. */
+static void
+on_key_req(struct classic *c, const uint8_t *p, size_t len)
+{
+	uint8_t q[6 + ENGINE_KEY_SIZE];
+	size_t i;
+
+	if (len != 6)
+		return;
+	if (!pairing_with(c, p))
+		for (i = 0; i < c->nkeys; i++)
+			if (memcmp(c->keys[i].addr, p, 6) == 0) {
+				memcpy(q, p, 6);
+				memcpy(q + 6, c->keys[i].key, ENGINE_KEY_SIZE);
+				(void)hci_cmd(c->hci, OP_KEY_REPLY, q,
+				    sizeof(q), ignored, c);
+				explicit_bzero(q, sizeof(q));
+				return;
+			}
+	send_addr(c, OP_KEY_NEG, p);
+}
+
+/* IO Capability Request (7.7.40): answered only in our pairing. */
+static void
+on_io_req(struct classic *c, const uint8_t *p, size_t len)
+{
+	uint8_t q[9];
+
+	if (len != 6)
+		return;
+	memcpy(q, p, 6);
+	if (c->ps == P_AUTH && memcmp(c->paddr, p, 6) == 0) {
+		q[6] = IO_DISPLAY_YES_NO;
+		q[7] = 0x00;			/* no OOB data */
+		q[8] = AUTH_DEDICATED;
+		(void)hci_cmd(c->hci, OP_IO_REPLY, q, 9, ignored, c);
+	} else {
+		q[6] = ERR_NOT_ALLOWED;
+		(void)hci_cmd(c->hci, OP_IO_NEG, q, 7, ignored, c);
+	}
+}
+
+/* User Confirmation Request (7.7.42): the user's agreement. */
+static void
+on_confirm_req(struct classic *c, const uint8_t *p, size_t len)
+{
+	struct engine_event e;
+
+	if (len != 10)
+		return;
+	if (c->ps != P_AUTH || memcmp(c->paddr, p, 6) != 0 || c->asking) {
+		send_addr(c, OP_CONFIRM_NEG, p);
+		return;
+	}
+	c->asking = true;
+	c->ask_until = NOW() + ANSWER_SECONDS * 1000;
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_NEEDS_AGREEMENT;
+	e.req = c->preq;
+	e.dev = c->pdev;
+	e.seconds = ANSWER_SECONDS;
+	queue(c, &e);
+}
+
+/* Methods G2b2a does not offer: a PIN, a passkey, out-of-band data. */
+static void
+on_refused(struct classic *c, uint16_t op, const uint8_t *p, size_t len,
+    const char *what)
+{
+	if (len != 6)
+		return;
+	if (pairing_with(c, p)) {
+		log_msg(LOG_WARNING, "classic: the device asked for %s, which "
+		    "is not supported yet", what);
+		fail_once(c, ENOTSUP);
+	}
+	send_addr(c, op, p);
+}
+
+/* Link Key Notification (7.7.24): BD_ADDR, Link_Key, Key_Type. */
+static void
+on_key(struct classic *c, const uint8_t *p, size_t len)
+{
+	struct engine_event e;
+
+	if (len != 6 + ENGINE_KEY_SIZE + 1 || c->ps != P_AUTH ||
+	    memcmp(c->paddr, p, 6) != 0)
+		return;
+	if (p[6 + ENGINE_KEY_SIZE] == KEY_DEBUG) {
+		log_msg(LOG_WARNING, "classic: a debug key was made: not "
+		    "kept");
+		fail_once(c, EAUTH);
+		return;
+	}
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_KEYS;
+	e.req = c->preq;
+	e.dev = c->pdev;
+	e.keys.has_link = true;
+	memcpy(e.keys.link, p + 6, ENGINE_KEY_SIZE);
+	e.keys.link_type = p[6 + ENGINE_KEY_SIZE];
+	queue(c, &e);
+	explicit_bzero(&e, sizeof(e));
+	c->keyed = true;
+}
+
+/* Simple Pairing Complete (7.7.45): Status, BD_ADDR. */
+static void
+on_ssp_done(struct classic *c, const uint8_t *p, size_t len)
+{
+	if (len == 7 && p[0] != 0 && c->ps == P_AUTH &&
+	    memcmp(c->paddr, p + 1, 6) == 0) {
+		log_msg(LOG_NOTICE, "classic: pairing failed (status %#x)",
+		    p[0]);
+		fail_once(c, EAUTH);
+	}
+}
+
+static void
+pair_timer(struct classic *c)
+{
+	uint64_t now;
+
+	if (c->ps != P_AUTH && c->ps != P_CLOSE)
+		return;
+	now = NOW();
+	if (c->asking && now >= c->ask_until) {
+		send_addr(c, OP_CONFIRM_NEG, c->paddr);
+		c->asking = false;
+		fail_once(c, ETIMEDOUT);
+	}
+	if (now < c->deadline)
+		return;
+	if (c->ps == P_AUTH)
+		pair_close(c, ETIMEDOUT);
+	else
+		pair_end(c, c->perror);		/* no Disconnection Complete */
+}
+
 static void
 on_event(void *arg, uint8_t code, const uint8_t *p, size_t len)
 {
@@ -600,10 +1061,41 @@ on_event(void *arg, uint8_t code, const uint8_t *p, size_t len)
 		if (c->naming)
 			on_name(c, p, len);
 		break;
+	case EV_CONN_DONE:
+		on_conn(c, p, len);
+		break;
+	case EV_AUTH_DONE:
+		on_auth(c, p, len);
+		break;
+	case EV_KEY_REQ:
+		on_key_req(c, p, len);
+		break;
+	case EV_KEY_NOTE:
+		on_key(c, p, len);
+		break;
+	case EV_IO_REQ:
+		on_io_req(c, p, len);
+		break;
+	case EV_CONFIRM_REQ:
+		on_confirm_req(c, p, len);
+		break;
+	case EV_PIN_REQ:
+		on_refused(c, OP_PIN_NEG, p, len, "a PIN");
+		break;
+	case EV_PASSKEY_REQ:
+		on_refused(c, OP_PASSKEY_NEG, p, len, "a passkey");
+		break;
+	case EV_OOB_REQ:
+		on_refused(c, OP_OOB_NEG, p, len, "out-of-band data");
+		break;
+	case EV_SSP_DONE:
+		on_ssp_done(c, p, len);
+		break;
 	}
 }
 
-static const struct hci_ops ops = { NULL, NULL, NULL, NULL, on_event };
+static const struct hci_ops ops = { NULL, on_disconnected, NULL, NULL,
+    on_event };
 
 /* --- Calls --- */
 
@@ -612,7 +1104,10 @@ classic_new(const char *adapter, uint32_t req, engine_event_fn *fn,
     void *arg)
 {
 	static const uint8_t codes[] = {
-		EV_INQUIRY_DONE, EV_NAME, EV_INQUIRY_RSSI, EV_INQUIRY_EIR
+		EV_INQUIRY_DONE, EV_NAME, EV_INQUIRY_RSSI, EV_INQUIRY_EIR,
+		EV_CONN_DONE, EV_AUTH_DONE, EV_PIN_REQ, EV_KEY_REQ,
+		EV_KEY_NOTE, EV_IO_REQ, EV_CONFIRM_REQ, EV_PASSKEY_REQ,
+		EV_OOB_REQ, EV_SSP_DONE
 	};
 	struct classic *c;
 	struct kevent k;
@@ -675,6 +1170,8 @@ classic_free(struct classic *c)
 		done(c, c->start_req, ECANCELED);
 	if (c->scan_busy)
 		done(c, c->scan_req, ECANCELED);
+	if (c->ps != P_NONE)
+		done(c, c->preq, ECANCELED);
 	hci_free(c->hci);	/* no callbacks: freeing */
 	while (c->nev > 0) {
 		e = c->ev[0];
@@ -683,6 +1180,7 @@ classic_free(struct classic *c)
 	}
 	free(c->ev);
 	close(c->kq);
+	explicit_bzero(c->keys, sizeof(c->keys));
 	free(c);
 }
 
@@ -705,6 +1203,7 @@ classic_run(struct classic *c)
 			if (evs[i].filter == EVFILT_READ)
 				hci_input(c->hci);
 	hci_timer(c->hci);
+	pair_timer(c);
 	deliver(c);
 	rearm(c);
 }
@@ -747,4 +1246,92 @@ classic_scan(struct classic *c, uint32_t req, bool on)
 	}
 	rearm(c);
 	return (0);
+}
+
+int
+classic_pair(struct classic *c, uint32_t req, uint32_t dev,
+    const uint8_t addr[6])
+{
+
+	if (!c->ready) {
+		done(c, req, ENOTSUP);
+		return (0);
+	}
+	if (c->ps != P_NONE) {
+		done(c, req, EBUSY);
+		return (0);
+	}
+	c->preq = req;
+	c->pdev = dev;
+	memcpy(c->paddr, addr, 6);
+	c->ps = P_WAIT;
+	c->perror = 0;
+	c->keyed = false;
+	c->asking = false;
+	if (c->stray && memcmp(c->stray_addr, addr, 6) == 0)
+		c->stray = false;
+	/* Paging and inquiry together are not asked of the adapter. */
+	if (c->inquiring && hci_cmd(c->hci, OP_INQUIRY_CANCEL, NULL, 0,
+	    cancelled, c) != 0)
+		c->inquiring = false;
+	pair_go(c);
+	rearm(c);
+	return (0);
+}
+
+int
+classic_answer(struct classic *c, uint32_t req, bool yes)
+{
+
+	if (c->ps != P_AUTH || req != c->preq || !c->asking)
+		return (ENOENT);
+	c->asking = false;
+	if (yes)
+		send_addr(c, OP_CONFIRM, c->paddr);
+	else {
+		send_addr(c, OP_CONFIRM_NEG, c->paddr);
+		fail_once(c, EPERM);
+	}
+	rearm(c);
+	return (0);
+}
+
+int
+classic_cancel(struct classic *c, uint32_t req)
+{
+
+	if (c->ps == P_NONE || req != c->preq)
+		return (ENOENT);
+	switch (c->ps) {
+	case P_CONNECT:
+		c->stray = true;
+		memcpy(c->stray_addr, c->paddr, 6);
+		/* FALLTHROUGH */
+	case P_WAIT:
+		pair_end(c, ECANCELED);
+		break;
+	case P_AUTH:
+		pair_close(c, ECANCELED);
+		break;
+	default:			/* P_CLOSE */
+		c->perror = ECANCELED;
+		break;
+	}
+	rearm(c);
+	return (0);
+}
+
+void
+classic_keys(struct classic *c, const struct classic_key *k, size_t n)
+{
+
+	if (n > KEYS_MAX) {
+		log_msg(LOG_WARNING, "classic: %zu link keys, only %d kept",
+		    n, KEYS_MAX);
+		n = KEYS_MAX;
+	}
+	explicit_bzero(c->keys, sizeof(c->keys));
+	if (n > 0)
+		memcpy(c->keys, k, n * sizeof(*k));
+	c->nkeys = n;
 }

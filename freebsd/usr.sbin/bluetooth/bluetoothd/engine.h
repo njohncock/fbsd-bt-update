@@ -82,6 +82,10 @@ struct engine_keys {
 	bool			has_id;	/* identity address */
 	uint8_t			id_type;	/* 0 public, 1 static random */
 	uint8_t			id_addr[ENGINE_ADDR_SIZE];
+	/* Classic (G2b2a): Link Key Notification, Vol 4 Part E 7.7.24 */
+	bool			has_link;
+	uint8_t			link[ENGINE_KEY_SIZE];
+	uint8_t			link_type;	/* Key_Type */
 };
 
 enum engine_event_kind {

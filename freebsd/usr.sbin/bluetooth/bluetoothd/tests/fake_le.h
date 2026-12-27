@@ -108,6 +108,17 @@ struct fake {
 	int			nclassic_scan;
 	uint32_t		classic_scan_req;
 	bool			classic_scan_on;
+	/* G2b2a */
+	int			nclassic_pair;
+	uint32_t		classic_pair_req, classic_pair_dev;
+	uint8_t			classic_pair_addr[6];
+	int			nclassic_answer;
+	bool			classic_answer_yes;
+	int			nclassic_cancel;
+	int			nclassic_keys;
+	size_t			classic_nkeys;
+	uint8_t			classic_key_addr[6];	/* the first */
+	uint8_t			classic_key[16];
 };
 
 extern struct fake	fake;

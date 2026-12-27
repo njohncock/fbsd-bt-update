@@ -58,7 +58,7 @@ LIBADD.le_test+=	bluetooth nv crypto casper
 # The Classic engine, with hci.c underneath (task G2a).
 ATF_TESTS_C+=	classic_test
 SRCS.classic_test=	classic_test.c classic.c ad.c hci.c log.c priv.c
-CFLAGS.classic.c+=	-DCLASSIC_TESTING -I${SRCTOP}/sys
+CFLAGS.classic.c+=	-DCLASSIC_TESTING -DHCI_TESTING -I${SRCTOP}/sys
 CFLAGS.classic_test.c+=	-DCLASSIC_TESTING -DHCI_TESTING -I${SRCTOP}/sys
 LIBADD.classic_test+=	bluetooth nv casper
 ATF_TESTS_C+=	le_crypto_test

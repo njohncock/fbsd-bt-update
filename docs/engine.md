@@ -97,7 +97,7 @@ track of after an error or a restart.
 | `key_refused` | The device no longer accepts our key |
 | `question` | What to show or ask ([client.md](client.md), section 6) |
 | `needs_agreement` | This device cannot use a code |
-| `keys` | New keys, for the store |
+| `keys` | New keys, for the store; for Classic, the link key and its Key_Type (G2b2a) |
 | `hid_service` | One HID service: descriptor, vendor numbers, index |
 | `hid_report` | One input report, exactly as `/dev/bthid` wants it |
 | `hid_answer` | The result of a feature request |
@@ -106,6 +106,10 @@ track of after an error or a restart.
 | `value`, `gatt_changed` | For GATT watchers |
 | `battery` | Percentage |
 | `done` | One request has ended, with its error |
+
+The Classic engine does not keep the store: the daemon gives it the saved
+link keys (`classic_keys()`) when it is set up, after a pairing and after
+`forget`, and it answers Link Key Requests from them (G2b2a).
 
 ## 5. Decisions the daemon makes
 

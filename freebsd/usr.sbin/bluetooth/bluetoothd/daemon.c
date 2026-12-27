@@ -105,6 +105,7 @@ struct pairing {
 	bool			refused;	/* we said no for want of it */
 	bool			have_keys;
 	bool			code_shown;	/* a show-code question came */
+	bool			classic;	/* by classic.c (G2b2a) */
 	struct engine_keys	keys;
 };
 
@@ -304,7 +305,7 @@ info(const struct dev *v, struct daemon_device *o)
 	o->name_len = v->rec.name_len;
 	memcpy(o->alias, v->rec.alias, v->rec.alias_len);
 	o->alias_len = v->rec.alias_len;
-	o->paired = v->known && v->rec.ltk.have;
+	o->paired = v->known && (v->rec.ltk.have || v->rec.link.have);
 	o->connected = v->connected;
 	o->reconnect = v->known && v->rec.reconnect;
 	o->key_refused = v->key_refused;
@@ -689,6 +690,34 @@ cache_changed(struct daemon *d, struct dev *v)
  * The Classic engine beside le.c (task G2a).  Without it, as on an adapter
  * that refuses its set-up, LE goes on alone.
  */
+/* The saved link keys, for the Classic engine's Link Key Requests. */
+static void
+classic_keys_now(struct daemon *d)
+{
+	struct classic_key *k;
+	size_t i, n = 0;
+
+	if (d->classic == NULL)
+		return;
+	if ((k = calloc(DEVS_MAX, sizeof(*k))) == NULL) {
+		log_msg(LOG_ERR, "link keys not given: out of memory");
+		return;
+	}
+	for (i = 0; i < DEVS_MAX && n < DEVS_MAX; i++) {
+		struct dev *v = &d->devs[i];
+
+		if (!v->used || !v->known || !v->rec.link.have ||
+		    (v->rec.transport & DEVICE_STORE_CLASSIC) == 0)
+			continue;
+		memcpy(k[n].addr, v->rec.addr, sizeof(k[n].addr));
+		memcpy(k[n].key, v->rec.link.key, sizeof(k[n].key));
+		n++;
+	}
+	classic_keys(d->classic, k, n);
+	explicit_bzero(k, DEVS_MAX * sizeof(*k));
+	free(k);
+}
+
 static void
 classic_attach_now(struct daemon *d)
 {
@@ -1179,6 +1208,55 @@ save_paired(struct daemon *d, struct dev *v)
 	return (0);
 }
 
+/*
+ * A Classic pairing's record (G2b2a): the device's own address, public
+ * (Vol 2 Part B, 1.2), and the link key with what its Key_Type says
+ * (Vol 4 Part E 7.7.24: 0x05 and 0x08 authenticated, 0x07 and 0x08 made
+ * from P-256).
+ */
+static int
+save_paired_classic(struct daemon *d, struct dev *v)
+{
+	struct device_store_device r;
+	const struct engine_keys *k = &d->p.keys;
+	int error;
+
+	if (v->known)
+		r = v->rec;
+	else {
+		memset(&r, 0, sizeof(r));
+		memcpy(r.id, v->rec.id, sizeof(r.id));
+		memcpy(r.name, v->rec.name, v->rec.name_len);
+		r.name_len = v->rec.name_len;
+		r.reconnect = 1;
+		r.addr_type = DEVICE_STORE_ADDR_PUBLIC;
+		memcpy(r.addr, v->rec.addr, sizeof(r.addr));
+	}
+	r.transport |= DEVICE_STORE_CLASSIC;
+	if (r.transport == DEVICE_STORE_BOTH && r.last == 0)
+		r.last = DEVICE_STORE_CLASSIC;
+	if (r.kind[0] == '\0' && v->has_class &&
+	    strcmp(daemon_class_word(v->class_of_device), "unknown") != 0)
+		(void)strlcpy(r.kind, daemon_class_word(v->class_of_device),
+		    sizeof(r.kind));
+	memset(&r.link, 0, sizeof(r.link));
+	r.link.have = 1;
+	memcpy(r.link.key, k->link, sizeof(r.link.key));
+	r.link.authenticated = k->link_type == 0x05 || k->link_type == 0x08;
+	r.link.sc = k->link_type == 0x07 || k->link_type == 0x08;
+	if (device_store_save(d->dirfd, &r) != 0) {
+		error = errno;
+		log_msg(LOG_ERR, "pairing not saved: %s", strerror(error));
+		explicit_bzero(&r, sizeof(r));
+		return (error);
+	}
+	v->rec = r;
+	v->known = true;
+	v->key_refused = false;
+	explicit_bzero(&r, sizeof(r));
+	return (0);
+}
+
 static void
 pair_done(struct daemon *d, int error)
 {
@@ -1192,8 +1270,11 @@ pair_done(struct daemon *d, int error)
 	v = by_num(d, d->p.num);
 	if (error == 0 && (v == NULL || !d->p.have_keys))
 		error = EPROTO;
+	if (error == 0 && d->p.classic && !d->p.keys.has_link)
+		error = EPROTO;
 	if (error == 0) {
-		error = save_paired(d, v);
+		error = d->p.classic ? save_paired_classic(d, v) :
+		    save_paired(d, v);
 		v = by_num(d, d->p.num);
 	}
 	/*
@@ -1205,6 +1286,8 @@ pair_done(struct daemon *d, int error)
 	    strcmp(v->rec.kind, "keyboard") == 0)
 		w = DAEMON_W_KEYBOARD_WITHOUT_CODE;
 	reply_warn(d, d->p.req, error, w);
+	if (error == 0 && d->p.classic)
+		classic_keys_now(d);
 	explicit_bzero(&d->p, sizeof(d->p));
 	if (error == 0 && v != NULL) {
 		reconnect(d);
@@ -1299,6 +1382,8 @@ done(struct daemon *d, const struct engine_event *ev)
 		/* LE goes on without it; classic.c has said why. */
 		d->classic_ready = ev->error == 0;
 		d->classic_starting = false;
+		if (d->classic_ready)
+			classic_keys_now(d);
 		if (d->reconnect_waits && ev->error != ECANCELED) {
 			d->reconnect_waits = false;
 			reconnect(d);
@@ -1501,7 +1586,10 @@ handle(struct daemon *d, const struct engine_event *ev)
 			break;
 		if (!d->p.agreed)
 			d->p.refused = true;
-		if (d->le != NULL)
+		if (d->p.classic && d->classic != NULL)
+			(void)classic_answer(d->classic, d->p.ereq,
+			    d->p.agreed);
+		else if (!d->p.classic && d->le != NULL)
 			(void)le_answer(d->le, d->p.ereq, d->p.agreed);
 		break;
 	case ENGINE_QUESTION:
@@ -1626,6 +1714,33 @@ daemon_scan(struct daemon *d, uint32_t req, bool on)
 	return (0);
 }
 
+/* A Classic pairing, through classic.c (G2b2a). */
+static int
+pair_classic(struct daemon *d, uint32_t req, struct dev *v, bool agreed)
+{
+	struct ereq *r;
+	int error;
+
+	if (d->classic == NULL || !d->classic_ready) {
+		reply(d, req, ENOTSUP);
+		return (0);
+	}
+	if ((r = ereq_new(d, E_PAIR)) == NULL)
+		return (ENOMEM);
+	if ((error = classic_pair(d->classic, r->num, v->num,
+	    v->rec.addr)) != 0) {
+		r->used = false;
+		return (error);
+	}
+	d->p.active = true;
+	d->p.classic = true;
+	d->p.req = req;
+	d->p.ereq = r->num;
+	d->p.num = v->num;
+	d->p.agreed = agreed;
+	return (0);
+}
+
 int
 daemon_pair(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE],
     bool can_show, bool agreed)
@@ -1651,12 +1766,11 @@ daemon_pair(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE],
 		reply(d, req, ENOENT);
 		return (0);
 	}
-	/* Classic pairing is task G2b. */
-	if (v->seen_classic && !v->seen_le && !(v->known &&
-	    (v->rec.transport & DEVICE_STORE_LE) != 0)) {
-		reply(d, req, ENOTSUP);
-		return (0);
-	}
+	/* Found by inquiry, or saved as Classic only: classic.c (G2b2a). */
+	if ((v->seen_classic && !v->seen_le && !(v->known &&
+	    (v->rec.transport & DEVICE_STORE_LE) != 0)) || (v->known &&
+	    v->rec.transport == DEVICE_STORE_CLASSIC))
+		return (pair_classic(d, req, v, agreed));
 	if ((r = ereq_new(d, E_PAIR)) == NULL)
 		return (ENOMEM);
 	memset(&e, 0, sizeof(e));
@@ -1683,7 +1797,9 @@ daemon_cancel(struct daemon *d, uint32_t req)
 	if (d->le == NULL)
 		return (ENOENT);
 	if (d->p.active && d->p.req == req)
-		return (le_cancel(d->le, d->p.ereq));
+		return (d->p.classic ? (d->classic != NULL ?
+		    classic_cancel(d->classic, d->p.ereq) : ENOENT) :
+		    le_cancel(d->le, d->p.ereq));
 	for (i = 0; i < EREQS_MAX; i++)
 		if (d->ereqs[i].used && d->ereqs[i].kind == E_CONNECT &&
 		    d->ereqs[i].req == req)
@@ -1723,6 +1839,7 @@ daemon_forget(struct daemon *d, uint32_t req,
 	tell_device(d, v, true, DAEMON_W_NONE);
 	dev_free(v);
 	reconnect(d);
+	classic_keys_now(d);		/* its link key no longer answered */
 	reply(d, req, 0);
 	return (0);
 }

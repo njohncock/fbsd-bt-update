@@ -5882,6 +5882,78 @@ were located (7.1.6, 7.1.10 to 7.1.13, 7.1.29 to 7.1.31, 7.1.36, 7.7.3,
 7.7.5, 7.7.6, 7.7.22 to 7.7.24, 7.7.40 to 7.7.45) and are read with the
 code.
 
+#### K288. G2b2a: Classic pairing, the code (2026-12-27, Tested with the simulated adapter)
+As D157. Read in `refs/Core_v7.0.pdf`, Vol 4 Part E: Disconnect (7.1.6,
+OCF 0x0006, Connection_Handle and Reason, 0x13 allowed); Link Key Request
+Reply and Negative Reply (7.1.10, 7.1.11, OCF 0x000B with BD_ADDR and a
+16-octet Link_Key, 0x000C); PIN Code Request Negative Reply (7.1.13,
+0x000E); Authentication Requested (7.1.15, 0x0011, Connection_Handle);
+IO Capability Request Reply (7.1.29, 0x002B: BD_ADDR, IO_Capability 0x01
+DisplayYesNo, OOB_Data_Present 0x00, Authentication_Requirements 0x02
+"MITM Protection Not Required – Dedicated Bonding"); User Confirmation
+Request Reply and Negative Reply (7.1.30, 7.1.31, 0x002C, 0x002D); User
+Passkey Request Negative Reply (7.1.33, 0x002F); Remote OOB Data Request
+Negative Reply (7.1.35, 0x0033); IO Capability Request Negative Reply
+(7.1.36, 0x0034, BD_ADDR and Reason); events Connection Complete (7.7.3,
+0x03: Status, handle, BD_ADDR, Link_Type, Encryption_Enabled),
+Disconnection Complete (7.7.5), Authentication Complete (7.7.6, 0x06:
+Status, handle), PIN Code Request 0x16, Link Key Request 0x17, Link Key
+Notification 0x18 (BD_ADDR, Link_Key, Key_Type: 0x00 Combination, 0x03
+Debug, 0x04 and 0x07 unauthenticated from P-192 and P-256, 0x05 and 0x08
+authenticated, 0x06 Changed), IO Capability Request 0x31, IO Capability
+Response 0x32, User Confirmation Request 0x33 (BD_ADDR, Numeric_Value),
+User Passkey Request 0x34, Remote OOB Data Request 0x35, Simple Pairing
+Complete 0x36 (Status, BD_ADDR); error codes (Vol 1 Part F) 0x05
+Authentication Failure, 0x0B Connection Already Exists, 0x13 Remote User
+Terminated Connection, 0x18 Pairing Not Allowed. Create Connection's
+Packet_Type 0xCC18 sets DM1, DH1, DM3, DH3, DM5 and DH5 and leaves EDR
+allowed (7.1.5's table). `classic.c`: `classic_pair()` pauses the inquiry
+and name requests (Inquiry Cancel if one runs), then Create Connection
+with the clock data of the last inquiry that found the device (R1 and no
+clock otherwise), role switch allowed; on Connection Complete,
+Authentication Requested; Link Key Request from the device being paired
+declined, so it pairs afresh, and from any other device answered from the
+keys `classic_keys()` gave, or declined; IO Capability Request answered
+as above only in the pairing, otherwise declined with 0x18; User
+Confirmation Request becomes ENGINE_NEEDS_AGREEMENT, 25 s to answer
+(within the LMP response timeout, K287), a later one or one outside the
+pairing declined; PIN, passkey and OOB requests declined, the pairing
+then ENOTSUP with a log line; Link Key Notification becomes ENGINE_KEYS
+(`has_link`, `link`, `link_type`), a debug key not given and the pairing
+EAUTH; Authentication Complete with success and a key ends it with 0,
+otherwise with the first failure seen or EAUTH; then Disconnect with
+0x13, and the done on Disconnection Complete, or 5 s later. A pairing
+lasts at most 60 s from the link. Cancelled while connecting, the link is
+closed if it comes. The daemon: a device found by inquiry or saved as
+Classic only is paired through `classic.c`, which takes the daemon's
+device number for its events; agreement, cancel and the keys event as
+for LE; the record saved with the transport Classic, the public address,
+the link key and `authenticated` (0x05, 0x08) and `sc` (0x07, 0x08), the
+kind from the Class of Device; `paired` counts a link key; the link keys
+given to the engine at its start, after a pairing and after `forget`. A
+PIN request ends as `failed` with the reason in the log, so client.md
+does not change. docs/engine.md: the keys row and the link keys. Tests:
+`classic_test` 27 (`pair_ok`, `pair_scan_paused`, `pair_user_no`,
+`pair_unsupported`, `pair_debug_key`, `pair_timeouts`, `pair_errors`,
+`pair_cancel`, `pair_damaged` new); `daemon_test` `classic_pair_saved`,
+`classic_pair_agreement`, `classic_pair_cancel_forget` new, `classic_scan`
+now expecting the Classic engine; 286 of 287 pass, plain and under ASan
+and UBSan with no reports, `sandbox_test:drop` skipped as always. Not
+done: a Link Key Notification outside a pairing (a changed key) is not
+saved; the link key stays in `hci.c`'s command queue copy until
+overwritten.
+
+#### K289. G2b2a on the laptop: the plan (2026-12-27)
+On `kernel.btupdate`, with K288's build, each root step asked first.
+(0) `tools/install-bth.sh` (only `bluetoothd`), `service bth restart`:
+expected the mode on already (K286), both HID devices back. (1) The owner
+puts the UE BOOM 2 in pairing mode; `btctl pair "UE BOOM 2"` as the
+user; `btctl` asks for agreement after the first attempt is declined
+(D157's risk: the speaker may leave pairing mode, then `-y`); expected
+"paired". (2) `btctl devices`: the speaker paired, Classic, kind
+`headset`. (3) `service bth restart`; the speaker still listed and
+paired; HID devices working throughout (the owner).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
