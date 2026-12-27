@@ -48,6 +48,7 @@
 
 #include <atf-c.h>
 
+#include "clock.h"
 #include "hci.h"
 
 #define	LE(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_LE, (ocf))
@@ -266,7 +267,7 @@ setup(void)
 
 	hci_setsockopt = fake_setsockopt;
 	hci_ioctl = fake_ioctl;
-	hci_clock = fake_clock;
+	clock_ms_fn = fake_clock;
 	k_supported = true;
 	k_on = false;
 	k_log[0] = '\0';

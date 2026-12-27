@@ -46,6 +46,7 @@
 
 #include "ad.h"
 #include "classic.h"
+#include "clock.h"
 #include "evq.h"
 #include "hci.h"
 #include "hci_codes.h"
@@ -129,19 +130,7 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	SECURE_MAX	4	/* links being secured at once */
 #define	KEYS_MAX		64
 
-#ifdef CLASSIC_TESTING
-#define	NOW()			hci_clock()
-#else
-static uint64_t
-now_ms(void)
-{
-	struct timespec ts;
-
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ((uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000);
-}
-#define	NOW()			now_ms()
-#endif
+#define	NOW()			clock_ms()
 #define	NAMES_MAX		16
 #define	EVENTS_MAX		256
 

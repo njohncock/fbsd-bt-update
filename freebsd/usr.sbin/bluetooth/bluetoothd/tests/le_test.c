@@ -50,6 +50,7 @@
 
 #include <atf-c.h>
 
+#include "clock.h"
 #include "hci.h"
 #include "le.h"
 #include "gatt.h"
@@ -444,13 +445,12 @@ start(void)
 
 	hci_setsockopt = fake_setsockopt;
 	hci_ioctl = fake_ioctl;
-	hci_clock = fake_clock;
+	clock_ms_fn = fake_clock;
 	le_attach = fake_attach;
 	le_l2cap = fake_l2cap;
 	le_sockerror = fake_sockerror;
 	le_send = fake_send;
-	le_pairing_clock = fake_time;
-	att_clock = fake_time;
+	clock_s_fn = fake_time;
 	now_s = 1000;
 	nevs = ev_next = nchans = 0;
 	l2cap_error = sock_error = 0;
@@ -488,7 +488,7 @@ ATF_TC_BODY(start_masks_enhanced, tc)
 
 	hci_setsockopt = fake_setsockopt;
 	hci_ioctl = fake_ioctl;
-	hci_clock = fake_clock;
+	clock_ms_fn = fake_clock;
 	le_attach = fake_attach;
 	le_l2cap = fake_l2cap;
 	le_sockerror = fake_sockerror;
@@ -537,7 +537,7 @@ start_ext(bool bit12, uint8_t feat_status, int probe)
 
 	hci_setsockopt = fake_setsockopt;
 	hci_ioctl = fake_ioctl;
-	hci_clock = fake_clock;
+	clock_ms_fn = fake_clock;
 	le_attach = fake_attach;
 	le_l2cap = fake_l2cap;
 	le_sockerror = fake_sockerror;
@@ -711,7 +711,7 @@ ATF_TC_BODY(start_masks, tc)
 
 	hci_setsockopt = fake_setsockopt;
 	hci_ioctl = fake_ioctl;
-	hci_clock = fake_clock;
+	clock_ms_fn = fake_clock;
 	le_attach = fake_attach;
 	le_l2cap = fake_l2cap;
 	le_sockerror = fake_sockerror;

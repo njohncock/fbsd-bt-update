@@ -39,6 +39,7 @@
 #include <time.h>
 
 #include "att.h"
+#include "clock.h"
 
 struct att_bearer {
 	const struct att_ops	*ops;
@@ -53,29 +54,6 @@ struct att_bearer {
 };
 
 static void	kick(struct att_bearer *b);
-
-static time_t
-real_now(void)
-{
-	struct timespec ts;
-
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (ts.tv_sec);
-}
-
-#ifdef ATT_TESTING
-time_t	(*att_clock)(void) = real_now;
-#define	mono_now()	att_clock()
-#else
-#define	mono_now()	real_now()
-#endif
-
-time_t
-att_now(void)
-{
-
-	return (mono_now());
-}
 
 struct att_bearer *
 att_new(const struct att_ops *ops, void *arg, uint16_t rx_mtu)
@@ -186,7 +164,7 @@ att_request(struct att_bearer *b, const uint8_t *pdu, size_t len)
 {
 
 	b->pending = pdu[0];
-	b->deadline = mono_now() + ATT_TIMEOUT;
+	b->deadline = clock_s() + ATT_TIMEOUT;
 	if (att_send(b, pdu, len) != 0)
 		b->pending = 0;
 }

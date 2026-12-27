@@ -108,7 +108,7 @@ p_encrypt(void *arg, const uint8_t ltk[LE_CRYPTO_KEY_SIZE], uint16_t ediv,
 static int
 seconds_left(const struct conn *c)
 {
-	time_t d = le_pairing_deadline(c->pc), now = le_pairing_now();
+	time_t d = le_pairing_deadline(c->pc), now = clock_s();
 
 	return (d == 0 || d <= now ? 0 : (int)(d - now));
 }

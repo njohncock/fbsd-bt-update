@@ -48,6 +48,7 @@
 #include <unistd.h>
 
 #include "client.h"
+#include "clock.h"
 #include "daemon.h"
 #include "device_store.h"
 #include "fake_le.h"
@@ -132,7 +133,7 @@ setup(void)
 
 	fake_reset();
 	now_ = 100;
-	daemon_clock = fclock;
+	clock_s_fn = fclock;
 	client_peer_cred = fake_cred;
 	memset(&sun, 0, sizeof(sun));
 	sun.sun_family = AF_UNIX;

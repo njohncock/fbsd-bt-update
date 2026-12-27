@@ -174,12 +174,7 @@ void		 att_send_error(struct att_bearer *b, uint8_t req,
 void		 att_input(struct att_bearer *b, const uint8_t *pdu,
 		    size_t len);
 time_t		 att_deadline(const struct att_bearer *b);
-/* The clock of att_deadline(): CLOCK_MONOTONIC, in seconds. */
-time_t		 att_now(void);
 void		 att_timeout(struct att_bearer *b);
 
-#ifdef ATT_TESTING
-extern time_t	(*att_clock)(void);
-#endif
 
 #endif /* !_ATT_H_ */

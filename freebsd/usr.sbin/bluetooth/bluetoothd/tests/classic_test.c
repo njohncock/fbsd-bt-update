@@ -49,6 +49,7 @@
 
 #include "ad.h"
 #include "classic.h"
+#include "clock.h"
 #include "hci.h"
 
 /*
@@ -255,7 +256,7 @@ start_only(void)
 
 	hci_setsockopt = fake_setsockopt;
 	hci_ioctl = fake_ioctl;
-	hci_clock = fake_clock;
+	clock_ms_fn = fake_clock;
 	classic_attach = fake_attach;
 	nevs = ev_next = 0;
 	attach_error = 0;
@@ -549,7 +550,7 @@ ATF_TC_WITHOUT_HEAD(attach_fails);
 ATF_TC_BODY(attach_fails, tc)
 {
 	hci_setsockopt = fake_setsockopt;
-	hci_clock = fake_clock;
+	clock_ms_fn = fake_clock;
 	classic_attach = fake_attach;
 	attach_error = ENXIO;
 	errno = 0;

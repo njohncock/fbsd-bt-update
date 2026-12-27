@@ -224,7 +224,6 @@ int		 hci_links(struct hci *h, struct hci_link *links, size_t max,
 extern int	(*hci_ioctl)(int fd, unsigned long req, void *data);
 extern int	(*hci_setsockopt)(int fd, int level, int name,
 		    const void *val, socklen_t len);
-extern uint64_t	(*hci_clock)(void);	/* milliseconds */
 #endif
 
 #endif /* !_HCI_H_ */

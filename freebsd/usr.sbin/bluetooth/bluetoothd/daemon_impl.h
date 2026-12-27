@@ -38,6 +38,7 @@
 #include <stdint.h>
 #include <time.h>
 
+#include "clock.h"
 #include "daemon.h"
 #include "device_store.h"
 #include "engine.h"
@@ -136,18 +137,11 @@ struct daemon {
 	struct evq		 q;		/* to the client */
 };
 
-#ifdef DAEMON_TESTING
-#define	NOW()	daemon_clock()
-#define	NOW_MS()	daemon_ms()
-#else
-#define	NOW()	real_clock()
-#define	NOW_MS()	real_ms()
-#endif
+#define	NOW()	clock_s()
+#define	NOW_MS()	((int64_t)clock_ms())
 
 /* Shared between the daemon's files */
 /* daemon.c */
-time_t	real_clock(void);
-int64_t	real_ms(void);
 void	tell(struct daemon *d, const struct daemon_event *ev);
 void	reply_warn(struct daemon *d, uint32_t req, int error,
 	    enum daemon_warning w);

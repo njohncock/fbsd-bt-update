@@ -5256,6 +5256,22 @@ after; with `ERR_EXISTS` made 0x0c on purpose, `classic`'s differed, so
 the comparison would catch a wrong value. 322 of 323, plain and under
 ASan and UBSan, no report. No laptop step: the compiled code is the same.
 
+#### K342. Q4 (review C2): one clock module (2026-12-27, Tested on simulated devices)
+As D193. New `clock.c` and `clock.h`: `clock_ms()` and `clock_s()`, each
+read from `CLOCK_MONOTONIC`, with the hooks `clock_ms_fn` and
+`clock_s_fn` under `CLOCK_TESTING`. Removed: `hci.c`'s `mono_ms()` and
+`hci_clock`, `classic.c`'s `now_ms()`, `att.c`'s `att_now()` and
+`att_clock`, `le_pairing.c`'s `le_pairing_now()` and `le_pairing_clock`,
+`daemon.c`'s `real_clock()`, `real_ms()`, `daemon_clock` and `daemon_ms`;
+`le_conn.c` and `le_pair.c` call `clock_s()`, and the daemon's `NOW_MS()`
+is `clock_ms()` as `int64_t`. The tests set the two new hooks in place of
+the five (13 lines; `daemon_test`'s `fms` now returns `uint64_t`), and a
+new `clock_test` checks the real readings agree with each other and with
+`CLOCK_MONOTONIC`, and that each hook works alone. Two deliberate faults
+in `clock.c` (seconds one late, the milliseconds hook ignored) were each
+caught by its case. 324 of 325, plain and under ASan and UBSan, no
+report. `btctl` keeps its own clock (D193). Laptop check after Q6.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

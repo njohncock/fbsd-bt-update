@@ -47,32 +47,6 @@
 #include "le.h"
 #include "log.h"
 
-/* --- Clocks --- */
-
-time_t
-real_clock(void)
-{
-	struct timespec ts;
-
-	(void)clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (ts.tv_sec);
-}
-
-/* Milliseconds on a clock that only goes forward. */
-int64_t
-real_ms(void)
-{
-	struct timespec ts;
-
-	(void)clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ((int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
-}
-
-#ifdef DAEMON_TESTING
-time_t	(*daemon_clock)(void) = real_clock;
-int64_t	(*daemon_ms)(void) = real_ms;
-#endif
-
 /* --- Telling the client --- */
 
 /* Queues an event for the client, given by daemon_run(). */

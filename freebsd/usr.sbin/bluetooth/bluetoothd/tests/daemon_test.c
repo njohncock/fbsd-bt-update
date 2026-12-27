@@ -48,6 +48,7 @@
 
 #include <dev/hid/bthid.h>
 
+#include "clock.h"
 #include "daemon.h"
 #include "device_store.h"
 #include "fake_le.h"
@@ -98,10 +99,10 @@ fclock(void)
 
 static int64_t		now_ms_;
 
-static int64_t
+static uint64_t
 fms(void)
 {
-	return (now_ms_);
+	return ((uint64_t)now_ms_);
 }
 
 static void
@@ -394,7 +395,7 @@ start_named(const char *name)
 	check_req = 0;
 	check_found = -1;
 	now_ = 100;
-	daemon_clock = fclock;
+	clock_s_fn = fclock;
 	hid_open = fb_open;
 	hid_ioctl = fb_ioctl;
 	memset(FB, 0, sizeof(FB));
@@ -1484,7 +1485,7 @@ ATF_TC_BODY(ready_time, tc)
 	mkrec(&a, 0xa1, true, true, "Mouse");
 	preload(&a);
 	start();
-	daemon_ms = fms;
+	clock_ms_fn = fms;
 	n = num_of(0xa1);
 	now_ms_ = 5000;
 	ev(ENGINE_CONNECTED, n);
@@ -1806,7 +1807,7 @@ ATF_TC_BODY(adapter_waits, tc)
 	preload(&a);
 	nE = iE = 0;
 	now_ = 100;
-	daemon_clock = fclock;
+	clock_s_fn = fclock;
 	hid_open = fb_open;
 	hid_ioctl = fb_ioctl;
 	fake_reset();

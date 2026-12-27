@@ -47,6 +47,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "clock.h"
 #include "hci.h"
 #include "hci_codes.h"
 #include "log.h"
@@ -57,27 +58,16 @@ sys_ioctl(int fd, unsigned long req, void *data)
 	return (ioctl(fd, req, data));
 }
 
-static uint64_t
-mono_ms(void)
-{
-	struct timespec ts;
-
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ((uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000);
-}
-
 #ifdef HCI_TESTING
 int (*hci_ioctl)(int, unsigned long, void *) = sys_ioctl;
 int (*hci_setsockopt)(int, int, int, const void *, socklen_t) = setsockopt;
-uint64_t (*hci_clock)(void) = mono_ms;
 #define	IOCTL		hci_ioctl
 #define	SETSOCKOPT	hci_setsockopt
-#define	NOW()		hci_clock()
 #else
 #define	IOCTL		sys_ioctl
 #define	SETSOCKOPT	setsockopt
-#define	NOW()		mono_ms()
 #endif
+#define	NOW()		clock_ms()
 
 /* Resolving list commands, Core Vol 4 Part E (K272) */
 #define	OCF_ADD_TO_RESOLVING	0x0027	/* 7.8.38 */

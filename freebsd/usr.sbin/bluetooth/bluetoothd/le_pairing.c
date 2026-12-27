@@ -38,6 +38,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "clock.h"
 #include "le_pairing.h"
 
 enum le_pairing_state {
@@ -131,35 +132,12 @@ static const uint8_t le_pairing_debug_pkx[LE_CRYPTO_P256_SIZE] = {
 	0x2c, 0xbe, 0x97, 0xf2, 0xd2, 0x03, 0xb0, 0x20
 };
 
-static time_t
-real_now(void)
-{
-	struct timespec ts;
-
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (ts.tv_sec);
-}
-
-#ifdef LE_PAIRING_TESTING
-time_t	(*le_pairing_clock)(void) = real_now;
-#define	now()	le_pairing_clock()
-#else
-#define	now()	real_now()
-#endif
-
-time_t
-le_pairing_now(void)
-{
-
-	return (now());
-}
-
 /* Start or restart the Security Manager Timer (Section 3.4). */
 static void
 timer_reset(struct le_pairing_conn *c)
 {
 
-	c->deadline = now() + LE_PAIRING_TIMEOUT;
+	c->deadline = clock_s() + LE_PAIRING_TIMEOUT;
 }
 
 /* Forget everything secret about the pairing in progress. */

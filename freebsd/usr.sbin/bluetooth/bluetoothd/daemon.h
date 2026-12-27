@@ -262,8 +262,6 @@ size_t		 daemon_devices(const struct daemon *d,
 int		 daemon_conf_name(FILE *f, char *name, size_t size);
 
 #ifdef DAEMON_TESTING
-extern time_t	(*daemon_clock)(void);
-extern int64_t	(*daemon_ms)(void);	/* milliseconds, as daemon_clock */
 /* A known device's input devices, or -1 if the ID is not known. */
 int		 daemon_inputs(struct daemon *d,
 		    const uint8_t id[DAEMON_ID_SIZE]);

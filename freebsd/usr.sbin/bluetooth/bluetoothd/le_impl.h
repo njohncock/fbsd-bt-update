@@ -38,6 +38,7 @@
 #include <stdint.h>
 #include <time.h>
 
+#include "clock.h"
 #include "evq.h"
 #include "gatt.h"
 #include "hci.h"

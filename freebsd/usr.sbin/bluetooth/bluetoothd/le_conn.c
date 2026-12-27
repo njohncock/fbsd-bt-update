@@ -296,7 +296,7 @@ encrypt(struct le *l, struct conn *c)
 		return;
 	}
 	c->state = C_ENCRYPTING;
-	c->enc_due = le_pairing_now() + LE_ENC_TIMEOUT;
+	c->enc_due = clock_s() + LE_ENC_TIMEOUT;
 }
 
 /* The link is encrypted: tell, then set HID up. */
@@ -455,7 +455,7 @@ le_on_disconnected(void *arg, uint16_t handle, uint8_t status, uint8_t reason)
 
 /*
  * Each link's 30 s timers: pairing's (Vol 3 Part H, 3.4) and ATT's (Vol 3
- * Part F, 3.3.3).  Both clocks are CLOCK_MONOTONIC in seconds.
+ * Part F, 3.3.3), both on clock_s().
  */
 void
 conn_timers(struct le *l)
@@ -466,15 +466,15 @@ conn_timers(struct le *l)
 	for (i = 0; i < LE_CONNS_MAX; i++) {
 		if (l->conns[i].used && l->conns[i].pc != NULL &&
 		    (d = le_pairing_deadline(l->conns[i].pc)) != 0 &&
-		    d <= le_pairing_now())
+		    d <= clock_s())
 			le_pairing_timeout(l->conns[i].pc);
 		if (l->conns[i].used && l->conns[i].gc != NULL &&
 		    (d = gatt_deadline(l->conns[i].gc)) != 0 &&
-		    d <= att_now())
+		    d <= clock_s())
 			gatt_timeout(l->conns[i].gc);
 		if (l->conns[i].used && l->conns[i].state == C_ENCRYPTING &&
 		    l->conns[i].enc_due != 0 &&
-		    l->conns[i].enc_due <= le_pairing_now())
+		    l->conns[i].enc_due <= clock_s())
 			enc_timeout(l, &l->conns[i]);
 	}
 }
@@ -492,21 +492,21 @@ conn_timeout(struct le *l)
 			continue;
 		if (l->conns[i].pc != NULL &&
 		    (d = le_pairing_deadline(l->conns[i].pc)) != 0) {
-			left = d - le_pairing_now();
+			left = d - clock_s();
 			left = left < 0 ? 0 : left * 1000;
 			if (best < 0 || left < best)
 				best = (int)left;
 		}
 		if (l->conns[i].gc != NULL &&
 		    (d = gatt_deadline(l->conns[i].gc)) != 0) {
-			left = d - att_now();
+			left = d - clock_s();
 			left = left < 0 ? 0 : left * 1000;
 			if (best < 0 || left < best)
 				best = (int)left;
 		}
 		if (l->conns[i].state == C_ENCRYPTING &&
 		    (d = l->conns[i].enc_due) != 0) {
-			left = d - le_pairing_now();
+			left = d - clock_s();
 			left = left < 0 ? 0 : left * 1000;
 			if (best < 0 || left < best)
 				best = (int)left;
