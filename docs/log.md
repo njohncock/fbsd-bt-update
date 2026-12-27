@@ -5106,6 +5106,16 @@ check: 78 functions unchanged, `attach` and `classic_attach_now` as K328.
 318 of 319, plain and under ASan and UBSan, no report. `bluetoothd`
 SHA-256 begins `6c635438930ff633`. Not run on the laptop.
 
+#### K330. R2 on the laptop (2026-12-27, Tested)
+As K326, each root step asked first: `bth` stopped, `install-bth.sh`
+(`bluetoothd` SHA-256 begins `6c635438930ff633`, as K329), `service
+bluetooth restart ubt0` (worked first time, state 0x3), `bth` started at
+21:01:56, its start as before. The mouse was usable 800 ms after its link
+came up, the K580 1156 ms (HID services read in 832 ms, against 607 ms in
+K326: within today's spread, and R2 does not touch the engine); the K580's
+`state=5` line came with its reconnect, as K316. No other kernel message.
+The owner found both working.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
