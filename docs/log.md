@@ -5871,6 +5871,28 @@ never turned on (`pairing`); the user's choice ignored
 (`reconnect_default`); each caught. Built: `bluetoothd`
 `93b8e3d44b2b3f2c`; not installed.
 
+#### K370. F8 on the laptop (2026-12-28, Tested on the laptop)
+
+`bluetoothd` `93b8e3d44b2b3f2c` and the new `btctl.1` installed with
+`install-bth.sh`, the old ones in `/var/backups/bth/`; `bth` restarted at
+11:17:33 with no warning; mouse usable in 122 ms, K580 in 1115 ms; both
+kept `reconnect` on, so records already saved were left alone. Test 11:
+as root (`doas`, uid 0), `btctl gatt read`, `gatt watch -t 3` and `gatt
+write 00` on the K580's Input Report 0x002a (read and notify only) each
+answered `not-allowed`, exit 1. Test 10: two `btctl gatt watch -t 8` on
+the K580's Battery Level (0x001d) and a `gatt read` meanwhile: the read
+gave `5a` (90%), both watches printed `watching` and ended cleanly; no
+value, the level not changing; afterwards the battery still shown, no
+warning. The reconnect box: `btctl set "KM BT5.0" reconnect off`, `bth`
+restarted at 11:19:00: still `(reconnect off)` and not connected; the
+owner switched the mouse off and on and clicked for some seconds: the
+pointer did not move, nothing logged; the two open links were the K580's
+and, most likely, the speaker's. `reconnect on` at 11:20:00: the mouse
+back by itself within the second, usable in 672 ms; the owner confirmed
+the mouse and keyboard work. Not shown here: the new default itself,
+which needs a fresh LE pairing (K369 tests it with the fake engine), and
+a non-input LE device staying away.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
