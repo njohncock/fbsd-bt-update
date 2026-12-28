@@ -5978,6 +5978,25 @@ Passkey Request. Not done: a line-by-line check of every comment against
 the code, only those the search found; the checklist box "the documents
 describe what was built" stays open. `bluetoothd` builds with no warning.
 
+#### K375. F6b2b on the laptop, the phone's steps: the plan (2026-12-28, Plan)
+K355's deferred steps 3 and 4, at the owner's request. Written down,
+committed and pushed before anything starts. Nothing is installed and
+nothing needs root: the `bluetoothd` and `btctl` installed (K371, K372)
+already have F6b2b, and `btctl` is run as the owner, who is in the group
+`bluetooth` (Control). Lengths chosen just before each step. (1) The phone
+in nRF Connect advertising its name with its GATT server as in K355;
+`btctl scan`, `connect`, `gatt list`, the notify and indicate handles
+noted. (2) `btctl gatt watch` of the notify value, the owner sending
+values from nRF Connect's server; each value seen with its handle.
+(3) The same for the indicate value. (4) Client.md test 10 with the
+phone: two `btctl gatt watch` of the notify value at once and a third
+`btctl` reading it, both watchers printing the same values. (5) Watching
+one value, the phone's Bluetooth turned off: `btctl` says the link ended
+and exits with status 1; `btctl devices` still shows the mouse and K580.
+If the phone does not send (K355), how nRF Connect sends a notification
+is worked out with the owner before going on; a fault in our code is
+recorded and gets its own task. Nothing to put back afterwards.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
