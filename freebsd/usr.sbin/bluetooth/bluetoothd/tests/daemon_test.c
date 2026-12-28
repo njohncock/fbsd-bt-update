@@ -814,7 +814,7 @@ ATF_TC_BODY(pairing, tc)
 	if ((e = next(DAEMON_DEVICE)) != NULL) {
 		ATF_CHECK(memcmp(e->device.id, id, sizeof(id)) == 0);
 		ATF_CHECK(e->device.paired);
-		ATF_CHECK(e->device.reconnect);
+		ATF_CHECK(!e->device.reconnect);	/* not yet (F8) */
 	}
 	no_more();
 	/* What was saved. */
@@ -827,6 +827,16 @@ ATF_TC_BODY(pairing, tc)
 	ATF_CHECK(r.ltk.have);
 	ATF_CHECK_EQ(0x77, r.ltk.key[0]);
 	ATF_CHECK_EQ(8, (int)r.name_len);
+	ATF_CHECK(!r.reconnect);
+	ATF_CHECK(!listed(0x66));
+	/* Its HID services set up: an input device, reconnected (F8). */
+	ev_service(n, 0, MAP, sizeof(MAP), 2);
+	ev(ENGINE_HID_READY, n);
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL)
+		ATF_CHECK(e->device.reconnect);
+	iE = nE;			/* the abilities' event */
+	read_rec(id, &r);
 	ATF_CHECK(r.reconnect);
 	/* Both devices are reconnected now, and the found one stays. */
 	ATF_CHECK_EQ(2, (int)fake.nlist);
@@ -836,6 +846,83 @@ ATF_TC_BODY(pairing, tc)
 	check_reply(21, 0);
 	ATF_CHECK_EQ(2, (int)daemon_devices(D, list, 8));
 	no_more();
+	stop();
+}
+
+/*
+ * F8, settings.md "To begin with": a device paired stays off the reconnect
+ * list until its HID services are set up.  Not for a device without them,
+ * a failed set-up, or one whose setting the user chose first; a restart
+ * before the set-up leaves it off; a device paired again keeps its own.
+ */
+ATF_TC_WITHOUT_HEAD(reconnect_default);
+ATF_TC_BODY(reconnect_default, tc)
+{
+	struct device_store_device r;
+	struct engine_event *f;
+	uint8_t id[DAEMON_ID_SIZE], id2[DAEMON_ID_SIZE];
+	uint32_t n;
+
+	start();
+	/* A sensor: no HID; a set-up that failed; none at all. */
+	find_new(0x66, id);
+	ATF_CHECK_EQ(0, daemon_pair(D, 20, id, true, true));
+	n = fake.pair_dev.dev;
+	ev_keys(fake.pair_req, n, 0x77);
+	ev(ENGINE_SECURED, n);
+	ev_done(fake.pair_req, 0);
+	run();
+	iE = nE;
+	f = mk(ENGINE_HID_READY, n);
+	f->error = EIO;
+	fake_event(f);
+	ev(ENGINE_HID_READY, n);		/* no services */
+	run();
+	iE = nE;
+	read_rec(id, &r);
+	ATF_CHECK(!r.reconnect);
+	ATF_CHECK(!listed(0x66));
+	/* The user's choice comes first: off stays off. */
+	ATF_CHECK_EQ(0, daemon_device_set(D, 21, id, NULL, 0, 0));
+	run();
+	iE = nE;			/* replies and device events */
+	ev_service(n, 0, MAP, sizeof(MAP), 2);
+	ev(ENGINE_HID_READY, n);
+	run();
+	iE = nE;
+	read_rec(id, &r);
+	ATF_CHECK(!r.reconnect);
+	ATF_CHECK(!listed(0x66));
+	/* A restart before the set-up: off. */
+	find_new(0x67, id2);
+	ATF_CHECK_EQ(0, daemon_pair(D, 22, id2, true, true));
+	n = fake.pair_dev.dev;
+	ev_keys(fake.pair_req, n, 0x78);
+	ev(ENGINE_SECURED, n);
+	ev_done(fake.pair_req, 0);
+	run();
+	iE = nE;			/* replies and device events */
+	stop();
+	start();
+	iE = nE;
+	read_rec(id2, &r);
+	ATF_CHECK(!r.reconnect);
+	ATF_CHECK(!listed(0x67));
+	/* Paired again: its own setting kept, here on. */
+	ATF_CHECK_EQ(0, daemon_device_set(D, 23, id2, NULL, 0, 1));
+	run();
+	iE = nE;			/* replies and device events */
+	ATF_CHECK(listed(0x67));
+	ATF_CHECK_EQ(0, daemon_pair(D, 24, id2, true, true));
+	n = fake.pair_dev.dev;
+	ev_keys(fake.pair_req, n, 0x79);
+	ev(ENGINE_SECURED, n);
+	ev_done(fake.pair_req, 0);
+	run();
+	iE = nE;			/* replies and device events */
+	read_rec(id2, &r);
+	ATF_CHECK(r.reconnect);
+	ATF_CHECK_EQ(0x79, r.ltk.key[0]);
 	stop();
 }
 
@@ -4054,6 +4141,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, starting);
 	ATF_TP_ADD_TC(tp, scanning);
 	ATF_TP_ADD_TC(tp, pairing);
+	ATF_TP_ADD_TC(tp, reconnect_default);
 	ATF_TP_ADD_TC(tp, pairing_identity);
 	ATF_TP_ADD_TC(tp, found_kept_while_pairing);
 	ATF_TP_ADD_TC(tp, needs_confirmation);

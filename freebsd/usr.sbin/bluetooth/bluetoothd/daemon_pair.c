@@ -58,6 +58,7 @@ save_paired(struct daemon *d, struct dev *v)
 	const struct engine_keys *k = &d->p.keys;
 	struct dev *t;
 	int error;
+	bool fresh;
 
 	t = v;
 	if (k->has_id && (t = by_addr(d, k->id_type, k->id_addr)) == NULL)
@@ -75,14 +76,20 @@ save_paired(struct daemon *d, struct dev *v)
 	if (t != v)
 		log_msg(LOG_NOTICE, "pairing: the device gave the identity "
 		    "address of a paired device, whose keys it replaces");
-	if (t->known)
+	fresh = !t->known;
+	if (!fresh)
 		r = t->rec;
 	else {
 		memset(&r, 0, sizeof(r));
 		memcpy(r.id, v->rec.id, sizeof(r.id));
 		memcpy(r.name, v->rec.name, v->rec.name_len);
 		r.name_len = v->rec.name_len;
-		r.reconnect = 1;
+		/*
+		 * Off until its HID services are set up (settings.md, "To
+		 * begin with"; F8): only input devices come back by
+		 * themselves.
+		 */
+		r.reconnect = 0;
 	}
 	r.transport |= DEVICE_STORE_LE;
 	if (r.transport == DEVICE_STORE_BOTH && r.last == 0)
@@ -137,6 +144,8 @@ save_paired(struct daemon *d, struct dev *v)
 	t->rec = r;
 	t->known = true;
 	t->key_refused = false;
+	if (fresh)
+		t->reconnect_pending = true;
 	explicit_bzero(&r, sizeof(r));
 	return (0);
 }

@@ -195,7 +195,14 @@ Shows each change as it happens, the battery included, until Ctrl-C.
 A device with this setting on comes back by itself when it wakes or returns
 to range.
 With it off, it connects only when you or a program asks.
-For now every device you pair starts with it on.
+An input device, such as a mouse, keyboard or gamepad, starts with it on,
+once its HID services have been set up just after pairing; every other
+device starts with it off.
+If
+.Xr bluetoothd 8
+is restarted before that set-up, an input device stays off until it is
+turned on.
+For Classic devices the setting has no effect yet.
 .Bl -tag -width Ds
 .It Cm set Ar device Cm reconnect on | off
 Turns it on or off for one device.

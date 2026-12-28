@@ -60,12 +60,14 @@ range. With it off, it connects only when you or a program asks.
 | Mice, keyboards, gamepads and other input devices | On |
 | Everything else, such as sensors | Off |
 
-*For now every device you pair starts with it on: sensors, and the rest of
-this table, arrive with Phase 2b.*
+A device counts as an input device once its HID services have been set up,
+just after pairing. If `bluetoothd` is restarted before that, the device
+stays off: turn it on with `btctl set`, below.
 
 *Why off for the rest: a connection uses a sensor's battery, and an adapter
 can wait for only a limited number of devices.* Headphones and speakers are
-decided in Phase 3.
+decided in Phase 3: for Classic devices the setting has no effect yet, as they
+connect to the computer themselves.
 
 **To see the setting:** list the devices, and find the name or ID. A device
 with the setting off shows `(reconnect off)`. A connected device that

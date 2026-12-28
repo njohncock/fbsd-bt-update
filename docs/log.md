@@ -5849,6 +5849,28 @@ the mouse smooth while another device is slow; a USB adapter pulled out
 D206); removing it all leaving the laptop as it was. Only the documents
 changed.
 
+#### K369. F8: the reconnect default and test 8, the code (2026-12-28, Tested with the fake engines)
+
+As planned (D212, D213). `daemon_pair.c` `save_paired()`: a new LE record
+starts with `reconnect` 0 and `reconnect_pending` (new in `struct dev`,
+memory only); a record already saved keeps its own. `daemon_devices.c`
+`hid_ready()`: with services and the flag, `reconnect` 1 saved, the
+reconnect list rebuilt, a `device` event; `daemon_device_set()` with a
+reconnect value clears the flag. Classic records unchanged. settings.md
+and `btctl.1` say the new default; `mandoc -Tlint` quiet.
+
+Tests: `daemon_test:pairing` now off after pairing and on after the HID
+set-up; new `daemon_test:reconnect_default` (no HID, a failed set-up,
+none at all: off; the user's off kept through a set-up; a restart before
+the set-up: off; paired again, its own setting kept).
+`client_test:pair_compare` gains compare ignored (`timed-out`) and
+cancelled (`cancelled`), and enter-pin cancelled; the `questions` test's
+comment says where each case of test 8 is. 341 of 342 pass, plain and
+under ASan and UBSan, no report; `sandbox_test:drop` skipped. Faults:
+never turned on (`pairing`); the user's choice ignored
+(`reconnect_default`); each caught. Built: `bluetoothd`
+`93b8e3d44b2b3f2c`; not installed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6057,3 +6079,4 @@ for, and are proposals until the owner or a test changes them.
 | D210 | User Passkey Notification added to G2b2c, by the owner: a Classic keyboard's code shown as the existing `show-code` question; tested only with the simulated adapter for want of a Classic keyboard; the event mask looked at if the adapter does not deliver it (2026-12-28) | 3.13 | D208, D209, K363 |
 | D211 | G2b2c done, by the owner (2026-12-28): K365, K366. Left open: Secure Connections host support for Classic, so keys are P-256 (type 0x08 not 0x05); `btctl pair` by name listing the scan while it asks; whether 25 seconds is enough for a comparison; the paired record taking a new ID; the Classic keyboard code tested only with the simulated adapter | 3.13 | D208, D209, D210, K365, K366 |
 | D212 | F8 planned (2026-12-28): the reconnect default of settings.md (LE devices on once their HID services are set up, off otherwise), test 8 for the questions that exist, tests 10 and 11 shown on the laptop, the reconnect box on the laptop; LE `compare` and `enter-code` left to their own task. Proposed | Phase 2b | K368 |
+| D213 | F8 agreed by the owner as written in docs/tasks.md, after the questions were explained (2026-12-28) | Phase 2b | D212 |

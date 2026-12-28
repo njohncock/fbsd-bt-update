@@ -1370,7 +1370,12 @@ ATF_TC_BODY(client_gone, tc)
 	teardown();
 }
 
-/* Test 8, for the one question there is: show-code. */
+/*
+ * client.md test 8, each question answered, refused, ignored and
+ * cancelled (F8): show-code here (and answered in pair_through);
+ * enter-pin here, cancelled in pair_compare; compare in pair_compare.
+ * LE compare and enter-code are not built.
+ */
 ATF_TC_WITHOUT_HEAD(questions);
 ATF_TC_BODY(questions, tc)
 {
@@ -2626,7 +2631,9 @@ ATF_TC_BODY(found_classic, tc)
 
 /*
  * G2b2c: a Classic device's compare question, as "compare" with the
- * number as six digits; the answers yes and no, and wrong ones.
+ * number as six digits; the answers yes and no, and wrong ones.  With
+ * F8, test 8 for the Classic questions: compare answered yes and no,
+ * ignored and cancelled; enter-pin cancelled (the rest in questions).
  */
 ATF_TC_WITHOUT_HEAD(pair_compare);
 ATF_TC_BODY(pair_compare, tc)
@@ -2660,7 +2667,7 @@ ATF_TC_BODY(pair_compare, tc)
 	ATF_REQUIRE(m != NULL);
 	strlcpy(id, nvlist_get_string(m, "device"), sizeof(id));
 	nvlist_destroy(m);
-	for (i = 0; i < 2; i++) {
+	for (i = 0; i < 4; i++) {
 		r = req(3, "pair");
 		nvlist_add_string(r, "device", id);
 		nvlist_add_bool(r, "can-show", true);
@@ -2693,6 +2700,25 @@ ATF_TC_BODY(pair_compare, tc)
 			nvlist_destroy(m);
 		} else
 			ATF_CHECK_MSG(false, "no question");
+		if (i == 2) {
+			/* Ignored: the engine's time runs out. */
+			ev_done(fake.classic_pair_req, ETIMEDOUT);
+			expect_done(a, 3, "timed-out");
+			ATF_CHECK_EQ(2, fake.nclassic_answer);
+			continue;
+		}
+		if (i == 3) {
+			/* Cancelled by the client. */
+			r = req(4, "cancel");
+			nvlist_add_number(r, "request", 3);
+			put(a, r);
+			expect_done(a, 4, "ok");
+			ATF_CHECK_EQ(1, fake.nclassic_cancel);
+			ev_done(fake.classic_pair_req, ECANCELED);
+			expect_done(a, 3, "cancelled");
+			ATF_CHECK_EQ(2, fake.nclassic_answer);
+			continue;
+		}
 		/* Both, or neither: refused. */
 		r = req(4, "answer");
 		nvlist_add_number(r, "request", 3);
@@ -2715,6 +2741,34 @@ ATF_TC_BODY(pair_compare, tc)
 		ev_done(fake.classic_pair_req, EAUTH);
 		expect_done(a, 3, "rejected");
 	}
+	/* enter-pin, cancelled. */
+	r = req(5, "pair");
+	nvlist_add_string(r, "device", id);
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", true);
+	put(a, r);
+	turn();
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_QUESTION;
+	e.req = fake.classic_pair_req;
+	e.dev = fake.classic_pair_dev;
+	e.question = ENGINE_Q_ENTER_PIN;
+	e.seconds = 25;
+	fake_event(&e);
+	turn();
+	if ((m = get(a)) != NULL) {
+		ATF_CHECK_STREQ("enter-pin", nvlist_get_string(m, "kind"));
+		nvlist_destroy(m);
+	} else
+		ATF_CHECK_MSG(false, "no question");
+	r = req(6, "cancel");
+	nvlist_add_number(r, "request", 5);
+	put(a, r);
+	expect_done(a, 6, "ok");
+	ATF_CHECK_EQ(2, fake.nclassic_cancel);
+	ev_done(fake.classic_pair_req, ECANCELED);
+	expect_done(a, 5, "cancelled");
+	ATF_CHECK_EQ(0, fake.nclassic_pin);
 	close(a);
 	teardown();
 }

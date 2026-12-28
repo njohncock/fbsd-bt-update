@@ -76,6 +76,8 @@ struct dev {
 	int			nsvc;
 	struct engine_hid_service *svc[SERVICES_MAX];
 	int			battery;	/* this link's, or -1 (F6a) */
+	bool			reconnect_pending; /* paired: on at its first
+						      HID set-up (F8) */
 	struct dwatch {			/* clients' watches (F6b2b) */
 		uint16_t	handle;
 		int		count;	/* 0: free */

@@ -317,6 +317,20 @@ hid_ready(struct daemon *d, struct dev *v, const struct engine_event *ev)
 			explicit_bzero(&r, sizeof(r));
 		}
 	}
+	if (v->nsvc > 0 && v->reconnect_pending) {
+		/* An input device: it comes back by itself (F8). */
+		struct device_store_device r = v->rec;
+
+		v->reconnect_pending = false;
+		r.reconnect = 1;
+		if (device_store_save(d->dirfd, &r) == 0) {
+			v->rec = r;
+			reconnect(d);
+			tell_device(d, v, false, DAEMON_W_NONE);
+		} else
+			log_msg(LOG_WARNING, "reconnecting not saved: %m");
+		explicit_bzero(&r, sizeof(r));
+	}
 	if (v->nsvc > 0)
 		abilities_seen(d, v, ab);
 out:
@@ -586,6 +600,8 @@ daemon_device_set(struct daemon *d, uint32_t req,
 	}
 	v->rec = r;
 	explicit_bzero(&r, sizeof(r));
+	if (reconnect_on != -1)
+		v->reconnect_pending = false;	/* the user's choice (F8) */
 	if (changed)
 		reconnect(d);	/* an open link stays (settings.md) */
 	tell_device(d, v, false, DAEMON_W_NONE);
