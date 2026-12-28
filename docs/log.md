@@ -5997,6 +5997,33 @@ If the phone does not send (K355), how nRF Connect sends a notification
 is worked out with the owner before going on; a fault in our code is
 recorded and gets its own task. Nothing to put back afterwards.
 
+#### K376. F6b2b on the laptop: the phone's steps (2026-12-28, Tested)
+As K375, as the owner, no root. (1) The phone found by name with `btctl
+scan 10`; `connect` worked the first time; `gatt list` gave K355's layout,
+AAA1 (notify) at 0x0090 with its CCC at 0x0091, AAA2 (indicate) at 0x0096
+with its CCC at 0x0097. (2) Three watches of AAA1, 90 and twice 120 s,
+printed `watching` and no value, ending with exit status 0, while the owner
+sent values from nRF Connect's server; AAA1's CCC read `01 00` during a
+watch and `00 00` after; AAA1 still read `1e 00`. The owner found that
+nRF Connect's server did not list the laptop as a connected client, so it
+sent to no one. Once the owner had changed things on the phone so that it
+was listed (what was done there not recorded), a fourth watch printed
+`0x0090: 30 31 30 32 30 33  "010203"` and `0x0090: 61 61 62 62  "aabb"`,
+the text the owner typed, and ended after 120 s with status 0, the CCC back
+to `00 00`. The layout read before it was unchanged, though it may have come
+from the copy already discovered (a changed layout is F6b2c). (3) AAA2:
+the CCC `02 00` while watched; `"0405"` and `"ccdd"` printed in order, the
+second sent by the phone only after the first, so the first was
+presumably confirmed (not checked against the ATT rules); status 0, CCC
+`00 00` after. (4) Client.md test 10: two watches of AAA1 at once, a third
+`btctl gatt read` during them giving `61 61 62 62` and the CCC `01 00`;
+both watchers printed `"1111"` then `"2222"`, ended after 120 s with
+status 0, the CCC `00 00` after. (5) A new watch of AAA1; the phone's
+Bluetooth turned off: `the link to <id> ended`, exit status 1. `bluetoothd`
+logged nothing throughout. The mouse was then shown not connected; moved
+by the owner it worked, and the log said usable 650 ms after its link came
+up, so it had been asleep. Nothing to put back.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

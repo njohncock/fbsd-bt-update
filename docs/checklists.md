@@ -123,7 +123,7 @@ This may be done before or after the mouse, but before Phase 2b ends.
       (K304: the K580, 90%. The mouse refuses the read and shows a level
       only once it notifies one.)
 - [x] A BLE device that is not HID can be read with `btctl`.
-  *K315 (D175): the owner's phone connected, listed and a value read. Watching values (F6b2b) is still to be shown with the phone.*
+  *K315 (D175): the owner's phone connected, listed and a value read. K376: values the phone notified and indicated, watched with `btctl gatt watch`.*
 - [x] Input devices reconnect by themselves, others do not, and
       `btctl set` changes this for one device and lasts across a restart.
   *K370: the mouse set off stayed off across a restart and when woken, and came back by itself when set on; K217 before. The default, on only once a device's HID services are set up, by the tests only (K369): no non-input LE device is paired here.*
@@ -132,7 +132,7 @@ This may be done before or after the mouse, but before Phase 2b ends.
   *`btctl(1)` written and read by the owner (D206); settings.md's "To use this one" run word for word (D136). The rest of settings.md not yet run word for word.*
 - [x] Tests 8, 10 and 11 in [client.md](client.md) pass, leaving out the
       questions that only Classic devices ask.
-  *K369, K370. Test 8 for `show-code`, the one LE question built (and the Classic ones too); LE `compare` and `enter-code` wait for the task that builds them. Test 10 on simulated devices, and on the laptop with the K580's battery, no value arriving as the level did not change; the phone's part stays with F6b2b. Test 11 as root on the laptop.*
+  *K369, K370. Test 8 for `show-code`, the one LE question built (and the Classic ones too); LE `compare` and `enter-code` wait for the task that builds them. Test 10 on simulated devices, and on the laptop with the K580's battery, no value arriving as the level did not change; K376 with the phone: two watchers given the same two values while a third client read the value. Test 11 as root on the laptop.*
 
 **Running it**
 - [x] `service bth start` and `stop` work, and it can start at boot.

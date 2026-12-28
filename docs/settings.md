@@ -177,8 +177,8 @@ on one that agrees to a larger ATT_MTU; longer values are not yet sent.
 
 ## Watching a value
 
-**Status: tested on simulated devices and with the K580's battery (F6b2b,
-K355); values sent by a phone are still to be seen.** A characteristic
+**Status: tested on simulated devices, with the K580's battery, and with
+values a phone notified and indicated (F6b2b, K355, K376).** A characteristic
 marked `notify` or `indicate` can send its value whenever it changes:
 
 ```sh
