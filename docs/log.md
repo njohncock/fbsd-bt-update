@@ -5941,7 +5941,9 @@ services") and `btctl.1` say so. New test `match_test:handles`; `btctl`'s
 removed `handles` failed, as it should. Live, from the build directory:
 `0030` refused with the hint; `0`, `abc`, `70000` refused; `0x0030` and
 `48` accepted (the K580 was asleep: `not-connected`). `mandoc -Tlint`
-quiet. Built: `btctl` `338cfed1bac88feb`, not installed.
+quiet. Built: `btctl` `338cfed1bac88feb`. Installed with `install-bth.sh`,
+the owner agreeing, with `btctl.1` (`f4e69aa784bfcba8`); the old ones in
+`/var/backups/bth/`; the installed `btctl` refuses `0030` with the hint.
 
 ## Decisions
 
