@@ -198,6 +198,9 @@ Sensors and other BLE devices need nothing new: they all use `att`.
 
 ## 5. `sdpd_open`, with the Classic engine
 
+*Not built yet: the Classic engine runs without it so far, and Classic HID,
+which reads its descriptor through SDP, will need it.*
+
 No arguments. Connects to `/var/run/sdp` and returns `socket`. `sdpd` lets
 only root register services, judging by who connected (K45), so the connection
 has to be made here. `libsdp` opens its own connections, so it needs a small

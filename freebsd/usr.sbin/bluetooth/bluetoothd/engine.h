@@ -123,7 +123,7 @@ struct engine_attr {
 	bool		hid;		/* inside a HID Service: closed */
 };
 
-/* docs/client.md, section 6; show-code and enter-pin for now. */
+/* docs/client.md, section 6; enter-code is not built. */
 enum engine_question {
 	ENGINE_Q_SHOW_CODE,	/* the user types code on the device */
 	ENGINE_Q_ENTER_PIN,	/* the user gives a PIN, Classic (G2b2b) */

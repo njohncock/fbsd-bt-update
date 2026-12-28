@@ -5955,6 +5955,29 @@ sections 2 and 3, since E5). `btctl.c`'s header, of the same age, lacked
 `--pin` and `adapter ssp` and said `pair` takes only an ID. Comments
 only: both programs build with no warning; nothing to install.
 
+#### K374. Comments and status lines brought up to date (2026-12-28, Read; compiled)
+
+At the owner's request, a sweep for comments and documents behind the code.
+Searched our code (not stock FreeBSD's kernel files, whose `XXX` notes are
+upstream's) and every document but docs/log.md and docs/tasks.md for
+"not yet", "for now", "first working mouse", "later", phases and tasks
+named as future, then read each hit against the code. Changed: README.md's
+status ("early development", "nothing is ready to install"); ROADMAP.md's
+status ("Phase 1"), Phase 2b step 4 (now done but for F6b2b's phone steps
+and F6b2c), Phase 3 step 1 (G2b2c), and the milestone's root-only socket
+(opened in E5); client.md's status ("nothing here has been built") and its
+section 11 note on passing sockets to `virtual_oss` (dropped, D164);
+settings.md's status lines (F1 shown, D136; writing shown, K320);
+store.md's (the cache, F4b; Classic link keys, G2b2a); reuse.md's ("a
+plan"); testing.md's (latest stage 3 boot K348); casper.md's `sdpd_open`
+marked not built; in code, `engine.h`'s list of questions (compare was
+missing) and `le.h`'s "first working mouse". Left as accurate: the
+Phase 3 notes on `adapter-set default`, `engine.h`'s note that the engines
+have no common calls yet, `classic.c`'s "not supported yet" for a User
+Passkey Request. Not done: a line-by-line check of every comment against
+the code, only those the search found; the checklist box "the documents
+describe what was built" stays open. `bluetoothd` builds with no warning.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

@@ -1,7 +1,9 @@
 # The client protocol: talking to `bluetoothd`
 
-**Status:** experimental, version 0. A design document: nothing here has been
-built or run. Facts marked K are in
+**Status:** experimental, version 0. Built and in use, with `btctl` as its
+client, except what section 11 leaves for later: `enter-code`, the LE
+`compare`, `gatt-changed`, `pair-incoming`, `incoming` and `adapter-set
+default`. Facts marked K are in
 [PROVENANCE.md](../PROVENANCE.md) or [docs/log.md](log.md);
 unmarked choices, limits included, are this project's own.
 
@@ -432,6 +434,6 @@ None of the first six needs an adapter.
 | Phase 3 | `enter-pin` and `adapter-set ssp` (task G2b2b, D165); `pair-incoming`, `incoming`; `adapter-set default`, with several adapters (D123) |
 
 **Open, but blocking nothing:** whether to offer a small C library, so that
-other programs need not write the message handling themselves; and how
-`virtual_oss` will receive its sockets, which would bring descriptors into
-the protocol.
+other programs need not write the message handling themselves. Passing
+sockets to `virtual_oss`, which would have brought descriptors into the
+protocol, was dropped: `virtual_oss` is not changed (D164).

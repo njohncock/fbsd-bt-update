@@ -38,9 +38,9 @@
  * errno only when the request itself is malformed, and then no event
  * follows.
  *
- * For the first working mouse, links are made by the kernel when the SMP
- * and ATT channels are opened (A9), and by the kernel's auto-connect for
- * the devices of le_reconnect_set().
+ * Links are made by the kernel when the SMP and ATT channels are opened
+ * (A9), and by the kernel's auto-connect for the devices of
+ * le_reconnect_set().
  */
 
 #ifndef _LE_H_

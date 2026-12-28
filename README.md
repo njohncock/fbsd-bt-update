@@ -6,11 +6,15 @@ Bluetooth LE, and a small kernel bridge, `/dev/bthid`, that lets
 Bluetooth keyboards and mice use FreeBSD's own HID drivers. It builds on
 the existing Netgraph Bluetooth stack.
 
-**Status: early development.** The `bthid` kernel module, the LE pairing
-cryptography, the GATT client, HID over GATT, the device store and
-`fbsd-ble`'s kernel changes are written and tested.
-Nothing is ready to install yet.
-The first goal is one Bluetooth LE mouse working from pairing to pointer.
+**Status: working, in daily use on one test laptop.** On FreeBSD 15.1 with
+this project's kernel modules, `bluetoothd` pairs BLE mice and keyboards and
+keeps them working through sleep and suspend, reads and writes other BLE
+devices through `btctl`, and pairs Classic devices, playing sound to a
+Classic speaker through the base system's `virtual_oss`. It is installed
+beside the base system's stack and can be switched back
+([docs/settings.md](docs/settings.md)). Not done yet: Classic keyboards,
+mice and game controllers, the hardening and compatibility checks, and the
+move into the base system ([ROADMAP.md](ROADMAP.md), section 4).
 
 - [ROADMAP.md](ROADMAP.md): the design, the decisions behind it, and the
   order of work.

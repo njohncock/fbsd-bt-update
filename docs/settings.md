@@ -1,7 +1,7 @@
 # Changing a device's settings
 
 **Status: works since tasks E6a, E6b and E9,** for the commands shown here;
-starting at boot is task F1, not yet shown on the laptop. The manual pages
+starting at boot since task F1 (D136). The manual pages
 `btctl(1)` and `bluetoothd(8)` carry these instructions too (task F7).
 
 You need to be root or a member of the `bluetooth` group.
@@ -122,8 +122,8 @@ minute `btctl` gives up with `unreachable`. Ctrl-C stops waiting.
 
 ## Reading a device's services
 
-**Status: listing and reading tested on the laptop (F6b1, K315); writing
-tested on simulated devices only (F6b2a), the laptop test to come.** Any
+**Status: listing and reading tested on the laptop (F6b1, K315), and
+writing (F6b2a, K320).** Any
 connected BLE device can be looked at, paired or not. A device
 that is only found, such as a sensor that needs no pairing, is connected by
 the ID `btctl scan` shows; nothing is saved for it, and it is forgotten a

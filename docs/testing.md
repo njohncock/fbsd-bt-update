@@ -1,6 +1,7 @@
 # Testing on the laptop
 
-**Status: in use.** Run so far: the rehearsal (section 5, K64), stage 2 for
+**Status: in use.** Every kernel change has gone through it; the latest
+stage 3 boot was K348, for task K347's fixes. The first runs: the rehearsal (section 5, K64), stage 2 for
 `bthid` (tasks A2 to A8a), stage 3 boots with the unchanged modules
 (section 6, task A1, K93) and with `fbsd-ble`'s kernel changes (task A9,
 K122), and the kernel with extra checks (section 7,

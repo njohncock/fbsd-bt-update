@@ -1,6 +1,7 @@
 # What is reused from `fbsd-ble`
 
-**Status: a plan, partly carried out.** Copied so far: `btsm_crypto.c` and its
+**Status: carried out, apart from the two items marked for later in
+section 2 and the three in section 3.** Copied: `btsm_crypto.c` and its
 tests, now `le_crypto` (task B1; K95 to K98), with one change
 (D67), and the kernel changes (task A9; K109 to K122), with D74's timing
 in place of S2's, and the GATT and HOGP files (tasks B3 and B4; K104 to

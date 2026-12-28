@@ -1,8 +1,10 @@
 # Saved devices
 
-**Status: version 0, partly built.** Sections 2 to 4, 6 (`forget`) and 7
-are in `device_store.c`, without the cache (task B5, K129 to K132); the
-`adapter` file since task E6b (section 2, D123). Marks such as
+**Status: version 0, built except import.** Sections 2 to 4, 6 (`forget`)
+and 7 are in `device_store.c` (task B5, K129 to K132); the `adapter` file
+since task E6b (section 2, D123); the cache for paired devices since task
+F4b (section 5, D147); Classic link keys since task G2b2a (D158). Import
+from `hcsecd` (section 6) is not built. Marks such as
 **K54** refer to [PROVENANCE.md](../PROVENANCE.md) or [docs/log.md](log.md).
 
 ## 1. Where
