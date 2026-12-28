@@ -6112,6 +6112,29 @@ ASan and UBSan with no report. Built: `bluetoothd` `12cb5e47ba2f7985`,
 `btctl` unchanged (`7a90726ef47684db`). Steps 2 to 4 wait for it to be
 installed.
 
+#### K381. F6b2c on the laptop: the phone's change seen (2026-12-29, Tested)
+As K379 and K380, each root step asked first. Installed as root:
+`bluetoothd` `12cb5e47ba2f7985` (replacing `a8cfc95da170543b`, kept in
+`/var/backups/bth/`), `btctl` unchanged; `service bth restart` at
+00:54:29, the log as usual. As the owner: the phone found over LE,
+connected and listed. A 180 s watch of AAA1 ended at its time with status
+0, nothing changed on the phone (the owner could not find where). A second
+watch, the owner restarting nRF Connect's server: the phone ended the link,
+`the link to <id> ended`, status 1 (`gatt-ended`, not a change). With
+the Advertiser on again, connected again: the layout now had a Current Time
+service (0x1805) at 0x00a7, added while not connected. A 240 s watch, the
+owner adding a service with the server running: `btctl` printed `the
+services of <id> changed: list them again with gatt list` and exited with
+status 1, so Android indicated Service Changed without a CCC (D219);
+`gatt list` then gave the new layout, with Link Loss (0x1803) at 0x00ad.
+`bluetoothd` logged nothing. The K580, awake: its layout listed (Service
+Changed at 0x000a, Battery Level at 0x001d), a 5 s battery watch printed
+`watching` and ended with status 0, no value as the level stayed at 90 %,
+`battery 90%` still shown; typing works, the owner says. Not seen on
+hardware: a request waiting during a change, a change during a discovery,
+a device that offers a CCC (the K580 and mouse were never changed); those
+rest on K378's tests. The new programs stay installed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

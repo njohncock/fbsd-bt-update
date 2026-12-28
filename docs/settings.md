@@ -189,7 +189,7 @@ btctl gatt watch "Sensor" 0x002a -t 60
 `btctl` says `watching`, then prints each value as it comes, in hex and as
 text as `gatt read` does, after its handle. It stops at Ctrl-C, after `-t`
 seconds, when the device's connection ends, or when the device's services
-change, which it says; then list them again with `btctl gatt list`, since
+change (shown with a phone, K381), which it says; then list them again with `btctl gatt list`, since
 handles may have moved. Several
 programs can watch the same value at once: `bluetoothd` turns it on at the
 device once, and off when the last one stops. A value inside a HID Service
