@@ -5827,7 +5827,9 @@ same second (K356 at the link step); removed and rebuilt, all pass.
 Laptop, the built `btctl` run from the build directory, not installed:
 `pair "no such device" -t 5` printed two lines, against eight from the
 installed one. The question staying the last line is only read: it needs
-a real pairing. Built: `btctl` `6341a714fb925e28`.
+a real pairing. Built: `btctl` `6341a714fb925e28`; installed with
+`install-bth.sh`, the old one in `/var/backups/bth/`, and the same check
+with the installed `btctl` printed two lines.
 
 ## Decisions
 
