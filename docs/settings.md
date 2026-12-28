@@ -146,6 +146,10 @@ handle, UUID, a name for well-known ones, and what a characteristic allows
 nobody can read them through `bluetoothd`, root included, since a keyboard's
 reports show everything typed.
 
+A handle is given as `gatt list` shows it, `0x` and hex, or in decimal. A
+number with a leading 0, such as `0030`, is refused, since it could mean
+either: write `0x0030` or `30`.
+
 **To read one value:**
 
 ```sh

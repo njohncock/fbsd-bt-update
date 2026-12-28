@@ -916,17 +916,32 @@ cmd_gatt_list(const char *dev)
 	(void)each_attr(id, print_attr, NULL);
 }
 
+/* A handle from the command line, or exits (match_handle()) */
+static unsigned
+parse_handle(const char *arg)
+{
+	unsigned h;
+	bool octal;
+
+	if (match_handle(arg, &h, &octal) != 0) {
+		if (octal)
+			errx(1, "%s: a leading 0 is ambiguous: write 0x%s for "
+			    "hex, or leave out the leading 0s", arg, arg);
+		errx(1, "%s: not a handle (1 to 0xffff, decimal or 0x hex)",
+		    arg);
+	}
+	return (h);
+}
+
 static void
 cmd_gatt_read(const char *dev, const char *handle)
 {
-	char id[MATCH_ID_LEN + 1], *end, *word;
+	char id[MATCH_ID_LEN + 1], *word;
 	nvlist_t *req, *r;
 	unsigned long h;
 	uint64_t gen;
 
-	h = strtoul(handle, &end, 0);
-	if (*handle == '\0' || *end != '\0' || h == 0 || h > 0xffff)
-		errx(1, "%s: not a handle (1 to 0xffff)", handle);
+	h = parse_handle(handle);
 	resolve(dev, id);
 	gen = each_attr(id, NULL, NULL);
 	req = request(CLIENT_OP_GATT_READ);
@@ -951,15 +966,13 @@ cmd_gatt_read(const char *dev, const char *handle)
 static void
 cmd_gatt_watch(const char *dev, const char *handle, int seconds)
 {
-	char id[MATCH_ID_LEN + 1], *end, *word;
+	char id[MATCH_ID_LEN + 1], *word;
 	nvlist_t *req, *r;
 	unsigned long h;
 	uint64_t gen;
 	time_t until;
 
-	h = strtoul(handle, &end, 0);
-	if (*handle == '\0' || *end != '\0' || h == 0 || h > 0xffff)
-		errx(1, "%s: not a handle (1 to 0xffff)", handle);
+	h = parse_handle(handle);
 	resolve(dev, id);
 	gen = each_attr(id, NULL, NULL);
 	req = request(CLIENT_OP_GATT_WATCH);
@@ -997,16 +1010,14 @@ static void
 cmd_gatt_write(const char *dev, const char *handle, const char *hex,
     bool response)
 {
-	char id[MATCH_ID_LEN + 1], *end, *word;
+	char id[MATCH_ID_LEN + 1], *word;
 	uint8_t v[512];
 	nvlist_t *req, *r;
 	unsigned long h;
 	uint64_t gen;
 	size_t i, n;
 
-	h = strtoul(handle, &end, 0);
-	if (*handle == '\0' || *end != '\0' || h == 0 || h > 0xffff)
-		errx(1, "%s: not a handle (1 to 0xffff)", handle);
+	h = parse_handle(handle);
 	n = strlen(hex);
 	if (n % 2 != 0 || n / 2 > sizeof(v) ||
 	    strspn(hex, "0123456789abcdefABCDEF") != n)

@@ -5926,6 +5926,23 @@ line sent with `logger -p daemon.info -t bluetoothd` reached both
 `bluetoothd.log`. `bluetoothd` itself not restarted: its next message
 goes to the new file too, by the same rule.
 
+#### K372. btctl: a handle with a leading 0 refused, not read as octal (2026-12-28, Tested with unit tests; tried live)
+
+At the owner's request, as a small fix (D179), one of F7's leftovers
+(D206): `btctl gatt read`, `write` and `watch` read the handle with
+`strtoul(..., 0)`, so `0030` was octal, 24. Now `match_handle()` in
+`btctl/match.c` takes decimal, or hex after `0x`/`0X`, 1 to 0xffff, and
+refuses a number with a leading 0 and more digits, saying to write
+`0x0030` or leave out the 0s; it also refuses signs and spaces, which
+`strtoul` let through. One `parse_handle()` in `btctl.c` replaces the
+three copies. settings.md (a sentence under "Reading a device's
+services") and `btctl.1` say so. New test `match_test:handles`; `btctl`'s
+7 tests pass, plain and under ASan and UBSan; with the leading-0 check
+removed `handles` failed, as it should. Live, from the build directory:
+`0030` refused with the hint; `0`, `abc`, `70000` refused; `0x0030` and
+`48` accepted (the K580 was asleep: `not-connected`). `mandoc -Tlint`
+quiet. Built: `btctl` `338cfed1bac88feb`, not installed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

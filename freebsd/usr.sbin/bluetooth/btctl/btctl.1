@@ -371,9 +371,12 @@ A handle is a number from 1 to 0xffff, in decimal or, after
 in hex, as
 .Cm gatt list
 shows it.
-A number that starts with a 0 alone, such as
+A number with a leading 0, such as
 .Ql 0030 ,
-is read as octal.
+is refused, since it could mean either: write
+.Ql 0x0030
+or
+.Ql 30 .
 .Sh FILES
 .Bl -tag -width "/var/run/bluetoothd.sock" -compact
 .It Pa /var/run/bluetoothd.sock

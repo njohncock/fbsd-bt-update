@@ -143,3 +143,39 @@ match_device(const char *arg, const struct match_dev *devs, size_t n)
 	}
 	return (found);
 }
+
+int
+match_handle(const char *arg, unsigned *h, bool *octal)
+{
+	const char *p = arg;
+	unsigned long v = 0;
+	int base = 10, digits = 0;
+
+	*octal = false;
+	if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+		base = 16;
+		p += 2;
+	} else if (p[0] == '0' && p[1] != '\0') {
+		*octal = true;
+		return (-1);
+	}
+	for (; *p != '\0'; p++, digits++) {
+		int d;
+
+		if (*p >= '0' && *p <= '9')
+			d = *p - '0';
+		else if (base == 16 && *p >= 'a' && *p <= 'f')
+			d = *p - 'a' + 10;
+		else if (base == 16 && *p >= 'A' && *p <= 'F')
+			d = *p - 'A' + 10;
+		else
+			return (-1);
+		v = v * base + d;
+		if (v > 0xffff)
+			return (-1);
+	}
+	if (digits == 0 || v == 0)
+		return (-1);
+	*h = (unsigned)v;
+	return (0);
+}

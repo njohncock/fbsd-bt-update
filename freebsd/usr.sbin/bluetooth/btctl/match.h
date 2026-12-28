@@ -60,6 +60,13 @@ int	match_device(const char *arg, const struct match_dev *devs, size_t n);
 bool	match_shown(const char *want, bool pairing, const char *name);
 
 /*
+ * A GATT handle, 1 to 0xffff, in decimal or after 0x in hex.  A number
+ * with a leading 0 and more digits, such as 0030, is refused rather than
+ * read as octal.  Returns 0, or -1 with *octal set when that was why.
+ */
+int	match_handle(const char *arg, unsigned *h, bool *octal);
+
+/*
  * The devices a scan has found so far, one entry for each ID (task E9,
  * D129): a later report with a name gives the entry its name.  Its
  * entries have no alias, so match_device() chooses among them by name.

@@ -167,6 +167,37 @@ ATF_TC_BODY(shown, tc)
 	ATF_CHECK(!match_shown(NULL, true, "TV"));
 }
 
+/* Handles: decimal or 0x hex; a leading 0 is refused, not octal. */
+ATF_TC_WITHOUT_HEAD(handles);
+ATF_TC_BODY(handles, tc)
+{
+	unsigned h;
+	bool octal;
+
+	ATF_CHECK(match_handle("42", &h, &octal) == 0 && h == 42);
+	ATF_CHECK(match_handle("0x002a", &h, &octal) == 0 && h == 0x2a);
+	ATF_CHECK(match_handle("0X2A", &h, &octal) == 0 && h == 0x2a);
+	ATF_CHECK(match_handle("0xffff", &h, &octal) == 0 && h == 0xffff);
+	ATF_CHECK(match_handle("65535", &h, &octal) == 0 && h == 65535);
+	ATF_CHECK(match_handle("1", &h, &octal) == 0 && h == 1);
+
+	ATF_CHECK(match_handle("0030", &h, &octal) == -1 && octal);
+	ATF_CHECK(match_handle("00", &h, &octal) == -1 && octal);
+
+	ATF_CHECK(match_handle("0", &h, &octal) == -1 && !octal);
+	ATF_CHECK(match_handle("0x0", &h, &octal) == -1 && !octal);
+	ATF_CHECK(match_handle("0x", &h, &octal) == -1 && !octal);
+	ATF_CHECK(match_handle("", &h, &octal) == -1 && !octal);
+	ATF_CHECK(match_handle("65536", &h, &octal) == -1 && !octal);
+	ATF_CHECK(match_handle("0x10000", &h, &octal) == -1 && !octal);
+	ATF_CHECK(match_handle("99999999999999999999", &h, &octal) == -1);
+	ATF_CHECK(match_handle("-1", &h, &octal) == -1 && !octal);
+	ATF_CHECK(match_handle(" 42", &h, &octal) == -1);
+	ATF_CHECK(match_handle("42 ", &h, &octal) == -1);
+	ATF_CHECK(match_handle("2a", &h, &octal) == -1);
+	ATF_CHECK(match_handle("0x2g", &h, &octal) == -1);
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, ids);
@@ -175,5 +206,6 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, found_list);
 	ATF_TP_ADD_TC(tp, found_list_grows);
 	ATF_TP_ADD_TC(tp, shown);
+	ATF_TP_ADD_TC(tp, handles);
 	return (atf_no_error());
 }
