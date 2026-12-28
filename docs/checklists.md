@@ -127,7 +127,7 @@ This may be done before or after the mouse, but before Phase 2b ends.
 - [x] Input devices reconnect by themselves, others do not, and
       `btctl set` changes this for one device and lasts across a restart.
   *K370: the mouse set off stayed off across a restart and when woken, and came back by itself when set on; K217 before. The default, on only once a device's HID services are set up, seen at the mouse's fresh pairing (K385) (K369): no non-input LE device is paired here.*
-- [ ] `btctl(1)` explains it, and following [settings.md](settings.md) word for
+- [x] `btctl(1)` explains it, and following [settings.md](settings.md) word for
       word works.
   *`btctl(1)` written and read by the owner (D206); settings.md run word for word on the laptop in task F9 (K383, K385, K387), its wording fixed where it was wrong. Only read, not run: "To remove it", PIN pairing and the `devd` rule (K387).*
 - [x] Tests 8, 10 and 11 in [client.md](client.md) pass, leaving out the
