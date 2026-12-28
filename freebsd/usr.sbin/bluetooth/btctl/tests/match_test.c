@@ -148,6 +148,25 @@ ATF_TC_BODY(found_list_grows, tc)
 	match_list_free(&l);
 }
 
+/* K367: what a scan shows, and what pairing by name shows. */
+ATF_TC_WITHOUT_HEAD(shown);
+ATF_TC_BODY(shown, tc)
+{
+	/* A scan: everything. */
+	ATF_CHECK(match_shown(NULL, false, "TV"));
+	ATF_CHECK(match_shown(NULL, false, NULL));
+	/* Pairing by name, still scanning: only that name, exactly. */
+	ATF_CHECK(match_shown("KM BT5.0", false, "KM BT5.0"));
+	ATF_CHECK(!match_shown("KM BT5.0", false, "TV"));
+	ATF_CHECK(!match_shown("KM BT5.0", false, "km bt5.0"));
+	ATF_CHECK(!match_shown("KM BT5.0", false, "KM BT5.0 "));
+	ATF_CHECK(!match_shown("KM BT5.0", false, NULL));
+	/* Once the pairing has begun: nothing. */
+	ATF_CHECK(!match_shown("KM BT5.0", true, "KM BT5.0"));
+	ATF_CHECK(!match_shown("KM BT5.0", true, "TV"));
+	ATF_CHECK(!match_shown(NULL, true, "TV"));
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, ids);
@@ -155,5 +174,6 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, alias_and_name);
 	ATF_TP_ADD_TC(tp, found_list);
 	ATF_TP_ADD_TC(tp, found_list_grows);
+	ATF_TP_ADD_TC(tp, shown);
 	return (atf_no_error());
 }

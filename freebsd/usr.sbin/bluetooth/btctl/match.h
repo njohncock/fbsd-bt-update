@@ -52,6 +52,12 @@ bool	match_is_id(const char *arg);
  * MATCH_NONE if there is none, MATCH_SEVERAL if more than one.
  */
 int	match_device(const char *arg, const struct match_dev *devs, size_t n);
+/*
+ * Whether a found device called name (NULL if it has none) is shown
+ * (K367): every one in a scan (want NULL); while pairing by name, only
+ * one called want, and none once the pairing has begun.
+ */
+bool	match_shown(const char *want, bool pairing, const char *name);
 
 /*
  * The devices a scan has found so far, one entry for each ID (task E9,

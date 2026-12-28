@@ -109,6 +109,23 @@ match_list_free(struct match_list *l)
 	l->n = l->cap = 0;
 }
 
+bool
+match_shown(const char *want, bool pairing, const char *name)
+{
+	struct match_dev d;
+
+	if (pairing)
+		return (false);
+	if (want == NULL)
+		return (true);
+	if (name == NULL)
+		return (false);
+	d.id = "";
+	d.name = name;
+	d.alias = NULL;
+	return (match_device(want, &d, 1) == 0);
+}
+
 int
 match_device(const char *arg, const struct match_dev *devs, size_t n)
 {

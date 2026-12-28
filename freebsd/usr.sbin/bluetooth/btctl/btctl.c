@@ -81,6 +81,8 @@ static uint64_t			 next_id = 1;
 static volatile sig_atomic_t	 stop;
 static bool			 gatt_ended;	/* gatt watch: the link went */
 static struct match_list	*found_into;	/* pair by name (D129) */
+static const char		*found_only;	/* pair by name: shown (K367) */
+static bool			 found_quiet;	/* pairing: none shown */
 static const char		*pin_given;	/* pair --pin (G2b2b) */
 
 static void
@@ -347,7 +349,10 @@ wait_reply(uint64_t id, int timeout_ms)
 			const char *e = nvlist_get_string(m, "event");
 
 			if (strcmp(e, CLIENT_EV_FOUND) == 0) {
-				print_device(m);
+				if (match_shown(found_only, found_quiet,
+				    nvlist_exists_string(m, "name") ?
+				    nvlist_get_string(m, "name") : NULL))
+					print_device(m);
 				if (found_into != NULL &&
 				    nvlist_exists_string(m, "device") &&
 				    match_list_put(found_into,
@@ -658,6 +663,7 @@ pair_by_scan(const char *name, bool yes, int seconds)
 
 	memset(&l, 0, sizeof(l));
 	found_into = &l;
+	found_only = name;
 	printf("Scanning up to %d seconds for \"%s\"...\n", seconds, name);
 	req = request(CLIENT_OP_SCAN);
 	id = nvlist_get_number(req, "id");
@@ -675,6 +681,8 @@ pair_by_scan(const char *name, bool yes, int seconds)
 	found_into = NULL;
 	found = match_device(name, l.d, l.n);
 	word = NULL;
+	/* The question stays the last line: the scan goes on unshown. */
+	found_quiet = true;
 	if (found >= 0 && !stop)
 		word = pair_id(l.d[found].id, yes);
 	req = request(CLIENT_OP_CANCEL);
@@ -683,6 +691,8 @@ pair_by_scan(const char *name, bool yes, int seconds)
 	while ((m = wait_reply(id, -1)) == NULL)
 		;
 	nvlist_destroy(m);
+	found_only = NULL;
+	found_quiet = false;
 	if (stop)
 		errx(1, "stopped");
 	if (found == MATCH_SEVERAL) {

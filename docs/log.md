@@ -5810,6 +5810,25 @@ turned on, reconnected, was given its key and encrypted. No warning in
 the log throughout. The Classic keyboard code is tested only with the
 simulated adapter.
 
+#### K367. `btctl pair` by name: only the device asked for shown (2026-12-28, Tested; Read)
+
+From K366: `btctl pair "name"` printed every device its scan found, and
+went on printing them while it asked a question, so the question
+scrolled away. A small fix as D179, agreed in the session. New
+`match_shown()` in `match.c`: in a scan every device is shown; while
+pairing by name only one with that exact name, and none once the
+pairing has begun. `pair_by_scan()` sets the name and, before
+`pair_id()`, the pairing; the scan itself runs as before (D129), the
+other devices still collected for the "more than one device" list.
+`bluetoothd` and the protocol unchanged. Test `match_test:shown`; 6 of 6
+pass, plain and under ASan and UBSan. Fault, the pairing ignored: caught.
+Restoring it, the test program was not relinked, being linked in the
+same second (K356 at the link step); removed and rebuilt, all pass.
+Laptop, the built `btctl` run from the build directory, not installed:
+`pair "no such device" -t 5` printed two lines, against eight from the
+installed one. The question staying the last line is only read: it needs
+a real pairing. Built: `btctl` `6341a714fb925e28`.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
