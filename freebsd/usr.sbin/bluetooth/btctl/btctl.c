@@ -28,11 +28,11 @@
 
 /*
  * btctl: tells bluetoothd what to do, over its client socket
- * (docs/client.md).  For the first working mouse, and tasks E6a and E6b:
+ * (docs/client.md), as btctl(1) and docs/settings.md describe:
  *
  *	btctl devices
  *	btctl scan [seconds]
- *	btctl pair device [-y] [-t seconds]
+ *	btctl pair device [-y] [-t seconds] [--pin pin]
  *	btctl forget device
  *	btctl watch
  *	btctl connect device
@@ -42,6 +42,7 @@
  *	btctl adapters
  *	btctl adapter on|off
  *	btctl adapter name text
+ *	btctl adapter ssp on|off
  *	btctl refresh [resume]
  *	btctl gatt list device
  *	btctl gatt read device handle
@@ -49,9 +50,9 @@
  *	btctl gatt watch device handle [-t seconds]
  *
  * A known device is named by its ID, or by its name or alias if no other
- * known device has it (docs/settings.md); pair takes the ID that scan
- * shows.  It is a client like any other, and may wait: one request at a
- * time.
+ * known device has it (docs/settings.md); pair also takes the ID that
+ * scan shows, or a name it scans for.  It is a client like any other, and
+ * may wait: one request at a time.
  */
 
 #include <sys/param.h>

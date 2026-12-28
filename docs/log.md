@@ -5945,6 +5945,16 @@ quiet. Built: `btctl` `338cfed1bac88feb`. Installed with `install-bth.sh`,
 the owner agreeing, with `btctl.1` (`f4e69aa784bfcba8`); the old ones in
 `/var/backups/bth/`; the installed `btctl` refuses `0030` with the hint.
 
+#### K373. Two out-of-date header comments (2026-12-28, Compiled)
+
+At the owner's request, as a small fix, F7's last leftover (D206):
+`bluetoothd.c`'s header said it was "for the first working mouse" and
+that the client socket is open to root only; it is open to every user,
+root and the `bluetooth` group at Control and others at View (client.md
+sections 2 and 3, since E5). `btctl.c`'s header, of the same age, lacked
+`--pin` and `adapter ssp` and said `pair` takes only an ID. Comments
+only: both programs build with no warning; nothing to install.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

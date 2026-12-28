@@ -27,13 +27,14 @@
 
 
 /*
- * bluetoothd for the first working mouse: one adapter, its devices kept
- * in /var/db/bluetooth, its HID devices given to /dev/bthid.  It uses the
+ * bluetoothd: one adapter, LE and Classic, its devices kept in
+ * /var/db/bluetooth, its HID devices given to /dev/bthid.  It uses the
  * adapter graph that /etc/rc.d/bluetooth built (D79), runs as _bluetooth
  * in capability mode with its privileged part in bluetoothd.casper, a
  * second process (priv.h, sandbox.h), and stays in the foreground;
  * daemon(8) may run it.  Clients talk to it over CLIENT_PATH, open to
- * root only for now (docs/client.md, section 2).
+ * every user: root and the bluetooth group may change things, others
+ * only look (docs/client.md, sections 2 and 3).
  *
  *	bluetoothd [-d] adapter
  */
