@@ -5893,6 +5893,30 @@ the mouse and keyboard work. Not shown here: the new default itself,
 which needs a fresh LE pairing (K369 tests it with the fake engine), and
 a non-input LE device staying away.
 
+#### K371. bluetoothd's own log file (2026-12-28, Read; dry run)
+
+At the owner's request, as a small fix (D179): `bluetoothd` gets its own
+log, `/var/log/bluetoothd.log`. Read in releng/15.1's `syslog.conf(5)`:
+a program specification (`!prog`) applies to the blocks after it, and
+`!-prog` excludes one; `include` reads the `.conf` files of a directory,
+here `/etc/syslog.d` and `/usr/local/etc/syslog.d` at the end of
+`/etc/syslog.conf`. Every matching line logs, so the base file's
+`daemon.info /var/log/daemon.log`, before any include, still catches
+`bluetoothd`: moving its lines out of `daemon.log` needs `!-bluetoothd`
+in `/etc/syslog.conf` itself, which is left to the administrator and
+said in settings.md (this corrects what was told to the owner first).
+`syslogd.c:312` opens log files `O_WRONLY|O_APPEND`, without creating
+them. Following base's `ppp` (`/etc/syslog.d/ppp.conf`,
+`/etc/newsyslog.conf.d/ppp.conf`): `bluetoothd.syslog.conf` (`!bluetoothd`,
+`*.*`) and `bluetoothd.newsyslog.conf` (644, 5 kept, 1000 KB, `JC`), which
+`install-bth.sh` installs into `/usr/local/etc/syslog.d/` and
+`/usr/local/etc/newsyslog.conf.d/`, creating the log file if missing and
+saying when `service syslogd reload` is needed. `bluetoothd.8` (logging,
+FILES) and settings.md (install; remove, now also the manual pages)
+updated. `mandoc -Tlint` quiet, `sh -n` passes, the dry run lists the new
+steps. Not yet installed. The code went in as `15cae97`, whose log entry
+a failed script left out; added in the next commit.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6103,3 +6127,4 @@ for, and are proposals until the owner or a test changes them.
 | D212 | F8 planned (2026-12-28): the reconnect default of settings.md (LE devices on once their HID services are set up, off otherwise), test 8 for the questions that exist, tests 10 and 11 shown on the laptop, the reconnect box on the laptop; LE `compare` and `enter-code` left to their own task. Proposed | Phase 2b | K368 |
 | D213 | F8 agreed by the owner as written in docs/tasks.md, after the questions were explained (2026-12-28) | Phase 2b | D212 |
 | D214 | F8 done, by the owner (2026-12-28): K369, K370; the reconnect box and the box for client.md tests 8, 10 and 11 ticked. Left: the new default shown on the laptop at the next fresh LE pairing; LE `compare` and `enter-code` for their own task; test 10 with the phone under F6b2b | Phase 2b | D212, D213, K369, K370 |
+| D215 | Sound set up by a user without root written up as task G5, a draft for discussion, at the owner's request (2026-12-28): `bluetoothd.casper` starts the base system's `virtual_oss` for a paired audio device on a Control client's request, after a finding-out step; the `devfs` rule for `/dev/cuse` left to administrators | 3.6 | K290, K371 |
