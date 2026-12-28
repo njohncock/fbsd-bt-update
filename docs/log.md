@@ -5831,6 +5831,24 @@ a real pairing. Built: `btctl` `6341a714fb925e28`; installed with
 `install-bth.sh`, the old one in `/var/backups/bth/`, and the same check
 with the installed `btctl` printed two lines.
 
+#### K368. Phase 2b's checklist read against the log (2026-12-28, Read)
+
+At the owner's request, each open box of docs/checklists.md's Phase 2b
+was read against docs/log.md. Ticked, with the evidence beside each:
+a mouse and a keyboard at once (K160, K198, K348; the mouse's own sleep
+shown only before the keyboard came, K146); a keyboard paired with a
+code (K160); a non-HID device read with `btctl` (K315, D175); `service
+bth` start, stop and boot (K183, K242, D136); a keyboard at the login
+prompt (K242); the refusal beside base (K194 on the laptop with
+`hcsecd`; `bthidd` by `stack_test` only); killing `bluetoothd` (K182);
+use on more than one day (K198). The note that Classic devices do not
+work with the test kernel until Phase 3 corrected (D160). Still open:
+the mouse smooth while another device is slow; a USB adapter pulled out
+(a second adapter); the reconnect box and client.md tests 8, 10 and 11
+(F8); the rest of settings.md run word for word (`btctl(1)` itself done,
+D206); removing it all leaving the laptop as it was. Only the documents
+changed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

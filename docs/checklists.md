@@ -103,8 +103,10 @@ This may be done before or after the mouse, but before Phase 2b ends.
 ## Phase 2b: complete LE support
 
 **Devices**
-- [ ] A mouse and a keyboard work at once, and sleep and wake separately.
-- [ ] A keyboard is paired with a 6-digit code.
+- [x] A mouse and a keyboard work at once, and sleep and wake separately.
+  *K160 (both at once), K198 (a day of use with both), K348 (the K580 asleep and woken by a key while the mouse stayed connected). The mouse's own sleep was shown before the keyboard came (K146), not beside it.*
+- [x] A keyboard is paired with a 6-digit code.
+  *K160: the K580, with the code `btctl` showed typed on it.*
 - [x] No key stays held down when a keyboard drops out while typing.
   *K257 (D143). The key stopped repeating about 2 s after the keyboard was switched off; the mouse's drag ended the same way.*
 - [x] Both survive laptop suspend and resume.
@@ -120,25 +122,32 @@ This may be done before or after the mouse, but before Phase 2b ends.
 - [x] `btctl` shows the battery level of a device that reports it.
       (K304: the K580, 90%. The mouse refuses the read and shows a level
       only once it notifies one.)
-- [ ] A BLE device that is not HID can be read with `btctl`.
+- [x] A BLE device that is not HID can be read with `btctl`.
+  *K315 (D175): the owner's phone connected, listed and a value read. Watching values (F6b2b) is still to be shown with the phone.*
 - [ ] Input devices reconnect by themselves, others do not, and
       `btctl set` changes this for one device and lasts across a restart.
 - [ ] `btctl(1)` explains it, and following [settings.md](settings.md) word for
       word works.
+  *`btctl(1)` written and read by the owner (D206); settings.md's "To use this one" run word for word (D136). The rest of settings.md not yet run word for word.*
 - [ ] Tests 8, 10 and 11 in [client.md](client.md) pass, leaving out the
       questions that only Classic devices ask.
 
 **Running it**
-- [ ] `service bth start` and `stop` work, and it can start at boot.
-- [ ] A Bluetooth keyboard works at the login prompt.
-- [ ] It refuses to start beside `hcsecd` or `bthidd`.
-- [ ] Killing `bluetoothd` brings everything back quickly, by itself.
+- [x] `service bth start` and `stop` work, and it can start at boot.
+  *K183 (stop, then start), K242 and D136 (started by itself at boot on `kernel.btupdate`).*
+- [x] A Bluetooth keyboard works at the login prompt.
+  *K242 (D136): the K580 typed at the text login prompt after a restart.*
+- [x] It refuses to start beside `hcsecd` or `bthidd`.
+  *K194: refused with base's `hcsecd` running, on the laptop. `bthidd` by `stack_test` only.*
+- [x] Killing `bluetoothd` brings everything back quickly, by itself.
+  *K182: killed three times with both links open; each time both devices were back by themselves in 1 to 3 seconds. Killing `bluetoothd.casper` stays with Phase 3.*
 - [ ] Removing it all leaves the laptop as it was.
-- [ ] It has been used for normal work, on more than one day.
+- [x] It has been used for normal work, on more than one day.
+  *K198: from 25 to 26 December, about 19.5 hours with the mouse and keyboard and no fault ("seemed fine"); in use since, through K348 to K366.*
 
-The test kernel is booted one start at a time, and Classic devices such as the
-speaker do not work with it until Phase 3, so long unbroken use is not expected
-here.
+The test kernel is booted one start at a time, so long unbroken use is not
+expected here. Classic devices such as the speaker work with it since Phase 3
+began (D160).
 
 ## Phase 3: Classic, audio and hardening
 
