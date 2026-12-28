@@ -512,10 +512,15 @@ daemon_disconnect(struct daemon *d, uint32_t req,
 		    d->ereqs[i].dev == v->num)
 			(void)le_cancel(d->le, d->ereqs[i].num);
 	if (!v->known) {
-		/* Not on the reconnect list: its link is ended at once. */
-		if (v->connected && (r = ereq_new(d, E_DISCONNECT)) != NULL &&
-		    le_disconnect(d->le, r->num, v->num) != 0)
-			r->used = false;
+		/*
+		 * Not on the reconnect list: its link is ended at once.  The
+		 * answer finds v by r->dev, and marks its link down (K382).
+		 */
+		if (v->connected && (r = ereq_new(d, E_DISCONNECT)) != NULL) {
+			r->dev = v->num;
+			if (le_disconnect(d->le, r->num, v->num) != 0)
+				r->used = false;
+		}
 		if (v->found_until == 0)
 			v->found_until = NOW() + DAEMON_FOUND_KEEP;
 		daemon_reply(d, req, 0);

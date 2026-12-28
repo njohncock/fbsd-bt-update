@@ -6135,6 +6135,25 @@ hardware: a request waiting during a change, a change during a discovery,
 a device that offers a CCC (the K580 and mouse were never changed); those
 rest on K378's tests. The new programs stay installed.
 
+#### K382. A found device stayed "connected" after `btctl disconnect` (2026-12-29, Tested with the fake engine)
+Found in F9 part 1 (D222), with the phone: after `btctl disconnect ID` of
+a device only found by a scan, `btctl connect ID` answered `connected` in
+2 ms and every `gatt list` `not-connected`. `daemon_disconnect()`
+(`daemon_devices.c`) made its E_DISCONNECT request without setting
+`r->dev`, so the engine's answer found no device and `link_down()` was
+never called: the daemon kept the device connected, and `daemon_connect()`
+answered at once without asking the engine, while the engine had no link.
+`drop_held()` (`daemon.c`), for paired devices, sets it. K355's first
+`connect` followed by `not-connected` was probably the same (the phone had
+been disconnected with `btctl disconnect` in K315). Fixed as a small fix
+(D179, agreed in the session, D223): `r->dev = v->num`. `daemon_test
+gatt_found` sent `ENGINE_DISCONNECTED` after the disconnect, which the real
+engine does not send for a link it ends itself (`le_disconnect()`), and so
+hid the fault: it now answers the request as `le.c` does and checks that a
+following connect asks the engine. Without the fix it failed (3 checks).
+`kyua test` 350 of 351, the same under ASan and UBSan with no report.
+Built: `bluetoothd` `fad4560bf46afe4f`.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6352,3 +6371,5 @@ for, and are proposals until the owner or a test changes them.
 | D219 | F6b2c changed, by the owner (2026-12-29): a Service Changed without a CCC, as on the owner's Android phone, is also watched, nothing written, and acted on if indicated; reading the Database Hash not taken up | Phase 2b | K380 |
 | D220 | F6b2c done, by the owner (2026-12-29): K378 (the tests, plain and sanitized, the deliberate faults), K380 and K381 (on the laptop, the phone's added service ended a watch with the message and was listed; the K580 unaffected). Left: a waiting request, a change during discovery and a device with a CCC on hardware, by the tests only | Phase 2b | K378, K380, K381 |
 | D221 | Task F9 planned (2026-12-29): settings.md run word for word in three parts (as the owner; with input interrupted, re-pairing the mouse; as root, sound and switching stacks), removal, PIN pairing and the `devd` rule read only. Proposed | Phase 2b | D136 |
+| D222 | Task F9 agreed by the owner (2026-12-29): all three parts; the K580 is not paired again | Phase 2b | D221 |
+| D223 | A small fix agreed in the session (D179), 2026-12-29: `daemon_disconnect()` names the device on its request to the engine, so a found device's link is marked down (K382) | 2.4 | K382 |

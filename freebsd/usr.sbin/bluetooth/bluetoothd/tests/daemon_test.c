@@ -2808,6 +2808,7 @@ ATF_TC_BODY(gatt_found, tc)
 	struct engine_event *v;
 	uint32_t n, gen;
 	size_t na;
+	int i;
 
 	mkrec(&a, 0xa1, true, false, "Mouse");
 	preload(&a);
@@ -2929,17 +2930,27 @@ ATF_TC_BODY(gatt_found, tc)
 	ATF_CHECK_EQ(4, fake.ngatt_write);
 	ATF_CHECK_EQ(1, fake.ngatt_list);
 
-	/* Disconnected at once: it is on no reconnect list */
+	/*
+	 * Disconnected at once: it is on no reconnect list.  As le.c does,
+	 * the engine answers the request and sends no ENGINE_DISCONNECTED
+	 * (le_disconnect()); the link is down all the same, so a connect
+	 * asks the engine again (K382).
+	 */
 	ATF_CHECK_EQ(0, daemon_disconnect(D, 59, id));
 	ATF_CHECK_EQ(1, fake.ndisconnect);
 	ATF_CHECK_EQ(n, fake.disconnect_dev);
-	ev(ENGINE_DISCONNECTED, n);
+	ev_done(fake.disconnect_req, 0);
 	run();
 	check_reply(59, 0);
 	ATF_CHECK_EQ(0, daemon_gatt_list(D, 60, id));	/* still found */
 	run();
 	check_reply(60, ENOTCONN);
 	no_more();
+	i = fake.nconnect;
+	ATF_CHECK_EQ(0, daemon_connect(D, 61, id));
+	ATF_CHECK_EQ(i + 1, fake.nconnect);
+	run();
+	no_more();				/* waits for the link */
 	stop();
 }
 
