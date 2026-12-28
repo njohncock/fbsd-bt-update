@@ -200,6 +200,6 @@ void	gatt_watch_done(struct daemon *d, const struct ereq *r,
 	    const struct engine_event *ev);
 void	gatt_notify(struct daemon *d, struct dev *v,
 	    const struct engine_event *ev);
-void	gatt_watches_end(struct daemon *d, struct dev *v);
+void	gatt_watches_end(struct daemon *d, struct dev *v, bool changed);
 
 #endif /* !_DAEMON_IMPL_H_ */

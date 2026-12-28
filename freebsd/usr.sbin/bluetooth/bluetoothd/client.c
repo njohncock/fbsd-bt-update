@@ -1737,6 +1737,7 @@ clients_event(void *arg, const struct daemon_event *ev)
 		}
 		break;
 	case DAEMON_GATT_ENDED:
+	case DAEMON_GATT_CHANGED:
 		/* Each client that watched it, once; never dropped. */
 		for (i = 0; i < CLIENTS_MAX; i++) {
 			char text[2 * DAEMON_ID_SIZE + 1];
@@ -1754,7 +1755,9 @@ clients_event(void *arg, const struct daemon_event *ev)
 			if (!any)
 				continue;
 			nvl = nvlist_create(0);
-			nvlist_add_string(nvl, "event", CLIENT_EV_GATT_ENDED);
+			nvlist_add_string(nvl, "event",
+			    ev->kind == DAEMON_GATT_CHANGED ?
+			    CLIENT_EV_GATT_CHANGED : CLIENT_EV_GATT_ENDED);
 			id_text(ev->device.id, text);
 			nvlist_add_string(nvl, "device", text);
 			queue(c, &c->cl[i], nvl, false);

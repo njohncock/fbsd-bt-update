@@ -326,7 +326,7 @@ detach(struct daemon *d)
 		v->connected = v->secured = false;
 		services_free(v);
 		hid_link_down(d->hid, v->num);
-		gatt_watches_end(d, v);
+		gatt_watches_end(d, v, false);
 		if (v->known)
 			tell_device(d, v, false, DAEMON_W_NONE);
 	}

@@ -2727,6 +2727,73 @@ ATF_TC_BODY(gatt_watch, tc)
 }
 
 /*
+ * Task F6b2c: the device's layout changes.  One gatt-changed, though no
+ * record; an on still waiting gets the engine's ESTALE and nothing is
+ * taken back; the link stays, and a new watch counts from nothing.
+ */
+ATF_TC_WITHOUT_HEAD(gatt_changed);
+ATF_TC_BODY(gatt_changed, tc)
+{
+	struct device_store_device a;
+	const struct daemon_event *e;
+	uint8_t id[DAEMON_ID_SIZE];
+	uint32_t n, r;
+	int on, off;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	find_new(0x66, id);
+	ATF_CHECK_EQ(0, daemon_connect(D, 50, id));
+	n = fake.connect_dev.dev;
+	ev(ENGINE_CONNECTED, n);
+	ev_done(fake.connect_req, 0);
+	run();
+	check_reply(50, 0);
+	no_more();
+
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 60, id, 5, 3, true));
+	ev_done(fake.gatt_watch_req, 0);
+	run();
+	check_reply(60, 0);
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 61, id, 5, 4, true));
+	r = fake.gatt_watch_req;
+	off = fake.ngatt_watch_off;
+	ev(ENGINE_GATT_CHANGED, n);	/* told first, as le_browse.c does */
+	ev_done(r, ESTALE);
+	run();
+	if ((e = next(DAEMON_GATT_CHANGED)) != NULL)
+		ATF_CHECK(memcmp(e->device.id, id, DAEMON_ID_SIZE) == 0);
+	check_reply(61, ESTALE);
+	no_more();
+	ATF_CHECK_EQ(off, fake.ngatt_watch_off);	/* the engine's own */
+	ev_value(n, 3, "hi", 2);
+	run();
+	no_more();
+
+	/* Still linked: watched again from nothing, and taken off by one */
+	on = fake.ngatt_watch_on;
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 62, id, 6, 3, true));
+	ATF_CHECK_EQ(on + 1, fake.ngatt_watch_on);
+	ev_done(fake.gatt_watch_req, 0);
+	run();
+	check_reply(62, 0);
+	ev_value(n, 3, "hi", 2);
+	run();
+	ATF_CHECK_EQ(1, left(DAEMON_VALUE, id));
+	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 63, id, 0, 3, false));
+	run();
+	check_reply(63, 0);
+	ATF_CHECK_EQ(off + 1, fake.ngatt_watch_off);
+
+	/* Nobody watching: nothing told */
+	ev(ENGINE_GATT_CHANGED, n);
+	run();
+	no_more();
+	stop();
+}
+
+/*
  * A device only found by a scan: connected without a key or a record,
  * its layout listed and read; the engine's errors as the client's
  * (task F6b1, D169).
@@ -4171,6 +4238,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, connecting);
 	ATF_TP_ADD_TC(tp, gatt_found);
 	ATF_TP_ADD_TC(tp, gatt_watch);
+	ATF_TP_ADD_TC(tp, gatt_changed);
 	ATF_TP_ADD_TC(tp, gatt_write_adapter_gone);
 	ATF_TP_ADD_TC(tp, new_fails_early);
 	ATF_TP_ADD_TC(tp, disconnecting);

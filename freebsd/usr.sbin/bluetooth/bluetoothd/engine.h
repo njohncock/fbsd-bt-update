@@ -105,6 +105,7 @@ enum engine_event_kind {
 	ENGINE_BATTERY,		/* dev, code: battery level, 0 to 100 (F6a) */
 	ENGINE_GATT_VALUE,	/* req, dev, report.data/len: a value read */
 	ENGINE_GATT_NOTIFY,	/* dev, code: handle, report.data/len (F6b2b) */
+	ENGINE_GATT_CHANGED,	/* dev: its layout and watches dropped (F6b2c) */
 };
 
 /* One attribute of a device's layout, for clients (task F6b1, D169). */

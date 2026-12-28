@@ -40,7 +40,10 @@
 
 #include "le_impl.h"
 
+#define	UUID_SERVICE_CHANGED	0x2a05	/* Vol 3 Part G 7.1 */
+
 static void	disc_next(struct le *l, struct conn *c);
+static void	sc_watch(struct conn *c);
 
 /* --- Finding the layout --- */
 
@@ -76,10 +79,12 @@ disc_end(struct le *l, struct conn *c, int error)
 	int i;
 
 	c->disc = false;
+	c->disc_again = false;
 	if (error == 0) {
 		if (++l->next_gen == 0)
 			l->next_gen = 1;
 		c->gen = l->next_gen;
+		sc_watch(c);
 	} else
 		c->nattrs = 0;
 	for (i = 0; i < c->nlist; i++)
@@ -129,6 +134,12 @@ disc_step_done(void *arg, int error)
 		c->disc_error = error;
 	if (--c->disc_pending > 0)
 		return;
+	if (c->disc_again && c->disc_error == 0) {
+		/* Service Changed came: found again from the start (2.5.2) */
+		c->disc_again = false;
+		disc_start(c->l, c);
+		return;
+	}
 	if (c->disc_error != 0) {
 		disc_end(c->l, c, c->disc_error == GATT_ERR_TIMEOUT ?
 		    ETIMEDOUT : c->disc_error < 0 ? ENOTCONN : EIO);
@@ -243,6 +254,11 @@ gatt_read_done(void *arg, int error, const uint8_t *v, size_t len)
 	e.req = x->req;
 	e.dev = c->d.dev;
 	x->req = 0;
+	if (x->stale) {
+		/* Its handle changed meanwhile: the answer is void (2.5.2) */
+		le_done(c->l, e.req, ESTALE);
+		return;
+	}
 	if (error == 0) {
 		e.kind = ENGINE_GATT_VALUE;
 		e.report.len = (uint16_t)MIN(len, sizeof(e.report.data));
@@ -273,7 +289,9 @@ gatt_write_done(void *arg, int error)
 	e.req = x->req;
 	e.dev = c->d.dev;
 	x->req = 0;
-	if (error > 0 && error <= 0xff) {
+	if (x->stale)
+		e.error = ESTALE;	/* written or not, it cannot say */
+	else if (error > 0 && error <= 0xff) {
 		e.error = EIO;
 		e.reason = (uint8_t)error;	/* the device's */
 	} else if (error != 0)
@@ -360,6 +378,98 @@ watch_find(struct conn *c, uint16_t handle)
 		if (c->watches[i].handle == handle)
 			return (&c->watches[i]);
 	return (NULL);
+}
+
+/* --- Service Changed (task F6b2c, D217) --- */
+
+/*
+ * Part G 2.5.2: the layout is void over start to end, and so is a
+ * request waiting there.  The whole layout is dropped, so that the next
+ * listing finds everything again with a new generation; every watch
+ * ends, those in the range without writing to handles that may mean
+ * something else now, the others turned off as usual.  Requests waiting
+ * for a watch's CCC write end with ESTALE.  Called while gatt.c
+ * delivers the indication, which lets subscribers leave.
+ */
+static void
+sc_changed(void *arg, uint16_t start, uint16_t end)
+{
+	struct conn *c = arg;
+	struct engine_event e;
+	struct gwatch *w;
+	size_t i;
+
+	if (c->sc_handle >= start && c->sc_handle <= end) {
+		gatt_forget(c->gc, c->sc_sub);	/* looked for again */
+		c->sc_sub = NULL;
+		c->sc_handle = 0;
+	}
+	if (c->disc) {
+		c->disc_again = true;
+		return;
+	}
+	if (c->gen == 0)
+		return;			/* dropped already, and told */
+	c->gen = 0;
+	c->nattrs = 0;
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_GATT_CHANGED;
+	e.dev = c->d.dev;
+	le_queue(c->l, &e);		/* before the ESTALEs below */
+	for (i = 0; i < nitems(c->reads); i++)
+		if (c->reads[i].req != 0 && c->reads[i].handle >= start &&
+		    c->reads[i].handle <= end)
+			c->reads[i].stale = true;
+	for (i = 0; i < nitems(c->watches); i++) {
+		w = &c->watches[i];
+		if (w->handle == 0)
+			continue;
+		watch_tell(w, ESTALE, 0);
+		if (w->handle >= start && w->handle <= end)
+			gatt_forget(c->gc, w->sub);
+		else
+			gatt_unsubscribe(c->gc, w->sub);
+		w->sub = NULL;
+		w->handle = 0;
+	}
+}
+
+/*
+ * Once a layout is found: Service Changed (0x2A05), if it has Indicate
+ * and a CCC, is watched (Part G 7.1).  On a HID device gatt.c shares
+ * HOGP's subscription.  The CCC write is not waited for: refused, things
+ * stay as they were without it.
+ */
+static void
+sc_watch(struct conn *c)
+{
+	const struct engine_attr *a;
+	uint16_t ccc = 0;
+	size_t i, j;
+
+	if (c->sc_sub != NULL)
+		return;
+	for (i = 0; i < c->nattrs; i++) {
+		a = &c->attrs[i];
+		if (a->type == ENGINE_ATTR_CHARACTERISTIC &&
+		    a->uuid16 == UUID_SERVICE_CHANGED &&
+		    (a->props & GATT_PROP_INDICATE) != 0)
+			break;
+	}
+	if (i == c->nattrs)
+		return;
+	for (j = i + 1; j < c->nattrs &&
+	    c->attrs[j].type == ENGINE_ATTR_DESCRIPTOR; j++)
+		if (c->attrs[j].uuid16 == GATT_UUID_CCC) {
+			ccc = c->attrs[j].handle;
+			break;
+		}
+	if (ccc == 0)
+		return;
+	c->sc_sub = gatt_watch_changed(c->gc, c->attrs[i].handle, ccc,
+	    sc_changed, c, NULL, NULL);
+	if (c->sc_sub != NULL)
+		c->sc_handle = c->attrs[i].handle;
 }
 
 /* The link goes: what waits on its GATT client ends with ENOTCONN. */
@@ -452,6 +562,8 @@ le_gatt_read(struct le *l, uint32_t req, uint32_t dev, uint32_t gen,
 	x = &c->reads[i];
 	x->c = c;
 	x->req = req;
+	x->handle = handle;
+	x->stale = false;
 	if (gatt_read(c->gc, handle, gatt_read_done, x) != 0) {
 		x->req = 0;
 		le_done(l, req, ENOTCONN);
@@ -518,6 +630,8 @@ le_gatt_write(struct le *l, uint32_t req, uint32_t dev, uint32_t gen,
 	x = &c->reads[i];
 	x->c = c;
 	x->req = req;
+	x->handle = handle;
+	x->stale = false;
 	if (gatt_write(c->gc, handle, value, len, gatt_write_done, x) != 0) {
 		x->req = 0;
 		le_done(l, req, ENOTCONN);

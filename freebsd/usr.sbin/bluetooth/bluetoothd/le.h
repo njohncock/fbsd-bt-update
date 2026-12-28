@@ -132,7 +132,12 @@ int		 le_hid_send(struct le *l, uint32_t req, uint32_t dev,
  * D169).  le_gatt_list() discovers it the first time on a connection,
  * once the ATT channel is up; its done is 0, ENOTCONN, ETIMEDOUT or EIO.
  * le_gatt_attrs() then gives it, in handle order, with its generation
- * (never 0, new for each discovery); NULL if there is none.
+ * (never 0, new for each discovery); NULL if there is none.  Once found,
+ * the device's Service Changed is watched (task F6b2c, Vol 3 Part G
+ * 2.5.2): a change drops the layout, so that the next le_gatt_list()
+ * finds it again, and ends every watch, with one ENGINE_GATT_CHANGED; a
+ * read or write waiting on a handle in the changed range then ends with
+ * ESTALE, whatever the device answers.
  *
  * le_gatt_read() reads handle of generation gen: ENGINE_GATT_VALUE
  * with the value, up to 512 octets, then the done: 0; ESTALE (another
@@ -166,7 +171,8 @@ int		 le_gatt_write(struct le *l, uint32_t req, uint32_t dev,
  * Part G 3.3.1.1, 3.3.3.3), Notify if it has both; done once the device
  * takes the CCC write, or at once if it is watched already; a request
  * while that write waits shares its answer.  Each value then comes as
- * ENGINE_GATT_NOTIFY, until off or the link ends.  Done: 0; ESTALE;
+ * ENGINE_GATT_NOTIFY, until off, the link ends or the layout changes
+ * (then waiting requests end with ESTALE).  Done: 0; ESTALE;
  * ENOENT (no such handle); EPERM (inside a HID Service, not a
  * characteristic, or no property or CCC to watch it with); ECANCELED (off
  * came first); ENOTCONN; ETIMEDOUT; or EIO with the device's ATT error in

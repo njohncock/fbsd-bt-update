@@ -2735,6 +2735,357 @@ ATF_TC_BODY(gatt_watch_slots, tc)
 	le_free(l);
 }
 
+/* --- Service Changed for clients (task F6b2c, D217) --- */
+
+/* The Service Changed value's handle in the simulated device. */
+static uint16_t
+sc_vh(void)
+{
+	struct sattr *a;
+	uint16_t h;
+
+	for (h = 1; (a = simdev_find(h)) != NULL; h++)
+		if (a->type == 0x2a05)
+			return (h);
+	ATF_REQUIRE_MSG(0, "no Service Changed");
+	return (0);
+}
+
+/* The device indicates Service Changed over start to end (Part G 7.1). */
+static void
+sc_indicate(uint16_t start, uint16_t end)
+{
+	uint8_t v[4];
+
+	le16enc(v, start);
+	le16enc(v + 2, end);
+	value_from_dev(0x1d, sc_vh(), v, sizeof(v));
+}
+
+/*
+ * The simulated mouse, unpaired, with a service (fff0) of two notifying
+ * values and another (fff8) with one, all with a CCC.
+ */
+static struct le *
+sc_device(struct sattr **svc1, struct sattr **in1, struct sattr **out1)
+{
+	struct sattr *svc;
+
+	simmouse();
+	*svc1 = simdev_service("\xf0\xff", 2);
+	*in1 = simdev_characteristic(GATT_PROP_READ | GATT_PROP_NOTIFY |
+	    GATT_PROP_WRITE, 0xfff1, NULL, "\x01", 1);
+	(*in1)->writable = 1;
+	simdev_add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
+	simdev_characteristic(GATT_PROP_NOTIFY, 0xfff2, NULL, "\0", 1);
+	simdev_add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
+	simdev_end_service(*svc1);
+	svc = simdev_service("\xf8\xff", 2);
+	*out1 = simdev_characteristic(GATT_PROP_READ | GATT_PROP_NOTIFY,
+	    0xfff9, NULL, "\x02", 1);
+	simdev_add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
+	simdev_end_service(svc);
+	return (link_unpaired());
+}
+
+static uint32_t
+listed(struct le *l, uint32_t req)
+{
+	uint32_t gen = 0;
+	size_t n;
+
+	CALL(le_gatt_list(l, req, 7));
+	gatt_pump(l, -1);
+	ev_done(req, 0);
+	ATF_REQUIRE(le_gatt_attrs(l, 7, &n, &gen) != NULL);
+	return (gen);
+}
+
+/*
+ * Watched only once listed; a change drops the layout and every watch,
+ * those in the range without a write, the others turned off; the old
+ * generation is stale and a new listing gives a new one.
+ */
+ATF_TC_WITHOUT_HEAD(gatt_changed);
+ATF_TC_BODY(gatt_changed, tc)
+{
+	struct sattr *svc1, *in1, *out1;
+	uint32_t gen, gen2;
+	size_t n;
+	struct le *l;
+	int cfm;
+
+	l = sc_device(&svc1, &in1, &out1);
+	gatt_pump(l, -1);
+	ATF_CHECK_EQ(ccc_of(sc_vh()), 0);	/* not before a listing */
+	gen = listed(l, 3);
+	ATF_CHECK_EQ(ccc_of(sc_vh()), 0x0002);	/* indications on */
+	CALL(le_gatt_watch(l, 4, 7, gen, in1->handle, true));
+	CALL(le_gatt_watch(l, 5, 7, gen, out1->handle, true));
+	gatt_pump(l, -1);
+	ev_done(4, 0);
+	ev_done(5, 0);
+	no_more_events();
+	cfm = S.ncfm;
+	sc_indicate(svc1->handle, svc1->group_end);
+	gatt_pump(l, -1);
+	ATF_CHECK_EQ(S.ncfm, cfm + 1);		/* confirmed (Part F 3.4.7.2) */
+	if (ev(ENGINE_GATT_CHANGED) != NULL)
+		ATF_CHECK_EQ(evs[ev_next - 1].dev, 7);
+	no_more_events();
+	ATF_CHECK(le_gatt_attrs(l, 7, &n, &gen2) == NULL);
+	ATF_CHECK_EQ(ccc_of(in1->handle), 0x0001);	/* nothing written */
+	ATF_CHECK_EQ(ccc_of(out1->handle), 0);		/* turned off */
+	/* Nothing more from the dropped watches */
+	value_from_dev(0x1b, in1->handle, "\x09", 1);
+	value_from_dev(0x1b, out1->handle, "\x09", 1);
+	gatt_pump(l, -1);
+	no_more_events();
+	CALL(le_gatt_read(l, 6, 7, gen, out1->handle));
+	CALL(le_gatt_watch(l, 7, 7, gen, out1->handle, true));
+	run(l);
+	ev_done(6, ESTALE);
+	ev_done(7, ESTALE);
+	gen2 = listed(l, 8);
+	ATF_CHECK(gen2 != gen);
+	/* Watched still: a second change is told too */
+	sc_indicate(svc1->handle, svc1->group_end);
+	gatt_pump(l, -1);
+	ev(ENGINE_GATT_CHANGED);
+	/* Once dropped, another change tells nothing */
+	sc_indicate(svc1->handle, svc1->group_end);
+	gatt_pump(l, -1);
+	no_more_events();
+	le_free(l);
+}
+
+/*
+ * Requests waiting when the change comes: a read or write in the range
+ * ends with ESTALE whatever the device answers, one outside it is
+ * answered; a watch's waiting CCC write ends with ESTALE, after the
+ * change is told, and its late answer changes nothing.
+ */
+ATF_TC_WITHOUT_HEAD(gatt_changed_waiting);
+ATF_TC_BODY(gatt_changed_waiting, tc)
+{
+	const struct engine_event *e;
+	struct sattr *svc1, *in1, *out1;
+	uint32_t gen;
+	struct le *l;
+
+	l = sc_device(&svc1, &in1, &out1);
+	gen = listed(l, 3);
+	CALL(le_gatt_read(l, 4, 7, gen, in1->handle));
+	run(l);				/* sent, not answered */
+	sc_indicate(svc1->handle, svc1->group_end);
+	gatt_pump(l, -1);
+	ev(ENGINE_GATT_CHANGED);
+	ev_done(4, ESTALE);
+	no_more_events();
+
+	gen = listed(l, 5);
+	CALL(le_gatt_read(l, 6, 7, gen, out1->handle));
+	run(l);
+	sc_indicate(svc1->handle, svc1->group_end);
+	gatt_pump(l, -1);
+	ev(ENGINE_GATT_CHANGED);
+	if ((e = ev(ENGINE_GATT_VALUE)) != NULL)
+		ATF_CHECK(e->req == 6 && e->report.len == 1 &&
+		    e->report.data[0] == 0x02);
+	ev_done(6, 0);
+	no_more_events();
+
+	gen = listed(l, 7);
+	CALL(le_gatt_write(l, 8, 7, gen, in1->handle, "\x05", 1, true));
+	run(l);
+	sc_indicate(svc1->handle, svc1->group_end);
+	gatt_pump(l, -1);
+	ev(ENGINE_GATT_CHANGED);
+	ev_done(8, ESTALE);		/* written, as it happens */
+	ATF_CHECK_EQ(in1->value[0], 0x05);
+	no_more_events();
+
+	gen = listed(l, 9);
+	CALL(le_gatt_watch(l, 10, 7, gen, out1->handle, true));
+	CALL(le_gatt_watch(l, 11, 7, gen, out1->handle, true));
+	run(l);
+	sc_indicate(svc1->handle, svc1->group_end);
+	gatt_pump(l, -1);
+	ev(ENGINE_GATT_CHANGED);
+	ev_done(10, ESTALE);
+	ev_done(11, ESTALE);
+	no_more_events();
+	/* The slot is free again once its write was answered */
+	gen = listed(l, 12);
+	CALL(le_gatt_watch(l, 13, 7, gen, out1->handle, true));
+	gatt_pump(l, -1);
+	ev_done(13, 0);
+	le_free(l);
+}
+
+/* A change during a discovery has it run again; one answer, all new. */
+ATF_TC_WITHOUT_HEAD(gatt_changed_discovering);
+ATF_TC_BODY(gatt_changed_discovering, tc)
+{
+	struct sattr *svc1, *in1, *out1;
+	uint32_t gen, gen2;
+	struct le *l;
+	size_t n;
+	int before, whole;
+
+	/* Ranges without the Service Changed handle, which stays watched */
+	l = sc_device(&svc1, &in1, &out1);
+	gen = listed(l, 3);
+	sc_indicate(svc1->handle, svc1->group_end);
+	gatt_pump(l, -1);
+	ev(ENGINE_GATT_CHANGED);
+	before = nanswered;
+	gen2 = listed(l, 4);
+	whole = nanswered - before;	/* one discovery's requests */
+	ATF_REQUIRE(whole > 4);
+	sc_indicate(svc1->handle, svc1->group_end);
+	gatt_pump(l, -1);
+	ev(ENGINE_GATT_CHANGED);
+
+	before = nanswered;
+	CALL(le_gatt_list(l, 5, 7));
+	CALL(le_gatt_list(l, 6, 7));
+	gatt_pump(l, nanswered + 3);	/* part of the way */
+	sc_indicate(svc1->handle, svc1->group_end);
+	gatt_pump(l, -1);
+	ATF_CHECK_EQ(count_done(5), 1);
+	ATF_CHECK_EQ(count_done(6), 1);
+	ev_done(5, 0);
+	ev_done(6, 0);
+	no_more_events();		/* nothing to drop: no event */
+	/* Started again once the requests out came back, not at the end */
+	ATF_CHECK(nanswered - before > whole);
+	ATF_CHECK(nanswered - before < 2 * whole);
+	ATF_CHECK(le_gatt_attrs(l, 7, &n, &gen) != NULL);
+	ATF_CHECK(gen != gen2);
+	le_free(l);
+}
+
+/*
+ * A change over the Service Changed handle itself: that watch is
+ * forgotten and set up again by the next listing, with a new write.
+ */
+ATF_TC_WITHOUT_HEAD(gatt_changed_own_handle);
+ATF_TC_BODY(gatt_changed_own_handle, tc)
+{
+	struct sattr *svc1, *in1, *out1;
+	struct le *l;
+
+	l = sc_device(&svc1, &in1, &out1);
+	(void)listed(l, 3);
+	sc_indicate(sc_vh(), sc_vh());
+	gatt_pump(l, -1);
+	ev(ENGINE_GATT_CHANGED);
+	no_more_events();
+	ATF_CHECK_EQ(ccc_of(sc_vh()), 0x0002);	/* nothing written */
+	simdev_find(sc_vh() + 1)->value[0] = 0;	/* as if reset */
+	(void)listed(l, 4);
+	ATF_CHECK_EQ(ccc_of(sc_vh()), 0x0002);	/* written again */
+	sc_indicate(0x0001, 0xffff);
+	gatt_pump(l, -1);
+	ev(ENGINE_GATT_CHANGED);
+	no_more_events();
+	le_free(l);
+}
+
+/*
+ * Not watched without Service Changed, without its Indicate or without a
+ * CCC; a bad indication changes nothing.
+ */
+ATF_TC_WITHOUT_HEAD(gatt_changed_not_watched);
+ATF_TC_BODY(gatt_changed_not_watched, tc)
+{
+	static const uint8_t bad[][5] = {
+		{ 3, 0x01, 0x00, 0xff, 0xff },	/* too short */
+		{ 5, 0x01, 0x00, 0xff, 0xff },	/* too long */
+		{ 4, 0x00, 0x00, 0xff, 0xff },	/* start 0 */
+		{ 4, 0x09, 0x00, 0x08, 0x00 },	/* start after end */
+	};
+	struct sattr *svc, *sc, *svc1, *in1, *out1;
+	uint8_t v[5];
+	uint32_t gen;
+	struct le *l;
+	size_t i, n;
+	int k;
+
+	for (k = 0; k < 3; k++) {
+		simdev_reset();
+		svc = simdev_service("\x01\x18", 2);
+		/* 0: another UUID; 1: no Indicate; 2: no CCC */
+		sc = simdev_characteristic(k == 1 ? GATT_PROP_READ :
+		    GATT_PROP_INDICATE, k == 0 ? 0x2aff : 0x2a05, NULL,
+		    "\0\0\0\0", 4);
+		if (k != 2)
+			simdev_add(GATT_UUID_CCC, "\0\0", 2)->writable = 1;
+		simdev_end_service(svc);
+		l = link_unpaired();
+		(void)listed(l, 3);
+		if (k != 2)
+			ATF_CHECK_EQ(ccc_of(sc->handle), 0);
+		value_from_dev(0x1d, sc->handle, "\x01\x00\xff\xff", 4);
+		gatt_pump(l, -1);
+		no_more_events();
+		ATF_CHECK(le_gatt_attrs(l, 7, &n, &gen) != NULL);
+		le_free(l);
+	}
+
+	l = sc_device(&svc1, &in1, &out1);
+	(void)listed(l, 3);
+	for (i = 0; i < nitems(bad); i++) {
+		memcpy(v, bad[i] + 1, 4);
+		v[4] = 0;
+		value_from_dev(0x1d, sc_vh(), v, bad[i][0]);
+		gatt_pump(l, -1);
+		no_more_events();
+		ATF_CHECK(le_gatt_attrs(l, 7, &n, &gen) != NULL);
+	}
+	/* A notification is not an indication (Part G 7.1) */
+	value_from_dev(0x1b, sc_vh(), "\x01\x00\xff\xff", 4);
+	gatt_pump(l, -1);
+	no_more_events();
+	ATF_CHECK(le_gatt_attrs(l, 7, &n, &gen) != NULL);
+	le_free(l);
+}
+
+/*
+ * A HID device: the listing shares HOGP's Service Changed subscription,
+ * with no write; a change drops the clients' layout and HOGP finds its
+ * services again.
+ */
+ATF_TC_WITHOUT_HEAD(gatt_changed_hogp);
+ATF_TC_BODY(gatt_changed_hogp, tc)
+{
+	uint32_t gen;
+	struct le *l;
+	size_t n;
+	int before;
+
+	simmouse();
+	l = secured_mouse();
+	gatt_pump(l, -1);
+	ATF_CHECK_EQ(ccc_of(sc_vh()), 0x0002);	/* HOGP's */
+	CALL(le_gatt_list(l, 3, 7));
+	ev_next = nevs;				/* HOGP's events */
+	before = nanswered;
+	gatt_pump(l, -1);
+	ATF_REQUIRE(le_gatt_attrs(l, 7, &n, &gen) != NULL);
+	ATF_CHECK_EQ(count_done(3), 1);
+	ev_next = nevs;
+	before = nanswered;
+	sc_indicate(0x0001, 0xffff);
+	gatt_pump(l, -1);
+	ATF_CHECK_EQ(count_kind(ENGINE_GATT_CHANGED), 1);
+	ATF_CHECK(le_gatt_attrs(l, 7, &n, &gen) == NULL);
+	ATF_CHECK(nanswered > before);		/* HOGP found again */
+	ATF_CHECK(count_kind(ENGINE_HID_READY) >= 2);
+	le_free(l);
+}
+
 static void
 notify_le(uint16_t handle, const uint8_t *v, size_t len)
 {
@@ -3987,6 +4338,12 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, gatt_watch);
 	ATF_TP_ADD_TC(tp, gatt_watch_slots);
 	ATF_TP_ADD_TC(tp, gatt_watch_hogp);
+	ATF_TP_ADD_TC(tp, gatt_changed);
+	ATF_TP_ADD_TC(tp, gatt_changed_waiting);
+	ATF_TP_ADD_TC(tp, gatt_changed_discovering);
+	ATF_TP_ADD_TC(tp, gatt_changed_own_handle);
+	ATF_TP_ADD_TC(tp, gatt_changed_not_watched);
+	ATF_TP_ADD_TC(tp, gatt_changed_hogp);
 	ATF_TP_ADD_TC(tp, gatt_write);
 	ATF_TP_ADD_TC(tp, hid_after_pairing);
 	ATF_TP_ADD_TC(tp, hid_needs_security);

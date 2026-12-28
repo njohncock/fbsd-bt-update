@@ -6024,6 +6024,68 @@ logged nothing throughout. The mouse was then shown not connected; moved
 by the owner it worked, and the log said usable 650 ms after its link came
 up, so it had been asleep. Nothing to put back.
 
+#### K378. F6b2c: the code and its tests (2026-12-28, Tested on simulated devices)
+As D217 and D218, with one change found by the tests. **Engine**
+(`le_browse.c`, `le_impl.h`, `engine.h`, `le.h`): when a discovery for
+clients ends, `sc_watch()` looks for Service Changed (0x2A05) with
+Indicate and a CCC among its descriptors, and calls `gatt_watch_changed()`
+without waiting for the write. `sc_changed()`: a range over the watch's own
+handle forgets it (looked for at the next discovery); during a discovery it
+marks it to be run again; with no layout it does nothing; otherwise the
+layout and generation go, `ENGINE_GATT_CHANGED` is queued first, reads and
+writes waiting on a handle in the range are marked stale (their answer
+becomes ESTALE, the value thrown away), and every watch ends: waiting
+requests ESTALE, in the range `gatt_forget()`, outside `gatt_unsubscribe()`.
+Changed from the plan: the discovery starts again as soon as the requests
+already sent have come back, not after it has run to the end, which did
+the whole discovery twice (`gatt_changed_discovering` found it). **Daemon**:
+`gatt_watches_end()` takes a `changed` flag and tells `DAEMON_GATT_CHANGED`;
+`daemon.c` calls it on the engine's event. **Clients**: `client.c` sends
+`gatt-changed` as it sends `gatt-ended`, to the clients with an answered
+watch on the device, never dropped; `client_proto.h` has the name.
+**`btctl gatt watch`** prints "the services of ID changed: list them again
+with gatt list" and exits 1. client.md, `btctl.1` and settings.md say so.
+**Tests**, new: `le_test` `gatt_changed` (not watched before a listing,
+the CCC 02 00 after; the indication confirmed; the event; the in-range
+CCC left at 01 00, the other turned off; no values after; the old
+generation `stale` for read and watch; a new generation; a second change
+told, a third with no layout not), `gatt_changed_waiting` (read in the
+range `stale`, outside it answered; a write in the range `stale` though
+the device took it; two requests waiting for a CCC write `stale`, the slot
+usable again), `gatt_changed_discovering` (two listings waiting get one
+answer each, the new layout; fewer requests than two discoveries),
+`gatt_changed_own_handle`, `gatt_changed_not_watched` (another UUID, no
+Indicate, no CCC; lengths 3 and 5, start 0, start after end, a
+notification), `gatt_changed_hogp` (HOGP's subscription shared, its
+services found again, the clients' layout dropped); `daemon_test`
+`gatt_changed`; `client_test` `gatt_changed` and
+`gatt_changed_not_dropped` (behind values that were dropped). Built with
+no warnings: `kyua test` 350 of 351 (`sandbox_test:drop` skipped, root);
+under ASan and UBSan, `obj/san`, 350 of 351 and no sanitizer report;
+`btctl`'s 7 pass. Deliberate faults, each rebuilt (the object checked
+rebuilt, after a first run where one was not, K356): all watches
+forgotten, reads not marked stale, writes' stale ignored, no second
+discovery, never watched, the own handle kept, the daemon telling
+`gatt-ended`, the client dropping it, waiting watch requests not told:
+each failed its test. `mandoc -Tlint` as before (two STYLE notes in
+existing lines). About 160 lines of code and 540 of tests. Built:
+`bluetoothd` `a8cfc95da170543b`, `btctl` `7a90726ef47684db`.
+
+#### K379. F6b2c on the laptop: the plan (2026-12-28, Plan)
+Written down, committed and pushed before anything starts. Each root step
+asked first. (0) As root, `tools/install-bth.sh` (`bluetoothd`
+`93b8e3d44b2b3f2c` to `a8cfc95da170543b`, `btctl` `338cfed1bac88feb` to
+`7a90726ef47684db`, `btctl.1`, the old ones kept in `/var/backups/bth/`),
+then `service bth restart`; the mouse and K580 reconnect. (1) As the owner:
+the phone in nRF Connect as in K376, `btctl scan`, `connect`, `gatt list`,
+a watch on AAA1 that shows a value. (2) A new watch on AAA1; the owner
+changes the phone's server while connected (a service added or removed);
+`btctl` says the services changed and exits 1. (3) `gatt list` again: the
+new layout. (4) The K580: a battery watch still works, and typing. If the
+phone sends no Service Changed, that is recorded and the owner judges. To
+go back: the copies in `/var/backups/bth/` reinstalled, then `service bth
+restart`.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6237,3 +6299,4 @@ for, and are proposals until the owner or a test changes them.
 | D215 | Sound set up by a user without root written up as task G5, a draft for discussion, at the owner's request (2026-12-28): `bluetoothd.casper` starts the base system's `virtual_oss` for a paired audio device on a Control client's request, after a finding-out step; the `devfs` rule for `/dev/cuse` left to administrators | 3.6 | K290, K371 |
 | D216 | F6b2b done, by the owner (2026-12-28): K355 (the K580's battery watched, a HID handle refused) and K376 (the phone's notified and indicated values, client.md test 10 with two watchers and a reader, `gatt-ended` when the phone's Bluetooth went off). Left: F6b2c, and checking against the ATT rules that the indication was confirmed | Phase 2b | K355, K376 |
 | D217 | F6b2c planned (2026-12-28) in docs/tasks.md: `le_browse.c` watches Service Changed once a client has listed a device, sharing HOGP's subscription on a HID device; a change drops the whole layout and generation, ends every watch on the device (forgotten in the range, turned off outside it) and the requests in the range with `stale`, and sends `gatt-changed` to the clients that watched it; `btctl gatt watch` exits 1. Proposed | Phase 2b | K377 |
+| D218 | Task F6b2c agreed by the owner as written in docs/tasks.md (2026-12-28), with the five choices: HOGP unchanged, the whole layout dropped, every watch on the device ended, a waiting write `stale`, only watchers told. |

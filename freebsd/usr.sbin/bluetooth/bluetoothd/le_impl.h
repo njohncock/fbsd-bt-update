@@ -146,13 +146,22 @@ struct conn {
 	size_t			nattrs;
 	uint32_t		gen;		/* 0: not discovered */
 	bool			disc;		/* a discovery runs */
+	bool			disc_again;	/* Service Changed during it */
 	int			disc_pending, disc_error, disc_phase;
 	uint32_t		list_req[4];	/* waiting for it */
 	int			nlist;
 	struct gread {			/* a read or a write */
 		struct conn	*c;
 		uint32_t	 req;	/* 0: free */
+		uint16_t	 handle;
+		bool		 stale;	/* its handle changed: ESTALE */
 	}			reads[8];
+	/*
+	 * Service Changed, watched once a layout was found (task F6b2c,
+	 * D217): a change drops the layout and every watch.
+	 */
+	struct gatt_sub		*sc_sub;
+	uint16_t		sc_handle;
 	/*
 	 * Watched handles (task F6b2b, D201).  A slot whose CCC write still
 	 * waits stays taken (pending) after off, since its answer will come.

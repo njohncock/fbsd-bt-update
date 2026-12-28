@@ -97,6 +97,8 @@ enum daemon_event_kind {
 	DAEMON_ADAPTER,		/* adapter, removed (task E6b) */
 	DAEMON_VALUE,		/* device.id, handle, value (task F6b2b) */
 	DAEMON_GATT_ENDED,	/* device.id: its watches ended with the link */
+	DAEMON_GATT_CHANGED,	/* device.id: its layout changed, and watches
+				   ended with it (task F6b2c) */
 };
 
 enum daemon_warning {
@@ -210,7 +212,8 @@ int		 daemon_gatt_write(struct daemon *d, uint32_t req,
  * are watched.  A failed on is taken back.  Off: replied to at once, and
  * takes back one watch, if there is one; req 0 sends no reply.  Values
  * then come as DAEMON_VALUE; when the link ends, every watch on the
- * device ends, with one DAEMON_GATT_ENDED.
+ * device ends, with one DAEMON_GATT_ENDED; when its layout changes, with
+ * one DAEMON_GATT_CHANGED, and the generation is no longer valid.
  */
 int		 daemon_gatt_watch(struct daemon *d, uint32_t req,
 		    const uint8_t id[DAEMON_ID_SIZE], uint32_t gen,

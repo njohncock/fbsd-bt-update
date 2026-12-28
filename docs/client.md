@@ -255,12 +255,21 @@ lists, then apply events.
   watches, or off for one it does not, is `ok` with nothing done; a second
   request on a handle whose first is not answered is `busy`. Each value
   then comes as a `value` event, to the clients watching it only. Watches
-  end with the client's connection and with the device's link; when the
-  link goes, each client that watched the device gets one `gatt-ended`,
-  also for a device without a record, which has no `device` events.
+  end with the client's connection, with the device's link and with a
+  change of its layout; when the link goes, each client that watched the
+  device gets one `gatt-ended`, also for a device without a record, which
+  has no `device` events.
 - **`generation` guards against old handles.** If the device's layout
   changes, requests with the old number get `stale` instead of reaching the
-  wrong attribute.
+  wrong attribute. `bluetoothd` learns of a change from the device's
+  Service Changed indication (Vol 3 Part G 2.5.2, 7.1), which it turns on
+  once the device has been listed (F6b2c, D217). Then the whole layout is
+  dropped, the next `gatt-list` finds it again with a new `generation`,
+  every watch on the device ends, and each client that watched it gets one
+  `gatt-changed`. A request waiting for the device on a handle in the
+  changed range gets `stale` whatever the device answers; for a
+  `gatt-write` that means it may or may not have been written. A client
+  that only listed learns of the change from `stale`.
 - **The HID Service is closed to clients,** with `not-allowed`, root included.
   *Why: whoever could watch a keyboard's reports could read everything typed
   on it, passwords included, no matter who is logged in.* Root is not locked
@@ -328,7 +337,7 @@ the user has to start; it must never do that by itself.
 | `question` | The pairing client | Section 6 |
 | `value` | GATT watchers | `device`, `handle`, [`value`] |
 | `gatt-ended` | GATT watchers | `device`: its link went, and their watches with it |
-| `gatt-changed` | GATT watchers | `device`; list again |
+| `gatt-changed` | GATT watchers | `device`: its layout changed, and their watches ended with it; list again |
 | `lost` | A slow client | `count` |
 
 An **adapter** is `address`, `unit` (such as `ubt0`), `name`, `on`,
@@ -361,7 +370,7 @@ An **adapter** is `address`, `unit` (such as `ubt0`), `name`, `on`,
 full, new ones are dropped and one `lost` event is sent once there is room;
 the client then reads the lists again. Questions and replies are never
 dropped: their number is limited by the client's own requests. Neither is
-`gatt-ended`; a `value` may be. No client can
+`gatt-ended` or `gatt-changed`; a `value` may be. No client can
 delay another, or a mouse.
 
 ## 8. Errors

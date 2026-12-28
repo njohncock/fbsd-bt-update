@@ -2217,6 +2217,115 @@ ATF_TC_BODY(gatt_watch, tc)
 	teardown();
 }
 
+/*
+ * Task F6b2c: gatt-changed to the clients that watched the device only,
+ * their watches gone with it; an on still waiting answered stale.
+ */
+ATF_TC_WITHOUT_HEAD(gatt_changed);
+ATF_TC_BODY(gatt_changed, tc)
+{
+	struct device_store_device d;
+	struct engine_event e;
+	uint32_t r;
+	nvlist_t *m;
+	int a, b, offs;
+
+	mkrec(&d, 0xa1, "Mouse");
+	preload(&d);
+	setup();
+	a = conn(0);
+	hello(a);
+	b = conn(0);
+	hello(b);
+	connect_a1(a);
+	put_watch(a, 10, 3, true);
+	ev_done(fake.gatt_watch_req, 0);
+	expect_done(a, 10, "ok");
+	put_watch(a, 11, 4, true);
+	r = fake.gatt_watch_req;
+	put_watch(b, 20, 5, true);		/* b's only one waits */
+	ATF_CHECK_EQ(r + 1, fake.gatt_watch_req);
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_GATT_CHANGED;
+	e.dev = fake.connect_dev.dev;
+	fake_event(&e);
+	ev_done(r, ESTALE);
+	ev_done(r + 1, ESTALE);
+	if ((m = expect_event(a, "gatt-changed")) != NULL) {
+		ATF_CHECK_STREQ(DEV_A1, nvlist_get_string(m, "device"));
+		nvlist_destroy(m);
+	}
+	expect_done(a, 11, "stale");
+	expect_done(b, 20, "stale");		/* no event: it watched none */
+	nothing(a);
+	nothing(b);
+	offs = fake.ngatt_watch_off;
+	put_watch(a, 12, 3, false);		/* not watched now */
+	expect_done(a, 12, "ok");
+	ATF_CHECK_EQ(offs, fake.ngatt_watch_off);
+	ev_value(3, "t3", 2);
+	nothing(a);
+	close(a);
+	close(b);
+	teardown();
+}
+
+/* gatt-changed is never dropped, even behind values that were. */
+ATF_TC_WITHOUT_HEAD(gatt_changed_not_dropped);
+ATF_TC_BODY(gatt_changed_not_dropped, tc)
+{
+	struct device_store_device d;
+	struct engine_event e;
+	nvlist_t *m;
+	uint64_t lost;
+	int s, i, size, total, empty, changed;
+	uint8_t x;
+
+	mkrec(&d, 0xa1, "Mouse");
+	preload(&d);
+	setup();
+	s = conn(0);
+	size = 4096;
+	ATF_REQUIRE_EQ(0, setsockopt(s, SOL_SOCKET, SO_RCVBUF, &size,
+	    sizeof(size)));
+	hello(s);
+	connect_a1(s);
+	put_watch(s, 10, 3, true);
+	ev_done(fake.gatt_watch_req, 0);
+	expect_done(s, 10, "ok");
+	for (i = 0; i < 2000; i++) {
+		x = (uint8_t)i;
+		ev_value(3, &x, 1);
+		if (i % 100 == 0)
+			turn();
+	}
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_GATT_CHANGED;
+	e.dev = fake.connect_dev.dev;
+	fake_event(&e);
+	turn();
+	lost = 0;
+	changed = 0;
+	for (total = 0, empty = 0; total < 5000 && empty < 3; total++) {
+		if ((m = get(s)) == NULL) {
+			turn();
+			empty++;
+			continue;
+		}
+		empty = 0;
+		if (strcmp(nvlist_get_string(m, "event"), "lost") == 0)
+			lost += nvlist_get_number(m, "count");
+		else if (strcmp(nvlist_get_string(m, "event"),
+		    "gatt-changed") == 0)
+			changed++;
+		nvlist_destroy(m);
+	}
+	ATF_CHECK(lost > 0);
+	ATF_CHECK_EQ(1, changed);
+	close(s);
+	teardown();
+}
+
 /* Values to a client that does not read: some dropped, and counted. */
 ATF_TC_WITHOUT_HEAD(gatt_values_lost);
 ATF_TC_BODY(gatt_values_lost, tc)
@@ -2782,6 +2891,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, device_requests);
 	ATF_TP_ADD_TC(tp, gatt_requests);
 	ATF_TP_ADD_TC(tp, gatt_watch);
+	ATF_TP_ADD_TC(tp, gatt_changed);
+	ATF_TP_ADD_TC(tp, gatt_changed_not_dropped);
 	ATF_TP_ADD_TC(tp, gatt_values_lost);
 	ATF_TP_ADD_TC(tp, adapter_requests);
 	ATF_TP_ADD_TC(tp, scanning);

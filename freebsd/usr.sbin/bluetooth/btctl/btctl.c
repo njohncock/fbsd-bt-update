@@ -80,7 +80,8 @@
 static int			 fd;
 static uint64_t			 next_id = 1;
 static volatile sig_atomic_t	 stop;
-static bool			 gatt_ended;	/* gatt watch: the link went */
+static bool			 gatt_ended;	/* gatt watch: the link went,
+						   or the layout changed */
 static struct match_list	*found_into;	/* pair by name (D129) */
 static const char		*found_only;	/* pair by name: shown (K367) */
 static bool			 found_quiet;	/* pairing: none shown */
@@ -406,6 +407,10 @@ wait_reply(uint64_t id, int timeout_ms)
 			} else if (strcmp(e, CLIENT_EV_GATT_ENDED) == 0) {
 				printf("the link to %s ended\n",
 				    str(m, "device"));
+				gatt_ended = true;
+			} else if (strcmp(e, CLIENT_EV_GATT_CHANGED) == 0) {
+				printf("the services of %s changed: list them "
+				    "again with gatt list\n", str(m, "device"));
 				gatt_ended = true;
 			}
 			fflush(stdout);

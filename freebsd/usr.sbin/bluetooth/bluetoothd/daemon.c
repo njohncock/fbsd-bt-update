@@ -609,6 +609,9 @@ handle(struct daemon *d, const struct engine_event *ev)
 	case ENGINE_GATT_NOTIFY:
 		gatt_notify(d, v, ev);
 		break;
+	case ENGINE_GATT_CHANGED:
+		gatt_watches_end(d, v, true);
+		break;
 	default:
 		break;
 	}

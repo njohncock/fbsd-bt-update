@@ -250,11 +250,12 @@ gatt_notify(struct daemon *d, struct dev *v, const struct engine_event *ev)
 }
 
 /*
- * v's link has gone, and with it every watch on it: the counts go, and
- * the answers still to come for its watches leave them alone.
+ * v's link has gone, or its layout changed (task F6b2c), and with it
+ * every watch on it: the counts go, and the answers still to come for
+ * its watches leave them alone.
  */
 void
-gatt_watches_end(struct daemon *d, struct dev *v)
+gatt_watches_end(struct daemon *d, struct dev *v, bool changed)
 {
 	struct daemon_event e;
 	bool any = false;
@@ -272,7 +273,7 @@ gatt_watches_end(struct daemon *d, struct dev *v)
 	if (!any)
 		return;
 	memset(&e, 0, sizeof(e));
-	e.kind = DAEMON_GATT_ENDED;
+	e.kind = changed ? DAEMON_GATT_CHANGED : DAEMON_GATT_ENDED;
 	memcpy(e.device.id, v->rec.id, sizeof(e.device.id));
 	tell(d, &e);
 }

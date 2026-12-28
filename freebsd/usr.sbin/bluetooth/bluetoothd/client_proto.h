@@ -69,6 +69,7 @@
 #define	CLIENT_EV_LOST		"lost"
 #define	CLIENT_EV_VALUE		"value"
 #define	CLIENT_EV_GATT_ENDED	"gatt-ended"
+#define	CLIENT_EV_GATT_CHANGED	"gatt-changed"
 
 /* The kinds of a question */
 #define	CLIENT_Q_SHOW_CODE	"show-code"
