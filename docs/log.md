@@ -5917,6 +5917,15 @@ updated. `mandoc -Tlint` quiet, `sh -n` passes, the dry run lists the new
 steps. Not yet installed. The code went in as `15cae97`, whose log entry
 a failed script left out; added in the next commit.
 
+Installed on the laptop, the owner agreeing: `install-bth.sh` put both
+files in place (`5a6eb4913d1d6b40`, `621d18eecfd9c661`), created
+`/var/log/bluetoothd.log` (root:wheel, 644) and replaced `bluetoothd.8`
+(the old page in `/var/backups/bth/`); `service syslogd reload`. A test
+line sent with `logger -p daemon.info -t bluetoothd` reached both
+`bluetoothd.log` and `daemon.log`; one tagged `otherprog` did not reach
+`bluetoothd.log`. `bluetoothd` itself not restarted: its next message
+goes to the new file too, by the same rule.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
