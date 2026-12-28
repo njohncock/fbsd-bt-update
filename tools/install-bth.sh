@@ -42,6 +42,12 @@
 #   .../btctl/btctl.1		${PREFIX}/share/man/man1/btctl.1
 #   .../bluetoothd/bluetoothd.8	${PREFIX}/share/man/man8/bluetoothd.8
 #   obj/modules/bthid.ko	${KERNDIR}/bthid.ko	(/boot/kernel.btupdate)
+#   .../bluetoothd.syslog.conf	${PREFIX}/etc/syslog.d/bluetoothd.conf
+#   .../bluetoothd.newsyslog.conf ${PREFIX}/etc/newsyslog.conf.d/bluetoothd.conf
+#
+# and /var/log/bluetoothd.log is created, empty, if it is not there:
+# syslogd does not create a file.  syslogd is not reloaded: the script
+# says when that is needed.
 #
 # A file already there and different is first copied to /var/backups/bth/,
 # replacing the copy kept from the time before, so going back is one copy
@@ -86,6 +92,7 @@ run() {
 }
 
 changed_module=false
+changed_syslog=false
 
 # put source destination mode
 put() {
@@ -110,6 +117,7 @@ put() {
 	run install -o root -g wheel -m "$mode" "$src" "$dst"
 	case $dst in
 	*.ko) changed_module=true ;;
+	*/syslog.d/*) changed_syslog=true ;;
 	esac
 }
 
@@ -126,7 +134,19 @@ done
 put "$SRC/btctl/btctl.1" "$PREFIX/share/man/man1/btctl.1" 444
 put "$SRC/bluetoothd/bluetoothd.8" "$PREFIX/share/man/man8/bluetoothd.8" 444
 put "$REPO/obj/modules/bthid.ko" "$KERNDIR/bthid.ko" 555
+# bluetoothd's own log file, as well as daemon.log
+for d in syslog.d newsyslog.conf.d; do
+	[ -d "$PREFIX/etc/$d" ] || run install -d -o root -g wheel -m 755 \
+	    "$PREFIX/etc/$d"
+done
+put "$SRC/bluetoothd/bluetoothd.syslog.conf" \
+    "$PREFIX/etc/syslog.d/bluetoothd.conf" 444
+put "$SRC/bluetoothd/bluetoothd.newsyslog.conf" \
+    "$PREFIX/etc/newsyslog.conf.d/bluetoothd.conf" 444
+[ -f /var/log/bluetoothd.log ] || run install -o root -g wheel -m 644 \
+    /dev/null /var/log/bluetoothd.log
 if $changed_module; then
 	run kldxref "$KERNDIR"
 fi
+$changed_syslog && echo "The log file is new: service syslogd reload"
 echo "Done. Restart bth to use it: service bth restart (or onerestart)."

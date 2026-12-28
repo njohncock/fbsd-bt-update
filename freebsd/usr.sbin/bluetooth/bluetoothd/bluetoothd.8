@@ -68,7 +68,13 @@ refuses to start while either of those runs.
 stays in the foreground and logs through
 .Xr syslog 3 ,
 facility
-.Ql daemon .
+.Ql daemon ,
+which the base system's
+.Pa /etc/syslog.conf
+sends to
+.Pa /var/log/daemon.log ;
+installed as this project installs it, the same lines also go to
+.Pa /var/log/bluetoothd.log .
 The option is:
 .Bl -tag -width Ds
 .It Fl d
@@ -195,6 +201,9 @@ the name devices are given, unless one is set with
 the adapter's file wins
 .It Pa /dev/bthid
 where input devices are made
+.It Pa /var/log/bluetoothd.log
+its log, through
+.Pa /usr/local/etc/syslog.d/bluetoothd.conf
 .El
 .Sh EXIT STATUS
 .Nm

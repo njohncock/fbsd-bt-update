@@ -338,6 +338,13 @@ It puts `bluetoothd` in `/usr/local/sbin`, `btctl` in `/usr/local/bin`,
 the startup script `bth` in `/usr/local/etc/rc.d` and the `bthid` module in
 `/boot/kernel.btupdate`. A file it replaces is kept in `/var/backups/bth`.
 
+`bluetoothd`'s messages go to `/var/log/bluetoothd.log`, as well as to
+`/var/log/daemon.log`, through `/usr/local/etc/syslog.d/bluetoothd.conf`.
+The first time, the script says to run `service syslogd reload`. To stop
+them going to `daemon.log` as well, add the line `!-bluetoothd` to
+`/etc/syslog.conf` just before its `daemon.info` line: that is a change to
+the base system's file, so it is left to you.
+
 **To use this one,** as root:
 
 ```sh
@@ -371,10 +378,17 @@ A restart into the normal kernel then leaves nothing of this stack running.
 
 ```sh
 rm /usr/local/sbin/bluetoothd /usr/local/bin/btctl /usr/local/etc/rc.d/bth
+rm /usr/local/share/man/man1/btctl.1 /usr/local/share/man/man8/bluetoothd.8
+rm /usr/local/etc/syslog.d/bluetoothd.conf
+rm /usr/local/etc/newsyslog.conf.d/bluetoothd.conf
+service syslogd reload
 rm /boot/kernel.btupdate/bthid.ko
 kldxref /boot/kernel.btupdate
 sysrc -x bth_enable bth_bluetoothd bth_btctl
 ```
+
+The log `/var/log/bluetoothd.log` and its rotated copies can be deleted
+too.
 
 The copies of replaced files in `/var/backups/bth` can be deleted as well.
 Saved devices stay in `/var/db/bluetooth` until it is deleted too.
