@@ -5780,6 +5780,36 @@ corrected. `btctl`'s question is only read: its tests cover matching
 only. Built: `bluetoothd` `d05f43fe4b1930f6`, `btctl` `4c978676b477b465`;
 not installed.
 
+#### K366. G2b2c on the laptop (2026-12-28, Tested on the laptop)
+
+`bluetoothd` `d05f43fe4b1930f6`, `btctl` `4c978676b477b465` and `btctl.1`
+installed with `install-bth.sh`, the old ones in `/var/backups/bth/`; `bth`
+restarted at 09:57:11 with no warning, the new event mask taken (the
+adapter set-up went through). Mouse usable in 332 ms, K580 in 879 ms;
+the owner confirmed both work.
+
+The phone (Android), paired over Classic from `btctl pair`, run by the
+owner. First attempt: the comparison was asked (`Does the device show
+...?`), so the adapter gave the phone's IO Capability Response,
+DisplayYesNo with a MITM bit; the owner saw only an approval request on
+the phone, answered `n`, and `btctl` ended `timed-out`; the log has
+`classic: pairing failed (status 0x5)`. Most likely the answer came after
+the 25 seconds, and the phone's number was missed or late: on the second
+attempt it was shown. The question was also easy to miss, since `btctl
+pair` by name goes on listing the scan's devices while it asks. Second
+attempt, by ID after a scan with its output discarded: the phone and
+`btctl` showed the same number, the owner said yes on both, and the
+phone was saved. Read from the store as root, the flags only: the
+phone's link key `authenticated yes sc no` (type 0x05), the speaker's
+`authenticated no sc no`. Not 0x08 because Secure Connections host
+support is not turned on in the adapter (K276), a separate gap. The
+phone reconnected by itself, was given its key and encrypted. The paired
+record took a new ID, not the one the scan gave. The phone was then
+forgotten (`btctl forget`, exit 0) and removed on the phone; the speaker,
+turned on, reconnected, was given its key and encrypted. No warning in
+the log throughout. The Classic keyboard code is tested only with the
+simulated adapter.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
