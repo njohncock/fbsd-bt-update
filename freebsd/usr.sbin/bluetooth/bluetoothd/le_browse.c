@@ -435,10 +435,11 @@ sc_changed(void *arg, uint16_t start, uint16_t end)
 }
 
 /*
- * Once a layout is found: Service Changed (0x2A05), if it has Indicate
- * and a CCC, is watched (Part G 7.1).  On a HID device gatt.c shares
- * HOGP's subscription.  The CCC write is not waited for: refused, things
- * stay as they were without it.
+ * Once a layout is found: Service Changed (0x2A05), if it has Indicate,
+ * is watched (Part G 7.1).  On a HID device gatt.c shares HOGP's
+ * subscription.  The CCC write is not waited for: refused, things stay as
+ * they were without it.  Without a CCC, as on an Android phone (K380),
+ * nothing is written and an indication is acted on if one comes (D219).
  */
 static void
 sc_watch(struct conn *c)
@@ -464,8 +465,6 @@ sc_watch(struct conn *c)
 			ccc = c->attrs[j].handle;
 			break;
 		}
-	if (ccc == 0)
-		return;
 	c->sc_sub = gatt_watch_changed(c->gc, c->attrs[i].handle, ccc,
 	    sc_changed, c, NULL, NULL);
 	if (c->sc_sub != NULL)

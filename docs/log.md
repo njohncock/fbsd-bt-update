@@ -6086,6 +6086,32 @@ phone sends no Service Changed, that is recorded and the owner judges. To
 go back: the copies in `/var/backups/bth/` reinstalled, then `service bth
 restart`.
 
+#### K380. F6b2c on the laptop: installed; the phone's Service Changed has no CCC (2026-12-29, Tested)
+As K379. (0) Asked first, as root: `tools/install-bth.sh` replaced
+`bluetoothd` (`93b8e3d44b2b3f2c` with `a8cfc95da170543b`), `btctl`
+(`338cfed1bac88feb` with `7a90726ef47684db`) and `btctl.1`, the old ones
+in `/var/backups/bth/`; `service bth restart` at 00:43:42, the log as
+usual (SSP on, extended, resolution on for 1 device); the mouse and K580,
+asleep, worked when used, the owner said. (1) The phone was found over LE
+only once nRF Connect's Advertiser was turned on with the name (before
+that, only by the Classic inquiry, as a phone); `connect` and `gatt
+list` worked, the same handles as K376. Found: the phone's Service
+Changed (value 0x0003, Indicate) has no CCC: the next characteristic's
+declaration is at 0x0004 (Part G 3.3: a value follows its declaration),
+and a read of 0x0004 is `bad-request`. Part G 7.1 has a client configure
+it through a CCC, so by K378 `bluetoothd` did not watch it, and a change
+on the phone could not be seen. The phone also has Client Supported
+Features (0x2B3A) and the Database Hash (0x2B2A). By the owner's choice
+(D219), `sc_watch()` now also subscribes when there is no CCC, writing
+nothing, and acts on an indication if one comes. `le_test
+gatt_changed_not_watched` changed: without a CCC it is watched, nothing is
+written (no Write Request seen by the simulated device) and an indication
+is acted on; another UUID and no Indicate still are not. With the old
+rule put back the test failed. `kyua test` 350 of 351, the same under
+ASan and UBSan with no report. Built: `bluetoothd` `12cb5e47ba2f7985`,
+`btctl` unchanged (`7a90726ef47684db`). Steps 2 to 4 wait for it to be
+installed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6300,3 +6326,4 @@ for, and are proposals until the owner or a test changes them.
 | D216 | F6b2b done, by the owner (2026-12-28): K355 (the K580's battery watched, a HID handle refused) and K376 (the phone's notified and indicated values, client.md test 10 with two watchers and a reader, `gatt-ended` when the phone's Bluetooth went off). Left: F6b2c, and checking against the ATT rules that the indication was confirmed | Phase 2b | K355, K376 |
 | D217 | F6b2c planned (2026-12-28) in docs/tasks.md: `le_browse.c` watches Service Changed once a client has listed a device, sharing HOGP's subscription on a HID device; a change drops the whole layout and generation, ends every watch on the device (forgotten in the range, turned off outside it) and the requests in the range with `stale`, and sends `gatt-changed` to the clients that watched it; `btctl gatt watch` exits 1. Proposed | Phase 2b | K377 |
 | D218 | Task F6b2c agreed by the owner as written in docs/tasks.md (2026-12-28), with the five choices: HOGP unchanged, the whole layout dropped, every watch on the device ended, a waiting write `stale`, only watchers told. |
+| D219 | F6b2c changed, by the owner (2026-12-29): a Service Changed without a CCC, as on the owner's Android phone, is also watched, nothing written, and acted on if indicated; reading the Database Hash not taken up | Phase 2b | K380 |

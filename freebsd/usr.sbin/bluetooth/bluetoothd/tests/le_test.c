@@ -2994,8 +2994,9 @@ ATF_TC_BODY(gatt_changed_own_handle, tc)
 }
 
 /*
- * Not watched without Service Changed, without its Indicate or without a
- * CCC; a bad indication changes nothing.
+ * Not watched without Service Changed or without its Indicate; without a
+ * CCC listened for, nothing written (D219); a bad indication changes
+ * nothing.
  */
 ATF_TC_WITHOUT_HEAD(gatt_changed_not_watched);
 ATF_TC_BODY(gatt_changed_not_watched, tc)
@@ -3027,10 +3028,15 @@ ATF_TC_BODY(gatt_changed_not_watched, tc)
 		(void)listed(l, 3);
 		if (k != 2)
 			ATF_CHECK_EQ(ccc_of(sc->handle), 0);
+		ATF_CHECK(S.last[0] != 0x12);	/* nothing written */
 		value_from_dev(0x1d, sc->handle, "\x01\x00\xff\xff", 4);
 		gatt_pump(l, -1);
+		if (k == 2) {
+			ev(ENGINE_GATT_CHANGED);
+			ATF_CHECK(le_gatt_attrs(l, 7, &n, &gen) == NULL);
+		} else
+			ATF_CHECK(le_gatt_attrs(l, 7, &n, &gen) != NULL);
 		no_more_events();
-		ATF_CHECK(le_gatt_attrs(l, 7, &n, &gen) != NULL);
 		le_free(l);
 	}
 

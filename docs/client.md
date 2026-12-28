@@ -263,7 +263,8 @@ lists, then apply events.
   changes, requests with the old number get `stale` instead of reaching the
   wrong attribute. `bluetoothd` learns of a change from the device's
   Service Changed indication (Vol 3 Part G 2.5.2, 7.1), which it turns on
-  once the device has been listed (F6b2c, D217). Then the whole layout is
+  once the device has been listed (F6b2c, D217), or only listens for when
+  the device offers no Client Characteristic Configuration for it (D219). Then the whole layout is
   dropped, the next `gatt-list` finds it again with a new `generation`,
   every watch on the device ends, and each client that watched it gets one
   `gatt-changed`. A request waiting for the device on a handle in the
