@@ -6195,6 +6195,36 @@ pairing fails, it is tried again with `btctl scan 20` and pair by ID, as
 settings.md says; the mouse is unusable until one works. The K580 is not
 touched.
 
+#### K385. F9 part 2: the adapter off and on, the mouse paired again (2026-12-29, Tested)
+As K384, as the owner. `btctl adapter off` printed its warning ("Bluetooth
+is off: no device is connected, so Bluetooth keyboards and mice stop
+working until ..."), `adapters` said `off`, no device connected, and the
+mouse and K580 stayed dead, the owner said; `adapter on`, nothing printed,
+`on`, both worked again when used. "Pairing a device": `btctl forget "KM
+BT5.0"` (exit 0, gone from `devices`); the mouse in pairing mode; `btctl
+pair "KM BT5.0" -y` scanned, found it with a new address and ID, kind
+`mouse`, printed `paired`; `devices` then showed it `paired, connected`
+with its abilities and without `(reconnect off)`: D214's default at a
+fresh LE pairing seen for the first time. The mouse works, the owner says.
+The K580 untouched.
+
+#### K386. F9 part 3: the plan (2026-12-29, Plan)
+Written down, committed and pushed first; each root step asked.
+"Playing sound": the UE BOOM 2 on, `/etc/bluetooth/hosts` already has
+its short name (K294); as root the `virtual_oss` command exactly as
+written; as the owner `mpg123 -a /dev/dsp.bt` with music of their choice,
+a length chosen then; stopped as written, as root. "Starting at boot":
+as the owner, the build exactly as written (`tools/build-modules.sh`, then
+both programs into `obj/prog`); `tools/install-bth.sh -n` as root (shows
+only). "To go back" as root, word for word: `service bth stop`, `sysrc`
+of the three settings, `hcsecd` and `bthidd` started; the mouse and K580
+then not expected to work (the base system's stack has no LE HID). Then
+"To use this one", word for word, which puts `rc.conf` back as it is
+now; the mouse and K580 work again. The owner at the laptop's own
+keyboard throughout. To go back if a step fails: `service hcsecd
+onestop`, `service bthidd onestop`, `sysrc hcsecd_enable=NO
+bthidd_enable=NO bth_enable=YES`, `service bth start`.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
