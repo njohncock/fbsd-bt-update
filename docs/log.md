@@ -6154,6 +6154,47 @@ following connect asks the engine. Without the fix it failed (3 checks).
 `kyua test` 350 of 351, the same under ASan and UBSan with no report.
 Built: `bluetoothd` `fad4560bf46afe4f`.
 
+#### K383. F9 part 1: settings.md as the owner (2026-12-29, Tested)
+As D222, run as the owner (group `bluetooth`), the owner's devices in place
+of the examples. "Reconnecting automatically": `btctl devices`; `set "KM
+BT5.0" reconnect off` showed `(reconnect off)`, `on` took it away; an
+unknown name refused (`no known device is called "Nobody"`). "Connecting
+and disconnecting": the mouse, awake, `disconnect` printed `disconnected;
+it stays away until "btctl connect" or until bluetoothd restarts`, it
+stayed dead when moved and clicked, the owner said; `connect` said
+`connected` and it worked. "Reading a device's services", with the phone:
+the first `scan 10` missed it, still linked from F6b2c; once that link was
+ended it was found, but `connect` then answered at once and `gatt list`
+`not-connected`: K382, fixed, installed as root (asked) as `bluetoothd`
+`fad4560bf46afe4f` (replacing `12cb5e47ba2f7985`, kept in
+`/var/backups/bth/`), `bth` restarted at 01:20:33. Then as written: found
+by `scan 10`, `connect` by ID, `gatt list` as described; `gatt read` of
+`0x0090` and `144` gave `1e 00`, `0090` refused with the hint; `gatt
+write` of `0a1b`, and of `01` with `--no-response`, exit 0 with nothing
+printed, both shown by nRF Connect, the owner said; a write to the CCC
+`not-allowed`; on the mouse the HID Service and its characteristics
+`[closed]`, a read and a watch there `not-allowed`. Not as written: `gatt
+list` names only some well-known UUIDs (0x2B3A, 0x2B29, 0x2B2A unnamed),
+where settings.md says "a name for well-known ones". "Watching a value":
+`watch ... -t 60` printed `0x0090: 66 39  "f9"` as the owner sent it,
+then ended with status 0. "A name of your own": an alias shown in
+`devices` and usable as a name, then removed. "The adapter": `adapters`
+showed `loq-nathan (ubt0)`; a name set and shown, `""` gave the default
+back; `refresh` logged. Then the fix live: the phone disconnected and
+connected again, `connect` took 9.3 s and `gatt list` worked.
+
+#### K384. F9 part 2: the plan (2026-12-29, Plan)
+Written down, committed and pushed first. As the owner, no root, the owner
+at the laptop's own keyboard and touchpad. (1) `btctl adapter off`: the
+mouse and K580 stop, `adapters` says off; `btctl adapter on`: both come
+back when used. (2) "Pairing a device": `btctl forget "KM BT5.0"`, the
+mouse put in pairing mode by the owner, `btctl pair "KM BT5.0" -y`; then
+`btctl devices` shows it without `(reconnect off)` once its HID services
+are set up (D214's default at a fresh LE pairing), and it works. If the
+pairing fails, it is tried again with `btctl scan 20` and pair by ID, as
+settings.md says; the mouse is unusable until one works. The K580 is not
+touched.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
