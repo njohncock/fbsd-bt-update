@@ -1876,6 +1876,36 @@ authenticated, as K276. Read in this tree: `ng_hci_evnt.c:129` passes
 `NG_HCI_EVMSK_USER_PASSKEY_NOTIFICATION` is `0x0200000000000000`, bit
 57, where 7.3.1 gives bit 58; not used here.
 
+#### K377. F6b2c: Service Changed for clients, the rules (2026-12-28, Read)
+For F6b2c, adding to K266. `refs/Core_v7.0.pdf` (checksum as S3), Vol 3
+Part G. 2.5.2 (pages 1440 to 1441): for a client without a bond that does
+not read the Database Hash, "the attribute cache is valid only during the
+connection", and such a client "shall receive an indication when the
+service change occurs only during the current connection"; a client
+receiving the indication "shall consider its attribute cache invalid over
+the affected Attribute Handle range"; "Any outstanding request
+transaction shall be considered invalid if the Attribute Handle is
+contained within the affected Attribute Handle range"; service discovery
+comes before any service with an attribute in the range is used; the
+range runs from the start to the last handle of the changed service
+definition, and 0x0001 to 0xFFFF asks for everything to be found again; an
+indication during a discovery may, with the Database Hash, let it go on.
+7.1 (pages 1490 to 1491): Service Changed (0x2A05) has the property
+Indicate (0x20) and is neither readable nor writable; indications are
+"considered lost" if the client has not enabled them in the Client
+Characteristic Configuration; "The client shall support Characteristic
+Value Indication of the Service Changed characteristic"; one instance in
+the GATT service; it exists only if the services can change; its handle
+"shall not change if the server has a trusted relationship with any
+client". Read in our code: `gatt.c:218` passes a Service Changed
+indication of exactly 4 octets on as start and end when start is not 0
+and start <= end, to every subscriber to the handle, each subscriber
+allowed to leave during the delivery; `gatt_watch_changed()` shares the
+CCC with other subscribers, as HOGP's; `le_browse.c` keeps one layout for
+each connection, found on the first `gatt-list` (F6b1), and does not
+watch Service Changed, so today a non-HID device's layout and watches stay
+in use after a change.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
