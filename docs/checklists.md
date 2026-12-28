@@ -126,10 +126,10 @@ This may be done before or after the mouse, but before Phase 2b ends.
   *K315 (D175): the owner's phone connected, listed and a value read. K376: values the phone notified and indicated, watched with `btctl gatt watch`.*
 - [x] Input devices reconnect by themselves, others do not, and
       `btctl set` changes this for one device and lasts across a restart.
-  *K370: the mouse set off stayed off across a restart and when woken, and came back by itself when set on; K217 before. The default, on only once a device's HID services are set up, by the tests only (K369): no non-input LE device is paired here.*
+  *K370: the mouse set off stayed off across a restart and when woken, and came back by itself when set on; K217 before. The default, on only once a device's HID services are set up, seen at the mouse's fresh pairing (K385) (K369): no non-input LE device is paired here.*
 - [ ] `btctl(1)` explains it, and following [settings.md](settings.md) word for
       word works.
-  *`btctl(1)` written and read by the owner (D206); settings.md's "To use this one" run word for word (D136). The rest of settings.md not yet run word for word.*
+  *`btctl(1)` written and read by the owner (D206); settings.md run word for word on the laptop in task F9 (K383, K385, K387), its wording fixed where it was wrong. Only read, not run: "To remove it", PIN pairing and the `devd` rule (K387).*
 - [x] Tests 8, 10 and 11 in [client.md](client.md) pass, leaving out the
       questions that only Classic devices ask.
   *K369, K370. Test 8 for `show-code`, the one LE question built (and the Classic ones too); LE `compare` and `enter-code` wait for the task that builds them. Test 10 on simulated devices, and on the laptop with the K580's battery, no value arriving as the level did not change; K376 with the phone: two watchers given the same two values while a third client read the value. Test 11 as root on the laptop.*

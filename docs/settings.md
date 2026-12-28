@@ -141,7 +141,7 @@ btctl gatt list "Mouse"
 ```
 
 Each service is followed by its characteristics and their descriptors, with
-handle, UUID, a name for well-known ones, and what a characteristic allows
+handle, UUID, a name for the commonest ones, and what a characteristic allows
 (`read`, `notify`, and so on). Those of a HID Service are marked `[closed]`:
 nobody can read them through `bluetoothd`, root included, since a keyboard's
 reports show everything typed.
@@ -341,8 +341,9 @@ tools/install-bth.sh
 ```
 
 It puts `bluetoothd` in `/usr/local/sbin`, `btctl` in `/usr/local/bin`,
-the startup script `bth` in `/usr/local/etc/rc.d` and the `bthid` module in
-`/boot/kernel.btupdate`. A file it replaces is kept in `/var/backups/bth`.
+the startup script `bth` in `/usr/local/etc/rc.d`, the `bthid` module in
+`/boot/kernel.btupdate`, the manual pages `btctl.1` and `bluetoothd.8`, and
+the log settings below. A file it replaces is kept in `/var/backups/bth`.
 
 `bluetoothd`'s messages go to `/var/log/bluetoothd.log`, as well as to
 `/var/log/daemon.log`, through `/usr/local/etc/syslog.d/bluetoothd.conf`.
@@ -392,6 +393,9 @@ rm /boot/kernel.btupdate/bthid.ko
 kldxref /boot/kernel.btupdate
 sysrc -x bth_enable bth_bluetoothd bth_btctl
 ```
+
+`sysrc -x` says `unknown variable` for each of the three that was never
+set, usually `bth_bluetoothd` and `bth_btctl`; that is harmless.
 
 The log `/var/log/bluetoothd.log` and its rotated copies can be deleted
 too.

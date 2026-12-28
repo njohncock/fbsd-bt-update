@@ -6225,6 +6225,42 @@ keyboard throughout. To go back if a step fails: `service hcsecd
 onestop`, `service bthidd onestop`, `sysrc hcsecd_enable=NO
 bthidd_enable=NO bth_enable=YES`, `service bth start`.
 
+#### K387. F9 part 3, and what was only read (2026-12-29, Tested; Read)
+As K386, each root step asked. "Playing sound": `virtual_oss` as root
+exactly as written, exit 0; `/dev/dsp.bt` made, mode `crw-rw-rw-`;
+`bluetoothd` gave the speaker its key and encrypted the link. K295's
+tune was gone with that session's scratch folder; remade from its
+description (scratch folder, not in the repository) and played 60 s to
+`/dev/dsp.bt` as the owner: fine, no stutters, the owner said. Stopped
+with settings.md's `kill`, run as `sh -c` under `doas` since the pid file
+is readable by root only; `virtual_oss` gone, `/dev/dsp.bt` gone.
+"Starting at boot": the build as written, as the owner, exit 0, no
+compiler warnings; `install-bth.sh -n` as root listed 8 files, all
+"already installed". "To go back", word for word: all four exit 0,
+`hcsecd` and `bthidd` running, `bluetoothd` not; the mouse and K580 dead,
+as expected (the base stack is stock, `pkg check -s FreeBSD-bluetooth`
+clean, and has no LE). "To use this one", word for word: all four exit
+0, `rc.conf` as before (`bth_enable=YES`, the other two `NO`); the mouse
+usable 349 ms after its link came up; mouse and K580 work, the owner
+said. The refusal of `service bth start` while `hcsecd` or `bthidd` is
+enabled was not tried.
+
+Read only. "To remove it": its 8 paths are the 8 `install-bth.sh`
+installs, and `kldxref` follows the module's removal; `sysrc -x`, tried
+on a scratch file, removes `bth_enable` but says `unknown variable` and
+exits 1 for each name never set. PIN pairing: `btctl adapter ssp` and
+`pair --pin` exist (`btctl.c:1140`, `:88`); `/etc/rc.d/bluetooth` takes
+the device name. The `devd` rule: devd.conf(5) runs only the action of
+the highest-priority matching statement; the base rule is priority 100,
+ours 110 and repeats its actions; `/etc/devd.conf` reads
+`/usr/local/etc/devd`; `bth` has the extra command `refresh`, which
+rc.subr's `quiet` prefix accepts.
+
+Wording fixed: `gatt list` names only the commonest UUIDs (K383; settings.md
+and `btctl.1`); "To install it" now names the manual pages and log
+settings; "To remove it" says the `unknown variable` messages are harmless.
+`mandoc -Tlint`: the same three STYLE notes as before.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
