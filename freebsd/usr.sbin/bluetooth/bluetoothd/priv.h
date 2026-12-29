@@ -109,8 +109,6 @@ bool	priv_alive(void);
  * The calls.  Each returns 0, with its results filled in, or an errno.
  * Addresses are in socket order (bdaddr_t), PRIV_ADDR_SIZE bytes.
  */
-int	priv_adapter_list(char names[][PRIV_ADAPTER_NAME_SIZE], size_t max,
-	    size_t *count);
 /* id: the adapter's HCI node; a new graph has a new one (D108). */
 int	priv_adapter_attach(const char *adapter, int *hci, bool *created,
 	    uint32_t *id);

@@ -6375,6 +6375,32 @@ rare race; K389's warning at the end of the connect, rather than its start,
 is not explained. Before F5c, resolution was left off after the 1 s of
 retries; now it is on within about a second of the connect ending.
 
+#### K396. Unneeded and unused declarations removed (2026-12-30, Tested)
+At the owner's request, every `bluetoothd`, `btctl` and kernel source file
+was compiled by clang with its own build flags, test builds included, and
+its syntax tree searched for prototypes before a definition that comes
+before the first use, and for declarations used nowhere. Not covered:
+`ng_bluetooth.c` (no compile command), `tests/sys/hid`, and struct and enum
+tags (clang does not mark them used when only named). Found in
+`bluetoothd`: four unneeded prototypes (`att.c` `kick`, `classic.c`
+`inquire`, `gatt.c` `op_start` and `op_done`); `priv_adapter_list()`
+called by nothing; `hci_damaged()`, `gatt_dead()` and `daemon_pair()` used
+only by tests but outside any `*_TESTING` block; some unused `#define`s,
+most in complete tables of the specification's codes; and crypto functions
+and `gatt_exchange_mtu()` used only by tests, kept for planned features.
+The upstream netgraph files have about 35 such prototypes, kept as
+style(9) asks for them.
+
+Changed, as a small fix (D179, D231): the four prototypes removed;
+`priv_adapter_list()` removed (the Casper service's `adapter_list` command
+stays, as docs/casper.md describes it); `hci_damaged()`, `gatt_dead()`
+(with a new `GATT_TESTING`, set for `gatt.c` in tests/Makefile) and
+`daemon_pair()` moved under their `*_TESTING` blocks, with
+`daemon_pair_entering()`'s comment no longer leaning on `daemon_pair()`.
+`bluetoothd` built with no warnings; the suite passes 351 of 352 (the
+root-only skip), plain and under ASan and UBSan with no reports. Nothing
+installed: the program's behaviour is unchanged.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6601,3 +6627,4 @@ for, and are proposals until the owner or a test changes them.
 | D228 | Task F5c proposed, at the owner's request: address resolution left off after Command Disallowed outlasts 1 s of retries (K389) is a real path, not a test error: the trigger, a `btctl connect` giving up, is a documented action, and the refusal is allowed by Core Vol 4 Part E 7.8.44; it is a race, seen twice in one day and not every time, and harmless with these devices, since the only one with an IRK reconnects by its identity address. Fixed by trying again from the 5-second check, after reading what was pending | Phase 2b | D151, D227 |
 | D229 | Task F5c agreed by the owner as written (2026-12-29) | Phase 2b | D228 |
 | D230 | F5c done, by the owner (K392 to K395): a resolving list step refused as busy beyond the retries is tried again every 5 s, and resolution is on within about a second of a `btctl connect` ending, where before it was left off; the trigger found to be a connect that puts a device back on the reconnect list, every time. Unexplained: K389's warning at the end of a connect. By the simulated tests only: a refusal of the first step no longer taken as unsupported | Phase 2b | D228, D229 |
+| D231 | Unneeded and unused declarations removed, agreed by the owner as a small fix (K396): four prototypes, `priv_adapter_list()`, and three test-only functions moved under `*_TESTING`; crypto functions, `gatt_exchange_mtu()`, spec code tables and upstream code kept | Phase 2b | K396 |

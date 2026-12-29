@@ -53,8 +53,6 @@ struct att_bearer {
 	STAILQ_HEAD(, att_trans) queue;
 };
 
-static void	kick(struct att_bearer *b);
-
 struct att_bearer *
 att_new(const struct att_ops *ops, void *arg, uint16_t rx_mtu)
 {

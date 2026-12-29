@@ -144,10 +144,8 @@ static const uint8_t base_uuid[16] = {	/* Part B 2.5.1, LSO first */
 	0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
 };
 
-static int	op_start(struct att_bearer *b, struct att_trans *t);
 static int	op_response(struct att_bearer *b, struct att_trans *t,
 		    int error, const uint8_t *p, size_t n);
-static void	op_done(struct att_bearer *b, struct att_trans *t, int error);
 static void	serve(void *arg, const uint8_t *p, size_t n);
 
 void
@@ -334,12 +332,14 @@ gatt_mtu(const struct gatt_client *c)
 	return (att_mtu(c->att));
 }
 
+#ifdef GATT_TESTING
 int
 gatt_dead(const struct gatt_client *c)
 {
 
 	return (att_dead(c->att));
 }
+#endif
 
 time_t
 gatt_deadline(const struct gatt_client *c)

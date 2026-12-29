@@ -708,28 +708,6 @@ priv_test_xfer(nvlist_t *in, nvlist_t **outp)
 #endif
 
 int
-priv_adapter_list(char names[][PRIV_ADAPTER_NAME_SIZE], size_t max,
-    size_t *count)
-{
-	const char * const *a;
-	nvlist_t *out;
-	size_t i, n;
-	int error;
-
-	*count = 0;
-	if ((error = call("adapter_list", nvlist_create(0), &out)) != 0)
-		return (error);
-	if (nvlist_exists_string_array(out, "adapters")) {
-		a = nvlist_get_string_array(out, "adapters", &n);
-		for (i = 0; i < n && i < max; i++)
-			strlcpy(names[i], a[i], PRIV_ADAPTER_NAME_SIZE);
-		*count = i;
-	}
-	nvlist_destroy(out);
-	return (0);
-}
-
-int
 priv_adapter_attach(const char *adapter, int *hci, bool *created,
     uint32_t *id)
 {

@@ -158,12 +158,9 @@ void		 daemon_run(struct daemon *d);
 void		 daemon_check(struct daemon *d);
 
 int		 daemon_scan(struct daemon *d, uint32_t req, bool on);
-int		 daemon_pair(struct daemon *d, uint32_t req,
-		    const uint8_t id[DAEMON_ID_SIZE], bool can_show,
-		    bool agreed);
 /*
- * As daemon_pair(), saying too whether the client can give a PIN
- * (can_enter, G2b2b); daemon_pair() takes can_show for it.  Without it a
+ * Pairs a device for request req.  can_show: the client can show a
+ * code; can_enter: it can give a PIN (G2b2b).  Without can_enter a
  * device that asks for a PIN fails the pairing with EPERM, logged.
  */
 int		 daemon_pair_entering(struct daemon *d, uint32_t req,
@@ -293,6 +290,10 @@ size_t		 daemon_devices(const struct daemon *d,
 int		 daemon_conf_name(FILE *f, char *name, size_t size);
 
 #ifdef DAEMON_TESTING
+/* daemon_pair_entering() with can_enter as can_show. */
+int		 daemon_pair(struct daemon *d, uint32_t req,
+		    const uint8_t id[DAEMON_ID_SIZE], bool can_show,
+		    bool agreed);
 /* A known device's input devices, or -1 if the ID is not known. */
 int		 daemon_inputs(struct daemon *d,
 		    const uint8_t id[DAEMON_ID_SIZE]);

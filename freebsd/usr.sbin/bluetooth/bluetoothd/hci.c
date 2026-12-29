@@ -222,11 +222,13 @@ hci_fd(const struct hci *h)
 	return (h->fd);
 }
 
+#ifdef HCI_TESTING
 unsigned
 hci_damaged(const struct hci *h)
 {
 	return (h->damaged);
 }
+#endif
 
 /* --- Commands --- */
 

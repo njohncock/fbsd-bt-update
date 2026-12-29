@@ -128,7 +128,6 @@ struct gatt_client *gatt_new(const struct gatt_ops *ops, void *arg,
 		    uint16_t rx_mtu, const char *name, uint16_t appearance);
 void		 gatt_free(struct gatt_client *c);
 uint16_t	 gatt_mtu(const struct gatt_client *c);
-int		 gatt_dead(const struct gatt_client *c);
 
 /* Procedures (Part G, Section 4).  They return 0, or -1 if not started. */
 int		 gatt_exchange_mtu(struct gatt_client *c, gatt_done_cb *done,
@@ -194,5 +193,10 @@ void		 gatt_input(struct gatt_client *c, const uint8_t *pdu,
 		    size_t len);
 time_t		 gatt_deadline(const struct gatt_client *c);
 void		 gatt_timeout(struct gatt_client *c);
+
+#ifdef GATT_TESTING
+/* The bearer has ended (Part F, 3.3.3): no request will be answered. */
+int		 gatt_dead(const struct gatt_client *c);
+#endif
 
 #endif /* !_GATT_H_ */

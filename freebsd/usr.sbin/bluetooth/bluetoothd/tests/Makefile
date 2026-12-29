@@ -18,6 +18,8 @@ ATF_TESTS_C+=	clock_test
 SRCS.clock_test=	clock_test.c clock.c
 # One clock object serves every test program here: its hooks for all.
 CFLAGS.clock.c+=	-DCLOCK_TESTING
+CFLAGS.gatt.c+=		-DGATT_TESTING
+CFLAGS.gatt_test.c+=	-DGATT_TESTING
 CFLAGS.clock_test.c+=	-DCLOCK_TESTING
 # One evq object serves every test program here: its hook for all.
 CFLAGS.evq.c+=	-DEVQ_TESTING

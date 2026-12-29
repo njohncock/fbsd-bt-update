@@ -174,7 +174,6 @@ void		 hci_input(struct hci *h);
 /* Milliseconds until hci_timer() is due, or -1 if nothing is waiting. */
 int		 hci_timeout(const struct hci *h);
 void		 hci_timer(struct hci *h);
-unsigned	 hci_damaged(const struct hci *h);
 
 /*
  * Queues a command: opcode as in 5.4.1, len up to HCI_PARAMS_MAX.
@@ -222,6 +221,8 @@ int		 hci_links(struct hci *h, struct hci_link *links, size_t max,
 		    size_t *n);
 
 #ifdef HCI_TESTING
+/* Command Complete and Command Status events too short to read. */
+unsigned	 hci_damaged(const struct hci *h);
 extern int	(*hci_ioctl)(int fd, unsigned long req, void *data);
 extern int	(*hci_setsockopt)(int fd, int level, int name,
 		    const void *val, socklen_t len);

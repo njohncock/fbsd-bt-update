@@ -230,7 +230,6 @@ static void	next_step(struct classic *);
 static bool	known(const struct classic *, const uint8_t *);
 static void	secure(struct classic *, uint16_t);
 static void	sec_drop(struct classic *, uint16_t);
-static void	inquire(struct classic *);
 static void	name_next(struct classic *);
 static void	pair_go(struct classic *);
 

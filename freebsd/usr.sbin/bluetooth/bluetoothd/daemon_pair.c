@@ -270,12 +270,14 @@ pair_classic(struct daemon *d, uint32_t req, struct dev *v, bool agreed,
 
 /* --- Calls --- */
 
+#ifdef DAEMON_TESTING
 int
 daemon_pair(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE],
     bool can_show, bool agreed)
 {
 	return (daemon_pair_entering(d, req, id, can_show, can_show, agreed));
 }
+#endif
 
 int
 daemon_pair_entering(struct daemon *d, uint32_t req,
