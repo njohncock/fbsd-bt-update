@@ -65,6 +65,7 @@
 #define	HCI_RECONNECT_MAX	32	/* devices in the auto-connect list */
 #define	HCI_RETRY_MS		50	/* Command Disallowed: again after */
 #define	HCI_RETRIES		20
+#define	HCI_RES_AGAIN_MS	5000	/* resolution refused while busy: again after */
 #define	HCI_LINKS_MAX		16
 
 /* HCI_LE_Connection_Complete (7.7.65.1). */

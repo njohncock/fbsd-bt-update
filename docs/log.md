@@ -6313,6 +6313,47 @@ report 1.9 s after the scan began, the scan running throughout) 2077
 reports, median 8.7, 95% 9.0, 99% 10.5, largest 17.7 ms; none over 50 ms
 in either. The long gap came in one run of four.
 
+#### K393. F5c: the change and its tests (2026-12-29, Tested on simulated devices)
+As D228 and D229, from K392. `hci.c`: Command Disallowed for a resolving
+list step that outlasts the retries, with no scan of ours, is now "busy"
+(`res_busy()`): logged once ("address resolution waits: the adapter is busy
+connecting; trying again every 5 s"), the resolving list left unknown for
+this round, not taken as unsupported, and the accept list set and
+auto-connect turned on as before; the list is then not marked as given, and
+`rs_end()` sets the same list again `HCI_RES_AGAIN_MS` (5000 ms, `hci.h`)
+later from `hci_timer()`, with nobody waiting for its answer, until Enable
+on is accepted (then "address resolution on for N devices", as before) or
+there is nothing to resolve. A new list meanwhile takes its place. A real
+refusal (any other status) is handled as before. About 50 lines of code,
+120 of tests.
+
+Test `hci_test:resolving_busy`: refused turning on, again 5 s later (not
+before), refused again, then the same list meanwhile written in full and
+accepted, nothing more after, and only then taken as given; refused turning
+off, then resolution on at the next try; a new list before the time, and
+nothing after; freed while waiting. The four other resolving list tests
+unchanged. All tests: 351 of 352 (the root-only test skipped), plain and
+under ASan and UBSan, no sanitizer reports. Five deliberate faults, each
+rebuilt (checked in the build log, a second apart, K356): the busy branch
+removed, never set again, taken as given while busy, busy not cleared on
+success: each failed `resolving_busy`; clearing the timer at each start
+removed: still passed, since the timer acts only between lists and each
+list's end sets it, so that line was removed as redundant and all tests run
+again: the same results. Built for the laptop: `bluetoothd`
+`48006e1abbbd170e`, no compiler warnings.
+
+#### K394. F5c on the laptop: the plan (2026-12-29, Plan)
+Committed and pushed first. As root, asked: `tools/install-bth.sh` (only
+`bluetoothd` changes; the old copy kept in `/var/backups/bth`), then
+`service bth restart`. Then as the owner: the mouse and K580 reconnect;
+the trigger repeated three times, `btctl disconnect` of the K580, let it
+sleep, `btctl connect` to it until `unreachable`, watching the log: any
+"waits" line should be followed within about 5 s of the connect ending by
+"address resolution on for 1 device"; afterwards the K580 reconnects when a
+key is pressed and the mouse works. The race cannot be caused at will: a
+run without the "waits" line shows only that nothing broke. To go back:
+the old `bluetoothd` from `/var/backups/bth`, and `service bth restart`.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6537,3 +6578,4 @@ for, and are proposals until the owner or a test changes them.
 | D226 | Task S2 agreed by the owner as written (2026-12-29), with case f and the script in `tools/` | Phase 2b | D225 |
 | D227 | S2 done, by the owner (K389, K391): the mouse kept its 9 ms rhythm with nothing over 100 ms in every case but one scanning run of four (192.6 ms, unexplained, perhaps the hand), no report lost, no hitch felt; the Phase 2b box ticked. The phone was not tested. The address resolution left off after a refused command (K389) is to be planned | Phase 2b | D225, D226 |
 | D228 | Task F5c proposed, at the owner's request: address resolution left off after Command Disallowed outlasts 1 s of retries (K389) is a real path, not a test error: the trigger, a `btctl connect` giving up, is a documented action, and the refusal is allowed by Core Vol 4 Part E 7.8.44; it is a race, seen twice in one day and not every time, and harmless with these devices, since the only one with an IRK reconnects by its identity address. Fixed by trying again from the 5-second check, after reading what was pending | Phase 2b | D151, D227 |
+| D229 | Task F5c agreed by the owner as written (2026-12-29) | Phase 2b | D228 |

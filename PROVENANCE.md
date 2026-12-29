@@ -1967,3 +1967,26 @@ request; (3) Casper round trips to attach an adapter, open a channel or
 #### K390. A correction to K388 (2026-12-29, Read)
 Casper's handler that makes the ATT and SMP sockets `SOCK_NONBLOCK` is
 `cmd_l2cap_connect` in `priv.c`, not `cmd_connect` as K388 says.
+
+#### K392. F5c: when address resolution may be switched, and what the kernel leaves pending (2026-12-29, Read)
+`refs/Core_v7.0.pdf` (checksum as S3), Vol 4 Part E 7.8.44, LE Set Address
+Resolution Enable (OCF 0x002D), pages 2423 to 2424: "This command shall not
+be used when: Advertising (other than periodic advertising) is enabled,
+Scanning is enabled, or an HCI_LE_Create_Connection,
+HCI_LE_Extended_Create_Connection, or
+HCI_LE_Periodic_Advertising_Create_Sync command is pending"; enabling it when
+enabled, or disabling it when disabled, has no effect. Our kernel,
+`freebsd/sys/netgraph/bluetooth/hci/ng_hci_ulpi.c`:
+`ng_hci_le_set_autoconnect()` with auto-connect off cancels only when
+`le_initiating && le_background`, so a connection asked for directly (a
+deferred request, as for `btctl connect`) stays pending until it completes,
+fails or times out; `ng_hci_le_initiate()` starts the oldest deferred
+request first. `bluetoothd`'s `hci.c` (at `b113a6b`) turns auto-connect off
+before the resolving list's steps (`rs_start()`), parks them while its own
+scan runs, and otherwise retries Command Disallowed `HCI_RETRIES` (20)
+times `HCI_RETRY_MS` (50 ms) apart; then `res_done()` takes the refusal
+as final: for Enable off it sets `no_privacy`, as if the adapter could not
+resolve, for Enable on it logs the warning of K389, and in both the
+accept list is then marked as given, so the same list is not written
+again. What was pending at 11:25:01 is not known from reading; no HCI
+trace was taken.

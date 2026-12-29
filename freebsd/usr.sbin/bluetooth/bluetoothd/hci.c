@@ -149,6 +149,9 @@ struct hci {
 	bool			 res_undo;	/* a privacy mode refused */
 	bool			 res_full;	/* logged once */
 	size_t			 ri, nres;
+	bool			 res_busy;	/* refused while busy (F5c) */
+	bool			 again_due;	/* the list set again at again_at */
+	uint64_t		 again_at;
 
 	/* What the adapter was last given in full. */
 	bool			 known;
@@ -588,6 +591,10 @@ rs_end(struct hci *h, int error)
 	h->step = RS_IDLE;
 	h->parked = false;
 	h->retry_due = false;
+	/* Resolution refused while busy: the same list again later (F5c). */
+	h->again_due = h->res_busy && !h->no_privacy && !h->have_next;
+	if (h->again_due)
+		h->again_at = NOW() + HCI_RES_AGAIN_MS;
 	if (h->have_next) {
 		h->have_next = false;
 		memcpy(h->want, h->next, sizeof(h->want));
@@ -751,8 +758,33 @@ res_next(struct hci *h)
 		h->step = RS_RES_ON;
 	else {
 		h->res_clean = true;
+		h->res_busy = false;
 		h->step = RS_CLEAR;
 	}
+	h->retries = 0;
+	rs_send(h);
+}
+
+/*
+ * Still Command Disallowed after the retries, with no scan of ours: the
+ * adapter is initiating a connection asked for directly, which turning
+ * auto-connect off does not cancel and which may last its whole timeout
+ * (7.8.44; F5c).  The resolving list is left for this round, its state
+ * unknown, the auto-connect list is set as usual, and the whole is set
+ * again after HCI_RES_AGAIN_MS (rs_end()).
+ */
+static void
+res_busy(struct hci *h)
+{
+
+	if (!h->res_busy)
+		log_msg(LOG_INFO, "address resolution waits: the adapter is "
+		    "busy connecting; trying again every %d s",
+		    HCI_RES_AGAIN_MS / 1000);
+	h->res_busy = true;
+	h->res_clean = false;
+	h->res_undo = false;
+	h->step = RS_CLEAR;
 	h->retries = 0;
 	rs_send(h);
 }
@@ -835,9 +867,11 @@ res_done(struct hci *h, uint8_t status)
 		if (status != 0)
 			log_msg(LOG_WARNING, "address resolution not turned "
 			    "on, status %#x", status);
-		else
+		else {
 			log_msg(LOG_INFO, "address resolution on for %zu "
 			    "device%s", h->nres, h->nres == 1 ? "" : "s");
+			h->res_busy = false;
+		}
 		h->res_clean = false;
 		h->step = RS_CLEAR;
 		break;
@@ -906,7 +940,8 @@ rs_add_next(struct hci *h)
 		rs_end(h, error);
 		return;
 	}
-	if (h->added == h->nwant) {
+	/* After a busy refusal it is not as it should be (F5c). */
+	if (h->added == h->nwant && !h->res_busy) {
 		h->known = true;
 		memcpy(h->given, h->want, sizeof(h->given));
 		h->ngiven = h->nwant;
@@ -944,6 +979,11 @@ rs_cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret __unused,
 		h->retries++;
 		h->retry_due = true;
 		h->retry_at = NOW() + HCI_RETRY_MS;
+		return;
+	}
+	if (status == ERR_DISALLOWED && h->step >= RS_RES_OFF &&
+	    h->step <= RS_RES_ON) {
+		res_busy(h);
 		return;
 	}
 	if (h->step >= RS_RES_OFF && h->step <= RS_RES_ON) {
@@ -1014,6 +1054,11 @@ hci_reconnect_set(struct hci *h, const struct hci_device *devs, size_t n,
 
 /* --- Timers --- */
 
+static void
+again_done(void *arg __unused, int error __unused, size_t added __unused)
+{
+}
+
 int
 hci_timeout(const struct hci *h)
 {
@@ -1025,6 +1070,8 @@ hci_timeout(const struct hci *h)
 		due = h->deadline;
 	if (h->retry_due && h->retry_at < due)
 		due = h->retry_at;
+	if (h->again_due && h->again_at < due)
+		due = h->again_at;
 	if (due == UINT64_MAX)
 		return (-1);
 	return (due <= now ? 0 : (int)(due - now));
@@ -1042,6 +1089,14 @@ hci_timer(struct hci *h)
 	if (h->retry_due && now >= h->retry_at) {
 		h->retry_due = false;
 		rs_send(h);
+	}
+	/* want[] still holds the list last set; nobody waits for it. */
+	if (h->again_due && now >= h->again_at && h->step == RS_IDLE &&
+	    !h->freeing) {
+		h->again_due = false;
+		h->rs_done = again_done;
+		h->rs_arg = NULL;
+		rs_start(h);
 	}
 	while (h->nends > 0) {
 		e = h->ends[0];

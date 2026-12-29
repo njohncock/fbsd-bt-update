@@ -1352,6 +1352,124 @@ ATF_TC_BODY(resolving_scanning, tc)
 	hci_free(h);
 }
 
+/* Command Disallowed for a step, through all its retries (F5c). */
+static void
+busy_enable(struct hci *h, uint8_t on)
+{
+	int i;
+
+	expect_enable(h, on, 0x0c);
+	for (i = 0; i < HCI_RETRIES; i++) {
+		now_ms += HCI_RETRY_MS;
+		hci_timer(h);
+		expect_enable(h, on, 0x0c);
+	}
+}
+
+/*
+ * Refused as busy beyond the retries, with no scan of ours: the
+ * accept list is set and auto-connect is on, resolution is not taken as
+ * unsupported, and the whole is set again HCI_RES_AGAIN_MS later until
+ * it is accepted; meanwhile the same list is not taken as written, and a
+ * new list takes its place (F5c).
+ */
+ATF_TC_WITHOUT_HEAD(resolving_busy);
+ATF_TC_BODY(resolving_busy, tc)
+{
+	struct rs_rec r = { 0 }, r2 = { 0 };
+	struct hci *h;
+
+	/* Refused turning on: again later, then on. */
+	rdevs_make();
+	h = setup();
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 2, rs_done, &r), 0);
+	expect_enable(h, 0, 0);
+	expect(h, OP_RES_CLEAR, 0, NULL, NULL);
+	expect_entry(h, 1, 0, 0);
+	busy_enable(h, 1);
+	expect_accept(h, 2);
+	settle(h, &r, 1, 2);
+	ATF_CHECK(k_on);
+	now_ms += HCI_RES_AGAIN_MS - 1;
+	hci_timer(h);
+	ATF_CHECK_EQ(sent_op(), 0);
+	now_ms += 1;
+	hci_timer(h);
+	expect_enable(h, 0, 0);
+	expect(h, OP_RES_CLEAR, 0, NULL, NULL);
+	expect_entry(h, 1, 0, 0);
+	busy_enable(h, 1);			/* still busy: again */
+	expect_accept(h, 2);
+	hci_timer(h);
+	ATF_CHECK_EQ(sent_op(), 0);
+	/* The same list meanwhile: written in full, not taken as done. */
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 2, rs_done, &r), 0);
+	expect_enable(h, 0, 0);
+	expect(h, OP_RES_CLEAR, 0, NULL, NULL);
+	expect_entry(h, 1, 0, 0);
+	expect_enable(h, 1, 0);			/* accepted */
+	expect_accept(h, 2);
+	settle(h, &r, 2, 2);
+	ATF_CHECK(k_on);
+	now_ms += 3 * HCI_RES_AGAIN_MS;		/* nothing more */
+	hci_timer(h);
+	ATF_CHECK_EQ(sent_op(), 0);
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 2, rs_done, &r), 0);
+	settle(h, &r, 3, 2);			/* now as it should be */
+	ATF_CHECK(r.calls == 3);
+	hci_free(h);
+
+	/* Refused turning off: not taken as unsupported. */
+	memset(&r, 0, sizeof(r));
+	rdevs_make();
+	h = setup();
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 2, rs_done, &r), 0);
+	busy_enable(h, 0);
+	expect_accept(h, 2);
+	settle(h, &r, 1, 2);
+	now_ms += HCI_RES_AGAIN_MS;
+	hci_timer(h);
+	expect_enable(h, 0, 0);
+	expect(h, OP_RES_CLEAR, 0, NULL, NULL);
+	expect_entry(h, 1, 0, 0);
+	expect_enable(h, 1, 0);
+	expect_accept(h, 2);
+	hci_timer(h);
+	ATF_CHECK_EQ(sent_op(), 0);
+	ATF_CHECK_EQ(r.calls, 1);		/* nobody waited for it */
+	hci_free(h);
+
+	/* A new list before the time: it is set, and nothing after. */
+	memset(&r, 0, sizeof(r));
+	rdevs_make();
+	h = setup();
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 2, rs_done, &r), 0);
+	busy_enable(h, 0);
+	expect_accept(h, 2);
+	settle(h, &r, 1, 2);
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 3, rs_done, &r2), 0);
+	expect_enable(h, 0, 0);
+	expect(h, OP_RES_CLEAR, 0, NULL, NULL);
+	expect_entry(h, 1, 0, 0);
+	expect_entry(h, 2, 0, 0);
+	expect_enable(h, 1, 0);
+	expect_accept(h, 3);
+	settle(h, &r2, 1, 3);
+	now_ms += 2 * HCI_RES_AGAIN_MS;
+	hci_timer(h);
+	ATF_CHECK_EQ(sent_op(), 0);
+	/* Freed while waiting: nothing called. */
+	ATF_REQUIRE_EQ(hci_reconnect_set(h, rdevs, 2, rs_done, &r), 0);
+	expect_enable(h, 0, 0);
+	expect(h, OP_RES_CLEAR, 0, NULL, NULL);
+	expect_entry(h, 1, 0, 0);
+	busy_enable(h, 1);
+	expect_accept(h, 2);
+	settle(h, &r, 2, 2);
+	hci_free(h);
+	ATF_CHECK_EQ(r.calls, 2);
+}
+
 ATF_TC_WITHOUT_HEAD(reconnect_replaced);
 ATF_TC_BODY(reconnect_replaced, tc)
 {
@@ -1459,6 +1577,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, resolving_list);
 	ATF_TP_ADD_TC(tp, resolving_refused);
 	ATF_TP_ADD_TC(tp, resolving_scanning);
+	ATF_TP_ADD_TC(tp, resolving_busy);
 	ATF_TP_ADD_TC(tp, links);
 	return (atf_no_error());
 }
