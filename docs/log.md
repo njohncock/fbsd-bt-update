@@ -6261,6 +6261,50 @@ and `btctl.1`); "To install it" now names the manual pages and log
 settings; "To remove it" says the `unknown variable` messages are harmless.
 `mandoc -Tlint`: the same three STYLE notes as before.
 
+#### K389. S2 on the laptop: the mouse's gaps while other devices are busy (2026-12-29, Tested)
+As D225 and D226, `tools/mouse-gaps.py` (K388) as the owner, the owner
+moving the mouse in circles; `bluetoothd` `fad4560bf46afe4f`. The script
+first found the mouse's four evdev nodes (pointer, keyboard, consumer and
+system keys, all with the same `uniq`), so it reads all and measures the
+one with `EV_REL`; later it also printed the first report's time and
+listed gaps over 50 ms. Lengths chosen by the owner: 20 s.
+
+| Case | Reports | Median | 95% | 99% | Largest | > 50 ms | > 100 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| a. nothing else | 2285 | 8.8 | 9.0 | 9.2 | 17.8 | 0 | 0 |
+| b. K580 `gatt list` and battery reads, 752 requests, and 12145 `btctl devices`, in 20 s | 2286 | 8.7 | 17.2 | 17.5 | 34.8 | 0 | 0 |
+| c. `btctl scan 20` | 2264 | 8.7 | 9.0 | 17.4 | 192.6 (at 12.33 s) | 1 | 1 |
+| c. again | 2281 | 8.8 | 9.0 | 17.4 | 17.7 | 0 | 0 |
+| d. K580 woken by a key, reconnected and set up, 25 s | 2840 | 8.8 | 9.0 | 17.3 | 87.5 | 2 | 0 |
+| e. K580 switched off while connected, then `btctl connect` to it for 25 s of the 40 | 4570 | 8.8 | 9.0 | 9.1 | 17.7 | 0 | 0 |
+| f1. `virtual_oss` for the UE BOOM 2, switched off, the tune written | 2286 | 8.8 | 8.9 | 9.1 | 26.6 | 0 | 0 |
+| f2. the speaker on, the tune played 25 s | 2268 | 8.7 | 9.0 | 17.2 | 52.6 | 1 | 0 |
+
+Times in ms. The mouse reports about every 9 ms; no report was dropped in
+any case. The owner felt no hitch in b, c, d and f2 (asked), and heard the
+music play fine. b: about one report in twenty one interval late, the count
+unchanged, so late, not lost; whether from `bluetoothd` kept busy (some 600
+requests a second, far beyond any real program) or from the K580's radio
+time is not known. c: the 192.6 ms gap did not come again, and the owner
+felt none; a pause of the hand cannot be told from it. d: the two gaps over
+50 ms were not timed (the script then listed only gaps over 100 ms). f1:
+the tune's writes blocked until stopped at 25 s; the speaker connected by
+itself (key given, encrypted) as soon as it was switched on, so
+`virtual_oss` was trying to reach it.
+
+The phone was left out: its LE advertising showed its name once, a connect
+to it gave up after a minute (`unreachable`), then it was not seen again.
+
+Found on the way, in case d's first try: `btctl connect` to the sleeping
+K580 gave up after a minute, and at that moment `bluetoothd` logged
+"address resolution not turned on, status 0xc". In `hci.c`, `res_done()`
+reaches `RS_RES_ON` only with a resolvable device on the reconnect list,
+and Command Disallowed is retried `HCI_RETRIES` (20) times
+`HCI_RETRY_MS` (50 ms) apart, about 1 s, then left: resolution stays off
+until the list next changes. The K580 reconnected by itself afterwards
+(case d), so it did no harm here; after case e's connect gave up there was
+no warning. The log has it once before. Not part of S2; to be planned.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

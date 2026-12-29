@@ -102,14 +102,14 @@ def main():
 		sys.exit("%d reports: too few to measure" % len(times))
 	gaps = [(times[i] - times[i - 1]) * 1000 for i in range(1, len(times))]
 	s = sorted(gaps)
-	print("reports %d, gaps %d, dropped %d" % (len(times), len(gaps),
-	    dropped))
+	print("reports %d, gaps %d, dropped %d; first at %.3f (epoch)" %
+	    (len(times), len(gaps), dropped, times[0]))
 	print("gap ms: median %.1f, 95%% %.1f, 99%% %.1f, largest %.1f" %
 	    (pct(s, 0.5), pct(s, 0.95), pct(s, 0.99), s[-1]))
 	print("over 50 ms: %d, over 100 ms: %d" %
 	    (sum(g > 50 for g in gaps), sum(g > 100 for g in gaps)))
 	for i, g in enumerate(gaps):
-		if g > 100:
+		if g > 50:
 			print("  %.1f ms at %.2f s" % (g, times[i] - times[0]))
 
 

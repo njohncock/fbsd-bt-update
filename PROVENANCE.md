@@ -1963,3 +1963,7 @@ settings, a device's first abilities or report map, and the reconnect
 default (`daemon_devices.c`, `daemon_pair.c`); not on a client's GATT
 request; (3) Casper round trips to attach an adapter, open a channel or
 `/dev/bthid` (`priv_adapter_attach`, `priv_bthid_open`); (4) `syslog`.
+
+#### K390. A correction to K388 (2026-12-29, Read)
+Casper's handler that makes the ATT and SMP sockets `SOCK_NONBLOCK` is
+`cmd_l2cap_connect` in `priv.c`, not `cmd_connect` as K388 says.
