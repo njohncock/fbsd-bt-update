@@ -6305,6 +6305,14 @@ until the list next changes. The K580 reconnected by itself afterwards
 (case d), so it did no harm here; after case e's connect gave up there was
 no warning. The log has it once before. Not part of S2; to be planned.
 
+#### K391. S2: case c twice more (2026-12-29, Tested)
+At the owner's request, after K389's one gap of 192.6 ms. `btctl scan 20`
+with the mouse measured for 20 s, as in K389: third run 2282 reports,
+median 8.8, 95% 9.0, 99% 9.2, largest 17.6 ms; fourth run (the first
+report 1.9 s after the scan began, the scan running throughout) 2077
+reports, median 8.7, 95% 9.0, 99% 10.5, largest 17.7 ms; none over 50 ms
+in either. The long gap came in one run of four.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
