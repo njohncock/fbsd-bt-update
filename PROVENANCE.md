@@ -1,8 +1,8 @@
 # Provenance
 
 Where the knowledge and the code in this project come from, and under
-which licences. The aim is code that could be merged into the FreeBSD base
-system, so each source must be one whose use cannot stop that. Test
+which licences. Sources are kept to those whose licences match FreeBSD's
+own, so that no source limits where the code can be used later. Test
 results, laptop runs and the project's decisions are in
 [docs/log.md](docs/log.md) (D180, D181).
 

@@ -4,7 +4,7 @@ This is the project's one roadmap, updated in place. Section 5 lists the design 
 
 ## 1. Executive Summary
 
-This document defines a unified, upstream-mergeable architecture to modernize FreeBSD's Bluetooth subsystem. Rather than relying on fragmented single-purpose daemons (`hcsecd`, `bthidd`, `sdpd`) or external desktop frameworks (such as D-Bus or GLib), this design combines three complementary components into a cohesive FreeBSD base-system solution:
+This document defines a unified architecture for an alternative FreeBSD Bluetooth stack, installed alongside the base system's and used as a testing ground. Whether it, or parts of it, ever join the base system is left for later. Rather than relying on fragmented single-purpose daemons (`hcsecd`, `bthidd`, `sdpd`) or external desktop frameworks (such as D-Bus or GLib), this design combines three complementary components, built only on what FreeBSD's base system provides:
 
 1. **Kernel Protocol Foundation (from `fbsd-ble`, plus new work):** Extends FreeBSD's existing Netgraph Bluetooth modules (`ng_hci`, `ng_l2cap`, `ng_btsocket`) and uses `ng_ubt` as it is. `fbsd-ble` supplies LE auto-connect and LE connection-parameter forwarding. LE flow control and full Secure Simple Pairing (SSP) event handling are not in `fbsd-ble` and are new work. SMP itself runs in userland.
 2. **Userland Coordinator Daemon (`bluetoothd`):** A lightweight, privilege-separated C daemon built strictly on FreeBSD base libraries (`libnv`, `kqueue`, `libnetgraph`, `libcrypto`, `libcasper`/Capsicum) that owns HCI state on the graph that `rc.d/bluetooth` builds, Classic/LE protocol engines, pairing key persistence, GATT/ATT multiplexing, and client IPC.
@@ -147,8 +147,8 @@ This is the final form, once the new stack has replaced the old. For the arrange
 * **The Graph Stays With `rc.d/bluetooth` (D103):** as in stock FreeBSD, the script builds and takes down the `ubtXhci` / `ubtXl2cap` graph and sends its HCI set-up commands. `bluetoothd` opens the finished graph through `bluetoothd.casper`, notices when an adapter's graph appears or goes (hotplug, resume) and attaches again, and sends only its own LE set-up. An earlier plan had `bluetoothd` build the graph through `libnetgraph` to avoid shell-script races; no such race was ever seen, and it would have put more code in the root service.
 * **Hotplug & ACPI Suspend/Resume (`/etc/devd/bluetooth.conf`):**
   * `ubt[0-9]+` attach/detach events notify `bluetoothd` over its control socket. They do not start or stop the service.
-  * `ACPI` `Suspend` resume notifications invoke `service bluetooth resume`, prompting `bluetoothd` to re-initialise the controller, reload its resolving and accept lists, and resume passive auto-connect scanning. LTKs stay in the host and are supplied when encryption starts. This is for the later replacement of the base stack; side by side, `bluetoothd`'s 5-second check of its adapter's node ID (task E4b) does that work, and `rc.d/bth` has no `resume` keyword (D137).
-* **Coexistence With the Base Stack (O4, decided):** Side by side while testing, a replacement later. See 3.7.
+  * `ACPI` `Suspend` resume notifications invoke `service bluetooth resume`, prompting `bluetoothd` to re-initialise the controller, reload its resolving and accept lists, and resume passive auto-connect scanning. LTKs stay in the host and are supplied when encryption starts. That would need `bluetoothd` to own `rc.d/bluetooth`; side by side, `bluetoothd`'s 5-second check of its adapter's node ID (task E4b) does that work, and `rc.d/bth` has no `resume` keyword (D137).
+* **Coexistence With the Base Stack (O4, decided):** Side by side, as an alternative. See 3.7.
 
 ### 3.6 Privilege Separation Model
 
@@ -181,9 +181,9 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 * `bluetoothd` does not start `virtual_oss`, since the sandbox cannot run programs. `virtual_oss` runs separately, unmodified, and opens its own connections (D164).
 * Saved devices are written through a directory descriptor opened at startup. Hotplug and resume use service calls.
 
-### 3.7 Side by Side First, Replacement Later
+### 3.7 Side by Side With the Base Stack
 
-**While testing,** the new stack is installed beside the base one and replaces none of its files.
+The new stack is installed beside the base one and replaces none of its files.
 
 | Part | Arrangement |
 | --- | --- |
@@ -206,13 +206,10 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 * **A kernel fault stops the real machine,** so changed Netgraph modules are only ever booted once from their own kernel directory, and `bthid` is loaded by hand, never at boot, until the startup script of Phase 2b loads it on that kernel. The machine uses UFS, which has no boot environments, so a rehearsal comes first; a backup to another disk is not required (PROVENANCE D53). The routine is in [docs/testing.md](docs/testing.md).
 * **`CURRENT` is compared with our copy** every few weeks and before each milestone, and relevant changes are brought in. A trial build and run on `CURRENT` comes before the work is called finished.
 
-**Becoming the replacement.** To keep this a matter of packaging:
+**Kept easy to reuse,** so that using it, or parts of it, elsewhere stays a matter of packaging:
 1. The source is laid out like the FreeBSD tree, so kernel changes are ready-made patches.
 2. No path is hard-coded; the prefix is a build setting.
-3. Program and setting names are final from the start. The one exception is the startup script, `bth`, which would then be renamed `bluetooth`, and `bth_enable` with it.
-4. Kernel changes stay compatible with `hcsecd` and `bthidd`.
-
-Then the programs move into base, the kernel changes are merged, and `hcsecd` and `bthidd` are retired. When that happens is for FreeBSD to decide.
+3. Kernel changes stay compatible with `hcsecd` and `bthidd`, so the base stack keeps working on this project's kernel modules.
 
 ### 3.8 Room for Other BLE Devices
 
@@ -236,7 +233,7 @@ HID comes first, but nothing in the design may assume that a BLE device is a HID
 
 ### 3.9 Backwards Compatibility
 
-This applies once the new stack replaces the old one. It was worked out from the source and has not been tested. All 18 Bluetooth tools of FreeBSD 15.1 are listed (`usr.sbin/bluetooth`, `usr.bin/bluetooth`; K177).
+What the base system's Bluetooth tools, settings and pairings do while this stack runs instead of the base one. It was worked out from the source and has not been tested. All 18 Bluetooth tools of FreeBSD 15.1 are listed (`usr.sbin/bluetooth`, `usr.bin/bluetooth`; K177).
 
 **Keeps working unchanged**
 
@@ -255,8 +252,7 @@ This applies once the new stack replaces the old one. It was worked out from the
 | Link keys and PINs known to `hcsecd` | Imported on first start; the old files are only read. |
 | `/etc/bluetooth/ubtN.conf` and `/etc/defaults/bluetooth.device.conf` | Still read for adapter name, class, visibility and the other existing settings. |
 | `service bluetooth start ubt0` | Unchanged: it builds the graph, and `bluetoothd` notices the new graph within 5 seconds (D103, D107, D108). |
-| `hcsecd_enable`, `bthidd_enable` | Accepted as old names, with a warning. |
-| `bthidcontrol` | A small replacement for its common uses, or a message naming the `btctl` command. |
+| `bthidcontrol` | Works only with `bthidd`; for this stack, a message naming the `btctl` command. |
 
 **Not decided yet**
 
@@ -269,8 +265,6 @@ This applies once the new stack replaces the old one. It was worked out from the
 * Ordinary users cannot open ATT or SMP directly, unless the `sysctl` allows it (O6).
 * A second program opening ATT or SMP to the same device gets an error.
 * `hccontrol reset` disturbs a running `bluetoothd`, which must notice the reset and set the adapter up again.
-
-**Condition for replacing base.** Not before the Classic engine is complete, including PIN pairing: until then the old stack is the only one that serves Classic devices.
 
 ### 3.10 Failure and Recovery
 
@@ -370,8 +364,8 @@ The likely files, from the top layer down, in the places FreeBSD uses for simila
    hidbus -> mouse and keyboard drivers (existing)
 
 6. START-UP AND SETTINGS
-   libexec/rc/rc.d/bth              would become bluetooth
-   sbin/devd/bth.conf               would merge into bluetooth.conf
+   libexec/rc/rc.d/bth              start-up script
+   sbin/devd/bth.conf               optional devd rule
    /etc/bluetooth/                  settings
    /var/db/bluetooth/               saved devices and keys
 ```
@@ -437,8 +431,7 @@ A quick check on 2026-12-23 found nothing in the design that blocks Classic. Kno
 1. Implement the Classic engine: Inquiry, Link Key authentication, SSP with the pairing agent, legacy PIN pairing, Classic HID framing. First check the pending FreeBSD work on SSP noted by `fbsd-ble`. Show on hardware that the kernel accepts the SSP events (D118). Then dual-mode bonds and CTKD, which need both engines. Done: the engine beside LE, and Inquiry with names and classes in `btctl scan` (G2a, D154); Secure Simple Pairing is turned on at each attach, with page scan off around the write and put back (G2b1, D156); `btctl pair` pairs a Classic device by SSP Just Works, link keys are saved, and each link to a paired device is authenticated and encrypted, so unmodified `virtual_oss` played a tone on the UE BOOM 2 (G2b2a, D158). With Secure Simple Pairing set off (`btctl adapter ssp off`), it paired with a PIN and played too (G2b2b, D166). A phone pairs by comparing a number, saved with an authenticated key, and a Classic keyboard's code is shown, the latter on the simulated adapter only (G2b2c, D211). Not done: Classic HID, Secure Connections for Classic, incoming pairing, dual-mode bonds.
 2. Confirm that unmodified `virtual_oss` plays to headphones paired by `bluetoothd` (done: music on the UE BOOM 2 while LE devices are used, and back by itself after a drop-out, G3, D160). Then add minimal AVRCP Target (`PSM 0x0017`; what the UE BOOM 2 sends is known, G4a, D163; put off until a device sends PASS THROUGH). The `virtual_oss` FD handoff is dropped: `virtual_oss` is not changed (D164).
 3. Add resume recovery and run multi-adapter / suspend-resume stress tests, on the test system and on `CURRENT`, including killing `bluetoothd` and `bluetoothd.casper` with devices connected.
-4. Compatibility check (3.9): run the existing base tools, and settings and pairings from a stock system, against the new stack. Nothing in base is replaced until this passes.
-5. Prepare the move into base (3.7): patches, manual pages, and the retirement of `hcsecd` and `bthidd`.
+4. Compatibility check (3.9): run the existing base tools, and settings and pairings from a stock system, against the new stack.
 
 ### The Risks We Started From
 The project began with a list of six places where an earlier sketch of this design would break. Where each is answered:
@@ -466,7 +459,7 @@ The project began with a list of six places where an earlier sketch of this desi
 | O1 | How is `bluetoothd` sandboxed, given that capability mode cannot connect Bluetooth sockets? | Sandboxed daemon with a private Casper service (3.6). Not chosen: a hand-written privileged parent as in `dhclient` and `hastd`, which means writing the process handling and messaging libcasper already has; one unsandboxed root process; teaching `ng_btsocket` to connect in capability mode. |
 | O2 | When a paired mouse or keyboard disconnects, does its input device stay? | Yes, until it is unpaired or `bluetoothd` stops, also across adapter loss and suspend (3.3). Not chosen: recreating it on each reconnect, as `fbsd-ble` does. |
 | O3 | How does `bluetoothd` answer kernel requests? | By ioctl, with requests arriving by `read(2)` so that `kqueue` reports them (3.3). Precedent in base: `autofs`, `ggate`, `iscsi` and `cuse` answer by ioctl; `vkbd` and `uinput` use plain `write(2)` for input. Not chosen: framed `write(2)` as in `fuse`, where every write is a reply; here it would put a header on every input report. |
-| O4 | What becomes of the existing stack, `hcsecd`, `bthidd` and `sdpd`? | Both stacks stay installed during testing and only one can be started; nothing in base is replaced (3.7). At the end, `bluetoothd` replaces `hcsecd` and `bthidd`. `sdpd` is kept and shared throughout. Not chosen: replacing base files from the start, as `fbsd-ble` came to do; replacing `sdpd`, whose local socket `rfcomm_sppd`, `rfcomm_pppd`, `btpand` and `sdpcontrol` use. |
+| O4 | What becomes of the existing stack, `hcsecd`, `bthidd` and `sdpd`? | Both stacks stay installed and only one can be started; nothing in base is replaced (3.7). `sdpd` is kept and shared. Not chosen: replacing base files from the start, as `fbsd-ble` came to do; replacing `sdpd`, whose local socket `rfcomm_sppd`, `rfcomm_pppd`, `btpand` and `sdpcontrol` use. |
 | O5 | Who may scan, pair and forget devices? | Root or members of a new `bluetooth` group; any local user may view status (3.2). A paired keyboard can type as whoever is logged in. Not chosen: any local user may do everything; the existing `operator` group, which also gives access to disks and shutdown. |
 | O6 | Should opening ATT or SMP directly need privilege? | Yes, for both, as a separate kernel patch with a `sysctl` (3.1). BLE apps go through `bluetoothd`. The nearest precedent is low TCP and UDP ports: an open socket type with some numbers reserved, and a `sysctl` to change it. Ours applies on connect rather than bind, because only one program can hold each channel per device. Not chosen: SMP only, which leaves devices open to interference; no change, which leaves O5 easy to bypass. |
 | O7 | Which engine first? | LE. `fbsd-ble` has working, tested code for pairing, GATT and HOGP, proven with a BLE mouse, so failures are more likely to be in the new parts. LE also makes the harder demands on the engine interface. Not chosen: Classic first, where SSP must be written from scratch. |
