@@ -6465,6 +6465,18 @@ with the owner's agreement, `service bth onestart` printed the same
 message and exited 1, with nothing started. Step 4, the restart into
 `kernel.btupdate`, is next.
 
+#### K401. F10 on the laptop: step 4 (2026-12-30, Tested)
+K398's step 4. The owner first started the normal kernel again by mistake
+(boot 09:10, shut down 09:11; not checked), then restarted into
+`kernel.btupdate` at 09:12. Checked as an ordinary user: the running kernel
+is `/boot/kernel.btupdate/kernel`, `net.bluetooth.hci.btupdate` reads 1,
+and `ng_hci.ko` (still K397's build, `93f6b54c4f2c3d1d`), `ng_ubt.ko` and
+`bthid.ko` were loaded from `/boot/kernel.btupdate`. `bth` started
+`bluetoothd ubt0` under `daemon(8)`, with its Casper and syslog helpers.
+The mouse reconnected by itself (`bthid0`, 09:12:49) and the K580 shortly
+after (`bthid1`, 09:12:59); the owner found both working. K398's four
+steps are done.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
