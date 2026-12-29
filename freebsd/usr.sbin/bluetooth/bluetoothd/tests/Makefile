@@ -78,6 +78,8 @@ LIBADD.classic_test+=	bluetooth nv casper
 # The other stack's daemons in the process list (task E4a).
 ATF_TESTS_C+=	stack_test
 SRCS.stack_test=	stack_test.c stack.c
+CFLAGS.stack.c+=	-DSTACK_TESTING
+CFLAGS.stack_test.c+=	-DSTACK_TESTING
 LIBADD.stack_test+=	util
 
 # Below, only the tests that need OpenSSL.

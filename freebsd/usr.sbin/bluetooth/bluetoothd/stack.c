@@ -28,7 +28,8 @@
 
 /* The other stack: see stack.h. */
 
-#include <sys/types.h>
+#include <sys/param.h>
+#include <sys/linker.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
 
@@ -38,6 +39,14 @@
 #include <string.h>
 
 #include "stack.h"
+
+#ifdef STACK_TESTING
+int (*stack_sysctl)(const char *, void *, size_t *, const void *, size_t) =
+    sysctlbyname;
+#define	SYSCTL	stack_sysctl
+#else
+#define	SYSCTL	sysctlbyname
+#endif
 
 static const char *const others[] = { "hcsecd", "bthidd" };
 
@@ -65,4 +74,24 @@ stack_other(const char **who)
 	*who = stack_other_in(procs, n);
 	free(procs);
 	return (*who != NULL ? EEXIST : 0);
+}
+
+int
+stack_ours(char *path, size_t size)
+{
+	struct kld_file_stat st;
+	size_t len;
+	int fid, v;
+
+	if (size > 0)
+		path[0] = '\0';
+	if ((fid = kldfind("ng_hci.ko")) != -1) {
+		st.version = sizeof(st);
+		if (kldstat(fid, &st) == 0)
+			strlcpy(path, st.pathname, size);
+	}
+	len = sizeof(v);
+	if (SYSCTL(STACK_MARKER, &v, &len, NULL, 0) == -1)
+		return (errno == ENOENT ? ENOENT : errno);
+	return (len == sizeof(v) && v >= 1 ? 0 : ENOENT);
 }

@@ -37,9 +37,11 @@
 #			replace daemon(8) as the command).
 # bth_btctl		Where btctl is, for "service bth refresh".
 #
-# bthid is loaded before bluetoothd starts (required_modules).  It is
-# found only where the fixed Netgraph modules are, /boot/kernel.btupdate,
-# so on the normal kernel the start stops there (D133).
+# ng_hci is loaded first and must be this project's, which has the sysctl
+# net.bluetooth.hci.btupdate; the base system's does not, so on a kernel
+# without this project's modules the start stops there, saying which file
+# was loaded (task F10).  bthid is then loaded (required_modules), from the
+# same kernel folder (D133).
 #
 # "service bth refresh" asks bluetoothd to look at its adapter now rather
 # than within 5 seconds (D123); it does nothing when bth is not running.
@@ -92,6 +94,14 @@ bth_prestart()
 	fi
 	if [ ! -x "${bth_bluetoothd}" ]; then
 		err 1 "${bth_bluetoothd} is not there; set bth_bluetoothd."
+	fi
+	load_kld ng_hci || return 1
+	if ! ${SYSCTL_N} net.bluetooth.hci.btupdate >/dev/null 2>&1; then
+		_on=$(kldstat -v -n ng_hci 2>/dev/null |
+		    sed -n '2s/.*(\(.*\))$/\1/p')
+		err 1 "${_on:-ng_hci} is the base system's ng_hci, not this" \
+		    "project's: start the kernel that has this project's" \
+		    "modules."
 	fi
 }
 

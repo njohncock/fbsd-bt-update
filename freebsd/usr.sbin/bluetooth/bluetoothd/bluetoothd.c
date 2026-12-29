@@ -39,8 +39,10 @@
  *	bluetoothd [-d] adapter
  */
 
-#include <sys/types.h>
+#include <sys/param.h>
 #include <sys/event.h>
+#include <sys/linker.h>
+#include <sys/module.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -205,7 +207,7 @@ start_casper(int opts)
 int
 main(int argc, char *argv[])
 {
-	char name[ENGINE_NAME_MAX + 1];
+	char name[ENGINE_NAME_MAX + 1], kpath[MAXPATHLEN];
 	struct sandbox sb;
 	struct passwd *pw;
 	struct group *gr;
@@ -243,6 +245,21 @@ main(int argc, char *argv[])
 		    who);
 	else if (errno != 0)
 		err(1, "reading the process list");
+	/*
+	 * This project's Netgraph modules, not the base system's (task F10).
+	 * ng_hci is loaded from the kernel's own folder first, as
+	 * rc.d/bluetooth would load it when the adapter appears.
+	 */
+	if (modfind("ng_hci") == -1 && kldload("ng_hci") == -1 &&
+	    errno != EEXIST)
+		err(1, "loading ng_hci");
+	if ((errno = stack_ours(kpath, sizeof(kpath))) == ENOENT)
+		errx(1, "%s is the base system's ng_hci, not this project's: "
+		    "start the kernel that has this project's modules "
+		    "(docs/settings.md, Starting at boot)",
+		    kpath[0] != '\0' ? kpath : "the loaded module");
+	else if (errno != 0)
+		err(1, "reading %s", STACK_MARKER);
 	/*
 	 * openlog() opens nothing without LOG_NDELAY; called first, the
 	 * services inherit the name and LOG_PID, which bluetoothd.casper

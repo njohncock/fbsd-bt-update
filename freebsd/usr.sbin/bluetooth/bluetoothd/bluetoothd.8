@@ -226,12 +226,19 @@ runs, so not in the boot loader, at a disk encryption prompt or in
 single-user mode.
 Have another keyboard for those.
 .Pp
-The
-.Ql bthid
-module is found only where this project's kernel modules are,
-.Pa /boot/kernel.btupdate ;
-on the normal kernel
+.Nm
+needs this project's Netgraph modules, installed in a kernel folder of
+their own, by default
+.Pa /boot/kernel.btupdate .
+Their
+.Ql ng_hci
+has the read-only sysctl
+.Va net.bluetooth.hci.btupdate ;
+the base system's does not.
+On a kernel without them,
+.Nm
+and
 .Pa bth
-does not start, and says that
-.Ql bthid
-could not be loaded.
+do not start, and say which
+.Ql ng_hci
+file was loaded.

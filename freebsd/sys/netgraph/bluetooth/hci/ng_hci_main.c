@@ -42,6 +42,7 @@
 #include <sys/malloc.h>
 #include <sys/mbuf.h>
 #include <sys/queue.h>
+#include <sys/sysctl.h>
 #include <netgraph/ng_message.h>
 #include <netgraph/netgraph.h>
 #include <netgraph/ng_parse.h>
@@ -97,6 +98,15 @@ NETGRAPH_INIT(hci, &typestruct);
 MODULE_VERSION(ng_hci, NG_BLUETOOTH_VERSION);
 MODULE_DEPEND(ng_hci, ng_bluetooth, NG_BLUETOOTH_VERSION,
 	NG_BLUETOOTH_VERSION, NG_BLUETOOTH_VERSION);
+
+/*
+ * Marks this ng_hci as fbsd-bt-update's, which bluetoothd needs, and
+ * numbers what it adds; the stock module has no such sysctl (task F10).
+ */
+#define	NG_HCI_BTUPDATE	1
+SYSCTL_INT(_net_bluetooth_hci, OID_AUTO, btupdate, CTLFLAG_RD,
+	SYSCTL_NULL_INT_PTR, NG_HCI_BTUPDATE,
+	"fbsd-bt-update's ng_hci, and its interface version");
 static int ng_hci_linktype_to_addrtype(int linktype);
 
 static int ng_hci_linktype_to_addrtype(int linktype)

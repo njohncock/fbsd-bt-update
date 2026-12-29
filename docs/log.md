@@ -6401,6 +6401,43 @@ stays, as docs/casper.md describes it); `hci_damaged()`, `gatt_dead()`
 root-only skip), plain and under ASan and UBSan with no reports. Nothing
 installed: the program's behaviour is unchanged.
 
+#### K397. F10: the marker, built and tested (2026-12-30, Tested)
+`ng_hci_main.c` gains the read-only sysctl `net.bluetooth.hci.btupdate`,
+1. `stack.c` gains `stack_ours()`, which reads it and the file `ng_hci`
+was loaded from (`kldfind`, `kldstat`); `bluetoothd` loads `ng_hci` if it
+is not loaded and refuses before the sandbox, naming that file, when the
+sysctl is missing. `rc.d/bth`'s prestart loads `ng_hci` (`load_kld`) and
+refuses the same way (`required_modules` are loaded after prestart,
+rc.subr). `bluetoothd.8` and settings.md say so.
+
+The modules built with no warnings (`strings` finds the sysctl in
+`ng_hci.ko`, `93f6b54c4f2c3d1d`); `bluetoothd` (`c4b696b61b660fbd`) with
+none. New tests `stack_test:marker` (a fake sysctl: 1 and 2 accepted; 0, a
+short answer and ENOENT taken as the base system's; EPERM passed on) and
+`marker_real`, which on this laptop reports `/boot/kernel.btupdate/ng_hci.ko`
+without the marker, as expected before the install. The suite passes 353
+of 354 (the root-only skip), plain and under ASan and UBSan with no
+reports. Three deliberate faults in `stack_ours()` were each caught by
+`marker`; the faulty objects were rebuilt, as the failures show, though the
+script's check of the build log missed the object's name. `rc.d/bth`
+checked with `sh -n` only.
+
+#### K398. F10 on the laptop: the plan (2026-12-30, Planned)
+At commit after this entry. Each root step asked first.
+1. As root: the installed `ng_hci.ko` (`4b65af04e9235cea`) kept as
+   `/boot/kernel.btupdate/ng_hci.ko.f10prev`; the new one installed there;
+   `kldxref /boot/kernel.btupdate`; then `tools/install-bth.sh` for
+   `bluetoothd` and `bth`. `ng_hci` cannot be unloaded while in use, so
+   nothing changes until a restart.
+2. Restart into `kernel.btupdate`: `sysctl net.bluetooth.hci.btupdate`
+   reads 1, `bth` started by itself, the mouse and K580 work.
+3. Restart into the normal kernel: `bth` refuses at boot, naming
+   `/boot/kernel/ng_hci.ko`; `service bth onestart` says the same.
+4. Restart into `kernel.btupdate` to carry on.
+To go back: the `.f10prev` copy over `ng_hci.ko`, `kldxref`, the old
+`bluetoothd` and `bth` from `/var/backups/bth/`. If the new kernel module
+faults, restarting into the normal kernel is the way back.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6630,3 +6667,4 @@ for, and are proposals until the owner or a test changes them.
 | D231 | Unneeded and unused declarations removed, agreed by the owner as a small fix (K396): four prototypes, `priv_adapter_list()`, and three test-only functions moved under `*_TESTING`; crypto functions, `gatt_exchange_mtu()`, spec code tables and upstream code kept | Phase 2b | K396 |
 | D232 | The project is an alternative stack installed alongside the base system's, and a testing ground, not a replacement on its way into base; whether it, or parts of it, ever join base is left for later, by the owner (2026-12-30). README.md, ROADMAP.md (1, 3.3, 3.5, 3.7, 3.9, 3.13, Phase 3, O4) and PROVENANCE.md's opening reworded; the plan to rename `bth`, accept `hcsecd_enable` and `bthidd_enable` as old names, and retire `hcsecd` and `bthidd` dropped. The source rules are unchanged. Past entries keep their wording | All | — |
 | D233 | Tasks F10 (a marker in this project's `ng_hci`, checked by `bth` and `bluetoothd`) and F11 (installing to try it: fetch the source, build, an install that makes the kernel folder, installs the Netgraph modules and makes the users, `ng_ubt`'s AX201 fix only on request, the main kernel only with `-K`, and a removal script) as written in docs/tasks.md. Proposed, to be agreed by the owner | Phase 2b | — |
+| D234 | Tasks F10 and F11 agreed by the owner as written in docs/tasks.md, F10 first (2026-12-30) | Phase 2b | D233 |

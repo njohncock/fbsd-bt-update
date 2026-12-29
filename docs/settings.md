@@ -363,10 +363,11 @@ service bth start
 
 - `service bth start` refuses while `hcsecd` or `bthidd` is enabled, and
   says which.
-- It loads the `bthid` module itself. That module is only where this
-  project's kernel modules are, `/boot/kernel.btupdate`: choose that kernel
-  in the boot menu, under the kernel option, at each start. On the normal
-  kernel `bth` does not start, and says that `bthid` could not be loaded.
+- It loads `ng_hci` and the `bthid` module itself. They must be this
+  project's, in `/boot/kernel.btupdate`: choose that kernel in the boot
+  menu, under the kernel option, at each start. On the normal kernel `bth`
+  does not start, and says that the `ng_hci` it found, such as
+  `/boot/kernel/ng_hci.ko`, is the base system's.
 - If `bluetoothd` and `btctl` are not in `/usr/local`, give their paths:
   `sysrc bth_bluetoothd=/path/to/bluetoothd bth_btctl=/path/to/btctl`.
 

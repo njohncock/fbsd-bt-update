@@ -47,4 +47,20 @@ const char	*stack_other_in(const struct kinfo_proc *procs, int n);
  */
 int		 stack_other(const char **who);
 
+/* The sysctl that only this project's ng_hci has (task F10). */
+#define	STACK_MARKER	"net.bluetooth.hci.btupdate"
+
+/*
+ * Whether the loaded ng_hci is this project's: 0 if so, ENOENT if it
+ * lacks the marker (the base system's), otherwise errno.  *path is set to
+ * the file it was loaded from, or "" if that cannot be read.  ng_hci must
+ * be loaded already.
+ */
+int		 stack_ours(char *path, size_t size);
+
+#ifdef STACK_TESTING
+extern int	(*stack_sysctl)(const char *, void *, size_t *, const void *,
+		    size_t);
+#endif
+
 #endif /* !_STACK_H_ */
