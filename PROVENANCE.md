@@ -1933,3 +1933,33 @@ The engine split and unified bond record come from S8, the bridge layering
 from S7, and many of the design's safeguards, such as one descriptor per
 device, the ATT queue and holding HID reports until their IDs are known,
 from S13.
+
+#### K388. S2: the evdev event layout, and what can hold up `bluetoothd`'s loop (2026-12-29, Read)
+For `tools/mouse-gaps.py`, from FreeBSD releng/15.1 (`../freebsd-src-15.1`
+at `3eb35a58c777`), both files BSD-2-Clause (Tymoshenko, Kondratyev):
+`sys/dev/evdev/input.h` (SHA-256 begins `cd30f12e285f849d`), `struct
+input_event` is `struct timeval time; uint16_t type; uint16_t code;
+int32_t value;`; `sys/dev/evdev/input-event-codes.h` (`fc9c4946818cefce`):
+`EV_SYN` 0x00, `EV_REL` 0x02, `SYN_REPORT` 0, `SYN_DROPPED` 3.
+`sys/sys/_timeval.h`: `time_t tv_sec; suseconds_t tv_usec;`;
+`sys/x86/include/_types.h` and `sys/sys/_types.h`: on LP64 `__time_t` is
+64 bits and `__suseconds_t` a `long`, so the event is 24 bytes, as Python's
+`struct.calcsize("@qlHHi")` gives. No code copied; the layout and four
+numbers only.
+
+The reading of S2's step 1, of this repository at `4677513`:
+`bluetoothd.c` runs one `kevent` loop, calling `clients_run()` and
+`daemon_run()`; the ATT and SMP sockets are made `SOCK_NONBLOCK` by
+Casper (`priv.c`, `cmd_connect`), the HCI socket and client sockets are
+read with `MSG_DONTWAIT` and clients written with `MSG_DONTWAIT`
+(`hci.c:548`, `client.c:294`, `:1544`). What waits: (1) every 5 s
+(`CHECK_MS`, D107) `daemon_check()` calls `le_adapter_id()`, a Casper
+round trip whose `node_id()` makes an `SIOC_HCI_RAW_NODE_LIST_NAMES`
+ioctl; in `ng_btsocket_hci_raw.c` that sends `NGM_LISTNAMES` and
+`msleep`s for the answer up to `ng_btsocket_hci_raw_ioctl_timeout`, 5 s;
+(2) `device_store_save()` writes a file, `fsync`s it, renames it and
+`fsync`s the directory (`device_store.c:698`), called on pairing,
+settings, a device's first abilities or report map, and the reconnect
+default (`daemon_devices.c`, `daemon_pair.c`); not on a client's GATT
+request; (3) Casper round trips to attach an adapter, open a channel or
+`/dev/bthid` (`priv_adapter_attach`, `priv_bthid_open`); (4) `syslog`.
