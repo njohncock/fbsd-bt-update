@@ -6438,6 +6438,20 @@ To go back: the `.f10prev` copy over `ng_hci.ko`, `kldxref`, the old
 `bluetoothd` and `bth` from `/var/backups/bth/`. If the new kernel module
 faults, restarting into the normal kernel is the way back.
 
+#### K399. F10 on the laptop: steps 1 and 2 (2026-12-30, Tested)
+K398's steps 1 and 2, done by the owner. Checked after the restart, as an
+ordinary user: `/boot/kernel.btupdate/ng_hci.ko` is the build of K397
+(`93f6b54c4f2c3d1d`), the earlier one kept as `ng_hci.ko.f10prev`
+(`4b65af04e9235cea`); the installed `bluetoothd` is K397's
+(`c4b696b61b660fbd`) and `/usr/local/etc/rc.d/bth` matches the
+repository. The running kernel is `/boot/kernel.btupdate/kernel`,
+`sysctl net.bluetooth.hci.btupdate` reads 1, and `bluetoothd ubt0` was
+started at boot under `daemon(8)`, as `bth` starts it (`service bth
+status` not run, as it needs root to read the pid file). The mouse
+reconnected by itself (`bthid0`, 09:01:42) and the K580 at a key press
+(`bthid1`, 09:03:45); the owner found both working. Steps 3 and 4, the
+normal kernel, are next.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
