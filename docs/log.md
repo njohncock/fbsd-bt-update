@@ -6488,14 +6488,63 @@ installed), and `FreeBSD-src`, the rest of `/usr/src`, `share/mk` among it
 is 15.1p4). `pkg check -s FreeBSD-src-sys FreeBSD-src` reports one checksum
 mismatch, `sys/netgraph/bluetooth/drivers/ubt/ng_ubt_intel.c`, `fbsd-ble`'s
 AX201 fix (CLAUDE.md), and nothing else, so a tree from packages can be
-checked for changes without git. `/usr/src` is also a git checkout at
-`3eb35a58c777`, the commit `uname -v` names. The installed `/usr/share/mk`
+checked for changes without git. `/usr/src` also holds a git checkout,
+at `06c2e9b7685b` (2025-11-26, an ancestor of the kernel's commit), with
+the packages' files over it, so git sees almost every file as changed;
+this entry first said it was at the kernel's commit, which was not
+checked until K408. The installed `/usr/share/mk`
 lacks files that `/usr/src/share/mk` has, among them `kmod.opts.mk`,
 `bsd.sanitizer.mk` and the `local.*.mk` files; whether the module build
 needs them is not known. `pkg-rquery(8)` gives a package's installed size
 (`%s`) but no download size; `pkg install -n` runs as an ordinary user,
 and whether it states a download size was not seen, the package being
 installed already. git is installed here from ports, not the base system.
+
+#### K406. Fetching the source: sizes, and builds from each (2026-12-30, Tested)
+For F11 part 1, as an ordinary user, into the scratch folder. **git:**
+from `https://git.FreeBSD.org/src.git`, which serves a commit by its full
+hash; `ls-remote` gave `releng/15.1` at `3eb35a58c777`. A sparse checkout
+of `sys` and `share/mk`, `--depth 1 --filter=blob:none`, took 48 s and left
+156 MiB of git objects and a 588 MiB `sys` and 0.7 MiB `share/mk`, about
+750 MiB in all. A commits-only fetch of the branch's last 100 commits
+(`--filter=tree:0`) was 236 KiB and found a commit by its 12-digit form.
+**pkg:** `FreeBSD-src-sys-15.1p8` is an 88 MiB download, 497 MiB
+installed (K407). **Builds:** `tools/build-modules.sh` against the sparse
+git tree, and against the unpacked package with the installed
+`/usr/share/mk` in place of the source's (a copy of the script with its
+git check taken out), built all modules with no warnings; `bthid`,
+`ng_bluetooth`, `ng_btsocket`, `ng_hci`, `ng_l2cap` and `ng_ubt` were
+identical, byte for byte, to those installed in `/boot/kernel.btupdate`
+(`ng_hci` `93f6b54c4f2c3d1d`). The installed `ubtbcmfw` is the stock one,
+so it differs. So on pkgbase, `FreeBSD-src-sys` alone is enough.
+
+#### K408. F11 part 1: get-source.sh (2026-12-30, Tested)
+`tools/get-source.sh` and `tools/source.sh`, as D404, with
+`tools/build-modules.sh` reading the choice from `obj/source` (or `BASE`)
+and checking the tree again before each build, and `build-debug.sh`
+passing its `BASE`. On the laptop: `/usr/src` refused, by git (at
+`06c2e9b7685b`, not the kernel's commit) and by pkg (`ng_ubt_intel.c`
+changed); `../freebsd-src-15.1` used, a clean git checkout at
+`3eb35a58c777`; `build-modules.sh` from it built all modules, no warnings,
+`ng_hci` `93f6b54c4f2c3d1d` as installed. The package route from the
+package fetched for K406 (`PKGFILE`) unpacked and checked the tree in
+13 s, and `build-modules.sh` from it built the same six modules as
+installed. `-n` printed the package plan with "download: 88 MiB" and the
+free space. `tools/tests/get-source-test.sh`, with no network (the git
+route from a local repository holding the kernel's commit, at the
+branch's head and behind it): 34 passed, 0 failed, in 2.5 minutes. Git
+trees at the right commit used, and refused at another commit, with a
+file changed or added, or without `share/mk`; a plain copy refused, and
+used with `-F` and a warning, `force=1` recorded; `-F` alone a usage
+error; a `DEST` the script did not make left alone; nothing asked off a
+terminal without `-y`; only `sys` and `share/mk` fetched; a second run
+fetching nothing; its own stale tree replaced, git and package; the
+package tree refused with a file changed or missing, a link changed or
+another version. Two faults found on the way and fixed: messages split
+over two lines ran their second half as a command, and git refused
+root's `/usr/src` ("dubious ownership"), now trusted for trees owned by
+root only. Only read: `build-debug.sh` (a kernel build). Not yet done:
+the real download on the laptop (F11's laptop steps).
 
 ## Decisions
 
@@ -6729,3 +6778,4 @@ for, and are proposals until the owner or a test changes them.
 | D234 | Tasks F10 and F11 agreed by the owner as written in docs/tasks.md, F10 first (2026-12-30) | Phase 2b | D233 |
 | D402 | F10 done, by the owner (2026-12-30): `ng_hci` reports `net.bluetooth.hci.btupdate` = 1, and `bth` and `bluetoothd` refuse to start without it, naming the module loaded (K397). On the laptop: started on `kernel.btupdate` with both devices working (K399, K401), refused on the normal kernel at boot and with `service bth onestart` (K400). That refusal comes at the new `ng_hci` check, before the `bthid` one the task names | Phase 2b | D233, D234 |
 | D404 | F11 part 1 rewritten at the owner's request (2026-12-30): `get-source.sh` uses, in order, a tree the user names (`-s`, refused when it fails or cannot be checked unless `-F`), `/usr/src` from pkgbase checked with `pkg check -s`, `/usr/src` as a clean git checkout at the kernel's commit, then downloads the smallest set that works, saying first what, how large and why, and asking. `build-modules.sh` accepts a tree checked by `pkg`, which widens D49. Proposed, to be agreed by the owner | Phase 2b | D49, D233, D234, K403 |
+| D405 | F11 part 1 as rewritten (D404) agreed by the owner (2026-12-30) | Phase 2b | D404 |

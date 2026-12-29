@@ -32,11 +32,12 @@
 #
 # usage: tools/build-modules.sh
 #
-# The base is a clean checkout of the exact commit the running kernel was
-# built from (uname -v), by default ../freebsd-src-15.1 beside this
-# repository; set BASE to use another.  The build stops if the commit
-# differs or the checkout has changes.  /usr/src is not used: its contents
-# cannot be identified reliably (docs/log.md D49).
+# The base is exactly the source the running kernel was built from,
+# unchanged: the tree tools/get-source.sh chose (obj/source), or BASE if
+# it is set.  It is checked before each build by tools/source.sh: a git
+# checkout at the kernel's commit with no changes, or the source from the
+# kernel's own pkgbase package with no file changed (docs/log.md D49,
+# D404).  The build stops if it fails, unless get-source.sh -F chose it.
 #
 # The modules are compiled in a tree of links that is BASE everywhere
 # except the directories and files this repository holds, which point at
@@ -52,7 +53,7 @@ set -eu
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SRC=$REPO/freebsd
 OBJ=$REPO/obj
-BASE=${BASE:-$(cd "$REPO/.." && pwd)/freebsd-src-15.1}
+. "$REPO/tools/source.sh"
 TREE=$OBJ/ktree
 LOG=$OBJ/build.log
 
@@ -77,22 +78,25 @@ die() {
 
 check_base() {
 	[ "$(id -u)" -ne 0 ] || die "do not run as root"
+	force=0
+	if [ -z "${BASE:-}" ]; then
+		[ -f "$OBJ/source" ] ||
+		    die "no source chosen: run tools/get-source.sh (or set BASE)"
+		BASE=$(sed -n 's/^dir=//p' "$OBJ/source")
+		force=$(sed -n 's/^force=//p' "$OBJ/source")
+	fi
 	[ -f "$BASE/sys/conf/kmod.mk" ] ||
-	    die "no FreeBSD source in $BASE (set BASE)"
-
-	# uname -v names the commit as "...-nNNNNNN-<12 hex digits> ..."
-	kern=$(uname -v | sed -n 's/.*-n[0-9]*-\([0-9a-f]\{12\}\).*/\1/p')
-	[ -n "$kern" ] ||
-	    die "cannot find a commit in uname -v: $(uname -v)"
-	head=$(git -C "$BASE" rev-parse HEAD) ||
-	    die "$BASE is not a git checkout"
-	case "$head" in
-	"$kern"*) ;;
-	*)	die "$BASE is at ${head%"${head#????????????}"}," \
-		    "but the running kernel was built from $kern" ;;
-	esac
-	[ -z "$(git -C "$BASE" status --porcelain)" ] ||
-	    die "$BASE has changes; it must be a clean checkout"
+	    die "no FreeBSD source in $BASE (run tools/get-source.sh)"
+	if src_check "$BASE"; then
+		MK=$SRC_MK
+		return
+	fi
+	[ "$force" = 1 ] || die "$BASE: $SRC_WHY (see tools/get-source.sh)"
+	echo "build-modules: WARNING: $BASE fails the checks, used because" \
+	    "of get-source.sh -F: $SRC_WHY" >&2
+	SRC_DESC="unchecked, chosen with -F"
+	MK=$BASE/share/mk
+	[ -f "$MK/bsd.kmod.mk" ] || MK=/usr/share/mk
 }
 
 # Make $TREE/$1 a real directory holding links to everything in BASE/$1,
@@ -150,7 +154,7 @@ build() {
 	for m in $MODULES; do
 		for target in obj all; do
 			env MAKEOBJDIRPREFIX="$OBJ/build" make -C "$TREE/$m" \
-			    -m "$BASE/share/mk" -j "$(sysctl -n hw.ncpu)" \
+			    -m "$MK" -j "$(sysctl -n hw.ncpu)" \
 			    SRCTOP="$TREE" SYSDIR="$TREE/sys" \
 			    __MPATH="$mpath" "$target" >> "$LOG" 2>&1 ||
 			    die "make $target in $m failed: see $LOG"
@@ -185,7 +189,7 @@ check_clean() {
 check_base
 mkdir -p "$OBJ"
 : > "$LOG"
-echo "base:   $BASE at $(git -C "$BASE" rev-parse --short=12 HEAD)" | tee -a "$LOG"
+echo "base:   $BASE, $SRC_DESC; share/mk $MK" | tee -a "$LOG"
 echo "source: $SRC at $(git -C "$REPO" rev-parse --short=12 HEAD)" | tee -a "$LOG"
 touch "$OBJ/build-start"
 make_tree

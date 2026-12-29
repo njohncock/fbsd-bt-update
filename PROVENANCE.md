@@ -91,6 +91,7 @@ Original code and changes in this repository are BSD-2-Clause
 | S20 | AV/C Panel Subunit Specification | Version 1.1, TA Document 2001001, 2001-05-08, 159 pages, file `AVC Panel Subunit, Version 1.1, Document No 2001001.pdf`, SHA-256 `3de69b14f4216f49ec7cd3be7e63526ef0e604c930c8c1ec27f87993b068166b`, from bluetooth.com/specifications. AVRCP's reference [2] (S17) | © 1394 Trade Association, all rights reserved; admitted by D162, used as rule 12 says | The PASS THROUGH command and its operation_ids, task G4 |
 | S21 | Battery Service (BAS) | v1.1, revision date 2022-12-20, 30 pages, file `BAS_v1.1.pdf`, SHA-256 `8d7a2a01ae2342349f5b66da8d187b70031c877f791a46d0e371d711faf9db41`. Takes characteristic formats from the GSS (S22) | © Bluetooth SIG | The battery level, task F6a |
 | S22 | GATT Specification Supplement (GSS) | version date 2026-12-18, 207 pages, file `GATT_Specification_Supplement.pdf`, SHA-256 `5207f366e7d77298cb0caedeb87784898c14f6e30bcdcf8b35daf8acc0d33408`. Characteristic formats; BAS's reference [3] | © Bluetooth SIG | Battery Level's format (3.30), task F6a |
+| S23 | `pkg(8)` manual pages: `pkg-fetch(8)`, `pkg-rquery(8)`, `pkg-query(8)`, `pkg-check(8)` | pkg 2.9.2, as installed on the test laptop | BSD-2-Clause (`pkg query %L pkg`) | Options and query fields used by `tools/get-source.sh` and `tools/source.sh` (F11) |
 
 ### 3.1 Hardware tests
 
@@ -1990,3 +1991,23 @@ resolve, for Enable on it logs the warning of K389, and in both the
 accept list is then marked as given, so the same list is not written
 again. What was pending at 11:25:01 is not known from reading; no HCI
 trace was taken.
+
+#### K407. pkg's package files, as get-source.sh uses them (2026-12-30, Read and Tested)
+Read in S23: `pkg-rquery(8)` gives a package's installed size (`%s`, `b`
+for bytes, `h` for human-readable) and no field for the download size;
+`pkg-fetch(8)` takes `-U` (no catalogue update), `-y` (assume yes) and
+`-o` (where to put the files). Tested on the laptop, as an ordinary user:
+`pkg fetch` with nothing on standard input prints "N MiB to be
+downloaded", asks, and fetches nothing; with `-y` it fetched
+`FreeBSD-src-sys-15.1p8` into `-o`'s `Hashed/` folder, and pkg offered no
+older version than the newest. `pkg query -F file` reads a package file
+that is not installed. In a package's file list (`%Fp %Fs`, and
+`+MANIFEST` in the file) each sum is `1$` and a SHA-256 in hex: of the
+file's contents for a regular file, and of the link's target text for a
+symbolic link. All 33,186 regular files and 62 links of
+`FreeBSD-src-sys-15.1p8` matched by that rule, unpacked with `tar`. The sum
+`FreeBSD-kernel-generic-15.1p8` records for `/boot/kernel/kernel` is the
+running kernel's (`d54a8a06eb4f4793`), and that file holds the running
+kernel's `uname -v` string. `pkg check -s` exits 1 when a file differs and
+0 when none does.
+

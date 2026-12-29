@@ -312,10 +312,15 @@ Only one Bluetooth stack runs at a time: this one, or the base system's
 `/etc/rc.d/bluetooth`, which `devd(8)` runs when the adapter appears. It
 has no switch of its own in `rc.conf`.
 
-**To build it,** as an ordinary user, in this repository, with the
-FreeBSD source beside it as `../freebsd-src-15.1`:
+**To build it,** as an ordinary user, in this repository.
+`tools/get-source.sh` finds the FreeBSD source of the running kernel, or
+fetches it after saying how large it is and asking; the comment at the
+top of the script says where it looks. The `-m` path below is for a git
+checkout beside this repository as `../freebsd-src-15.1`, until
+`tools/build.sh` (task F11) takes these steps over:
 
 ```sh
+tools/get-source.sh       # once, and again after a FreeBSD update
 tools/build-modules.sh    # the kernel modules, see docs/testing.md
 for d in bluetoothd btctl; do
 	env MAKEOBJDIRPREFIX=$PWD/obj/prog make \

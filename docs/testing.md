@@ -94,10 +94,11 @@ Done on 2026-12-23, and it worked (K64).
 
 1. Save work and close programs.
 2. Build as an ordinary user with `tools/build-modules.sh`. It builds against
-   a clean copy of the exact commit the running kernel was built from, by
-   default `../freebsd-src-15.1`, and stops if the commit differs or the copy
-   has changes. Not against `/usr/src`, whose contents cannot be identified
-   reliably (D49).
+   exactly the source the running kernel was built from, unchanged: the
+   tree `tools/get-source.sh` chose, here `../freebsd-src-15.1`, checked
+   again before each build (a git checkout at the kernel's commit with no
+   changes, or the kernel's own pkgbase source package with no file
+   changed; D49, D404). This laptop's `/usr/src` fails both (K403).
 3. Replace only the modules under test in `/boot/kernel.btupdate`. Do not
    refresh it from `/boot/kernel` any more: since K174 that holds the stock
    `ng_ubt`, which does not attach the AX201; `kernel.btupdate` holds ours

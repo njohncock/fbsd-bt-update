@@ -33,7 +33,7 @@ die() {
     die "$BASE has changes; it must be a clean copy"
 
 # The tree with bthid grafted in, and the normal modules, come first.
-"$REPO/tools/build-modules.sh" > /dev/null
+BASE="$BASE" "$REPO/tools/build-modules.sh" > /dev/null
 
 rm -rf "$DBG"
 mkdir -p "$DBG"
