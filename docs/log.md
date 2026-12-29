@@ -6354,6 +6354,27 @@ key is pressed and the mouse works. The race cannot be caused at will: a
 run without the "waits" line shows only that nothing broke. To go back:
 the old `bluetoothd` from `/var/backups/bth`, and `service bth restart`.
 
+#### K395. F5c on the laptop (2026-12-29, Tested)
+As K394. Installed as root, `bluetoothd` `48006e1abbbd170e` replacing
+`fad4560bf46afe4f`, `bth` restarted at 11:49:17: "address resolution on for
+1 device", the mouse usable 335 ms after its link came up; the K580 woken,
+both work, the owner said. Three runs with the K580 left alone:
+(1) `btctl disconnect`, then `btctl connect` at 11:52:28: "address
+resolution waits: the adapter is busy connecting" at 11:52:29, `unreachable`
+at 11:53:28, "address resolution on for 1 device" at 11:53:29. (2) `btctl
+connect` alone, the K580 already on the reconnect list: no line, as after
+K389's case e. (3) As (1): "waits" at 11:55:07, on at 11:56:06, as the
+connect gave up. Afterwards the K580 reconnected by itself at a key press
+and both devices work, the owner said.
+
+So the trigger is a `btctl connect` that puts a device back on the
+reconnect list: the list is set again while the kernel's direct LE Create
+Connection is pending, which auto-connect off does not cancel (K392), and
+the adapter refuses for the whole connect. It came every time, not as a
+rare race; K389's warning at the end of the connect, rather than its start,
+is not explained. Before F5c, resolution was left off after the 1 s of
+retries; now it is on within about a second of the connect ending.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
