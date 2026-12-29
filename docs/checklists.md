@@ -111,8 +111,9 @@ This may be done before or after the mouse, but before Phase 2b ends.
   *K257 (D143). The key stopped repeating about 2 s after the keyboard was switched off; the mouse's drag ended the same way.*
 - [x] Both survive laptop suspend and resume.
   *K248, K250, K251 (D139). On 15.1 with the `/etc/rc.resume` line of D138; long runs stay with Phase 3.*
-- [ ] The mouse stays smooth while another device is slow to answer, out of
+- [x] The mouse stays smooth while another device is slow to answer, out of
       range, or being read by a program.
+  *K389, K391 (D227): the mouse's gaps measured with `tools/mouse-gaps.py` while the K580 was read in a loop, woken, switched off and called, during scanning, and while the UE BOOM 2 was called and played to. No report lost, no hitch felt; one gap of 192.6 ms in one of four scanning runs, unexplained. The phone not tested.*
 - [ ] Pulling out a USB adapter in use, and putting it back, needs no restart
       (needs a second adapter).
 - [x] Waking does not read the GATT layout again.
