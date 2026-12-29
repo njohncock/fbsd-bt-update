@@ -6477,6 +6477,26 @@ The mouse reconnected by itself (`bthid0`, 09:12:49) and the K580 shortly
 after (`bthid1`, 09:12:59); the owner found both working. K398's four
 steps are done.
 
+#### K403. Where a source tree can come from (2026-12-30, Read)
+For F11 part 1, read on the laptop as an ordinary user, nothing changed.
+The laptop is a pkgbase system: `pkg which /boot/kernel/kernel` names
+`FreeBSD-kernel-generic-15.1p8`, and the `FreeBSD-base` repository
+(`base_release_1`) is enabled. The source comes in two packages, both
+installed here at 15.1p8: `FreeBSD-src-sys`, only `/usr/src/sys` (497 MiB
+installed), and `FreeBSD-src`, the rest of `/usr/src`, `share/mk` among it
+(896 MiB). Packages that did not change keep older versions (`FreeBSD-acct`
+is 15.1p4). `pkg check -s FreeBSD-src-sys FreeBSD-src` reports one checksum
+mismatch, `sys/netgraph/bluetooth/drivers/ubt/ng_ubt_intel.c`, `fbsd-ble`'s
+AX201 fix (CLAUDE.md), and nothing else, so a tree from packages can be
+checked for changes without git. `/usr/src` is also a git checkout at
+`3eb35a58c777`, the commit `uname -v` names. The installed `/usr/share/mk`
+lacks files that `/usr/src/share/mk` has, among them `kmod.opts.mk`,
+`bsd.sanitizer.mk` and the `local.*.mk` files; whether the module build
+needs them is not known. `pkg-rquery(8)` gives a package's installed size
+(`%s`) but no download size; `pkg install -n` runs as an ordinary user,
+and whether it states a download size was not seen, the package being
+installed already. git is installed here from ports, not the base system.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6708,3 +6728,4 @@ for, and are proposals until the owner or a test changes them.
 | D233 | Tasks F10 (a marker in this project's `ng_hci`, checked by `bth` and `bluetoothd`) and F11 (installing to try it: fetch the source, build, an install that makes the kernel folder, installs the Netgraph modules and makes the users, `ng_ubt`'s AX201 fix only on request, the main kernel only with `-K`, and a removal script) as written in docs/tasks.md. Proposed, to be agreed by the owner | Phase 2b | — |
 | D234 | Tasks F10 and F11 agreed by the owner as written in docs/tasks.md, F10 first (2026-12-30) | Phase 2b | D233 |
 | D402 | F10 done, by the owner (2026-12-30): `ng_hci` reports `net.bluetooth.hci.btupdate` = 1, and `bth` and `bluetoothd` refuse to start without it, naming the module loaded (K397). On the laptop: started on `kernel.btupdate` with both devices working (K399, K401), refused on the normal kernel at boot and with `service bth onestart` (K400). That refusal comes at the new `ng_hci` check, before the `bthid` one the task names | Phase 2b | D233, D234 |
+| D404 | F11 part 1 rewritten at the owner's request (2026-12-30): `get-source.sh` uses, in order, a tree the user names (`-s`, refused when it fails or cannot be checked unless `-F`), `/usr/src` from pkgbase checked with `pkg check -s`, `/usr/src` as a clean git checkout at the kernel's commit, then downloads the smallest set that works, saying first what, how large and why, and asking. `build-modules.sh` accepts a tree checked by `pkg`, which widens D49. Proposed, to be agreed by the owner | Phase 2b | D49, D233, D234, K403 |
