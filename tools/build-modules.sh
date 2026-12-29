@@ -78,25 +78,8 @@ die() {
 
 check_base() {
 	[ "$(id -u)" -ne 0 ] || die "do not run as root"
-	force=0
-	if [ -z "${BASE:-}" ]; then
-		[ -f "$OBJ/source" ] ||
-		    die "no source chosen: run tools/get-source.sh (or set BASE)"
-		BASE=$(sed -n 's/^dir=//p' "$OBJ/source")
-		force=$(sed -n 's/^force=//p' "$OBJ/source")
-	fi
-	[ -f "$BASE/sys/conf/kmod.mk" ] ||
-	    die "no FreeBSD source in $BASE (run tools/get-source.sh)"
-	if src_check "$BASE"; then
-		MK=$SRC_MK
-		return
-	fi
-	[ "$force" = 1 ] || die "$BASE: $SRC_WHY (see tools/get-source.sh)"
-	echo "build-modules: WARNING: $BASE fails the checks, used because" \
-	    "of get-source.sh -F: $SRC_WHY" >&2
-	SRC_DESC="unchecked, chosen with -F"
-	MK=$BASE/share/mk
-	[ -f "$MK/bsd.kmod.mk" ] || MK=/usr/share/mk
+	src_chosen "$OBJ/source" || die "$SRC_WHY (see tools/get-source.sh)"
+	[ -z "$SRC_WARN" ] || echo "build-modules: WARNING: $SRC_WARN" >&2
 }
 
 # Make $TREE/$1 a real directory holding links to everything in BASE/$1,

@@ -6546,6 +6546,47 @@ root's `/usr/src` ("dubious ownership"), now trusted for trees owned by
 root only. Only read: `build-debug.sh` (a kernel build). Not yet done:
 the real download on the laptop (F11's laptop steps).
 
+#### K409. The programs need the source's share/mk (2026-12-30, Tested)
+For F11 part 2, as an ordinary user. `bluetoothd` and `btctl` built with
+`-m /usr/share/mk` stop at once: "Could not find src.opts.mk", then
+`MK_CASPER` undefined; `src.opts.mk` is in `/usr/src/share/mk` only. With
+the source's `share/mk` (`../freebsd-src-15.1`) both built, no warnings,
+identical to the installed ones (`bluetoothd` `c4b696b61b660fbd`, `btctl`
+`7a90726ef47684db`). Ways to get `share/mk`: a sparse git fetch of
+`share/mk` alone at the kernel's commit, 16 MiB of git objects (the
+commit's trees and the top-level files come with it) and 0.7 MiB of
+files; the package `FreeBSD-src-15.1p8`, all the userland source, a
+127 MiB download (`pkg fetch`, nothing confirmed); or `/usr/src/share/mk`
+when `FreeBSD-src` is installed: here `pkg check -s FreeBSD-src` passes,
+in 5 s. `/var/cache/pkg` holds the `FreeBSD-src` packages pkg has
+installed, 15.1p8 among them.
+
+#### K410. F11 parts 1 and 2: share/mk, and build.sh (2026-12-30, Tested)
+`get-source.sh` (D406) now finds or fetches the programs' `share/mk` as
+well as the kernel source, and keeps a part of its own folder that still
+matches when another part is replaced; `obj/source` records both, and
+`tools/source.sh`'s `src_chosen` checks them (the modules' build does not
+depend on the programs' `share/mk`). `tools/build.sh` runs
+`get-source.sh`, `build-modules.sh` and the two programs. On the laptop:
+`build.sh` chose `../freebsd-src-15.1` for both and built everything in
+7 s, no warnings, each module and program identical to the installed
+ones. From a scratch folder made only from packages (`FreeBSD-src-sys`
+from K406 and `FreeBSD-src` read from `/var/cache/pkg`, `/usr/src` hidden
+with `USRSRC`), with `obj/prog` removed first, `build.sh` again built
+every module and both programs identical to those installed, the modules
+with `/usr/share/mk` and the programs with the unpacked `share/mk`.
+`tools/tests/get-source-test.sh`, no network: 51 passed, 0 failed, in
+about 3.5 minutes; new cases: `/usr/src/share/mk` accepted here from
+`FreeBSD-src`; the kernel source by package with `share/mk` by git
+(16 MiB said), recorded in `.mk`, found again with nothing to download;
+both by package, with the hint that git would make `share/mk` 16 MiB,
+only `share/mk` kept; a changed `share/mk` file refused by the programs'
+check and not by the modules'; a stale kernel source replaced with
+`share/mk` kept and not fetched again. A fault found by the tests and
+fixed: with no folder there yet, an empty path matched an empty one, so
+the script tried to keep parts of a folder that did not exist. Not yet
+done: a real download through the script; F11 parts 3 to 5.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6779,3 +6820,4 @@ for, and are proposals until the owner or a test changes them.
 | D402 | F10 done, by the owner (2026-12-30): `ng_hci` reports `net.bluetooth.hci.btupdate` = 1, and `bth` and `bluetoothd` refuse to start without it, naming the module loaded (K397). On the laptop: started on `kernel.btupdate` with both devices working (K399, K401), refused on the normal kernel at boot and with `service bth onestart` (K400). That refusal comes at the new `ng_hci` check, before the `bthid` one the task names | Phase 2b | D233, D234 |
 | D404 | F11 part 1 rewritten at the owner's request (2026-12-30): `get-source.sh` uses, in order, a tree the user names (`-s`, refused when it fails or cannot be checked unless `-F`), `/usr/src` from pkgbase checked with `pkg check -s`, `/usr/src` as a clean git checkout at the kernel's commit, then downloads the smallest set that works, saying first what, how large and why, and asking. `build-modules.sh` accepts a tree checked by `pkg`, which widens D49. Proposed, to be agreed by the owner | Phase 2b | D49, D233, D234, K403 |
 | D405 | F11 part 1 as rewritten (D404) agreed by the owner (2026-12-30) | Phase 2b | D404 |
+| D406 | The programs' `share/mk` is found or fetched by `get-source.sh` too, the smallest way first (git 16 MiB, else the package `FreeBSD-src`, 127 MiB, keeping only `share/mk`); from packages, the same release at any patch level is accepted. Agreed by the owner (2026-12-30) | Phase 2b | D404, K409 |

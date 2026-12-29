@@ -312,25 +312,20 @@ Only one Bluetooth stack runs at a time: this one, or the base system's
 `/etc/rc.d/bluetooth`, which `devd(8)` runs when the adapter appears. It
 has no switch of its own in `rc.conf`.
 
-**To build it,** as an ordinary user, in this repository.
-`tools/get-source.sh` finds the FreeBSD source of the running kernel, or
-fetches it after saying how large it is and asking; the comment at the
-top of the script says where it looks. The `-m` path below is for a git
-checkout beside this repository as `../freebsd-src-15.1`, until
-`tools/build.sh` (task F11) takes these steps over:
+**To build it,** as an ordinary user, in this repository:
 
 ```sh
-tools/get-source.sh       # once, and again after a FreeBSD update
-tools/build-modules.sh    # the kernel modules, see docs/testing.md
-for d in bluetoothd btctl; do
-	env MAKEOBJDIRPREFIX=$PWD/obj/prog make \
-	    -m $PWD/../freebsd-src-15.1/share/mk \
-	    SRCTOP=$PWD/freebsd -C freebsd/usr.sbin/bluetooth/$d obj all
-done
+tools/build.sh
 ```
 
-The `-m` path is absolute: `make -C` changes directory first, and a
-relative one would then point nowhere (K256).
+It first runs `tools/get-source.sh`, which finds the FreeBSD source of
+the running kernel in `/usr/src` or beside this repository, or else
+downloads only what is missing, after saying how large it is and why and
+asking. `-s dir` names a source tree of your own, which must pass the same
+checks, and `-F` uses it even if it does not. The comment at the top of
+`get-source.sh` says where it looks. Then it builds the kernel modules
+(`tools/build-modules.sh`, see docs/testing.md) and `bluetoothd` and
+`btctl`, and stops at the first failure.
 
 `make` compares file times to the second, so a file changed in the same
 second as its object was built is not rebuilt. Only a script is that
