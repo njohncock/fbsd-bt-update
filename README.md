@@ -1,7 +1,8 @@
 # fbsd-bt-update
 
-An update to FreeBSD's Bluetooth system: one sandboxed daemon,
-`bluetoothd`, for pairing and connections over both Bluetooth Classic and
+This is a work in progress, personal learning project. An alternative to 
+FreeBSD's Bluetooth system: one sandboxed daemon,`bluetoothd`,
+for pairing and connections over both Bluetooth Classic and
 Bluetooth LE, and a small kernel bridge, `/dev/bthid`, that lets
 Bluetooth keyboards and mice use FreeBSD's own HID drivers. It builds on
 the existing Netgraph Bluetooth stack.
@@ -40,9 +41,17 @@ move into the base system ([ROADMAP.md](ROADMAP.md), section 4).
 - [docs/log.md](docs/log.md): test results, laptop runs and the project's
   decisions.
 
-It follows [`fbsd-ble`](https://github.com/njohncock/fbsd-ble), a proof of
-concept that made an LE mouse and keyboard work on FreeBSD 15.1.
+This project builds on FreeBSD's own Netgraph Bluetooth stack and adapts code from my other project
+[`fbsd-ble`](https://github.com/njohncock/fbsd-ble), a proof of concept for BLE.
 
-Original work is meant to be under the BSD-2-Clause licence, as FreeBSD's
-base system is. AI tools are used to write much of this project, under the
-rules in PROVENANCE.md.
+Its design was also inspired by other FreeBSD-related Bluetooth projects:
+[NextBSD](https://github.com/nextbsd/nextbsd-userland) (separate Classic and LE engines,
+and one record for each paired device),
+
+[`blued`](https://git.lysator.liu.se/kempe/blued) (a sandboxed Bluetooth daemon), and
+
+[`freebsd-bthid`](https://github.com/majintosh/freebsd-bthid) (passing Bluetooth input to
+FreeBSD's HID drivers). Details of where code or just ideas has been used is in [PROVENANCE.md](PROVENANCE.md).
+
+BSD-2-Clause licence. AI tools are used to write much of this project, see the
+rules in PROVENANCE.md for further info.
