@@ -6587,6 +6587,17 @@ fixed: with no folder there yet, an empty path matched an empty one, so
 the script tried to keep parts of a folder that did not exist. Not yet
 done: a real download through the script; F11 parts 3 to 5.
 
+#### K411. How the kernel files differ from main and from 15.1 (2026-12-30, Tested)
+For F12, as an ordinary user. `freebsd/sys/netgraph/bluetooth` against
+`../freebsd-src` at S1 (`eda7715f4ff0`): 19 files differ, about 1,330
+changed lines (`diff -ruN`, lines starting `+` or `-`); against
+`../freebsd-src-15.1` (S1a): 26 files, about 1,480 lines. Between S1 and
+S1a, `git diff --stat` gives 14 files changed in that folder (76
+insertions, 96 deletions). `sys/dev/hid/bthid.c`, `bthid.h` and
+`sys/modules/hid/bthid/Makefile` are in neither. The module Makefiles in
+`sys/modules/netgraph/bluetooth` are the same as both. No patch file is
+in the repository.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6821,3 +6832,4 @@ for, and are proposals until the owner or a test changes them.
 | D404 | F11 part 1 rewritten at the owner's request (2026-12-30): `get-source.sh` uses, in order, a tree the user names (`-s`, refused when it fails or cannot be checked unless `-F`), `/usr/src` from pkgbase checked with `pkg check -s`, `/usr/src` as a clean git checkout at the kernel's commit, then downloads the smallest set that works, saying first what, how large and why, and asking. `build-modules.sh` accepts a tree checked by `pkg`, which widens D49. Proposed, to be agreed by the owner | Phase 2b | D49, D233, D234, K403 |
 | D405 | F11 part 1 as rewritten (D404) agreed by the owner (2026-12-30) | Phase 2b | D404 |
 | D406 | The programs' `share/mk` is found or fetched by `get-source.sh` too, the smallest way first (git 16 MiB, else the package `FreeBSD-src`, 127 MiB, keeping only `share/mk`); from packages, the same release at any patch level is accepted. Agreed by the owner (2026-12-30) | Phase 2b | D404, K409 |
+| D407 | Task F12 (patch files for patching by hand: `tools/make-patches.sh`, a patch against S1 and one against the running release, and "Patching by hand" in README.md) as written in docs/tasks.md. Proposed, to be agreed by the owner | Phase 2b | K411 |
