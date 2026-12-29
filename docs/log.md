@@ -6452,6 +6452,19 @@ reconnected by itself (`bthid0`, 09:01:42) and the K580 at a key press
 (`bthid1`, 09:03:45); the owner found both working. Steps 3 and 4, the
 normal kernel, are next.
 
+#### K400. F10 on the laptop: step 3 (2026-12-30, Tested)
+K398's step 3. After a warm restart into the normal kernel, checked as an
+ordinary user: the running kernel is `/boot/kernel/kernel`, `ng_hci` was
+loaded from `/boot/kernel/ng_hci.ko`, and `net.bluetooth.hci.btupdate` is
+an unknown oid. At boot `bth` refused, logged by `/etc/rc` at 09:06:50:
+"/boot/kernel/ng_hci.ko is the base system's ng_hci, not this project's:
+start the kernel that has this project's modules." No `bluetoothd` ran, no
+pid file was written and no `bthid` device attached. The stock `ng_ubt`
+attached `ubt0` again after the warm restart, as in K244. Then, as root
+with the owner's agreement, `service bth onestart` printed the same
+message and exited 1, with nothing started. Step 4, the restart into
+`kernel.btupdate`, is next.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
