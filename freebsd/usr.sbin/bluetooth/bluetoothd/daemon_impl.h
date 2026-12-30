@@ -179,6 +179,7 @@ void	handle(struct daemon *d, const struct engine_event *ev);
 
 /* daemon_attach.c */
 void	cache_changed(struct daemon *d, struct dev *v);
+void	give_sdp_records(struct daemon *d);
 void	sdp_changed(struct daemon *d, struct dev *v,
 	    const struct engine_event *ev);
 void	classic_keys_now(struct daemon *d);
@@ -194,6 +195,7 @@ void	expire_found(struct daemon *d);
 void	link_down(struct daemon *d, struct dev *v);
 void	connect_done(struct daemon *d, const struct ereq *r, int error);
 void	classic_hid_up(struct daemon *d, struct dev *v);
+int	classic_connect_now(struct daemon *d, uint32_t req, struct dev *v);
 void	hid_ready(struct daemon *d, struct dev *v,
 	    const struct engine_event *ev);
 

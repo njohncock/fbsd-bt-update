@@ -486,8 +486,10 @@ done(struct daemon *d, const struct engine_event *ev)
 		/* LE goes on without it; classic.c has said why. */
 		d->classic_ready = ev->error == 0;
 		d->classic_starting = false;
-		if (d->classic_ready)
+		if (d->classic_ready) {
 			classic_keys_now(d);
+			give_sdp_records(d);	/* G7b part 4c */
+		}
 		if (d->reconnect_waits && ev->error != ECANCELED) {
 			d->reconnect_waits = false;
 			reconnect(d);

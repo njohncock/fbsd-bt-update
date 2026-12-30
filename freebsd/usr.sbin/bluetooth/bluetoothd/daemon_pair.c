@@ -204,6 +204,7 @@ pair_done(struct daemon *d, int error)
 {
 	enum daemon_warning w = DAEMON_W_NONE;
 	struct dev *v;
+	bool classic;
 
 	if (error == EPERM && d->p.refused)
 		error = ENEEDAUTH;	/* client.md: needs-confirmation */
@@ -230,10 +231,20 @@ pair_done(struct daemon *d, int error)
 	reply_warn(d, d->p.req, error, w);
 	if (error == 0 && d->p.classic)
 		classic_keys_now(d);
+	classic = d->p.classic;
 	explicit_bzero(&d->p, sizeof(d->p));
 	if (error == 0 && v != NULL) {
 		reconnect(d);
 		tell_device(d, v, false, DAEMON_W_NONE);
+		/*
+		 * A Classic peripheral (Class of Device major 0x05, as
+		 * daemon_class_word() reads it) is connected once now, while
+		 * it still listens; later it connects to us (G7b part 4c).
+		 */
+		if (classic && v->has_class &&
+		    ((v->class_of_device >> 8) & 0x1f) == 0x05 &&
+		    classic_connect_now(d, 0, v) != 0)
+			log_msg(LOG_WARNING, "not connected after pairing");
 	}
 }
 

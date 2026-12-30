@@ -139,6 +139,16 @@ struct fake {
 	uint8_t			classic_ask_data[1024];
 	size_t			classic_ask_len;
 	int			classic_ask_error;	/* returned */
+	/* G7b part 4c */
+	int			nclassic_connect;
+	uint32_t		classic_connect_req, classic_connect_dev;
+	uint8_t			classic_connect_addr[6];
+	int			nclassic_disconnect;
+	uint32_t		classic_disconnect_req, classic_disconnect_dev;
+	int			nclassic_sdp_set;
+	uint32_t		classic_sdp_set_dev;
+	size_t			classic_sdp_set_len;
+	struct engine_pnp	classic_sdp_set_pnp;
 	uint8_t			classic_key_addr[6];	/* the first */
 	uint8_t			classic_key[16];
 	/* GATT for clients (task F6b1): the layout a test sets */

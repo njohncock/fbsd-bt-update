@@ -7158,6 +7158,44 @@ outside kyua, removed). `kyua test` 390 of 391 (`sandbox_test:drop`
 skipped, root); the same under ASan and UBSan, no report. Nothing calls
 `classic_connect()` yet (part 4c). Only compiled and unit-tested.
 
+#### K463. G7b part 4c: the wiring (2026-12-30, Tested, simulated)
+As agreed in the session. In the daemon: `connect` for a paired Classic
+device goes to `classic_connect()` (new `classic_connect_now()`), not LE;
+the engine's EISCONN is `ok`, EACCES `rejected` (EAUTH), ENOENT (no HID
+record) `failed` with a log line, the others as LE's (`unreachable`).
+`disconnect` for one calls `classic_disconnect()` and replies at once; no
+reconnect list. `forget` drops the engine's record (`classic_sdp_set()`
+with length 0, new) and ends its connection. After a Classic pairing, a
+device whose Class of Device has major class 0x05 (Peripheral, as
+`daemon_class_word()` already reads it) is connected once with no client
+waiting (req 0; a failure is logged); others, such as the speaker, are
+not. Once the Classic engine is set up, each paired Classic device's
+`<id>.sdp` is given to it, with the device file's vendor numbers
+(`give_sdp_records()`). In the engine: a record given back is marked not
+read in this run; a connection made from one reads it again once, after
+ENGINE_CONNECTED, on the still open `sdp` channel (D456); ENGINE_SDP
+follows and the daemon saves it; if the connection is up the daemon
+calls `classic_hid_up()` again, and `hid_attach_map()` makes the input
+device anew only if the descriptor changed. A reading again that fails
+(the channel closed, 10 s of silence) leaves the connection; one cut by
+the connection ending gives ENGINE_SDP (ENOTCONN) before
+ENGINE_DISCONNECTED. `cconn_timeout()` rewritten to fold every deadline a
+connection has (a question and a reading at once). docs/client.md says
+how `connect` and `disconnect` work for Classic HID, and that the
+DualSense, which is not normally connectable, answers only in pairing
+mode until G7c. Built as an ordinary user, no compiler warnings. In
+`classic_test`: `connect_held` now checks the reading again and that the
+next connection reads nothing; new `reread` (channel closed, silence,
+a changed record kept, a record dropped, disconnected while reading).
+In `daemon_test`: new `classic_connect_wiring` (a gamepad connected after
+pairing, not on LE; connect's four answers; disconnect; forget dropping
+the record), `classic_sdp_given` (given at start with the vendor
+numbers; the same record read again keeps the input device, a changed
+one makes it anew); `classic_pair_saved` now checks the speaker is not
+connected. `kyua test` 393 of 394 (`sandbox_test:drop` skipped, root);
+the same under ASan and UBSan, no report. Only compiled and
+unit-tested.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

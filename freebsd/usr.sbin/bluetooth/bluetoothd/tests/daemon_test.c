@@ -3896,6 +3896,8 @@ ATF_TC_BODY(refreshing, tc)
 
 /* --- The Classic engine beside it (task G2a) --- */
 
+static uint32_t found_class = 0x240404;	/* K276's speaker */
+
 static struct engine_event *
 mk_classic(uint8_t b, const char *name)
 {
@@ -3903,7 +3905,7 @@ mk_classic(uint8_t b, const char *name)
 
 	f->found.classic = true;
 	f->found.has_class = true;
-	f->found.class_of_device = 0x240404;	/* K276's speaker */
+	f->found.class_of_device = found_class;
 	f->found.addr_type = ENGINE_ADDR_PUBLIC;
 	f->found.addr[0] = b;
 	f->found.rssi = -60;
@@ -4169,6 +4171,172 @@ ev_link_key(uint32_t req, uint8_t fill, uint8_t type)
 	fake_event(e);
 }
 
+/* The reply to req among the events told, others passed over. */
+static void
+reply_among(uint32_t req, int error)
+{
+	while (iE < nE && E[iE].kind != DAEMON_REPLY)
+		iE++;
+	check_reply(req, error);
+}
+
+/* A Classic device paired: agreement, its link key, done. */
+static void
+classic_paired(uint32_t req, const uint8_t *id)
+{
+	struct engine_event *g;
+
+	ATF_CHECK_EQ(0, daemon_pair(D, req, id, true, true));
+	g = mk(ENGINE_NEEDS_AGREEMENT, fake.classic_pair_dev);
+	g->req = fake.classic_pair_req;
+	fake_event(g);
+	run();
+	ev_link_key(fake.classic_pair_req, 0x5a, 0x07);
+	ev_done(fake.classic_pair_req, 0);
+	run();
+	check_reply(req, 0);
+}
+
+/*
+ * Task G7b part 4c: a Classic peripheral connected once after pairing,
+ * with nobody answered; connect, disconnect and forget go to the Classic
+ * engine; its errors answered as LE's are (EISCONN ok, EACCES
+ * "rejected", ENOENT "failed", ETIMEDOUT "unreachable").
+ */
+ATF_TC_WITHOUT_HEAD(classic_connect_wiring);
+ATF_TC_BODY(classic_connect_wiring, tc)
+{
+	uint8_t id[DAEMON_ID_SIZE];
+	uint32_t n;
+
+	found_class = 0x002508;		/* Peripheral, gamepad (major 0x05) */
+	classic_found(0x55, id);
+	found_class = 0x240404;
+	classic_paired(30, id);
+	ATF_REQUIRE_EQ(1, fake.nclassic_connect);
+	n = fake.classic_connect_dev;
+	ATF_CHECK_EQ(fake.classic_pair_dev, n);
+	ATF_CHECK_EQ(0x55, fake.classic_connect_addr[0]);
+	ATF_CHECK_EQ(0, fake.nconnect);		/* not LE */
+	ev_done(fake.classic_connect_req, ETIMEDOUT);
+	run();
+	iE = nE;			/* no reply: nobody asked */
+	/* btctl connect */
+	ATF_CHECK_EQ(0, daemon_connect(D, 40, id));
+	ATF_REQUIRE_EQ(2, fake.nclassic_connect);
+	ev_done(fake.classic_connect_req, EISCONN);
+	run();
+	reply_among(40, 0);
+	iE = nE;
+	ATF_CHECK_EQ(0, daemon_connect(D, 41, id));
+	ev_done(fake.classic_connect_req, EACCES);
+	run();
+	reply_among(41, EAUTH);
+	iE = nE;
+	ATF_CHECK_EQ(0, daemon_connect(D, 42, id));
+	ev_done(fake.classic_connect_req, ENOENT);
+	run();
+	reply_among(42, EOPNOTSUPP);
+	iE = nE;
+	ATF_CHECK_EQ(0, daemon_connect(D, 43, id));
+	ev_done(fake.classic_connect_req, ETIMEDOUT);
+	run();
+	reply_among(43, ENOTCONN);
+	iE = nE;
+	ATF_CHECK_EQ(0, fake.nconnect);
+	/* btctl disconnect */
+	ATF_CHECK_EQ(0, daemon_disconnect(D, 44, id));
+	run();
+	reply_among(44, 0);
+	ATF_REQUIRE_EQ(1, fake.nclassic_disconnect);
+	ATF_CHECK_EQ(n, fake.classic_disconnect_dev);
+	ev_done(fake.classic_disconnect_req, ENOTCONN);
+	run();
+	iE = nE;
+	/* btctl forget: the record dropped, the link ended */
+	ATF_CHECK_EQ(0, daemon_forget(D, 45, id));
+	run();
+	reply_among(45, 0);
+	ATF_CHECK_EQ(2, fake.nclassic_disconnect);
+	ATF_REQUIRE(fake.nclassic_sdp_set > 0);
+	ATF_CHECK_EQ(n, fake.classic_sdp_set_dev);
+	ATF_CHECK_EQ(0, fake.classic_sdp_set_len);
+	stop();
+}
+
+/*
+ * Task G7b part 4c: the saved records given to the Classic engine once
+ * set up, with the device file's vendor numbers; read again while
+ * connected, the input device made anew only if its descriptor changed.
+ */
+ATF_TC_WITHOUT_HEAD(classic_sdp_given);
+ATF_TC_BODY(classic_sdp_given, tc)
+{
+	static uint8_t map[40], buf[SDP_SAVED_MAX];
+	struct device_store_device a;
+	struct sdp_hid h;
+	size_t len, i;
+	int fd;
+
+	for (i = 0; i + 2 <= sizeof(map); i += 2) {
+		map[i] = 0x05;
+		map[i + 1] = 0x01;
+	}
+	memset(&h, 0, sizeof(h));
+	h.control_psm = 0x0011;
+	h.interrupt_psm = 0x0013;
+	h.virtual_cable = h.reconnect_initiate = h.battery_power = -1;
+	h.normally_connectable = h.boot_device = -1;
+	h.descriptor = map;
+	h.descriptor_len = sizeof(map);
+	len = sdp_hid_save(&h, buf, sizeof(buf));
+	ATF_REQUIRE(len > 0);
+	mkrec(&a, 0xd1, false, false, "DualSense");
+	a.transport = DEVICE_STORE_CLASSIC;
+	a.addr_type = DEVICE_STORE_ADDR_PUBLIC;
+	a.addr[5] = 0x00;
+	a.link.have = 1;
+	memset(a.link.key, 0x5a, sizeof(a.link.key));
+	a.have_hid = 1;
+	a.hid_vendor = 0x054c;
+	a.hid_product = 0x0ce6;
+	a.hid_version = 0x0100;
+	preload(&a);
+	ATF_REQUIRE((fd = open(DIR_NAME, O_RDONLY | O_DIRECTORY)) >= 0);
+	ATF_REQUIRE_EQ(0, device_store_sdp_save(fd, a.id, buf, len));
+	close(fd);
+	start();
+	ATF_REQUIRE_EQ(1, fake.nclassic_sdp_set);
+	ATF_CHECK_EQ(1, fake.classic_sdp_set_dev);
+	ATF_CHECK_EQ(len, fake.classic_sdp_set_len);
+	ATF_CHECK(fake.classic_sdp_set_pnp.present);
+	ATF_CHECK_EQ(2, fake.classic_sdp_set_pnp.source);
+	ATF_CHECK_EQ(0x054c, fake.classic_sdp_set_pnp.vendor);
+	ATF_CHECK_EQ(0x0ce6, fake.classic_sdp_set_pnp.product);
+	/* Connected from it */
+	memcpy(fake.classic_sdp, buf, len);
+	fake.classic_sdp_len = len;
+	fake.classic_pnp = fake.classic_sdp_set_pnp;
+	ev(ENGINE_CONNECTED, 1);
+	run();
+	ATF_REQUIRE_EQ(1, ncreate);
+	fb_record(&FB[0], BTHID_OP_READY, 0, 0, NULL, 0);
+	run();
+	/* Read again, the same: the input device kept */
+	ev(ENGINE_SDP, 1);
+	run();
+	ATF_CHECK_EQ(1, ncreate);
+	/* Read again, changed: made anew */
+	map[0] = 0x06;
+	len = sdp_hid_save(&h, buf, sizeof(buf));
+	memcpy(fake.classic_sdp, buf, len);
+	fake.classic_sdp_len = len;
+	ev(ENGINE_SDP, 1);
+	run();
+	ATF_CHECK_EQ(2, ncreate);
+	stop();
+}
+
 /* Agreement, the link key saved, given to the engine; paired. */
 ATF_TC_WITHOUT_HEAD(classic_pair_saved);
 ATF_TC_BODY(classic_pair_saved, tc)
@@ -4205,6 +4373,7 @@ ATF_TC_BODY(classic_pair_saved, tc)
 	ATF_CHECK(r.link.sc);			/* from P-256 */
 	ATF_CHECK(!r.ltk.have);
 	ATF_CHECK_STREQ("headset", r.kind);
+	ATF_CHECK_EQ(0, fake.nclassic_connect);	/* not a peripheral */
 	/* Given to the engine for its Link Key Requests. */
 	ATF_CHECK_EQ(2, fake.nclassic_keys);
 	ATF_CHECK_EQ(1, (int)fake.classic_nkeys);
@@ -4520,6 +4689,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, gatt_cache);
 	ATF_TP_ADD_TC(tp, classic_sdp);
 	ATF_TP_ADD_TC(tp, classic_hid);
+	ATF_TP_ADD_TC(tp, classic_connect_wiring);
+	ATF_TP_ADD_TC(tp, classic_sdp_given);
 	ATF_TP_ADD_TC(tp, irk_passed);
 	ATF_TP_ADD_TC(tp, ready_time);
 	ATF_TP_ADD_TC(tp, adapter_waits);

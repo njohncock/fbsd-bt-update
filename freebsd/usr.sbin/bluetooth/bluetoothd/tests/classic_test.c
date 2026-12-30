@@ -2269,8 +2269,11 @@ ATF_TC_BODY(connect_sdp, tc)
 }
 
 /*
- * A record held, and the link encrypted before the sdp channel is up:
- * no SDP question, no ENGINE_SDP; the channels at once.
+ * A record given back, and the link encrypted before the sdp channel is
+ * up: no SDP question before the channels; then, once connected, the
+ * record read again in the background, once (part 4c, D456): ENGINE_SDP,
+ * the sdp channel closed, the record now read in this run, so the next
+ * connection reads nothing.
  */
 ATF_TC_WITHOUT_HEAD(connect_held);
 ATF_TC_BODY(connect_held, tc)
@@ -2305,7 +2308,150 @@ ATF_TC_BODY(connect_held, tc)
 	dev_ev(ENGINE_CONNECTED, 3, 0);
 	done_ev(7, 0);
 	no_more_events();
+	answer_records(c, 3);			/* again, in the background */
+	no_more_events();
+	ATF_CHECK_EQ(recv(FAR_SDP, b, sizeof(b), 0), 0);	/* closed */
+	/* Connected again: read in this run, so nothing asked */
+	ATF_CHECK_EQ(classic_disconnect(c, 8, 3), 0);
+	run2(c);
+	dev_ev(ENGINE_DISCONNECTED, 3, 0);
+	done_ev(8, 0);
+	ATF_REQUIRE_EQ(classic_connect(c, 9, 3, ds_addr), 0);
+	run2(c);
+	run2(c);
+	dev_ev(ENGINE_CONNECTED, 3, 0);
+	done_ev(9, 0);
+	no_more_events();
 	ATF_CHECK_EQ(recv(FAR_SDP, b, sizeof(b), 0), 0);	/* nothing */
+	classic_free(c);
+	l2_close();
+}
+
+/* Connected from a saved record, which is then read again: up first. */
+static uint16_t held_tid;	/* the HID request's TransactionID */
+
+static struct classic *
+held_up(uint32_t req, uint32_t dev)
+{
+	uint8_t saved[SDP_SAVED_MAX];
+	struct classic *c = conn_start();
+	struct sdp_hid h;
+	struct de d;
+	size_t len;
+	uint16_t tid;
+
+	ds_hid_lists(&d);
+	ATF_REQUIRE_EQ(sdp_read_hid(d.b, d.n, &h), 0);
+	len = sdp_hid_save(&h, saved, sizeof(saved));
+	ATF_REQUIRE_EQ(classic_sdp_set(c, dev, saved, len, NULL), 0);
+	secure_link(c, 0);
+	ATF_REQUIRE_EQ(classic_connect(c, req, dev, ds_addr), 0);
+	run2(c);
+	run2(c);
+	dev_ev(ENGINE_CONNECTED, dev, 0);
+	done_ev(req, 0);
+	no_more_events();
+	ATF_REQUIRE_EQ(sdp_req(&tid), 0x1124);	/* asked, not answered */
+	held_tid = tid;
+	return (c);
+}
+
+/*
+ * The reading again failing leaves the connection: the channel closed
+ * (ENOTCONN), silence (ETIMEDOUT in 10 s), a changed record kept; the
+ * connection ending during it (ENGINE_SDP, then ENGINE_DISCONNECTED); a
+ * record dropped is read anew.
+ */
+ATF_TC_WITHOUT_HEAD(reread);
+ATF_TC_BODY(reread, tc)
+{
+	struct classic *c;
+	struct engine_pnp pnp;
+	uint8_t saved[SDP_SAVED_MAX], b[8];
+	struct sdp_hid h;
+	struct de d;
+	uint16_t tid;
+	ssize_t len;
+
+	c = held_up(7, 3);
+	close(FAR_SDP);
+	FAR_SDP = -1;
+	run2(c);
+	sdp_ev(3, ENOTCONN);
+	no_more_events();
+	ATF_CHECK_EQ(classic_hid_send(c, 8, 3, (const uint8_t *)"\x01", 1),
+	    0);
+	run2(c);
+	done_ev(8, 0);				/* still connected */
+	classic_free(c);
+	l2_close();
+
+	c = held_up(7, 3);
+	now_ms += 9000;
+	run2(c);
+	no_more_events();
+	now_ms += 1000;
+	run2(c);
+	sdp_ev(3, ETIMEDOUT);
+	no_more_events();
+	ATF_CHECK_EQ(recv(FAR_SDP, b, sizeof(b), 0), 0);	/* closed */
+	classic_free(c);
+	l2_close();
+
+	/* Changed: a longer descriptor replaces the held one */
+	c = held_up(7, 3);
+	{
+		struct de x;
+		size_t all, r, l, y, t;
+		static uint8_t desc2[400];
+
+		memset(desc2, 0x05, sizeof(desc2));
+		x.n = 0;
+		all = de_open(&x, SEQ);
+		r = de_open(&x, SEQ);
+		U16(&x, 0x0004);
+		de_stack(&x, 0x0011);
+		U16(&x, 0x000d);
+		l = de_open(&x, SEQ);
+		de_stack(&x, 0x0013);
+		de_close(&x, l);
+		U16(&x, 0x0206);
+		l = de_open(&x, SEQ);
+		y = de_open(&x, SEQ);
+		U8(&x, 0x22);
+		t = de_open(&x, TEXT);
+		de_put(&x, desc2, sizeof(desc2));
+		de_close(&x, t);
+		de_close(&x, y);
+		de_close(&x, l);
+		de_close(&x, r);
+		de_close(&x, all);
+		sdp_rsp(c, held_tid, &x);
+	}
+	ATF_REQUIRE_EQ(sdp_req(&tid), 0x1200);
+	ds_pnp_lists(&d);
+	sdp_rsp(c, tid, &d);
+	sdp_ev(3, 0);
+	len = classic_sdp_get(c, 3, saved, sizeof(saved), &pnp);
+	ATF_REQUIRE(len > 0);
+	ATF_REQUIRE_EQ(sdp_hid_restore(saved, (size_t)len, &h), 0);
+	ATF_CHECK_EQ(h.descriptor_len, 400);
+	ATF_CHECK(pnp.present);
+	/* Dropped: read anew at the next connection */
+	ATF_CHECK_EQ(classic_sdp_set(c, 3, NULL, 0, NULL), 0);
+	ATF_CHECK_EQ(classic_sdp_get(c, 3, saved, sizeof(saved), &pnp), -1);
+	ATF_CHECK_EQ(errno, ENOENT);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+
+	c = held_up(7, 3);
+	ATF_CHECK_EQ(classic_disconnect(c, 8, 3), 0);
+	run2(c);
+	sdp_ev(3, ENOTCONN);
+	dev_ev(ENGINE_DISCONNECTED, 3, 0);
+	done_ev(8, 0);
+	no_more_events();
 	classic_free(c);
 	l2_close();
 }
@@ -2857,6 +3003,7 @@ ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, connect_sdp);
 	ATF_TP_ADD_TC(tp, connect_held);
+	ATF_TP_ADD_TC(tp, reread);
 	ATF_TP_ADD_TC(tp, connect_refused);
 	ATF_TP_ADD_TC(tp, connect_open_timeout);
 	ATF_TP_ADD_TC(tp, connect_open_fails);

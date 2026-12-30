@@ -47,6 +47,7 @@
 #include <sys/socket.h>
 
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 #include <syslog.h>
 #include <unistd.h>
@@ -148,11 +149,12 @@ rec_slot(struct classic *c, uint32_t dev)
 
 static void
 rec_put(struct classic *c, uint32_t dev, const uint8_t *saved, size_t len,
-    bool has_pnp, const struct sdp_pnp *pnp)
+    bool has_pnp, const struct sdp_pnp *pnp, bool verified)
 {
 	struct crecord *r = rec_slot(c, dev);
 
 	r->dev = dev;
+	r->verified = verified;
 	r->used = NOW();
 	memcpy(r->saved, saved, len);
 	r->saved_len = len;
@@ -197,7 +199,7 @@ sdp_end(struct classic *c, struct cconn *k, int error)
 	k->reading = false;
 	if (error == 0)
 		rec_put(c, k->dev, k->saved, k->saved_len, k->has_pnp,
-		    &k->pnp);
+		    &k->pnp, true);
 	else if (error != ENOENT)
 		log_msg(LOG_NOTICE, "classic: device %u: SDP: %s", k->dev,
 		    strerror(error));
@@ -244,6 +246,7 @@ down(struct classic *c, struct cconn *k)
 	uint32_t dev = k->dev;
 
 	ask_end(c, k, ENOTCONN);
+	sdp_end(c, k, ENOTCONN);	/* a reading again, if any */
 	release(k);
 	queue_dev(c, ENGINE_DISCONNECTED, dev, 0);
 }
@@ -286,7 +289,7 @@ s_done(void *arg, int error, const uint8_t *lists, size_t len)
 	k->qerror = error;
 	if (error != 0)
 		return;
-	if (k->state == K_HID) {
+	if (k->state == K_HID || (k->state == K_UP && k->sstep == 1)) {
 		if ((k->herror = sdp_read_hid(lists, len, &h)) == 0 &&
 		    (k->saved_len = sdp_hid_save(&h, k->saved,
 		    sizeof(k->saved))) == 0)
@@ -310,6 +313,20 @@ ask(struct cconn *k, uint16_t uuid, const uint32_t *ranges, size_t n)
 	return (sdp_query_start(k->q));
 }
 
+/*
+ * The background reading of a connection made from a record not read in
+ * this run (part 4c, D456) has ended: ENGINE_SDP, the sdp channel closed;
+ * the connection stays.
+ */
+static void
+reread_end(struct classic *c, struct cconn *k, int error)
+{
+
+	sdp_end(c, k, error);
+	close_fd(&k->sdp);
+	k->sstep = 0;
+}
+
 /* The records are known: wait for the link to be encrypted. */
 static void
 secure_wait(struct classic *c, struct cconn *k)
@@ -330,6 +347,22 @@ step(struct classic *c, struct cconn *k)
 
 	if (k->state == K_FREE || !k->qdone)
 		return;
+	if (k->state == K_UP) {
+		if (k->sstep == 1 && (k->qerror != 0 || k->herror != 0))
+			reread_end(c, k, k->qerror != 0 ? k->qerror :
+			    k->herror);
+		else if (k->sstep == 1) {
+			k->sstep = 2;
+			if ((error = ask(k, SDP_UUID_PNP, pnp_ranges,
+			    nitems(pnp_ranges))) != 0)
+				reread_end(c, k, error);
+		} else if (k->sstep == 2) {
+			if (k->qerror != 0)
+				k->has_pnp = false;
+			reread_end(c, k, 0);
+		}
+		return;
+	}
 	if (k->state == K_HID) {
 		if (k->qerror != 0 || k->herror != 0) {
 			fail(c, k, k->qerror != 0 ? k->qerror : k->herror);
@@ -413,7 +446,12 @@ classic_connect(struct classic *c, uint32_t req, uint32_t dev,
 	k->req = req;
 	k->dev = dev;
 	memcpy(k->addr, addr, 6);
-	k->reading = rec_find(c, dev) == NULL;
+	{
+		const struct crecord *r = rec_find(c, dev);
+
+		k->reading = r == NULL;
+		k->reread = r != NULL && !r->verified;
+	}
 	if ((error = L2CAP(c->local, addr, PRIV_PEER_CLASSIC,
 	    PRIV_CHANNEL_SDP, false, &k->sdp)) != 0) {
 		k->sdp = -1;
@@ -467,10 +505,19 @@ cconn_ready(struct classic *c, int fd)
 			fail(c, k, error);
 		break;
 	default:			/* K_INTERRUPT: connected */
-		close_fd(&k->sdp);
 		k->state = K_UP;
 		queue_dev(c, ENGINE_CONNECTED, k->dev, 0);
 		classic_done(c, k->req, 0);
+		if (!k->reread || k->sdp < 0) {
+			close_fd(&k->sdp);
+			break;
+		}
+		/* A saved record: read again, once, in the background. */
+		k->reading = true;
+		k->sstep = 1;
+		if ((error = ask(k, SDP_UUID_HID, hid_ranges,
+		    nitems(hid_ranges))) != 0)
+			reread_end(c, k, error);
 		break;
 	}
 }
@@ -573,6 +620,10 @@ cconn_input(struct classic *c, int fd)
 	if (n < 0 && (errno == EAGAIN || errno == EINTR))
 		return;
 	if (n <= 0) {			/* the channel or the link is gone */
+		if (fd == k->sdp && k->state == K_UP && k->reading) {
+			reread_end(c, k, ENOTCONN);
+			return;
+		}
 		if (fd == k->sdp && k->state >= K_SECURE) {
 			/* Only the sdp channel: the link may stay. */
 			close_fd(&k->sdp);
@@ -608,6 +659,10 @@ cconn_timer(struct classic *c)
 		if (k->state == K_UP) {
 			if (k->asking && now >= k->ask_deadline)
 				ask_end(c, k, ETIMEDOUT);
+			if (k->q != NULL && !k->qdone) {
+				sdp_query_timeout(k->q);
+				step(c, k);
+			}
 		} else if (k->state != K_HID && k->state != K_PNP &&
 		    now >= k->deadline)
 			fail(c, k, ETIMEDOUT);
@@ -618,34 +673,41 @@ cconn_timer(struct classic *c)
 	}
 }
 
+/* ms until t, 0 if past; folded into *best, -1 meaning none yet. */
+static void
+sooner(int *best, uint64_t now, uint64_t t)
+{
+	int m = t <= now ? 0 : (int)MIN(t - now, (uint64_t)INT_MAX);
+
+	if (*best < 0 || m < *best)
+		*best = m;
+}
+
 int
 cconn_timeout(const struct classic *c)
 {
 	const struct cconn *k;
-	uint64_t now = NOW(), end_ms;
+	uint64_t now = NOW();
 	time_t d, s;
 	size_t i;
-	int t = -1, m;
+	int t = -1;
 
 	for (i = 0; i < CONNS_MAX; i++) {
 		k = &c->conns[i];
 		if (k->state == K_FREE)
 			continue;
-		if (k->state == K_UP) {
-			if (!k->asking)
-				continue;
-			end_ms = k->ask_deadline;
-		} else if (k->state != K_HID && k->state != K_PNP)
-			end_ms = k->deadline;
-		else if (k->q != NULL && !k->qdone &&
+		/* Our own step limit, but while SDP has its own */
+		if (k->state != K_UP && k->state != K_HID &&
+		    k->state != K_PNP)
+			sooner(&t, now, k->deadline);
+		if (k->state == K_UP && k->asking)
+			sooner(&t, now, k->ask_deadline);
+		if (k->q != NULL && !k->qdone &&
 		    (d = sdp_query_deadline(k->q)) != 0) {
 			s = clock_s();
-			end_ms = now + (d > s ? (uint64_t)(d - s) * 1000 : 0);
-		} else
-			continue;
-		m = end_ms <= now ? 0 : (int)(end_ms - now);
-		if (t < 0 || m < t)
-			t = m;
+			sooner(&t, now, now + (d > s ?
+			    (uint64_t)(d - s) * 1000 : 0));
+		}
 	}
 	return (t);
 }
@@ -691,6 +753,7 @@ cconn_cancel_all(struct classic *c)
 		k = &c->conns[i];
 		if (k->state == K_UP) {
 			ask_end(c, k, ECANCELED);
+			sdp_end(c, k, ECANCELED);
 			release(k);
 		} else if (k->state != K_FREE)
 			fail(c, k, ECANCELED);
@@ -853,6 +916,13 @@ classic_sdp_set(struct classic *c, uint32_t dev, const uint8_t *buf,
 	struct sdp_hid h;
 	struct sdp_pnp p;
 
+	if (dev != 0 && len == 0) {		/* dropped (4c) */
+		struct crecord *r = rec_find(c, dev);
+
+		if (r != NULL)
+			explicit_bzero(r, sizeof(*r));
+		return (0);
+	}
 	if (dev == 0 || sdp_hid_restore(buf, len, &h) != 0)
 		return (EINVAL);
 	memset(&p, 0, sizeof(p));
@@ -862,6 +932,6 @@ classic_sdp_set(struct classic *c, uint32_t dev, const uint8_t *buf,
 		p.product = pnp->product;
 		p.version = pnp->version;
 	}
-	rec_put(c, dev, buf, len, pnp != NULL && pnp->present, &p);
+	rec_put(c, dev, buf, len, pnp != NULL && pnp->present, &p, false);
 	return (0);
 }

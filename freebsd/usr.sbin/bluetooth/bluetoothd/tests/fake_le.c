@@ -549,10 +549,11 @@ classic_connect(struct classic *c, uint32_t req, uint32_t dev,
 {
 
 	(void)c;
-	(void)req;
-	(void)dev;
-	(void)addr;
-	return (ENOTSUP);
+	fake.nclassic_connect++;
+	fake.classic_connect_req = req;
+	fake.classic_connect_dev = dev;
+	memcpy(fake.classic_connect_addr, addr, 6);
+	return (0);
 }
 
 ssize_t
@@ -581,10 +582,15 @@ classic_sdp_set(struct classic *c, uint32_t dev, const uint8_t *buf,
 {
 
 	(void)c;
-	(void)dev;
 	(void)buf;
-	(void)len;
-	(void)pnp;
+	fake.nclassic_sdp_set++;
+	fake.classic_sdp_set_dev = dev;
+	fake.classic_sdp_set_len = len;
+	if (pnp != NULL)
+		fake.classic_sdp_set_pnp = *pnp;
+	else
+		memset(&fake.classic_sdp_set_pnp, 0,
+		    sizeof(fake.classic_sdp_set_pnp));
 	return (0);
 }
 
@@ -643,8 +649,9 @@ classic_disconnect(struct classic *c, uint32_t req, uint32_t dev)
 {
 
 	(void)c;
-	(void)req;
-	(void)dev;
-	return (ENOTSUP);
+	fake.nclassic_disconnect++;
+	fake.classic_disconnect_req = req;
+	fake.classic_disconnect_dev = dev;
+	return (0);
 }
 

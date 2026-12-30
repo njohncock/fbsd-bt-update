@@ -196,6 +196,18 @@ lists, then apply events.
   link once the adapter has the new list, so that it cannot come straight
   back. It replies `ok` at once, even if no link was open: the device is
   kept away either way. A restart of `bluetoothd` forgets this.
+- **A paired Classic HID device** (task G7b) is connected by the Classic
+  engine: its SDP record is read or taken from `<id>.sdp`, then, once the
+  link is encrypted, its HID channels are opened, and the reply comes once
+  they are: `ok`, also if it was connected; `rejected` if the link was not
+  encrypted; `failed` if it has no HID record (the log says so);
+  `unreachable` if it did not answer within 30 seconds at a step. A device
+  that says it does not stay connectable (HIDNormallyConnectable false, as
+  the DualSense) answers only while it is in pairing mode; otherwise it
+  connects to us, which is task G7c. After a Classic pairing, a peripheral
+  (Class of Device major class 0x05) is connected once by `bluetoothd`
+  itself. `disconnect` closes its HID channels at once and replies `ok`;
+  there is no reconnect list for Classic yet.
 - **`alias`** is cleaned as names are (section 4) before it is saved, and an
   empty one removes it. Devices then carry it beside their own `name`.
   `reconnect` takes effect at once, and turning it off leaves an open link

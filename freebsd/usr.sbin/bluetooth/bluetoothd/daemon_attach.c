@@ -189,6 +189,51 @@ sdp_changed(struct daemon *d, struct dev *v, const struct engine_event *ev)
 			log_msg(LOG_WARNING, "vendor numbers not saved: %m");
 		explicit_bzero(&r, sizeof(r));
 	}
+	/* Read again while connected: the input device made anew if its
+	   descriptor changed (hid_attach_map() compares, D456). */
+	if (v->connected && v->rec.transport == DEVICE_STORE_CLASSIC)
+		classic_hid_up(d, v);
+}
+
+/*
+ * The saved SDP records of the paired Classic devices, given to the
+ * Classic engine once it is set up (G7b part 4c), with the vendor
+ * numbers of the device file: it connects from them, and reads each
+ * again once connected (D456).
+ */
+void
+give_sdp_records(struct daemon *d)
+{
+	static uint8_t buf[DEVICE_STORE_SDP_MAX];
+	struct engine_pnp pnp;
+	ssize_t n;
+	int i;
+
+	if (d->classic == NULL || d->dirfd < 0)
+		return;
+	for (i = 0; i < DEVS_MAX; i++) {
+		struct dev *v = &d->devs[i];
+
+		if (!v->used || !v->known ||
+		    v->rec.transport != DEVICE_STORE_CLASSIC)
+			continue;
+		n = device_store_sdp_load(d->dirfd, geteuid(), v->rec.id,
+		    buf, sizeof(buf), store_log, d);
+		if (n <= 0)
+			continue;
+		memset(&pnp, 0, sizeof(pnp));
+		if (v->rec.have_hid) {
+			pnp.present = true;
+			pnp.source = 2;		/* only USB's are saved */
+			pnp.vendor = v->rec.hid_vendor;
+			pnp.product = v->rec.hid_product;
+			pnp.version = v->rec.hid_version;
+		}
+		if (classic_sdp_set(d->classic, v->num, buf, (size_t)n,
+		    &pnp) != 0)
+			log_msg(LOG_WARNING, "an SDP record not used");
+	}
+	explicit_bzero(buf, sizeof(buf));
 }
 
 /* --- The Classic engine --- */

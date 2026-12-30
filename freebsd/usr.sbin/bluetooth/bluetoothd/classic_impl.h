@@ -82,6 +82,8 @@ struct cconn {
 	int			 ctl, intr;	/* HID Control, Interrupt, or -1 */
 	uint64_t		 deadline;	/* until K_UP, but K_HID, K_PNP */
 	bool			 reading;	/* the SDP records wanted */
+	bool			 reread;	/* read again once up (4c) */
+	int			 sstep;		/* once up: 1 HID, 2 PnP asked */
 	/* One GET_REPORT or SET_REPORT at a time (HIDP 3.2.1) */
 	bool			 asking;
 	uint32_t		 ask_req;
@@ -110,6 +112,7 @@ struct clink {
 struct crecord {
 	uint32_t		 dev;		/* 0: free */
 	uint64_t		 used;		/* for replacing the oldest */
+	bool			 verified;	/* read over SDP in this run */
 	uint8_t			 saved[SDP_SAVED_MAX];
 	size_t			 saved_len;
 	bool			 has_pnp;

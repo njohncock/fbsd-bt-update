@@ -162,6 +162,15 @@ connect_done(struct daemon *d, const struct ereq *r, int error)
 		error = ENXIO;		/* the adapter went */
 	else if (error == ECANCELED && !d->on)
 		error = ENETDOWN;	/* ended by turning it off */
+	/* Classic (G7b part 4c): its own words for the same answers */
+	if (error == EISCONN)
+		error = 0;
+	else if (error == EACCES)
+		error = EAUTH;		/* not paired, or not encrypted */
+	else if (error == ENOENT) {
+		log_msg(LOG_NOTICE, "a Classic device without a HID record");
+		error = EOPNOTSUPP;	/* "failed", the log saying why */
+	}
 	switch (error) {
 	case 0:
 	case EALREADY:
@@ -181,6 +190,7 @@ connect_done(struct daemon *d, const struct ereq *r, int error)
 	case EIO:
 	case ENOMEM:
 	case ENOBUFS:
+	case EOPNOTSUPP:
 		break;
 	default:
 		error = ENOTCONN;
@@ -190,6 +200,12 @@ connect_done(struct daemon *d, const struct ereq *r, int error)
 	if (error != 0 && (v = by_num(d, r->dev)) != NULL && !v->known &&
 	    !v->connected && v->found_until == 0)
 		v->found_until = NOW() + DAEMON_FOUND_KEEP;
+	if (r->req == 0) {		/* ours, after a pairing (4c) */
+		if (error != 0)
+			log_msg(LOG_NOTICE, "not connected after pairing: %s",
+			    strerror(error));
+		return;
+	}
 	daemon_reply(d, r->req, error);
 }
 
@@ -479,6 +495,31 @@ daemon_scan(struct daemon *d, uint32_t req, bool on)
 	return (0);
 }
 
+/*
+ * A paired Classic device connected by the Classic engine (G7b part 4c);
+ * req 0: by the daemon, after a pairing, with nobody to answer.
+ */
+int
+classic_connect_now(struct daemon *d, uint32_t req, struct dev *v)
+{
+	struct ereq *r;
+	int error;
+
+	if (d->classic == NULL || !d->classic_ready) {
+		if (req != 0)
+			daemon_reply(d, req, ENXIO);
+		return (0);
+	}
+	if ((r = ereq_new(d, E_CONNECT)) == NULL)
+		return (ENOMEM);
+	r->req = req;
+	r->dev = v->num;
+	if ((error = classic_connect(d->classic, r->num, v->num,
+	    v->rec.addr)) != 0)
+		r->used = false;
+	return (error);
+}
+
 int
 daemon_connect(struct daemon *d, uint32_t req,
     const uint8_t id[DAEMON_ID_SIZE])
@@ -516,6 +557,8 @@ daemon_connect(struct daemon *d, uint32_t req,
 		daemon_reply(d, req, 0);
 		return (0);
 	}
+	if (v->known && v->rec.transport == DEVICE_STORE_CLASSIC)
+		return (classic_connect_now(d, req, v));
 	if ((r = ereq_new(d, E_CONNECT)) == NULL)
 		return (ENOMEM);
 	r->req = req;
@@ -542,6 +585,18 @@ daemon_disconnect(struct daemon *d, uint32_t req,
 
 	if ((v = by_id(d, id)) == NULL || (!v->known && !v->seen_le)) {
 		daemon_reply(d, req, ENOENT);
+		return (0);
+	}
+	/* Classic (G7b part 4c): the engine ends it, or gives it up. */
+	if (v->known && v->rec.transport == DEVICE_STORE_CLASSIC) {
+		if (d->classic != NULL &&
+		    (r = ereq_new(d, E_DISCONNECT)) != NULL) {
+			r->dev = v->num;
+			if (classic_disconnect(d->classic, r->num,
+			    v->num) != 0)
+				r->used = false;
+		}
+		daemon_reply(d, req, 0);
 		return (0);
 	}
 	/* A connect still waiting ends first, cancelled. */
@@ -594,7 +649,18 @@ daemon_forget(struct daemon *d, uint32_t req,
 	if (d->le != NULL)
 		(void)le_cache_set(d->le, v->num, NULL, 0);
 	/* A forgotten device keeps no link (store.md, section 6). */
-	if (d->le == NULL)
+	if (v->rec.transport == DEVICE_STORE_CLASSIC) {
+		if (d->classic != NULL) {	/* G7b part 4c */
+			(void)classic_sdp_set(d->classic, v->num, NULL, 0,
+			    NULL);
+			if ((r = ereq_new(d, E_DISCONNECT)) == NULL)
+				log_msg(LOG_ERR, "link not let go: too many "
+				    "requests");
+			else if (classic_disconnect(d->classic, r->num,
+			    v->num) != 0)
+				r->used = false;
+		}
+	} else if (d->le == NULL)
 		;		/* no adapter, no link */
 	else if ((r = ereq_new(d, E_DISCONNECT)) == NULL)
 		log_msg(LOG_ERR, "link not let go: too many requests");
