@@ -7516,6 +7516,47 @@ the GET (2 octets) and the unplug (1 octet) together in one 3-octet
 AddressSanitizer or UndefinedBehaviorSanitizer report. Only compiled and
 unit-tested; the laptop check of D478 is still to come.
 
+#### K480. Laptop check of G7d (2026-12-30, Tested on the laptop)
+On `kernel.btupdate`, each root step asked. `install-bth.sh -n -x`:
+only `bluetoothd` (e330349e97e9e2ae, replacing cd5ed4f838233db8) and
+`btctl.1` (8ac38b76bf34da5a) change, the old copies in
+`/var/backups/bth`; installed with `install-bth.sh -x`, `service bth
+restart` (23:10:00): "listening for HID devices"; the KM BT5.0 and the
+K580 back at once. (1) The DualSense, PS pressed: connected to us
+(link key given, encrypted, "connected to us"), `bthid`, as K475.
+(2) `btctl forget` with it connected: `ok`; logged "classic: device 4
+unplugged" (23:19:23), so the unplug was sent: its saved record said
+HIDVirtualCable TRUE. The kernel logged four times "unexpected L2CAP
+data packet. Invalid channel state, cid=70, state=5" (reports after our
+close, as K464). Whether the device closed Interrupt or the 2 s ran out
+is not logged. (3) PS pressed, not in pairing mode: nothing in the log,
+with page scan on (`hccontrol read_scan_enable` 0x2); a device still
+holding its bond would have asked for a link key, logged "an unknown
+device asked for a link key: declined" (`classic.c`). So the DualSense
+most likely deleted its bond, as HIDP 3.1.2.2.3 asks; indirect, since
+its memory cannot be read. (4) Paired again: a first `btctl pair … -y`
+run while a 40 s `btctl scan` was still going said `paired`, but the
+connection after pairing failed ("SDP: Device busy", then "not connected
+after pairing"); `btctl connect` once the scan had ended: "a paired
+device … not authenticated (status 0x5): disconnected", `unreachable`:
+the DualSense refused the new key, probably because its HID channels
+never opened, so its Virtual Cable was not established (HIDP 4.5.1) and
+it did not keep the pairing; our side dropped the link and did not pair
+(HIDP 5.4.3.4.3). That record forgotten (nothing sent, not connected).
+In pairing mode again, a 12 s scan ended first, then `btctl pair … -y`:
+`paired`, connected by `bluetoothd`, `bthid2`, `hgame0`; the owner found
+the controls working; mouse and keyboard connected throughout. (5) Read
+as root, asked: the first 20 octets of the new `<id>.sdp`: magic and
+version 1, PSMs 0x0011 and 0x0013, parser version 0x0111, subclass 0x08,
+country 0, then HIDVirtualCable 1, HIDReconnectInitiate 1,
+HIDBatteryPower 1, HIDNormallyConnectable 0, HIDBootDevice 0,
+supervision timeout 0x1f40. **Correction:** D478 and the G7d row said the
+DualSense's HIDVirtualCable is FALSE, from `tests/ds_desc.h`; that value
+came from the tests' own record (`sdp_test.c`, `ds_answer()`, whose
+flags are left unset), not from the device, which says TRUE. Follow-up,
+not part of G7d: pairing while a scan is running leaves a Classic HID
+device paired on our side only.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -7774,4 +7815,4 @@ for, and are proposals until the owner or a test changes them.
 | D467 | Task G7b taken as done by the owner (2026-12-30): K456 to K464; on the laptop the DualSense paired, was connected by `bluetoothd` after pairing (the same code as `btctl connect`, which was not typed by itself), and every control worked through `hgame`. Follow-ups noted, not part of G7b: `btctl disconnect`'s LE wording for Classic devices; bthid not releasing held controls for the DualSense's Report Map; a driver for the DualSense's layout | Phase 3 | D454 |
 | D468 | Task G7c agreed by the owner (2026-12-30) with the kernel module change (B): `ng_btsocket_l2cap.c` answers a Classic channel to a listening socket that asks for encryption "pending" until the link is encrypted, then "successful", or "refused, security block". Chosen over accepting at once and ignoring data until encryption in `bluetoothd` (A), which does not meet HIDP 5.4.3.4.3. Read for it: no HCI setting meets it for Secure Simple Pairing devices (Core Vol 4 Part E 7.3.24; no HCI Write_Encryption_Mode in Core v7.0); base FreeBSD's Classic security is link-level (`rc.d/bluetooth:173-198`, both settings off by default) and base `bthidd` has no encryption check, so base accepts HID channels before encryption: a fix worth offering to FreeBSD. Only `ng_btsocket.ko` changes; GENERIC has no Bluetooth | Phase 3 | D453 |
 | D476 | Task G7c taken as done by the owner (2026-12-30): K470 to K475; on the laptop, on `kernel.btupdate` after a restart, the DualSense switched off and on reconnected by itself, its link encrypted before `bluetoothd` was given the channel, and its controls worked through `hgame`. K475's step 5 (the Xbox controller, with K444's step 4) left for when the controller is at hand. Follow-ups noted, not part of G7c: G7d (unplug and suspend); a driver for the DualSense's layout (right stick on Z and Rz, triggers on Rx and Ry, as its Report descriptor names them, K475) | Phase 3 | D468 |
-| D478 | Task G7d agreed by the owner (2026-12-30), narrowed from the draft: virtual cable unplug both ways only, as written in docs/tasks.md. Not built, by K477: link loss (met by K462), SUSPEND and EXIT_SUSPEND (this laptop's suspend detaches the adapter, K247; `bluetoothd` has no notice of a suspend), and the daily encryption restart (HIDP's rule is for devices before Core v2.1; for later ones the Link Manager refreshes the key; for older ones the host could only stop and restart encryption, which may send data in the clear). The DualSense's HIDVirtualCable is FALSE (its record, `tests/ds_desc.h`), so an unplug is shown only with the simulated device | Phase 3 | D453, K477 |
+| D478 | Task G7d agreed by the owner (2026-12-30), narrowed from the draft: virtual cable unplug both ways only, as written in docs/tasks.md. Not built, by K477: link loss (met by K462), SUSPEND and EXIT_SUSPEND (this laptop's suspend detaches the adapter, K247; `bluetoothd` has no notice of a suspend), and the daily encryption restart (HIDP's rule is for devices before Core v2.1; for later ones the Link Manager refreshes the key; for older ones the host could only stop and restart encryption, which may send data in the clear). The DualSense's HIDVirtualCable was taken to be FALSE (from `tests/ds_desc.h`); it is TRUE (K480), and the laptop check showed the unplug | Phase 3 | D453, K477 |
