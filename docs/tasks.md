@@ -322,3 +322,13 @@ Bluetooth. Track B fills the days when the laptop is needed for other things.
   returning to its graph being ready, most of the time before the devices
   are back (K250). Where the time goes: a possible task after F2, left
   for now by the owner.
+- Offering FreeBSD patches (D446). **`xbox_btgp`** as a patch of its own,
+  once FreeBSD has a BLE HID path: it depends only on `hid`, `hidbus`,
+  `hidmap`, `hgame` and `evdev`, not on `bthid`, and attaches under any
+  BLE implementation that reports bus `BUS_BLUETOOTH`, passes the PnP ID's
+  vendor and product (USB-IF source, D24) and gives the Report Map and
+  reports unchanged with each report's ID in front; base FreeBSD has no
+  BLE HID today, so there it would never attach. Two **`hgame`** fixes,
+  useful now and over USB too: its hat switch read a step round when the
+  logical minimum is not 0 (K437), and Simulation Controls Brake and
+  Accelerator not mapped (K432).
