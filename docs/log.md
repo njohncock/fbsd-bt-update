@@ -6650,6 +6650,27 @@ back. On the laptop, `remove-bth.sh -n` as an ordinary user stopped:
 `bth` is enabled. Only read: the `bluetoothd` running and running-kernel
 checks, which `ROOT` skips.
 
+#### K415. F11 laptop step: a real download by get-source.sh (2026-12-30, Tested)
+As an ordinary user, with the owner's agreement, `/usr/src` hidden
+(`USRSRC=/nonexistent`) and `DEST` in the scratch folder. The first run
+fetched `FreeBSD-src-sys-15.1p8` and then stopped, "no package file":
+it looked for `<name>-<digits>.pkg` with a name that already holds the
+version; `pkg fetch -o DIR` writes `DIR/Hashed/<name>-<version>~<hash>.pkg`.
+Fixed to look for `<name>~*.pkg` or `<name>.pkg`. The second run took
+44 s: 88 MiB by `pkg fetch`, `share/mk` at `3eb35a58c777` by git (about
+16 MiB). `tools/build.sh` with the same `USRSRC` and `DEST`, `obj/prog`
+removed first, built every module (with `/usr/share/mk`) and
+`bluetoothd` and `btctl` (with the fetched `share/mk`), each identical to
+the installed one. Without them, `build.sh`'s own `get-source.sh` run
+chose `../freebsd-src-15.1` again, as it should. Disk: the message said
+497 MiB, `pkg rquery %sb`, which is the files' own size (`du -A`: 508 MiB
+for `sys`, 33,186 files); `du` gave 589 MiB for `sys` and 610 MiB in all,
+the small files taking whole blocks. The estimate is now a fifth more,
+596 MiB. `tools/tests/get-source-test.sh` gains the fetch step itself,
+with a stand-in `pkg` that copies the package where `pkg fetch -o` puts
+it: 52 passed, 0 failed; the same case against the old search stops
+with "no package file". `obj/source` put back and the download deleted.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

@@ -222,10 +222,12 @@ if [ -z "$SYS" ]; then
 			fi
 			if [ -n "$sys_dl" ]; then
 				sys_route=pkg
+				# pkg gives the files' own size; their 33,000
+				# small files take whole blocks, about a fifth
+				# more on disk (K415)
 				sys_kb=$(( $(pkg rquery -U -r "$KPKG_REPO" %sb "$SYSPKG" \
-				    2> /dev/null || echo 0) / 1024 ))
-				sys_disk=$(pkg rquery -U -r "$KPKG_REPO" %sh "$SYSPKG" \
-				    2> /dev/null) || sys_disk=unknown
+				    2> /dev/null || echo 0) / 1024 * 6 / 5 ))
+				sys_disk="about $((sys_kb / 1024)) MiB"
 			else
 				[ "$sys_route" = pkg ] &&
 				    die "$SYSPKG is not in the $KPKG_REPO repository's list"
@@ -342,7 +344,7 @@ fetch_pkg() {
 	if [ -z "$_f" ]; then
 		pkg fetch -U -y -q -r "$KPKG_REPO" -o "$new/.fetch" "$1" ||
 		    die "pkg fetch $1 failed"
-		_f=$(find "$new/.fetch" -name "$1-[0-9]*.pkg" | head -1)
+		_f=$(find "$new/.fetch" \( -name "$1~*.pkg" -o -name "$1.pkg" \) | head -1)
 	fi
 	[ -n "$_f" ] && [ -f "$_f" ] || die "no package file for $1"
 	echo "$_f"

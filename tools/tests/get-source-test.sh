@@ -204,6 +204,28 @@ if [ -n "${PKGFILE:-}" ]; then
 	    env DEST="$T/p" ROUTE=pkg PKGFILE="$PKGFILE" "$GS" -y
 	expect "and then right" 0 "kernel source: $T/p, FreeBSD-src-sys" "$GS" -s "$T/p"
 
+	# The fetch step itself, with a stand-in pkg that puts PKGFILE where
+	# pkg fetch -o puts a package (DIR/Hashed/name~hash.pkg); every other
+	# use of pkg goes to the real one.
+	mkdir -p "$T/bin"
+	cat > "$T/bin/pkg" <<-STUB
+	#!/bin/sh
+	case " \$* " in
+	*" fetch "*" -y "*)
+		while [ \$# -gt 0 ]; do
+			[ "\$1" = -o ] && o=\$2
+			shift
+		done
+		mkdir -p "\$o/Hashed" && cp "$PKGFILE" "\$o/Hashed/" ;;
+	*) exec /usr/sbin/pkg "\$@" ;;
+	esac
+	STUB
+	chmod +x "$T/bin/pkg"
+	expect "fetched by pkg fetch: found and unpacked" 0 \
+	    "kernel source: $T/pf, FreeBSD-src-sys" \
+	    env -u PKGFILE PATH="$T/bin:$PATH" DEST="$T/pf" ROUTE=pkg "$GS" -y
+	rm -rf "$T/pf"
+
 	echo "== share/mk for the programs"
 	expect "/usr/src/share/mk from FreeBSD-src accepted here" 0 \
 	    "FreeBSD-src $(src_release "$(pkg query %v FreeBSD-src)")" \
