@@ -64,16 +64,21 @@ folder of their own, made first with `cp -Rp /boot/kernel
 
 ```sh
 export MAKEOBJDIRPREFIX=$HOME/obj
-for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid \
-    sys/modules/hid/xbox_btgp; do
+for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid; do
     make -C $m obj && make -C $m
 done
 # as root, with the same MAKEOBJDIRPREFIX:
-for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid \
-    sys/modules/hid/xbox_btgp; do
+for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid; do
     make -C $m install KMODDIR=/boot/kernel.btupdate
 done
 ```
+
+`xbox_btgp`, an optional driver for the Xbox Wireless Controller over
+Bluetooth (its triggers, buttons and d-pad), comes as a patch of its own,
+`patches/xbox_btgp.patch`, applied after the main one. It is built and
+installed the same way from `sys/modules/hid/xbox_btgp`, and loaded at
+boot with `kld_list="xbox_btgp"` in `/etc/rc.conf`; without it the
+controller works through `hgame`, without its triggers.
 
 - `make obj` must run on its own first. Run `make` inside the source tree
   without `-m`: it finds that tree's own `share/mk`, and with another

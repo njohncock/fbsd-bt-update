@@ -110,9 +110,12 @@ expect "-n says what it would do" 0 "made from /boot/kernel" ib -n
 check "-n changes nothing" same_as empty
 expect "install" 0 "Done" ib
 check "kernel folder made" cmp "$kd/kernel" "$R/boot/kernel/kernel"
-for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid xbox_btgp; do
+for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid; do
 	check "$m is this project's" cmp "$kd/$m.ko" "$MODS/$m.ko"
 done
+check "xbox_btgp not without -x" test ! -e "$kd/xbox_btgp.ko"
+check "bth does not load xbox_btgp" sh -c \
+    "! grep -q '^required_modules=.*xbox_btgp' '$R/usr/local/etc/rc.d/bth'"
 check "ng_ubt is the stock one" cmp "$kd/ng_ubt.ko" /boot/kernel/ng_ubt.ko
 check "ubtbcmfw is the stock one" cmp "$kd/ubtbcmfw.ko" /boot/kernel/ubtbcmfw.ko
 check "linker.hints made" test -s "$kd/linker.hints"
@@ -144,6 +147,11 @@ check "ng_ubt is this project's" cmp "$kd/ng_ubt.ko" "$MODS/ng_ubt.ko"
 check "stock ng_ubt backed up" cmp "$R/var/backups/bth/ng_ubt.ko" \
     /boot/kernel/ng_ubt.ko
 expect "without -u it is left" 0 "ng_ubt.ko: this project's, left" ib
+expect "-x puts xbox_btgp" 0 "xbox_btgp.ko: [0-9a-f]{16}" ib -x
+check "xbox_btgp is this project's" cmp "$kd/xbox_btgp.ko" \
+    "$MODS/xbox_btgp.ko"
+expect "without -x it is left" 0 "xbox_btgp.ko: left as it is" ib
+check "and still there" cmp "$kd/xbox_btgp.ko" "$MODS/xbox_btgp.ko"
 chmod u+w "$R/usr/local/bin/btctl"; echo changed > "$R/usr/local/bin/btctl"
 expect "a changed file is replaced" 0 "replaces" ib
 check "and kept" grep -q changed "$R/var/backups/bth/btctl"
@@ -152,7 +160,9 @@ echo "== a FreeBSD update since"
 echo "update" >> "$R/boot/kernel/kernel"
 expect "noted without -r" 0 "not the same as /boot/kernel/kernel" ib
 check "folder kept" cmp "$kd/ng_ubt.ko" "$MODS/ng_ubt.ko"
+expect "-r warns of xbox_btgp" 0 "give -x to keep it" ib -n -r
 expect "-r remakes it, and warns of ng_ubt" 0 "give -u to keep it" ib -r
+check "xbox_btgp not kept without -x" test ! -e "$kd/xbox_btgp.ko"
 check "kernel now the same" cmp "$kd/kernel" "$R/boot/kernel/kernel"
 check "ng_ubt back to stock" cmp "$kd/ng_ubt.ko" /boot/kernel/ng_ubt.ko
 check "ng_hci this project's" cmp "$kd/ng_hci.ko" "$MODS/ng_hci.ko"
@@ -265,7 +275,7 @@ check "nothing changed" same_as three
 
 echo "== removal from /boot/kernel"
 mkroot
-expect "-K install" 0 "Done" ibk /boot/kernel -K
+expect "-K install" 0 "Done" ibk /boot/kernel -K -x
 snap > "$T/four"
 expect "refused without -K" 1 "give -K" rbk /boot/kernel
 expect "-K -k refused" 1 "-k does not apply" rbk /boot/kernel -K -k

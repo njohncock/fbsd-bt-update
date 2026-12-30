@@ -32,9 +32,13 @@
 # F11 part 3).  Builds nothing, and starts, stops or loads nothing:
 # start bth afterwards on that kernel (docs/settings.md).
 #
-# usage: tools/install-bth.sh [-n] [-u] [-r] [-K]
+# usage: tools/install-bth.sh [-n] [-u] [-x] [-r] [-K]
 #
 #   -n	Only print what would be done; needs no root.
+#   -x	Put xbox_btgp.ko, the optional driver for the Xbox Wireless
+#	Controller (task G6b, D465), in the kernel folder too.  bth does
+#	not load it: kld_list="xbox_btgp" in rc.conf does, at boot.
+#	Without -x an installed copy is left as it is.
 #   -u	Put this project's ng_ubt in the kernel folder too.  Its one change
 #	is the Intel AX201 fix (L3, K195), which other adapters do not
 #	need; without -u the folder keeps the ng_ubt it has, stock when
@@ -55,8 +59,9 @@
 #
 # What goes where (PREFIX may be set, /usr/local by default):
 #
-#   obj/modules/{ng_bluetooth,ng_hci,ng_l2cap,ng_btsocket,bthid,xbox_btgp}.ko
-#					${KERNDIR}/	(and ng_ubt.ko with -u)
+#   obj/modules/{ng_bluetooth,ng_hci,ng_l2cap,ng_btsocket,bthid}.ko
+#					${KERNDIR}/	(ng_ubt.ko with -u,
+#					xbox_btgp.ko with -x)
 #   obj/prog/.../bluetoothd	${PREFIX}/sbin/bluetoothd
 #   obj/prog/.../btctl		${PREFIX}/bin/btctl
 #   freebsd/libexec/rc/rc.d/bth	${PREFIX}/etc/rc.d/bth
@@ -101,11 +106,12 @@ PROG=$REPO/obj/prog$REPO/freebsd/$(uname -m).$(uname -p)/usr.sbin/bluetooth
 MODS=$REPO/obj/modules
 USAGE="usage: $0 [-n] [-u] [-r] [-K]"
 
-dry=false ubt=false remake=false main=false
-while getopts nurK opt; do
+dry=false ubt=false xbox=false remake=false main=false
+while getopts nuxrK opt; do
 	case $opt in
 	n) dry=true ;;
 	u) ubt=true ;;
+	x) xbox=true ;;
 	r) remake=true ;;
 	K) main=true ;;
 	*) echo "$USAGE" >&2; exit 2 ;;
@@ -209,9 +215,10 @@ check_id group _bluetooth 27 || need_g27=true
 check_id user _bluetooth 27 || need_u27=true
 check_id group bluetooth 28 || need_g28=true
 
-for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid xbox_btgp ng_ubt; do
+for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid ng_ubt; do
 	[ -f "$MODS/$m.ko" ] || die "$MODS/$m.ko is not built"
 done
+! $xbox || [ -f "$MODS/xbox_btgp.ko" ] || die "$MODS/xbox_btgp.ko is not built"
 
 # --- Changes
 
@@ -254,6 +261,10 @@ if $make_folder; then
 	    "($((free / 1024)) MiB free)"
 	[ "$free" -gt $((need + need / 10)) ] || die "not enough space in" \
 	    "/boot for a copy of /boot/kernel"
+	if [ -f "$KERNDIR/xbox_btgp.ko" ] && ! $xbox; then
+		echo "$0: note: $KERNDIR has xbox_btgp, and the new folder" \
+		    "will not: give -x to keep it" >&2
+	fi
 	if [ -d "$KERNDIR" ] &&
 	    cmp -s "$KERNDIR/ng_ubt.ko" "$MODS/ng_ubt.ko" && ! $ubt; then
 		echo "$0: note: $KERNDIR has this project's ng_ubt, and the" \
@@ -269,9 +280,14 @@ if $make_folder; then
 		KERNDIR_SEEN=$BOOT/kernel
 	fi
 fi
-for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid xbox_btgp; do
+for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid; do
 	put "$MODS/$m.ko" "$KERNDIR/$m.ko" 555
 done
+if $xbox; then
+	put "$MODS/xbox_btgp.ko" "$KERNDIR/xbox_btgp.ko" 555
+elif [ -f "${KERNDIR_SEEN:-$KERNDIR}/xbox_btgp.ko" ] && ! $make_folder; then
+	echo "$KERNDIR/xbox_btgp.ko: left as it is (-x puts the new one there)"
+fi
 if $ubt; then
 	put "$MODS/ng_ubt.ko" "$KERNDIR/ng_ubt.ko" 555
 else

@@ -76,10 +76,11 @@ SEARCH=${SEARCH:-"$UP/freebsd-src $UP/freebsd-src-15.1 $UP/freebsd-src-15.2"}
 GIT_URL=${GIT_URL:-https://git.FreeBSD.org/src.git}
 FETCH_DL="about 17 MiB"
 PATHS="sys/netgraph/bluetooth sys/dev/hid/bthid.c sys/dev/hid/bthid.h
-    sys/dev/hid/xbox_btgp.c
     sys/modules/netgraph/bluetooth sys/modules/hid/bthid
-    sys/modules/hid/xbox_btgp
     share/man/man4/ng_hci.4 share/man/man4/ng_btsocket.4"
+# The optional Xbox Wireless Controller driver (task G6b, D465): new files
+# only, so one patch of its own fits every base
+XPATHS="sys/dev/hid/xbox_btgp.c sys/modules/hid/xbox_btgp"
 # name commit date branch; the first is main, whose files ours are as of
 # that commit plus this project's changes: when main changes them, bring
 # freebsd/ up to it and move this commit with it
@@ -307,3 +308,23 @@ while read -r name commit date branch; do
 	fi
 	say "$f: $n files, $(wc -l < "$f" | tr -d ' ') lines"
 done < "$W/bases"
+
+# The optional driver: against nothing, so the same for every base
+mkdir -p "$W/xbox/a" "$W/xbox/b"
+for p in $XPATHS; do
+	(cd "$REPO/freebsd" && tar -cf - "$p") | tar -xf - -C "$W/xbox/b"
+done
+body=$(diffs "$W/xbox")
+n=$(printf '%s\n' "$body" | grep -c '^+++ ' || :)
+f=$OUT/xbox_btgp.patch
+{
+	echo "fbsd-bt-update: xbox_btgp, an optional driver, for patch -p1 or git apply"
+	echo "Against:  any base of bt-update's patches, after that patch (new files only)"
+	echo "Files:    $n"
+	echo "The Xbox Wireless Controller (vendor 0x045e, product 0x0b13) over"
+	echo "Bluetooth LE, through bthid: its triggers, buttons and d-pad.  Not"
+	echo "needed by the rest; load it with kld_list=\"xbox_btgp\" in rc.conf."
+	echo
+	printf '%s\n' "$body"
+} > "$f"
+say "$f: $n files, $(wc -l < "$f" | tr -d ' ') lines"

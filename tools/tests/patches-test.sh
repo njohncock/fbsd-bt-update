@@ -43,10 +43,10 @@ REPO=$(cd "$(dirname "$0")/../.." && pwd)
 MP=$REPO/tools/make-patches.sh
 PATCHES=$REPO/patches
 PATHS="sys/netgraph/bluetooth sys/dev/hid/bthid.c sys/dev/hid/bthid.h
-    sys/dev/hid/xbox_btgp.c
     sys/modules/netgraph/bluetooth sys/modules/hid/bthid
-    sys/modules/hid/xbox_btgp
     share/man/man4/ng_hci.4 share/man/man4/ng_btsocket.4"
+XPATHS="sys/dev/hid/xbox_btgp.c sys/modules/hid/xbox_btgp"
+XP=$PATCHES/xbox_btgp.patch
 T=$(mktemp -d)
 pass=0 fail=0
 trap 'chmod -R u+w "$T" 2> /dev/null; rm -rf "$T"' EXIT
@@ -69,9 +69,9 @@ check() {
 	fi
 }
 
-# same_as_ours dir: every path in dir as in freebsd/
+# same_as_ours dir [paths]: every path in dir as in freebsd/
 same_as_ours() {
-	for p in $PATHS; do
+	for p in ${2:-$PATHS}; do
 		[ -e "$1/$p" ] || continue
 		diff -r "$REPO/freebsd/$p" "$1/$p" || return 1
 	done
@@ -115,7 +115,14 @@ while read -r name commit repo; do
 	check "the same as freebsd/" same_as_ours "$T/g-$name"
 	check "applied twice: refused" sh -c \
 	    "cd '$T/g-$name' && ! git apply --check '$f' 2> /dev/null"
+	echo "== $name, then xbox_btgp.patch"
+	check "patch -p1" sh -c "cd '$T/p-$name' && patch -p1 -V none -s < '$XP'"
+	check "git apply" sh -c "cd '$T/g-$name' && git apply '$XP'"
+	check "the same as freebsd/" same_as_ours "$T/g-$name" "$XPATHS"
+	check "the rest untouched" same_as_ours "$T/g-$name"
 done < "$T/bases"
+check "xbox_btgp.patch: new files only" sh -c \
+    "[ \$(grep -c '^--- /dev/null' '$XP') -eq \$(grep -c '^+++ ' '$XP') ]"
 
 relcommit=$(awk -v r="$release" '$1 == r { print $2 }' "$T/bases")
 case $relcommit in
@@ -143,6 +150,7 @@ for p in share/man/man4/ng_hci.4 share/man/man4/ng_btsocket.4; do
 done
 check "patch -p1 on the whole tree" sh -c \
     "cd '$T/src' && patch -p1 -V none -s -N < '$RELP' && \
+    patch -p1 -V none -s -N < '$XP' && \
     [ -z \"\$(find . -name '*.orig' -o -name '*.rej')\" ]"
 for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid \
     sys/modules/hid/xbox_btgp; do

@@ -350,14 +350,27 @@ tools/install-bth.sh
 ```
 
 It puts this project's kernel modules (`ng_bluetooth`, `ng_hci`,
-`ng_l2cap`, `ng_btsocket`, `bthid`, and `xbox_btgp`, the driver for the
-Xbox Wireless Controller) in a kernel folder of their own,
+`ng_l2cap`, `ng_btsocket` and `bthid`) in a kernel folder of their own,
 `/boot/kernel.btupdate`, made by copying `/boot/kernel` the first time. It
 makes the user `_bluetooth` and the groups `_bluetooth` and `bluetooth` if
 they are missing. It puts `bluetoothd` in `/usr/local/sbin`, `btctl` in
 `/usr/local/bin`, the startup script `bth` in `/usr/local/etc/rc.d`, the
 manual pages `btctl.1` and `bluetoothd.8`, and the log settings below. A
 file it replaces is kept in `/var/backups/bth`.
+
+`-x` also installs `xbox_btgp`, an optional driver for the Xbox Wireless
+Controller over Bluetooth (task G6b): without it the controller works
+through `hgame`, with no triggers and its d-pad a step off. `bth` does not
+load it (D465); this line in `/etc/rc.conf` loads it at boot, before any
+controller connects:
+
+```sh
+kld_list="xbox_btgp"
+```
+
+A driver loaded after `hgame` has taken the controller does not take it
+over: loaded by hand, it is used from the controller's next connection.
+Without `-x`, an installed copy is left as it is.
 
 - The folder keeps the stock `ng_ubt`. `-u` puts this project's in, whose
   one change is a fix for the Intel AX201 adapter.
@@ -385,8 +398,9 @@ keeps a copy of each file it replaces.
 ```sh
 # A kernel folder of its own, the first time
 cp -Rp /boot/kernel /boot/kernel.btupdate
-# This project's modules (add ng_ubt.ko for the Intel AX201 fix)
-for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid xbox_btgp; do
+# This project's modules (add ng_ubt.ko for the Intel AX201 fix, and
+# xbox_btgp.ko for the optional Xbox Wireless Controller driver)
+for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid; do
     install -o root -g wheel -m 555 obj/modules/$m.ko /boot/kernel.btupdate/
 done
 kldxref /boot/kernel.btupdate
@@ -430,7 +444,7 @@ service bth start
 
 - `service bth start` refuses while `hcsecd` or `bthidd` is enabled, and
   says which.
-- It loads `ng_hci`, `bthid` and `xbox_btgp` itself. They must be this
+- It loads `ng_hci` and `bthid` itself. They must be this
   project's, in `/boot/kernel.btupdate`: choose that kernel in the boot
   menu, under the kernel option, at each start, or start it every time
   with the line `kernel="kernel.btupdate"` in `/boot/loader.conf`. On the

@@ -7219,6 +7219,18 @@ connections are G7c). Addresses kept out of the log. Way back: `cp
 /var/backups/bth/bluetoothd /usr/local/sbin/`, then `service bth
 restart`; `btctl forget` removes the DualSense.
 
+#### K466. xbox_btgp made optional (2026-12-30, Tested, scripts)
+D465. `build-modules.sh`: all modules rebuilt, no compiler warnings.
+`tools/tests/install-test.sh`: 119 passed, 0 failed, with new checks: no
+`xbox_btgp.ko` without `-x`, the installed `bth` not loading it, `-x`
+installing it, a copy left without `-x`, `-r` warning that it would go
+and not keeping it, `remove-bth.sh -K` removing it. `make-patches.sh`
+run: the three main patches no longer carry it; `xbox_btgp.patch`, 2
+new files. `tools/tests/patches-test.sh`: each base patched, then
+`xbox_btgp.patch` applied with patch(1) and git apply, the same as
+`freebsd/`; the 15.1 tree patched with both and every module built the
+same as `build-modules.sh`'s.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -7473,3 +7485,4 @@ for, and are proposals until the owner or a test changes them.
 | D454 | Task G7b agreed by the owner as written (2026-12-30) | Phase 3 | D453 |
 | D455 | G7b reads SDP with a small client of its own inside `bluetoothd`, chosen by the owner (2026-12-30). Not chosen: `libsdp` behind a wrapper (its `sdp_search()` blocks, so it would need a thread and its private session structure), and a helper program running `libsdp` unchanged (it would parse radio data outside the sandbox, against ROADMAP 3.6, rule 1). The client is permanent, not a one-off: Classic HID, the PnP Information record and AVRCP (G4b) all use it; it only asks (ServiceSearchAttribute), and `sdpd`, `sdpcontrol` and `libsdp` stay as they are. An outgoing SDP query already works beside a running `sdpd` (`bthidcontrol query`, K452); `sdpd` restarted while a query is open is unchecked (K42) | Phase 3 | D454, K35, K42, K451 |
 | D456 | G7b keeps a Classic device's HID record in its own file, `<id>.sdp`, beside `<id>.cache`, chosen by the owner (2026-12-30): saved and read as the cache, so that a device with both transports keeps both engines' layouts; the vendor and product go in the existing `hid` line, so the device file's format does not change. Read over SDP at the first connection after pairing; later connections start from it; read again once after each start of `bluetoothd` and each return of the adapter, a changed descriptor saved and the input device made again, as for LE (store.md 5). Not chosen: sharing `<id>.cache`, which the two engines would overwrite for a dual-mode device | Phase 3 | D455, K459 |
+| D465 | `xbox_btgp` made optional at the owner's request (2026-12-30): it was added for one controller and need not be part of the stack. `rc.d/bth` loads only `bthid`; `install-bth.sh -x` installs the driver (without `-x` a copy is left, and `-r` says it would go); `kld_list="xbox_btgp"` in rc.conf loads it at boot; `make-patches.sh` writes it as `patches/xbox_btgp.patch`, new files only, applied after the main patch. Also fixes a fault found in K464: `service bth restart` with the driver loaded failed, because `rc.subr` checks a required module by its registered name, `hidbus/xbox_btgp`, then refused to load it again. Loading it only when the controller connects was considered: `devmatch` would load `hgame` first (it sorts the list) and `hgame` would keep the device, and `bluetoothd` loading it would give the sandbox a new privilege; not done. | G6b | D434 |
