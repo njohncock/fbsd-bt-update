@@ -239,7 +239,7 @@ What the base system's Bluetooth tools, settings and pairings do while this stac
 
 | What | How |
 | --- | --- |
-| Programs using Bluetooth sockets: `rfcomm_sppd`, `rfcomm_pppd`, `btpand`, `l2ping`, `virtual_oss` | Socket interfaces stay. Kernel changes only add to the public headers; existing structures, messages and ioctls keep their layout and numbers. The Classic ones need pairing keys answered, by `bluetoothd` from Phase 3 (D105). |
+| Programs using Bluetooth sockets: `rfcomm_sppd`, `rfcomm_pppd`, `btpand`, `l2ping`, `virtual_oss` | Socket interfaces stay. Kernel changes only add to the public headers; existing structures, messages and ioctls keep their layout and numbers, checked by `tools/tests/layout-test.sh` against 15.1 (K472). The exceptions are corrections of base's own mistakes against the Core specification: the LE Connection Complete event's Peripheral_Latency (K113) and the event mask constants (K20, K163). The Classic ones need pairing keys answered, by `bluetoothd` from Phase 3 (D105). |
 | `sdpd`, `sdpcontrol` | Not replaced. |
 | `hccontrol`, `l2control`, `btsockstat` | The stock `rc.d/bluetooth` keeps building the graph, so the node names (`ubt0hci`, `ubt0l2cap`) and hooks are the ones these tools expect (D103). Reading state is safe; `hccontrol` commands that change the controller (reset, scan, LE settings) can undo what `bluetoothd` set up, as they can for `hcsecd` today. |
 | Firmware loaders: `iwmbtfw`, `rtlbtfw`, `ath3kfw`, `bcmfw` | Run by `devd` when the adapter appears, before any stack; they do not talk to it. |

@@ -170,5 +170,10 @@ for k in ng_bluetooth ng_hci ng_l2cap ng_btsocket ng_ubt ubtbcmfw bthid \
 	    "$REPO/obj/modules/$k.ko"
 done
 
+# Base's Bluetooth headers keep their layouts and constants (ROADMAP 3.9)
+echo "== base's interfaces"
+check "layout-test.sh: structures and constants as in base" \
+    "$REPO/tools/tests/layout-test.sh"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

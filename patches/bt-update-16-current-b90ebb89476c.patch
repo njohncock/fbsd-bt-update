@@ -1,6 +1,6 @@
 fbsd-bt-update: its kernel changes, for patch -p1 or git apply
 Against:  FreeBSD main (16-current) at b90ebb89476cad22dcffd4c3153f7188edfeb43c (2026-12-30)
-Files:    27
+Files:    26
 Only this project's changes: its files are this commit's,
 changed.  Later commits to main may need the patch to
 apply with an offset, or not at all.
@@ -73,12 +73,12 @@ change is a fix for the Intel AX201 adapter, which others do not need.
 +Get (set) whether the channel needs an encrypted link.
 +On a socket connecting to an LE fixed channel, the socket connects only
 +once the link is encrypted.
-+On a socket listening on a BR/EDR PSM, a channel requested on a link not
-+yet encrypted is answered
++On a socket listening on a BR/EDR PSM, a requested channel is answered
 +.Dq pending, authentication pending
 +and kept from
 +.Xr accept 2
-+until the link is encrypted; it is then answered
++until the link is encrypted, at once if it already is; it is then
++answered
 +.Dq successful ,
 +or
 +.Dq refused, security block
@@ -3497,16 +3497,6 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  	u_int16_t	supervision_timeout;
  	u_int8_t	master_clock_accuracy;
  
---- a/sys/netgraph/bluetooth/include/ng_l2cap.h
-+++ b/sys/netgraph/bluetooth/include/ng_l2cap.h
-@@ -387,6 +387,7 @@
- 	u_int16_t	psm;    /* Procotol/Service Multiplexor */
- 	u_int8_t	ident;  /* identifier */
- 	u_int8_t	linktype; /* link type*/
-+	u_int8_t	encryption; /* the link is encrypted (G7c) */
- } ng_l2cap_l2ca_con_ind_ip;
- /* No output parameters */
- 
 --- a/sys/netgraph/bluetooth/l2cap/ng_l2cap_evnt.c
 +++ b/sys/netgraph/bluetooth/l2cap/ng_l2cap_evnt.c
 @@ -357,12 +357,60 @@
@@ -3735,14 +3725,38 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  				ng_l2cap_send_hook_info(l2cap->node,
 --- a/sys/netgraph/bluetooth/l2cap/ng_l2cap_ulpi.c
 +++ b/sys/netgraph/bluetooth/l2cap/ng_l2cap_ulpi.c
-@@ -456,6 +456,7 @@
- 		ip->psm = ch->psm;
- 		ip->ident = ch->ident;
- 		ip->linktype = ch->con->linktype;
-+		ip->encryption = ch->con->encryption != 0;
- 
+@@ -369,6 +369,12 @@
+ 				NG_L2CAP_L2CA_IDTYPE_ATT:
+ 				NG_L2CAP_L2CA_IDTYPE_SMP;
+ 		}else{
++			/*
++			 * The channel's own ID, by which the upper layer finds
++			 * its socket (task G7c); stock left it 0, so no
++			 * socket on a dynamic channel ever got the change
++			 */
++			op->lcid = ch->scid;
+ 			op->idtype =(ch->con->linktype ==NG_HCI_LINK_ACL)?
+ 				NG_L2CAP_L2CA_IDTYPE_BREDR:
+ 				NG_L2CAP_L2CA_IDTYPE_LE;
+@@ -460,6 +466,18 @@
  		NG_SEND_MSG_HOOK(error, l2cap->node, msg, l2cap->l2c, 0);
  	}
+ 
++	/*
++	 * On a link already encrypted, the existing L2CA_EncryptionChange
++	 * follows at once, so that a listener holding Classic channels
++	 * until encryption (ng_btsocket_l2cap, task G7c) need not wait for
++	 * a change that has already happened. The message layouts stay as
++	 * they were (ROADMAP 3.9); an upper layer that does not hold
++	 * channels only notes the link encrypted.
++	 */
++	if (error == 0 && ch->con->linktype == NG_HCI_LINK_ACL &&
++	    ch->con->encryption != 0)
++		(void)ng_l2cap_l2ca_encryption_change(ch, ch->con->encryption);
++
+ 	return (error);
+ } /* ng_l2cap_l2ca_con_ind */
+ 
 --- a/sys/netgraph/bluetooth/l2cap/ng_l2cap_var.h
 +++ b/sys/netgraph/bluetooth/l2cap/ng_l2cap_var.h
 @@ -82,6 +82,7 @@
@@ -3899,24 +3913,23 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  
  	if (msg->header.arglen != sizeof(*ip))
  		return (EMSGSIZE);
-@@ -654,6 +695,26 @@
+@@ -654,6 +695,25 @@
  		pcb1->imtu = pcb->imtu;
  		bcopy(&pcb->oflow, &pcb1->oflow, sizeof(pcb1->oflow));
  		pcb1->flush_timo = pcb->flush_timo;
-+		pcb1->encryption = ip->encryption;
-+
 +		/*
 +		 * A listener that asked for encryption gets no Classic channel
 +		 * before the link is encrypted (task G7c; HIDP 5.4.3.4.3, and
 +		 * GAP's Security Mode 4, Core Vol 3 Part C 5.2.2.2): the
 +		 * request is answered "pending, authentication pending" and
-+		 * held, out of accept()'s sight, until the encryption change;
-+		 * then "successful", or "refused, security block" if it fails
-+		 * or does not come in time (the device waits at least 60 s
-+		 * after a pending answer, ERTX, Vol 3 Part A 6.2.2).
++		 * held, out of accept()'s sight, until the encryption change
++		 * (which ng_l2cap sends at once after this indication when the
++		 * link is already encrypted); then "successful", or "refused,
++		 * security block" if it fails or does not come in time (the
++		 * device waits at least 60 s after a pending answer, ERTX,
++		 * Vol 3 Part A 6.2.2).
 +		 */
-+		if (pcb->need_encrypt && ip->linktype == NG_HCI_LINK_ACL &&
-+		    !ip->encryption) {
++		if (pcb->need_encrypt && ip->linktype == NG_HCI_LINK_ACL) {
 +			result = NG_L2CAP_PENDING;
 +			status = NG_L2CAP_AUTH_PENDING;
 +			pcb1->ident = ip->ident;
@@ -3926,7 +3939,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  
  		token = pcb1->token;
  	} else
-@@ -664,14 +725,19 @@
+@@ -664,14 +724,19 @@
  	error = ng_btsocket_l2cap_send_l2ca_con_rsp_req(token, rt,
  							&ip->bdaddr,
  							ip->ident, ip->lcid,
@@ -3948,7 +3961,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  			soisconnecting(pcb1->so);
  
  			ng_btsocket_l2cap_timeout(pcb1);
-@@ -710,6 +776,20 @@
+@@ -710,8 +775,24 @@
  	mtx_lock(&pcb->pcb_mtx);
  	pcb->encryption = op->result;
  
@@ -3967,9 +3980,14 @@ change is a fix for the Intel AX201 adapter, which others do not need.
 +	}
 +
  	if(pcb->need_encrypt){
- 		ng_btsocket_l2cap_untimeout(pcb);		
+-		ng_btsocket_l2cap_untimeout(pcb);		
++		/* A later change (a key refresh) finds no timeout (G7c) */
++		if (pcb->flags & NG_BTSOCKET_L2CAP_TIMO)
++			ng_btsocket_l2cap_untimeout(pcb);
  		if(pcb->state != NG_BTSOCKET_L2CAP_W4_ENC_CHANGE){
-@@ -1255,7 +1335,8 @@
+ 			NG_BTSOCKET_L2CAP_WARN("%s: Invalid pcb status %d",
+ 					       __func__, pcb->state);
+@@ -1255,7 +1336,8 @@
  static int
  ng_btsocket_l2cap_send_l2ca_con_rsp_req(u_int32_t token,
  		ng_btsocket_l2cap_rtentry_p rt, bdaddr_p dst, int ident, 
@@ -3979,7 +3997,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  {
  	struct ng_mesg			*msg = NULL;
  	ng_l2cap_l2ca_con_rsp_ip	*ip = NULL;
-@@ -1277,7 +1358,7 @@
+@@ -1277,7 +1359,7 @@
  	ip->lcid = lcid;
  	ip->linktype = linktype;
  	ip->result = result;
@@ -3988,7 +4006,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  
  	NG_SEND_MSG_HOOK(error, ng_btsocket_l2cap_node, msg, rt->hook, 0);
  
-@@ -1479,6 +1560,25 @@
+@@ -1479,6 +1561,25 @@
  
  		mtx_lock(&pcb->pcb_mtx);
  
@@ -4014,7 +4032,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  		if (pcb->state != NG_BTSOCKET_L2CAP_OPEN) {
  			NG_BTSOCKET_L2CAP_ERR(
  "%s: No connected socket found, src bdaddr=%x:%x:%x:%x:%x:%x, dcid=%d, " \
-@@ -2183,6 +2283,9 @@
+@@ -2183,6 +2284,9 @@
  			// Not supported yet
  			return EINVAL;
  		}
@@ -4024,7 +4042,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  	}
  	if (pcb->psm != 0 && pcb->psm != le16toh(sa->l2cap_psm))
  		return (EINVAL);
-@@ -2195,6 +2298,22 @@
+@@ -2195,6 +2299,22 @@
  
  	mtx_lock(&ng_btsocket_l2cap_rt_mtx);
  	mtx_lock(&ng_btsocket_l2cap_sockets_mtx);
@@ -4047,7 +4065,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  	mtx_lock(&pcb->pcb_mtx);
  
  	/* Send destination address and PSM */
-@@ -2405,7 +2524,10 @@
+@@ -2405,7 +2525,10 @@
  	if (pcb->flags & NG_BTSOCKET_L2CAP_TIMO)
  		ng_btsocket_l2cap_untimeout(pcb);
  
@@ -4059,7 +4077,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  	    pcb->state != NG_BTSOCKET_L2CAP_DISCONNECTING)
  		/* Send disconnect request with "zero" token */
  		ng_btsocket_l2cap_send_l2ca_discon_req(0, pcb);
-@@ -2447,7 +2569,14 @@
+@@ -2447,7 +2570,14 @@
  		return (EINPROGRESS);
  	}
  
@@ -4075,7 +4093,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  		/* XXX FIXME what to do with pending request? */
  		if (pcb->flags & NG_BTSOCKET_L2CAP_TIMO)
  			ng_btsocket_l2cap_untimeout(pcb);
-@@ -2768,6 +2897,40 @@
+@@ -2768,6 +2898,40 @@
  } /* ng_btsocket_l2cap_pcb_by_cid */
  
  /*
@@ -4116,7 +4134,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
   * Set timeout on socket
   */
  
-@@ -2778,7 +2941,11 @@
+@@ -2778,7 +2942,11 @@
  
  	if (!(pcb->flags & NG_BTSOCKET_L2CAP_TIMO)) {
  		pcb->flags |= NG_BTSOCKET_L2CAP_TIMO;
@@ -4129,7 +4147,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  		    ng_btsocket_l2cap_process_timeout, pcb);
  	} else
  		KASSERT(0,
-@@ -2803,6 +2970,53 @@
+@@ -2803,6 +2971,53 @@
  } /* ng_btsocket_l2cap_untimeout */
  
  /*
@@ -4183,7 +4201,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
   * Process timeout on socket
   */
  
-@@ -2816,6 +3030,13 @@
+@@ -2816,6 +3031,13 @@
  	pcb->flags &= ~NG_BTSOCKET_L2CAP_TIMO;
  	pcb->so->so_error = ETIMEDOUT;
  

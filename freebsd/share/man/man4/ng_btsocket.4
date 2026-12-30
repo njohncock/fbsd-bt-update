@@ -287,12 +287,12 @@ Not implemented.
 Get (set) whether the channel needs an encrypted link.
 On a socket connecting to an LE fixed channel, the socket connects only
 once the link is encrypted.
-On a socket listening on a BR/EDR PSM, a channel requested on a link not
-yet encrypted is answered
+On a socket listening on a BR/EDR PSM, a requested channel is answered
 .Dq pending, authentication pending
 and kept from
 .Xr accept 2
-until the link is encrypted; it is then answered
+until the link is encrypted, at once if it already is; it is then
+answered
 .Dq successful ,
 or
 .Dq refused, security block

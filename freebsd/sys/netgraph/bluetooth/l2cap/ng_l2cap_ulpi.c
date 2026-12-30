@@ -369,6 +369,12 @@ int ng_l2cap_l2ca_encryption_change(ng_l2cap_chan_p ch, uint16_t result)
 				NG_L2CAP_L2CA_IDTYPE_ATT:
 				NG_L2CAP_L2CA_IDTYPE_SMP;
 		}else{
+			/*
+			 * The channel's own ID, by which the upper layer finds
+			 * its socket (task G7c); stock left it 0, so no
+			 * socket on a dynamic channel ever got the change
+			 */
+			op->lcid = ch->scid;
 			op->idtype =(ch->con->linktype ==NG_HCI_LINK_ACL)?
 				NG_L2CAP_L2CA_IDTYPE_BREDR:
 				NG_L2CAP_L2CA_IDTYPE_LE;
@@ -456,10 +462,21 @@ ng_l2cap_l2ca_con_ind(ng_l2cap_chan_p ch)
 		ip->psm = ch->psm;
 		ip->ident = ch->ident;
 		ip->linktype = ch->con->linktype;
-		ip->encryption = ch->con->encryption != 0;
 
 		NG_SEND_MSG_HOOK(error, l2cap->node, msg, l2cap->l2c, 0);
 	}
+
+	/*
+	 * On a link already encrypted, the existing L2CA_EncryptionChange
+	 * follows at once, so that a listener holding Classic channels
+	 * until encryption (ng_btsocket_l2cap, task G7c) need not wait for
+	 * a change that has already happened. The message layouts stay as
+	 * they were (ROADMAP 3.9); an upper layer that does not hold
+	 * channels only notes the link encrypted.
+	 */
+	if (error == 0 && ch->con->linktype == NG_HCI_LINK_ACL &&
+	    ch->con->encryption != 0)
+		(void)ng_l2cap_l2ca_encryption_change(ch, ch->con->encryption);
 
 	return (error);
 } /* ng_l2cap_l2ca_con_ind */

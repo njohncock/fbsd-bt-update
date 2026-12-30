@@ -7307,6 +7307,49 @@ the 15.1 tree's modules built the same). The userland suite 393 of 394
 (`sandbox_test:drop` skipped, root). Only compiled: nothing loaded; the
 held path needs part 2's listener and a device (part 4).
 
+#### K472. G7c part 1 fixed: base's interfaces kept, and checked (2026-12-30, Compiled; Tested by script)
+The owner asked whether our kernel changes are backwards compatible
+with the base stack. Part 1 (K471) had grown L2CA_ConnectInd from 12 to
+14 bytes (`ng_l2cap.h`, until then the same as 15.1's), so a mix of our
+`ng_l2cap.ko` with a stock `ng_btsocket.ko`, or the reverse, would have
+refused every incoming L2CAP channel; ROADMAP 3.9 says messages keep
+their layout. With the owner's agreement: the field is gone and
+`ng_l2cap.h` is stock again. Instead `ng_l2cap_l2ca_con_ind()` sends the
+existing L2CA_EncryptionChange right after the indication when the
+link is already encrypted, and a listener with `SO_L2CAP_ENCRYPTED`
+holds every Classic request until an encryption change (at once on an
+encrypted link). Reading that path found part 1 would never have
+worked: for a dynamic channel, stock `ng_l2cap_l2ca_encryption_change()`
+leaves `lcid` 0, so `ng_btsocket_l2cap` never found the socket (only a
+socket with CID 0, such as a listener, could match). It now carries the
+channel's own ID (`ch->scid`, the ID an accepted socket keeps as its
+`cid`); no program in base or ours reads that message. Also, a change
+reaching a socket with `need_encrypt` and no timeout pending (a key
+refresh on an open LE ATT socket, as before) no longer calls
+`ng_btsocket_l2cap_untimeout()`, which asserts when there is none.
+Our socket structure gains `ident` in padding: size 224 and every
+field's offset as in 15.1, as `btsockstat` reads it.
+
+New `tools/tests/layout-test.sh`, run by `patches-test.sh`: every
+record of the public headers (`sys/netgraph/bluetooth/include`, as a
+program includes them after `btsockstat`'s headers) laid out by clang
+(`-fdump-record-layouts-complete`), against 15.1's (`tools/source.sh`):
+same size and alignment, each of base's fields at the same offset with
+the same type and name; and every macro (`cc -dM -E`) with the same
+value. Added records, fields in padding and constants pass. Changes
+made on purpose earlier are listed in the script with their records:
+`ng_hci_node_up_ep`'s `reserved` named `le_pkt_size` (K206, same
+layout); `ng_hci_le_connection_complete_ep`, whose Peripheral_Latency
+is 2 octets (K113), so its later fields move and it grows from 18 to 19
+octets; the SSP event mask constants (K20, K279, as in `main`) and the
+LE ones (K163), 30 values in all. These three were not known as
+exceptions to ROADMAP 3.9 until now (K236 had only read the changes);
+the roadmap names them. 496 records compared. The test was shown to
+fail with part 1's field put back, and with a constant renamed.
+`build-modules.sh`: no compiler warnings. Patches regenerated (the main
+patch one file smaller); `patches-test.sh` 62 passed, 0 failed. Only
+compiled: nothing loaded.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

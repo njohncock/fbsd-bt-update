@@ -387,7 +387,6 @@ typedef struct {
 	u_int16_t	psm;    /* Procotol/Service Multiplexor */
 	u_int8_t	ident;  /* identifier */
 	u_int8_t	linktype; /* link type*/
-	u_int8_t	encryption; /* the link is encrypted (G7c) */
 } ng_l2cap_l2ca_con_ind_ip;
 /* No output parameters */
 

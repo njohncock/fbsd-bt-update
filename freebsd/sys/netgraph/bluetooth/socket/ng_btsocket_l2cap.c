@@ -695,20 +695,19 @@ ng_btsocket_l2cap_process_l2ca_con_ind(struct ng_mesg *msg,
 		pcb1->imtu = pcb->imtu;
 		bcopy(&pcb->oflow, &pcb1->oflow, sizeof(pcb1->oflow));
 		pcb1->flush_timo = pcb->flush_timo;
-		pcb1->encryption = ip->encryption;
-
 		/*
 		 * A listener that asked for encryption gets no Classic channel
 		 * before the link is encrypted (task G7c; HIDP 5.4.3.4.3, and
 		 * GAP's Security Mode 4, Core Vol 3 Part C 5.2.2.2): the
 		 * request is answered "pending, authentication pending" and
-		 * held, out of accept()'s sight, until the encryption change;
-		 * then "successful", or "refused, security block" if it fails
-		 * or does not come in time (the device waits at least 60 s
-		 * after a pending answer, ERTX, Vol 3 Part A 6.2.2).
+		 * held, out of accept()'s sight, until the encryption change
+		 * (which ng_l2cap sends at once after this indication when the
+		 * link is already encrypted); then "successful", or "refused,
+		 * security block" if it fails or does not come in time (the
+		 * device waits at least 60 s after a pending answer, ERTX,
+		 * Vol 3 Part A 6.2.2).
 		 */
-		if (pcb->need_encrypt && ip->linktype == NG_HCI_LINK_ACL &&
-		    !ip->encryption) {
+		if (pcb->need_encrypt && ip->linktype == NG_HCI_LINK_ACL) {
 			result = NG_L2CAP_PENDING;
 			status = NG_L2CAP_AUTH_PENDING;
 			pcb1->ident = ip->ident;
@@ -791,7 +790,9 @@ static int ng_btsocket_l2cap_process_l2ca_enc_change(struct ng_mesg *msg, ng_bts
 	}
 
 	if(pcb->need_encrypt){
-		ng_btsocket_l2cap_untimeout(pcb);		
+		/* A later change (a key refresh) finds no timeout (G7c) */
+		if (pcb->flags & NG_BTSOCKET_L2CAP_TIMO)
+			ng_btsocket_l2cap_untimeout(pcb);
 		if(pcb->state != NG_BTSOCKET_L2CAP_W4_ENC_CHANGE){
 			NG_BTSOCKET_L2CAP_WARN("%s: Invalid pcb status %d",
 					       __func__, pcb->state);
