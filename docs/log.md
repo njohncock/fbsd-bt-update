@@ -6630,6 +6630,26 @@ module, user, group and file already installed and `ng_ubt` this
 project's. Not tested: the not-enough-space stop. With `-r -n`, the
 lines for modules compare with the old folder, not the copy to come.
 
+#### K414. F11 part 4: remove-bth.sh (2026-12-30, Tested)
+`tools/remove-bth.sh` removes the programs, startup script, manual pages,
+log settings and `bth_` lines of `rc.conf`; the kernel folder with `-k`,
+the users and groups with `-U`; with `KERNDIR=/boot/kernel -K`, puts the
+stock modules back from `/var/backups/bth` and removes `bthid.ko`. It
+stops, changing nothing, while `bth_enable` is yes, `bluetoothd` runs, or
+for `-k` while the folder is `kern.bootfile`'s or named by `kernel=` in
+`loader.conf`. `/var/db/bluetooth`, `/var/log/bluetoothd.log` and the
+backups are kept. `sysrc -R` runs `chroot`, which needs root, so under
+`ROOT` it uses `sysrc -f`. `tools/tests/install-test.sh` now covers it
+too: 110 passed, 0 failed. Removal cases: refused while enabled; `-n`
+changes nothing; every file and `bth_` line gone, folder, user, saved
+devices and log kept; a second run changes nothing; `-k` refused while
+`loader.conf` names the folder; `-k -U` leaves `master.passwd` and
+`group` as before the install and `/boot/kernel` untouched; the `-K`
+removal refused without `-K` and with `-k`, then every stock module
+back. On the laptop, `remove-bth.sh -n` as an ordinary user stopped:
+`bth` is enabled. Only read: the `bluetoothd` running and running-kernel
+checks, which `ROOT` skips.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

@@ -25,7 +25,7 @@
 # OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 # SUCH DAMAGE.
 #
-# Tests for tools/install-bth.sh, as an ordinary user: each run puts
+# Tests for tools/install-bth.sh and tools/remove-bth.sh, as an ordinary user: each run puts
 # everything under a scratch root folder (ROOT, and pw -R), with a small
 # /boot/kernel made of a stand-in kernel file holding the running
 # kernel's version and the stock Bluetooth modules from /boot/kernel.
@@ -38,6 +38,7 @@ set -u
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 IB=$REPO/tools/install-bth.sh
+RB=$REPO/tools/remove-bth.sh
 MODS=$REPO/obj/modules
 T=$(mktemp -d)
 R=$T/root
@@ -95,6 +96,7 @@ mkroot() {
 	kldxref "$R/boot/kernel"
 	cp /usr/src/etc/master.passwd /usr/src/etc/group "$R/etc/"
 	pwd_mkdb -i -p -d "$R/etc" "$R/etc/master.passwd"
+	: > "$R/etc/rc.conf"
 }
 
 ib() { env ROOT="$R" "$IB" "$@"; }
@@ -208,8 +210,75 @@ pw -R "$R" groupadd bluetooth -g 1028
 expect "bluetooth as another number: used, noted" 0 \
     "group bluetooth is there as 1028" ib
 
+rb() { env ROOT="$R" "$RB" "$@"; }
+rbk() { _k=$1; shift; env ROOT="$R" KERNDIR="$_k" "$RB" "$@"; }
+local_files="usr/local/sbin/bluetoothd usr/local/bin/btctl
+    usr/local/etc/rc.d/bth usr/local/share/man/man1/btctl.1
+    usr/local/share/man/man8/bluetoothd.8
+    usr/local/etc/syslog.d/bluetoothd.conf
+    usr/local/etc/newsyslog.conf.d/bluetoothd.conf"
+
+echo "== removal"
+mkroot
+cp "$R/etc/master.passwd" "$T/master.passwd"
+cp "$R/etc/group" "$T/group"
+expect "install" 0 "Done" ib
+mkdir -p "$R/var/db/bluetooth"
+echo saved > "$R/var/db/bluetooth/devices"
+printf 'bth_enable="YES"\nbth_btctl="/x"\n' > "$R/etc/rc.conf"
+snap > "$T/three"
+expect "refused while bth is enabled" 1 "bth is still enabled" rb
+check "and nothing changed" same_as three
+sysrc -f "$R/etc/rc.conf" bth_enable=NO > /dev/null
+snap > "$T/three"
+expect "-n says what it would do" 0 "rm -f .*/btctl" rb -n
+check "-n changes nothing" same_as three
+expect "remove" 0 "service syslogd reload" rb
+for f in $local_files; do
+	check "$f gone" test ! -e "$R/$f"
+done
+check "rc.conf has no bth_ left" sh -c "! grep -q bth_ '$R/etc/rc.conf'"
+check "kernel folder kept" cmp "$kd/ng_hci.ko" "$MODS/ng_hci.ko"
+check "user kept" pw -R "$R" usershow -n _bluetooth
+check "saved devices kept" test -s "$R/var/db/bluetooth/devices"
+check "log file kept" test -f "$R/var/log/bluetoothd.log"
+snap > "$T/three"
+expect "second removal finds nothing" 0 "btctl: not there" rb
+check "and changes nothing" same_as three
+printf 'kernel="kernel.btupdate"\n' > "$R/boot/loader.conf"
+snap > "$T/three"
+expect "-k refused while loader.conf names it" 1 "loader.conf names" rb -k
+check "and nothing changed" same_as three
+rm "$R/boot/loader.conf"
+expect "-k -U removes the folder and users" 0 "groupdel -n bluetooth" rb -k -U
+check "kernel folder gone" test ! -e "$kd"
+check "user gone" sh -c "! pw -R '$R' usershow -n _bluetooth"
+check "group _bluetooth gone" sh -c "! pw -R '$R' groupshow -n _bluetooth"
+check "group bluetooth gone" sh -c "! pw -R '$R' groupshow -n bluetooth"
+check "master.passwd as before" cmp "$R/etc/master.passwd" "$T/master.passwd"
+check "group as before" cmp "$R/etc/group" "$T/group"
+check "/boot/kernel untouched" cmp "$R/boot/kernel/ng_hci.ko" \
+    /boot/kernel/ng_hci.ko
+snap > "$T/three"
+expect "and again changes nothing" 0 "not there" rb -k -U
+check "nothing changed" same_as three
+
+echo "== removal from /boot/kernel"
+mkroot
+expect "-K install" 0 "Done" ibk /boot/kernel -K
+snap > "$T/four"
+expect "refused without -K" 1 "give -K" rbk /boot/kernel
+expect "-K -k refused" 1 "-k does not apply" rbk /boot/kernel -K -k
+check "and nothing changed" same_as four
+expect "-K puts the stock modules back" 0 "kldxref" rbk /boot/kernel -K
+for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket ng_ubt; do
+	check "$m stock" cmp "$R/boot/kernel/$m.ko" /boot/kernel/$m.ko
+done
+check "bthid gone" test ! -e "$R/boot/kernel/bthid.ko"
+
 echo "== root"
-expect "refused without ROOT, -n or root" 1 "run as root" "$IB"
+expect "install refused without ROOT, -n or root" 1 "run as root" "$IB"
+expect "removal refused without ROOT, -n or root" 1 "run as root" "$RB"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
