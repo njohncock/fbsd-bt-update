@@ -6935,6 +6935,16 @@ second, three times, it gave `BTN_MODE` down and up each time. Mouse
 and keyboard reconnected and in use. Step 4, a restart of the laptop,
 not yet done.
 
+#### K447. A PS5 DualSense controller uses Classic Bluetooth (2026-12-30, Tested on the laptop)
+The owner asked whether PS5 controllers use LE or Classic. FreeBSD's
+`ps5dsense` (`main`, `sys/dev/hid/ps5dsense.c:257`) matches USB only,
+so its source does not say. As an ordinary user, `btctl scan` with the
+owner's controller in pairing mode (Create and PS held): two scans of
+30 and 40 s found no controller; the third, 40 s, found one Classic
+device of kind `gamepad` named "DualSense Wireless Controller", and no
+LE device that could be it. No address recorded, nothing paired. So
+it needs Classic HID, which is not built (roadmap Phase 3, step 1).
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
