@@ -2058,3 +2058,13 @@ Controls", and in it 0xC4 "Accelerator" and 0xC5 "Brake"
 and only these facts were taken). evdev has `ABS_GAS` (0x09) and
 `ABS_BRAKE` (0x0a) (`/usr/include/dev/evdev/input-event-codes.h:785-786`
 on 15.1).
+
+#### K437. hgame's hat switch assumes a logical minimum of 0 (2026-12-30, Read)
+`hgame_hat_switch_cb()` (`sys/dev/hid/hgame.c:85-105` in 15.1, BSD-2-Clause)
+indexes its nine-entry table, up first and centre last, with the field's
+raw value (`idx = MIN(nitems(hat_switch_map) - 1, (u_int)ctx.data)`,
+line 102), without subtracting the field's logical minimum. A hat
+declared from 1 to 8 with a null state, reporting 0 when released, is
+therefore read one step round: released as up, up as up-right, right as
+down-right. `hidmap` checks values against `lmin` and `lmax` for keys and
+plain axes (`hidmap.c:225-282`), not for a callback.

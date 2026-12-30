@@ -6825,6 +6825,23 @@ output report ID 3 on the Physical Interface page. `hgame` maps only
 Generic Desktop axes (K432), so the triggers are dropped in the kernel,
 before evdev; `bthid` and `bluetoothd` pass them through.
 
+#### K438. G6b: which control is which on the Xbox Wireless Controller (2026-12-30, Tested on the laptop)
+As an ordinary user, a scratch reader on `/dev/input/event17` (`hgame0`)
+for 90 s while the owner pressed each control in a given order, with
+pauses. Buttons, as `hgame` numbers them (`BTN_TRIGGER` + n - 1 for HID
+button n): A 1, B 2, X 4, Y 5, left bumper 7, right bumper 8, View 11,
+Menu 12, Xbox 13, left stick click 14, right stick click 15; buttons 3,
+6, 9 and 10 of the 15 declared were not pressed by any control tried.
+Sticks, from 0 to 65535 and resting between about 31,300 and 34,600:
+left stick X (right is high) and Y (up is low); right stick Z
+(right is high) and Rz (up is low). So up is already the low end, as
+evdev expects, and no axis needs turning round. D-pad: `ABS_HAT0Y` read
+-1 at rest; up gave `ABS_HAT0X` 1 with `ABS_HAT0Y` still -1, and right
+gave 1 and 1, each a step round from the true direction, as K437
+predicts for this controller's hat (1 to 8, null state). The triggers
+and the Consumer field send nothing to evdev (K433), so they were not
+in this pass.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
