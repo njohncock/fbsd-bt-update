@@ -94,6 +94,7 @@ Original code and changes in this repository are BSD-2-Clause
 | S21 | Battery Service (BAS) | v1.1, revision date 2022-12-20, 30 pages, file `BAS_v1.1.pdf`, SHA-256 `8d7a2a01ae2342349f5b66da8d187b70031c877f791a46d0e371d711faf9db41`. Takes characteristic formats from the GSS (S22) | © Bluetooth SIG | The battery level, task F6a |
 | S22 | GATT Specification Supplement (GSS) | version date 2026-12-18, 207 pages, file `GATT_Specification_Supplement.pdf`, SHA-256 `5207f366e7d77298cb0caedeb87784898c14f6e30bcdcf8b35daf8acc0d33408`. Characteristic formats; BAS's reference [3] | © Bluetooth SIG | Battery Level's format (3.30), task F6a |
 | S23 | `pkg(8)` manual pages: `pkg-fetch(8)`, `pkg-rquery(8)`, `pkg-query(8)`, `pkg-check(8)` | pkg 2.9.2, as installed on the test laptop | BSD-2-Clause (`pkg query %L pkg`) | Options and query fields used by `tools/get-source.sh` and `tools/source.sh` (F11) |
+| S24 | Human Interface Device Profile (HIDP) | v1.1.2_ed2, version date 2026-08-11, 126 pages, file `HID_v1.1.2_ed2.pdf`, SHA-256 `97ff3ef20b6b7de942981f5f10dd36b61c3a5d61eb5bd222eb37b6ccc3f916b1`. Cited as "HIDP". | © Bluetooth SIG | Classic HID, from task G7a |
 
 ### 3.1 Hardware tests
 
