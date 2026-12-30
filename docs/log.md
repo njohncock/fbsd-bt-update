@@ -7653,6 +7653,27 @@ passed, 0 failed. Its dry run on the laptop would put both drivers in
 `/boot/kernel.btupdate;/boot/modules;…`. Not yet run: `bthid_fake`'s
 DualSense test (root, with the module loaded) and the controller itself.
 
+#### K492. Laptop check of G7f (2026-12-31, Tested on the laptop)
+Each root step asked. `install-gamepads.sh` put `xbox_btgp.ko`
+(89fff55d102dc48f) and `ps5dsense_bt.ko` (fcd5bf5799ad9cc9) in
+`/boot/modules`; the `xbox_btgp.ko` an earlier `-x` left in
+`/boot/kernel.btupdate`, the same file, removed and `kldxref` run;
+`ps5dsense_bt` added to `kld_list`; `kldload ps5dsense_bt` loaded it from
+`/boot/modules/ps5dsense_bt.ko`. `bthid_fake -g`: two checks of the new
+DualSense test failed, both faults of the test (the touchpad press
+rightly sends nothing, so no frame came; the frame before the right
+stick's left R2 pressed); fixed, then 147 passed, 0 failed (the gamepad,
+Xbox and DualSense tests). The DualSense, pressed on, connected but kept
+`hgame0` on the `bthid2` made before the module was loaded: no new
+`bthid` device on reconnecting, so no new probe. `devctl detach hgame0`
+worked, but the child could then not be named for `devctl attach`, and
+`devctl rescan hidbus6` is not supported ("Operation not supported by
+device"); `service bth restart` made the devices again, and the
+DualSense, pressed on, got `ps5dsense_bt0` on `hidbus6`, no `hgame`. The
+owner found the controls working, the right stick and triggers now
+right. Mouse and keyboard back after the restart. Not yet checked:
+`kld_list` loading it from `/boot/modules` at boot.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

@@ -383,7 +383,10 @@ kld_list="xbox_btgp ps5dsense_bt"
 ```
 
 A driver loaded after `hgame` has taken the controller does not take it
-over: loaded by hand, it is used from the controller's next connection.
+over. Loaded by hand, it is used once the controller's input device is
+made again, by `service bth restart` or a restart: a reconnection may
+not do it, since `bluetoothd` can keep the device between connections
+(K492).
 An `xbox_btgp.ko` put in the kernel folder by an earlier
 `install-bth.sh -x` is found before the one in `/boot/modules`; the
 script says so, and it is removed by hand.
