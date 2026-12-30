@@ -70,6 +70,7 @@ Original code and changes in this repository are BSD-2-Clause
 | --- | --- | --- | --- | --- |
 | S1 | FreeBSD source, `main` | commit `eda7715f4ff00735ca7371708a17d95d54c406dd`, 2026-12-22 | BSD-2-Clause for the Bluetooth paths (K26); check each other file before adapting it | The stack being extended, and base patterns to follow. Paths below are relative to it. |
 | S1a | FreeBSD source, `releng/15.1` | commit `3eb35a58c777061124012cd868fda7e47771c022` | as S1 | The development and test system |
+| S1b | FreeBSD source, `releng/15.2` | commit `188a89823921121b43c933fdee8060a1775d8dab`, 2026-12-11; only `sys/netgraph/bluetooth`, `sys/dev/hid`, `sys/modules/netgraph/bluetooth`, `sys/modules/hid`, `ng_hci.4`, `ng_btsocket.4` and `newvers.sh` fetched | as S1 | Whether 15.2 needs its own patch (F12) |
 | S2 | `njohncock/fbsd-ble` | commit `4919de3f6f22dcab52052dd5fc43deb97e495da6`, 2026-12-22 | BSD-2-Clause | Code to adapt: kernel LE changes, SMP, GATT, HOGP and their tests. Not a source of facts (rule 5). |
 | S3 | Bluetooth Core Specification | v7.0, version date 2026-11-02, 3810 pages, SHA-256 `23757eead2262efd99e2a85786e25a60cfa1350db23c448314655258adf80343`. Cited as "Core, Vol N Part X, §n". | © Bluetooth SIG | Protocol facts |
 | S4 | HID over GATT Profile | v1.2, version date 2026-04-21, SHA-256 `dd35da33c68ab7a002dd4af5d136511e2721931852ec24fcf351f150f13bfce3` | © Bluetooth SIG | HOGP |
@@ -2010,4 +2011,18 @@ symbolic link. All 33,186 regular files and 62 links of
 running kernel's (`d54a8a06eb4f4793`), and that file holds the running
 kernel's `uname -v` string. `pkg check -s` exits 1 when a file differs and
 0 when none does.
+
+#### K420. patch(1)'s backups, and 15.2's Bluetooth files (2026-12-30, Read)
+Read in S1 and S1a, `usr.bin/patch/backupfile.c` line 220: the backup
+types patch's `-V` takes are `none`, `never`, `simple`, `nil`, `existing`,
+`t` and `numbered`, `none` meaning no backup; patch(1) lists only the
+others. Read in S1b against S1a and S1: of the files the patches cover,
+15.2 changes `ng_l2cap_llpi.c` (one message, "staring" to "starting"),
+`ng_hci.4` and `ng_btsocket.4`, each now the same as in S1; 13 files of
+`sys/netgraph/bluetooth` still differ between S1b and S1. Outside them,
+15.2 changes `sys/dev/hid/hidbus.h`: `HIDBUS_IVAR_USAGE` now starts at
+`BUS_IVARS_PRIVATE`, which moves every hidbus ivar number, and
+`bthid.c` uses that header; it adds `ps5dsense`, and changes `ietp.c`
+and `u2f.c`. `newvers.sh` there says `REVISION="15.2"`,
+`BRANCH="RELEASE"`.
 
