@@ -40,8 +40,10 @@
 #   -U	Remove the user _bluetooth and the groups _bluetooth and
 #	bluetooth too.
 #   -K	For KERNDIR=/boot/kernel, where install-bth.sh -K put the modules:
-#	the stock ones are put back from /var/backups/bth, and bthid.ko and
-#	xbox_btgp.ko are removed.
+#	the stock ones are put back from /var/backups/bth, and bthid.ko is
+#	removed, with an xbox_btgp.ko an earlier install-bth.sh -x put
+#	there.  The gamepad drivers in /boot/modules are removed by
+#	tools/install-gamepads.sh -r.
 #
 # Removed: bluetoothd, btctl, the startup script bth, the two manual
 # pages and the two log settings files under PREFIX (/usr/local unless

@@ -41,10 +41,10 @@
 # net.bluetooth.hci.btupdate; the base system's does not, so on a kernel
 # without this project's modules the start stops there, saying which file
 # was loaded (task F10).  bthid is then loaded (required_modules), from the
-# same kernel folder (D133).  The optional xbox_btgp is not loaded here
-# (D465): kld_list="xbox_btgp" in rc.conf loads it at boot, before any
-# bthid device is made (loaded after hgame has attached, it would not take
-# the device over).
+# same kernel folder (D133).  The optional xbox_btgp and ps5dsense_bt are
+# not loaded here (D465): kld_list in rc.conf loads them at boot, before any
+# bthid device is made (a driver loaded after hgame has attached does not
+# take the device over).
 #
 # "service bth refresh" asks bluetoothd to look at its adapter now rather
 # than within 5 seconds (D123); it does nothing when bth is not running.

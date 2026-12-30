@@ -7637,6 +7637,22 @@ connect` of the UE BOOM 2 (off) during a 25 s scan: "SDP: Host is
 down", `unreachable`, after 5.12 s, as in K485. The KM BT5.0, the K580
 and the DualSense connected at the end.
 
+#### K491. G7f: ps5dsense_bt built; the gamepad install apart (2026-12-31, Compiled; scripts tested)
+`tools/build-modules.sh` builds `ps5dsense_bt.ko` (fcd5bf5799ad9cc9)
+with the rest: 0 compiler warnings, `bthid_fake` with the new DualSense
+test included. `tools/make-patches.sh`: `patches/ps5dsense_bt.patch`,
+2 files, 172 lines; the main patches unchanged. `tools/tests/
+patches-test.sh`: 79 passed, 0 failed, the new patch applied after each
+base's with `patch -p1` and `git apply`, and built from a patched 15.1
+tree, its `ps5dsense_bt.ko` the same as `build-modules.sh`'s. D490:
+`tools/install-gamepads.sh` written; `tools/tests/gamepads-test.sh`, new:
+28 passed, 0 failed; `tools/tests/install-test.sh` with `-x` gone: 118
+passed, 0 failed. Its dry run on the laptop would put both drivers in
+`/boot/modules` and noted the `xbox_btgp.ko` an earlier `-x` left in
+`/boot/kernel.btupdate`. The laptop's `kern.module_path` is
+`/boot/kernel.btupdate;/boot/modules;…`. Not yet run: `bthid_fake`'s
+DualSense test (root, with the module loaded) and the controller itself.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -7900,3 +7916,4 @@ for, and are proposals until the owner or a test changes them.
 | D483 | Task G7e agreed by the owner (2026-12-30) as drafted: a Classic connection about to page waits for no inquiry or name request, cancelling a running inquiry as pairing does, the scan going on afterwards; the fault shown again first | Phase 3 | K480, K482 |
 | D487 | Task G7e taken as done by the owner (2026-12-31): K484 to K486; the tests pass, plain and under ASan and UBSan; on the laptop the DualSense paired and connected while a scan ran, and a connect during a scan was attempted rather than refused (shown with the speaker off). Settles D481's follow-up on pairing during a scan. Not covered: Classic channels opened by other programs (`virtual_oss`) during a scan (client.md) | Phase 3 | D483 |
 | D488 | Task G7f agreed by the owner (2026-12-31) as drafted, the driver named `ps5dsense_bt` | Phase 3 | D476, K477 |
+| D490 | The optional gamepad drivers, `xbox_btgp` and `ps5dsense_bt`, are installed apart from this stack, by `tools/install-gamepads.sh`, in `/boot/modules`, both unless named, at the owner's wish (2026-12-31): they need nothing from `kernel.btupdate` but `bthid`, and `/boot/modules` is searched after any kernel folder. `install-bth.sh -x` is withdrawn, and with it D465's "put in by `install-bth.sh` with an option"; still loaded by `kld_list`, not by `bth` | Phase 3 | D465, D488, K491 |

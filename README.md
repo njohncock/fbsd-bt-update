@@ -73,12 +73,17 @@ for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid; do
 done
 ```
 
-`xbox_btgp`, an optional driver for the Xbox Wireless Controller over
-Bluetooth (its triggers, buttons and d-pad), comes as a patch of its own,
-`patches/xbox_btgp.patch`, applied after the main one. It is built and
-installed the same way from `sys/modules/hid/xbox_btgp`, and loaded at
-boot with `kld_list="xbox_btgp"` in `/etc/rc.conf`; without it the
-controller works through `hgame`, without its triggers.
+Two optional gamepad drivers, separate from the rest, come as patches of
+their own, applied after the main one: `patches/xbox_btgp.patch` for the
+Xbox Wireless Controller over Bluetooth LE (its triggers, buttons and
+d-pad), and `patches/ps5dsense_bt.patch` for the DualSense over Classic
+Bluetooth (the layout of FreeBSD's other gamepad drivers). Build each from
+`sys/modules/hid/xbox_btgp` or `sys/modules/hid/ps5dsense_bt` the same way,
+and install it with a plain `make install`, which puts it in
+`/boot/modules`; load them at boot with
+`kld_list="xbox_btgp ps5dsense_bt"` in `/etc/rc.conf`. Without them the
+controllers work through `hgame`, the Xbox controller without its
+triggers.
 
 - `make obj` must run on its own first. Run `make` inside the source tree
   without `-m`: it finds that tree's own `share/mk`, and with another

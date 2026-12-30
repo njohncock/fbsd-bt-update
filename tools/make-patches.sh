@@ -78,9 +78,11 @@ FETCH_DL="about 17 MiB"
 PATHS="sys/netgraph/bluetooth sys/dev/hid/bthid.c sys/dev/hid/bthid.h
     sys/modules/netgraph/bluetooth sys/modules/hid/bthid
     share/man/man4/ng_hci.4 share/man/man4/ng_btsocket.4"
-# The optional Xbox Wireless Controller driver (task G6b, D465): new files
-# only, so one patch of its own fits every base
+# The optional drivers, for the Xbox Wireless Controller (task G6b, D465)
+# and the DualSense (task G7f): new files only, so one patch each fits
+# every base
 XPATHS="sys/dev/hid/xbox_btgp.c sys/modules/hid/xbox_btgp"
+PPATHS="sys/dev/hid/ps5dsense_bt.c sys/modules/hid/ps5dsense_bt"
 # name commit date branch; the first is main, whose files ours are as of
 # that commit plus this project's changes: when main changes them, bring
 # freebsd/ up to it and move this commit with it
@@ -309,22 +311,36 @@ while read -r name commit date branch; do
 	say "$f: $n files, $(wc -l < "$f" | tr -d ' ') lines"
 done < "$W/bases"
 
-# The optional driver: against nothing, so the same for every base
-mkdir -p "$W/xbox/a" "$W/xbox/b"
-for p in $XPATHS; do
-	(cd "$REPO/freebsd" && tar -cf - "$p") | tar -xf - -C "$W/xbox/b"
-done
-body=$(diffs "$W/xbox")
-n=$(printf '%s\n' "$body" | grep -c '^+++ ' || :)
-f=$OUT/xbox_btgp.patch
-{
-	echo "fbsd-bt-update: xbox_btgp, an optional driver, for patch -p1 or git apply"
-	echo "Against:  any base of bt-update's patches, after that patch (new files only)"
-	echo "Files:    $n"
-	echo "The Xbox Wireless Controller (vendor 0x045e, product 0x0b13) over"
-	echo "Bluetooth LE, through bthid: its triggers, buttons and d-pad.  Not"
-	echo "needed by the rest; load it with kld_list=\"xbox_btgp\" in rc.conf."
-	echo
-	printf '%s\n' "$body"
-} > "$f"
-say "$f: $n files, $(wc -l < "$f" | tr -d ' ') lines"
+# An optional driver: against nothing, so the same for every base.
+# optional name paths description-line...
+optional() {
+	name=$1 paths=$2
+	shift 2
+	mkdir -p "$W/$name/a" "$W/$name/b"
+	for p in $paths; do
+		(cd "$REPO/freebsd" && tar -cf - "$p") |
+		    tar -xf - -C "$W/$name/b"
+	done
+	body=$(diffs "$W/$name")
+	n=$(printf '%s\n' "$body" | grep -c '^+++ ' || :)
+	f=$OUT/$name.patch
+	{
+		echo "fbsd-bt-update: $name, an optional driver, for patch -p1 or git apply"
+		echo "Against:  any base of bt-update's patches, after that patch (new files only)"
+		echo "Files:    $n"
+		for l in "$@"; do
+			echo "$l"
+		done
+		echo
+		printf '%s\n' "$body"
+	} > "$f"
+	say "$f: $n files, $(wc -l < "$f" | tr -d ' ') lines"
+}
+optional xbox_btgp "$XPATHS" \
+    "The Xbox Wireless Controller (vendor 0x045e, product 0x0b13) over" \
+    "Bluetooth LE, through bthid: its triggers, buttons and d-pad.  Not" \
+    "needed by the rest; load it with kld_list=\"xbox_btgp\" in rc.conf."
+optional ps5dsense_bt "$PPATHS" \
+    "The DualSense (vendor 0x054c, product 0x0ce6) over Classic Bluetooth," \
+    "through bthid: ps5dsense's layout, right stick on ABS_RX and ABS_RY." \
+    "Not needed by the rest; load it with kld_list=\"ps5dsense_bt\" in rc.conf."

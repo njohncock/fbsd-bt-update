@@ -1976,6 +1976,34 @@ HCI status of 0x0c, "Command disallowed", into EBUSY (lines 2909-2910);
 this project's copy keeps the mapping (line 3124). Used by task G7e's
 draft for K480's "SDP: Device busy".
 
+#### K489. ps5dsense_bt adapted from ps5dsense; where modules install (2026-12-31, Code)
+`freebsd/sys/dev/hid/ps5dsense_bt.c` is adapted from S1's (`main`)
+`sys/dev/hid/ps5dsense.c` (BSD-2-Clause, Copyright 2020 Vladimir
+Kondratyev and 2026 Christos Longros; checked in the file), whose notice
+is kept verbatim with this project's line below it: the map macros, with
+`.flat = 15` on the sticks and none on the triggers
+(`ps5dsense.c:215-224`), the evdev codes for buttons 1 to 13 and button
+14 left unmapped (235-249), the Game Pad top-level collection in the
+device table (256-259), and `hgame_hat_switch_cb` for the hat (252).
+The probe, attach, detach and module declarations follow this
+project's `xbox_btgp.c` (K441), which has them from FreeBSD's
+`xb360gp.c`. Changed: the device's own report descriptor is kept, not
+replaced (ps5dsense's `ps5ds_rdesc` is for USB's layout, K477), and its
+usages are mapped instead: Z and Rz to ABS_RX and ABS_RY, Rx and Ry to
+ABS_Z and ABS_RZ (the layout K452 read); matching by
+`HID_BVP(BUS_BLUETOOTH, 0x054c, 0x0ce6)`; `hgame_final_cb` for
+ps5dsense's own `ps5ds_final_cb`, which is the same
+(`ps5dsense.c:261-274`, `hgame.c:170-183` in S1a); no LEDs, output
+report, touchpad, sensors or button 15 (KEY_MICMUTE, which this report
+has no bit for: buttons 1 to 14, K452). `hgame_hat_switch_cb()` reads
+values from 0 and anything above 7 as the centre (`hgame.c:85-105` in
+S1a), as this report's hat (0 to 7 with a null state) needs.
+`ds_desc` in `freebsd/tests/sys/hid/bthid_descs.h` is the controller's
+own descriptor, the 320 octets of bluetoothd's `tests/ds_desc.h` (K452);
+it holds no address or key. S1a `share/mk/bsd.own.mk:173`:
+`KMODDIR?= /boot/modules`, so a module's plain `make install` puts it
+there.
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

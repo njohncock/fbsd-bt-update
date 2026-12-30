@@ -47,6 +47,8 @@ PATHS="sys/netgraph/bluetooth sys/dev/hid/bthid.c sys/dev/hid/bthid.h
     share/man/man4/ng_hci.4 share/man/man4/ng_btsocket.4"
 XPATHS="sys/dev/hid/xbox_btgp.c sys/modules/hid/xbox_btgp"
 XP=$PATCHES/xbox_btgp.patch
+PPATHS="sys/dev/hid/ps5dsense_bt.c sys/modules/hid/ps5dsense_bt"
+PP=$PATCHES/ps5dsense_bt.patch
 T=$(mktemp -d)
 pass=0 fail=0
 trap 'chmod -R u+w "$T" 2> /dev/null; rm -rf "$T"' EXIT
@@ -120,9 +122,16 @@ while read -r name commit repo; do
 	check "git apply" sh -c "cd '$T/g-$name' && git apply '$XP'"
 	check "the same as freebsd/" same_as_ours "$T/g-$name" "$XPATHS"
 	check "the rest untouched" same_as_ours "$T/g-$name"
+	echo "== $name, then ps5dsense_bt.patch"
+	check "patch -p1" sh -c "cd '$T/p-$name' && patch -p1 -V none -s < '$PP'"
+	check "git apply" sh -c "cd '$T/g-$name' && git apply '$PP'"
+	check "the same as freebsd/" same_as_ours "$T/g-$name" "$PPATHS"
+	check "the rest untouched" same_as_ours "$T/g-$name"
 done < "$T/bases"
-check "xbox_btgp.patch: new files only" sh -c \
-    "[ \$(grep -c '^--- /dev/null' '$XP') -eq \$(grep -c '^+++ ' '$XP') ]"
+for f in "$XP" "$PP"; do
+	check "${f##*/}: new files only" sh -c \
+	    "[ \$(grep -c '^--- /dev/null' '$f') -eq \$(grep -c '^+++ ' '$f') ]"
+done
 
 relcommit=$(awk -v r="$release" '$1 == r { print $2 }' "$T/bases")
 case $relcommit in
@@ -151,9 +160,10 @@ done
 check "patch -p1 on the whole tree" sh -c \
     "cd '$T/src' && patch -p1 -V none -s -N < '$RELP' && \
     patch -p1 -V none -s -N < '$XP' && \
+    patch -p1 -V none -s -N < '$PP' && \
     [ -z \"\$(find . -name '*.orig' -o -name '*.rej')\" ]"
 for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid \
-    sys/modules/hid/xbox_btgp; do
+    sys/modules/hid/xbox_btgp sys/modules/hid/ps5dsense_bt; do
 	# No -m: make finds the tree's own share/mk, as it would in /usr/src
 	check "make obj in $m" env MAKEOBJDIRPREFIX="$T/obj" \
 	    make -C "$T/src/$m" obj
@@ -164,7 +174,7 @@ check "built from the patched tree" sh -c \
     "readlink \$(find '$T/obj' -name machine -type l | head -1) | \
     grep -q '^$T/src/sys/'"
 for k in ng_bluetooth ng_hci ng_l2cap ng_btsocket ng_ubt ubtbcmfw bthid \
-    xbox_btgp; do
+    xbox_btgp ps5dsense_bt; do
 	ko=$(find "$T/obj" -name "$k.ko" | head -1)
 	check "$k.ko the same as build-modules.sh's" cmp "$ko" \
 	    "$REPO/obj/modules/$k.ko"

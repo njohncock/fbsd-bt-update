@@ -358,19 +358,35 @@ they are missing. It puts `bluetoothd` in `/usr/local/sbin`, `btctl` in
 manual pages `btctl.1` and `bluetoothd.8`, and the log settings below. A
 file it replaces is kept in `/var/backups/bth`.
 
-`-x` also installs `xbox_btgp`, an optional driver for the Xbox Wireless
-Controller over Bluetooth (task G6b): without it the controller works
-through `hgame`, with no triggers and its d-pad a step off. `bth` does not
-load it (D465); this line in `/etc/rc.conf` loads it at boot, before any
-controller connects:
+**The gamepad drivers** are optional and installed apart from the rest,
+by `tools/install-gamepads.sh`, as root (D490):
+
+- `xbox_btgp`, for the Xbox Wireless Controller over Bluetooth LE (task
+  G6b). Without it the controller works through `hgame`, with no triggers
+  and its d-pad a step off.
+- `ps5dsense_bt`, for the DualSense over Classic Bluetooth (task G7f).
+  Through `hgame` the DualSense's right stick is reported as Z and Rz and
+  its triggers as Rx and Ry, the names its own descriptor gives them, and
+  its buttons get generic joystick codes. `ps5dsense_bt` gives it the
+  layout of FreeBSD's other gamepad drivers: right stick on ABS_RX and
+  ABS_RY, triggers on ABS_Z and ABS_RZ, and named buttons. It covers the
+  controller's basic report only: no lights, rumble, touchpad or motion.
+
+The script puts both in `/boot/modules`, which the kernel searches after
+its own folder, so they are found whichever kernel folder is booted.
+`-n` shows what it would do, a driver's name installs only that one, and
+`-r` removes them. `bth` does not load them (D465); this line in
+`/etc/rc.conf` loads them at boot, before any controller connects:
 
 ```sh
-kld_list="xbox_btgp"
+kld_list="xbox_btgp ps5dsense_bt"
 ```
 
 A driver loaded after `hgame` has taken the controller does not take it
 over: loaded by hand, it is used from the controller's next connection.
-Without `-x`, an installed copy is left as it is.
+An `xbox_btgp.ko` put in the kernel folder by an earlier
+`install-bth.sh -x` is found before the one in `/boot/modules`; the
+script says so, and it is removed by hand.
 
 - The folder keeps the stock `ng_ubt`. `-u` puts this project's in, whose
   one change is a fix for the Intel AX201 adapter.
@@ -398,8 +414,7 @@ keeps a copy of each file it replaces.
 ```sh
 # A kernel folder of its own, the first time
 cp -Rp /boot/kernel /boot/kernel.btupdate
-# This project's modules (add ng_ubt.ko for the Intel AX201 fix, and
-# xbox_btgp.ko for the optional Xbox Wireless Controller driver)
+# This project's modules (add ng_ubt.ko for the Intel AX201 fix)
 for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid; do
     install -o root -g wheel -m 555 obj/modules/$m.ko /boot/kernel.btupdate/
 done

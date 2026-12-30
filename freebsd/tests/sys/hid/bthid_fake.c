@@ -43,8 +43,11 @@
  * gamepad needs the hgame driver loaded.  The Xbox Wireless Controller,
  * with its own Report Map, vendor and product, must get xbox_btgp, with
  * xb360gp's evdev layout, and the same Report Map with another product
- * hgame (task G6b); that needs xbox_btgp loaded too.  Run as root with
- * bthid loaded.  Prints one line per check; exits 1 if any check fails.
+ * hgame (task G6b); that needs xbox_btgp loaded too.  The DualSense,
+ * likewise, must get ps5dsense_bt, with ps5dsense's layout, and the same
+ * descriptor with another product hgame (task G7f); that needs
+ * ps5dsense_bt loaded.  Run as root with bthid loaded.  Prints one line
+ * per check; exits 1 if any check fails.
  *
  *	bthid_fake [-cgv] [-p path] [-w seconds]
  *
@@ -57,7 +60,7 @@
  *
  * -c also waits up to 15 seconds for Caps Lock to be pressed twice on a
  *    real keyboard, and checks that the LED changes arrive.
- * -g runs only the gamepad and Xbox controller tests.
+ * -g runs only the gamepad, Xbox controller and DualSense tests.
  * -v leaves the mouse ungrabbed and moves the pointer slowly round a
  *    small square, without clicking, so that it can be watched.
  * -w waits that long while the mouse exists, so that it can be looked
@@ -1586,7 +1589,8 @@ bit_set(const uint8_t *bits, int b)
 
 /* Checks the range and flat of one axis through EVIOCGABS. */
 static void
-check_abs(int evfd, int code, int max, int flat, const char *what)
+check_abs(int evfd, int code, int max, int flat, const char *who,
+    const char *what)
 {
 	struct input_absinfo ai;
 	char line[128];
@@ -1594,8 +1598,8 @@ check_abs(int evfd, int code, int max, int flat, const char *what)
 
 	ok = ioctl(evfd, EVIOCGABS(code), &ai) == 0 && ai.minimum == 0 &&
 	    ai.maximum == max && ai.flat == flat;
-	snprintf(line, sizeof(line), "xbox: %s, 0 to %d, flat %d", what, max,
-	    flat);
+	snprintf(line, sizeof(line), "%s: %s, 0 to %d, flat %d", who, what,
+	    max, flat);
 	check(ok, line);
 }
 
@@ -1673,12 +1677,12 @@ test_xbox(void)
 	    "xbox: no BTN_TRIGGER, BTN_C or BTN_Z (buttons 3 and 6 unmapped)");
 	check(bit_set(absbits, ABS_HAT0X) && bit_set(absbits, ABS_HAT0Y),
 	    "xbox: offers the hat");
-	check_abs(evfd, ABS_X, 65535, 2048, "left stick ABS_X");
-	check_abs(evfd, ABS_Y, 65535, 2048, "left stick ABS_Y");
-	check_abs(evfd, ABS_RX, 65535, 2048, "right stick ABS_RX");
-	check_abs(evfd, ABS_RY, 65535, 2048, "right stick ABS_RY");
-	check_abs(evfd, ABS_Z, 1023, 0, "left trigger ABS_Z");
-	check_abs(evfd, ABS_RZ, 1023, 0, "right trigger ABS_RZ");
+	check_abs(evfd, ABS_X, 65535, 2048, "xbox", "left stick ABS_X");
+	check_abs(evfd, ABS_Y, 65535, 2048, "xbox", "left stick ABS_Y");
+	check_abs(evfd, ABS_RX, 65535, 2048, "xbox", "right stick ABS_RX");
+	check_abs(evfd, ABS_RY, 65535, 2048, "xbox", "right stick ABS_RY");
+	check_abs(evfd, ABS_Z, 1023, 0, "xbox", "left trigger ABS_Z");
+	check_abs(evfd, ABS_RZ, 1023, 0, "xbox", "right trigger ABS_RZ");
 
 	/* At rest first, so that later frames hold only what changed. */
 	xbox_report(r, XBOX_REST, XBOX_REST, XBOX_REST, XBOX_REST, 0, 0, 0,
@@ -1766,6 +1770,213 @@ test_xbox(void)
 	check(find_bthid(XBOX_OTHER_NAME) == -1, "xbox, other product: gone");
 }
 
+/*
+ * The DualSense's input report 1 over Classic Bluetooth (bthid_descs.h):
+ * sticks at x, y, z, rz, the hat, buttons as a bit mask (bit 0 is
+ * button 1), and the triggers at rx, ry.
+ */
+static void
+ds_report(uint8_t *r, uint8_t x, uint8_t y, uint8_t z, uint8_t rz,
+    uint8_t hat, uint16_t buttons, uint8_t rx, uint8_t ry)
+{
+	memset(r, 0, DS_REPORT_LEN);
+	r[0] = 1;
+	r[1] = x;
+	r[2] = y;
+	r[3] = z;
+	r[4] = rz;
+	r[5] = (hat & 0x0f) | (buttons & 0x0f) << 4;
+	r[6] = (buttons >> 4) & 0xff;
+	r[7] = (buttons >> 12) & 0x03;
+	r[8] = rx;
+	r[9] = ry;
+}
+
+#define	DS_NAME			"bthid fake DualSense Wireless Controller"
+#define	DS_OTHER_NAME		"bthid fake other DualSense"
+#define	DS_REST			128
+#define	DS_HAT_NONE		8
+
+/*
+ * The DualSense with its own Report descriptor, vendor and product:
+ * ps5dsense_bt, not hgame, attaches; the right stick (Z, Rz) is ABS_RX
+ * and ABS_RY, the triggers (Rx, Ry) ABS_Z and ABS_RZ, the buttons
+ * ps5dsense's codes, button 14 unmapped, and the hat read from 0 (up) to
+ * 7 with the null state as the centre (task G7f).
+ */
+static void
+test_dsense(void)
+{
+	static const struct { int bit; int code; const char *what; } keys[] = {
+		{ 0, BTN_WEST, "Square (button 1) is BTN_WEST" },
+		{ 1, BTN_SOUTH, "Cross (button 2) is BTN_SOUTH" },
+		{ 2, BTN_EAST, "Circle (button 3) is BTN_EAST" },
+		{ 3, BTN_NORTH, "Triangle (button 4) is BTN_NORTH" },
+		{ 4, BTN_TL, "L1 (button 5) is BTN_TL" },
+		{ 5, BTN_TR, "R1 (button 6) is BTN_TR" },
+		{ 6, BTN_TL2, "L2 (button 7) is BTN_TL2" },
+		{ 7, BTN_TR2, "R2 (button 8) is BTN_TR2" },
+		{ 8, BTN_SELECT, "Create (button 9) is BTN_SELECT" },
+		{ 9, BTN_START, "Options (button 10) is BTN_START" },
+		{ 10, BTN_THUMBL, "L3 (button 11) is BTN_THUMBL" },
+		{ 11, BTN_THUMBR, "R3 (button 12) is BTN_THUMBR" },
+		{ 12, BTN_MODE, "PS (button 13) is BTN_MODE" },
+	};
+	static const struct { uint8_t hat; int x; int y; } hats[] = {
+		{ 0, 0, -1 }, { 2, 1, 0 }, { 4, 0, 1 }, { 6, -1, 0 },
+		{ 1, 1, -1 }, { DS_HAT_NONE, 0, 0 },
+	};
+	uint8_t r[DS_REPORT_LEN], keybits[KEY_MAX / 8 + 1];
+	uint8_t absbits[ABS_MAX / 8 + 1];
+	struct input_event ev[32];
+	struct bthid_record rec;
+	char id[64], parent[32], line[128];
+	unsigned i;
+	int fd, unit, hidbus, evunit, evfd, n, ok, px, py;
+
+	snprintf(id, sizeof(id), "bthid-fake-%d-dsense", (int)getpid());
+	fd = open_bthid();
+	check_errno(create(fd, device_nvlist_vp(DS_NAME, id, ds_desc,
+	    sizeof(ds_desc), DS_VENDOR, DS_PRODUCT)), 0,
+	    "CREATE, the DualSense");
+	check(read(fd, &rec, sizeof(rec)) == (ssize_t)sizeof(rec) &&
+	    rec.operation == BTHID_OP_READY && rec.value == 0,
+	    "dsense: READY with 0");
+	unit = find_bthid(DS_NAME);
+	snprintf(parent, sizeof(parent), "bthid%d", unit);
+	hidbus = unit == -1 ? -1 : find_child("hidbus", parent);
+	snprintf(parent, sizeof(parent), "hidbus%d", hidbus);
+	n = hidbus == -1 ? -1 : find_child("ps5dsense_bt", parent);
+	snprintf(line, sizeof(line),
+	    "dsense: ps5dsense_bt under %s (needs ps5dsense_bt.ko)", parent);
+	check(n != -1, line);
+	check(hidbus != -1 && find_child("hgame", parent) == -1,
+	    "dsense: hgame not attached");
+	evunit = find_evdev_prefix(DS_NAME);
+	evfd = evunit == -1 ? -1 : open_evdev(evunit, 1);
+	if (evfd == -1) {
+		close(fd);
+		return;
+	}
+
+	memset(keybits, 0, sizeof(keybits));
+	memset(absbits, 0, sizeof(absbits));
+	ok = ioctl(evfd, EVIOCGBIT(EV_KEY, sizeof(keybits)), keybits) >= 0 &&
+	    ioctl(evfd, EVIOCGBIT(EV_ABS, sizeof(absbits)), absbits) >= 0;
+	check(ok, "dsense: EVIOCGBIT for keys and axes");
+	for (i = 0; i < nitems(keys); i++) {
+		snprintf(line, sizeof(line), "dsense: offers %s", keys[i].what);
+		check(bit_set(keybits, keys[i].code), line);
+	}
+	ok = 1;
+	for (n = BTN_TRIGGER; n <= BTN_DEAD; n++)
+		ok = ok && !bit_set(keybits, n);
+	check(ok, "dsense: none of hgame's BTN_TRIGGER to BTN_DEAD");
+	check(!bit_set(keybits, BTN_LEFT),
+	    "dsense: no BTN_LEFT (button 14 unmapped)");
+	check(bit_set(absbits, ABS_HAT0X) && bit_set(absbits, ABS_HAT0Y),
+	    "dsense: offers the hat");
+	check_abs(evfd, ABS_X, 255, 15, "dsense", "left stick ABS_X");
+	check_abs(evfd, ABS_Y, 255, 15, "dsense", "left stick ABS_Y");
+	check_abs(evfd, ABS_RX, 255, 15, "dsense", "right stick ABS_RX");
+	check_abs(evfd, ABS_RY, 255, 15, "dsense", "right stick ABS_RY");
+	check_abs(evfd, ABS_Z, 255, 0, "dsense", "L2 ABS_Z");
+	check_abs(evfd, ABS_RZ, 255, 0, "dsense", "R2 ABS_RZ");
+
+	/* At rest first, so that later frames hold only what changed. */
+	ds_report(r, DS_REST, DS_REST, DS_REST, DS_REST, DS_HAT_NONE, 0, 0,
+	    0);
+	(void)write_frame(fd, evfd, r, sizeof(r), ev, 32);
+
+	for (i = 0; i < nitems(keys); i++) {
+		ds_report(r, DS_REST, DS_REST, DS_REST, DS_REST, DS_HAT_NONE,
+		    1 << keys[i].bit, 0, 0);
+		n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
+		snprintf(line, sizeof(line), "dsense: %s, pressed",
+		    keys[i].what);
+		check(n > 0 && has_event(ev, n, EV_KEY, keys[i].code, 1), line);
+		ds_report(r, DS_REST, DS_REST, DS_REST, DS_REST, DS_HAT_NONE,
+		    0, 0, 0);
+		n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
+		check(n > 0 && has_event(ev, n, EV_KEY, keys[i].code, 0),
+		    "dsense: and released");
+	}
+
+	ds_report(r, DS_REST, DS_REST, DS_REST, DS_REST, DS_HAT_NONE,
+	    1 << 13, 0, 0);
+	n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
+	check(n >= 0 && !has_code(ev, n, EV_KEY, BTN_LEFT),
+	    "dsense: the touchpad press (button 14) sends no key");
+	ds_report(r, DS_REST, DS_REST, DS_REST, DS_REST, DS_HAT_NONE, 0, 0,
+	    0);
+	(void)write_frame(fd, evfd, r, sizeof(r), ev, 32);
+
+	ds_report(r, DS_REST, DS_REST, DS_REST, DS_REST, DS_HAT_NONE, 0, 255,
+	    0);
+	n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
+	check(n > 0 && has_event(ev, n, EV_ABS, ABS_Z, 255) &&
+	    !has_code(ev, n, EV_ABS, ABS_RZ) &&
+	    !has_code(ev, n, EV_ABS, ABS_RX),
+	    "dsense: L2 (Rx) full is ABS_Z 255");
+	ds_report(r, DS_REST, DS_REST, DS_REST, DS_REST, DS_HAT_NONE, 0, 0,
+	    100);
+	n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
+	check(n > 0 && has_event(ev, n, EV_ABS, ABS_RZ, 100) &&
+	    has_event(ev, n, EV_ABS, ABS_Z, 0) &&
+	    !has_code(ev, n, EV_ABS, ABS_RY),
+	    "dsense: R2 (Ry) at 100 is ABS_RZ 100");
+
+	ds_report(r, 255, 0, 250, 10, DS_HAT_NONE, 0, 0, 0);
+	n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
+	check(n > 0 && has_event(ev, n, EV_ABS, ABS_X, 255) &&
+	    has_event(ev, n, EV_ABS, ABS_Y, 0),
+	    "dsense: left stick right and up is ABS_X 255, ABS_Y 0");
+	check(n > 0 && has_event(ev, n, EV_ABS, ABS_RX, 250) &&
+	    has_event(ev, n, EV_ABS, ABS_RY, 10) &&
+	    !has_code(ev, n, EV_ABS, ABS_Z) &&
+	    !has_code(ev, n, EV_ABS, ABS_RZ),
+	    "dsense: right stick (Z, Rz) is ABS_RX, ABS_RY");
+
+	px = py = 0;
+	for (i = 0; i < nitems(hats); i++) {
+		ds_report(r, 255, 0, 250, 10, hats[i].hat, 0, 0, 0);
+		n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
+		/* evdev sends an axis only when it changes. */
+		ok = n >= 0 &&
+		    (hats[i].x == px ? !has_code(ev, n, EV_ABS, ABS_HAT0X) :
+		    has_event(ev, n, EV_ABS, ABS_HAT0X, hats[i].x)) &&
+		    (hats[i].y == py ? !has_code(ev, n, EV_ABS, ABS_HAT0Y) :
+		    has_event(ev, n, EV_ABS, ABS_HAT0Y, hats[i].y));
+		px = hats[i].x;
+		py = hats[i].y;
+		snprintf(line, sizeof(line), "dsense: hat %u is (%d, %d)",
+		    hats[i].hat, hats[i].x, hats[i].y);
+		check(ok, line);
+	}
+	close(evfd);
+	close(fd);
+	check(find_bthid(DS_NAME) == -1, "dsense: gone");
+
+	/* The same descriptor with another product: hgame's, as before. */
+	snprintf(id, sizeof(id), "bthid-fake-%d-dsense-other", (int)getpid());
+	fd = open_bthid();
+	check_errno(create(fd, device_nvlist_vp(DS_OTHER_NAME, id, ds_desc,
+	    sizeof(ds_desc), DS_VENDOR, DS_PRODUCT - 1)), 0,
+	    "CREATE, the same descriptor with another product");
+	check(read(fd, &rec, sizeof(rec)) == (ssize_t)sizeof(rec) &&
+	    rec.operation == BTHID_OP_READY && rec.value == 0,
+	    "dsense, other product: READY with 0");
+	unit = find_bthid(DS_OTHER_NAME);
+	snprintf(parent, sizeof(parent), "bthid%d", unit);
+	hidbus = unit == -1 ? -1 : find_child("hidbus", parent);
+	snprintf(parent, sizeof(parent), "hidbus%d", hidbus);
+	check(hidbus != -1 && find_child("hgame", parent) != -1 &&
+	    find_child("ps5dsense_bt", parent) == -1,
+	    "dsense, other product: hgame attaches, not ps5dsense_bt");
+	close(fd);
+	check(find_bthid(DS_OTHER_NAME) == -1, "dsense, other product: gone");
+}
+
 static void
 test_touchpad(void)
 {
@@ -1830,6 +2041,7 @@ main(int argc, char **argv)
 	if (gamepads) {
 		test_gamepad();
 		test_xbox();
+		test_dsense();
 		goto done;
 	}
 
@@ -1848,6 +2060,8 @@ main(int argc, char **argv)
 	test_names();
 
 	test_xbox();
+
+	test_dsense();
 
 done:
 	printf("%s: %d check%s failed\n", failures == 0 ? "PASS" : "FAIL",

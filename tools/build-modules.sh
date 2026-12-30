@@ -66,11 +66,12 @@ LOG=$OBJ/build.log
 # Entries are directories or single files.  A single file is used where
 # BASE's directory holds FreeBSD's own files as well, such as sys/dev/hid.
 LINKS="sys/netgraph/bluetooth sys/dev/hid/bthid.c sys/dev/hid/bthid.h
-    sys/dev/hid/xbox_btgp.c tests/sys/hid/bthid_descs.h"
+    sys/dev/hid/xbox_btgp.c sys/dev/hid/ps5dsense_bt.c
+    tests/sys/hid/bthid_descs.h"
 COPIES="sys/modules/netgraph/bluetooth sys/modules/hid/bthid
-    sys/modules/hid/xbox_btgp"
+    sys/modules/hid/xbox_btgp sys/modules/hid/ps5dsense_bt"
 MODULES="sys/modules/netgraph/bluetooth sys/modules/hid/bthid
-    sys/modules/hid/xbox_btgp"
+    sys/modules/hid/xbox_btgp sys/modules/hid/ps5dsense_bt"
 TESTS="tests/sys/hid/bthid_info.c tests/sys/hid/bthid_fake.c
     tests/sys/hid/bthid_stress.c"
 
