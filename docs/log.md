@@ -7196,7 +7196,7 @@ connected. `kyua test` 393 of 394 (`sandbox_test:drop` skipped, root);
 the same under ASan and UBSan, no report. Only compiled and
 unit-tested.
 
-#### K464. Laptop test: the DualSense over Classic HID (2026-12-30, Planned)
+#### K464. Laptop test: the DualSense over Classic HID (2026-12-30, Tested on the laptop)
 G7b part 5. On `kernel.btupdate` (`15.1-RELEASE-p8`), each root step
 asked first; userland only. `tools/build.sh -y`: `bluetoothd`
 `421b2c0b385bc549`, `btctl` `7a90726ef47684db`, no compiler warnings.
@@ -7218,6 +7218,45 @@ expected to reconnect it (it is not normally connectable, and incoming
 connections are G7c). Addresses kept out of the log. Way back: `cp
 /var/backups/bth/bluetoothd /usr/local/sbin/`, then `service bth
 restart`; `btctl forget` removes the DualSense.
+
+**Result: passed.** (1) `install-bth.sh`, asked: only `bluetoothd`
+replaced. (2) `service bth restart`, asked: the stop worked, the start
+failed in `rc.subr`'s module check: `xbox_btgp` is registered as
+`hidbus/xbox_btgp`, so `kldstat -m xbox_btgp` failed, and loading it
+again was refused (it was loaded): `bluetoothd` was not running.
+`service bth forcestart`, asked, started it; the mouse came back, the
+K580 and the Xbox controller after a key and the Xbox button. Fixed by
+D465 (K466), `bth` no longer loading the driver; its new `rc.d/bth`
+installed (`install-bth.sh -x`, asked) and `xbox_btgp` added to
+`kld_list` in `/etc/rc.conf` (`sysrc`, asked). (3) The DualSense in
+pairing mode, found by a 12 s scan, `btctl pair -y`: `paired`;
+`bluetoothd` connected it by itself: `btctl devices` `paired, connected
+… (classic) [gamepad]`; `bthid1` with vendor 0x054c, product 0x0ce6 from
+its PnP record, `hidbus5`, `hgame0` "DualSense Wireless Controller
+Gamepad", `/dev/input/event14` (group `games`), axes X, Y, Z, Rx, Ry, Rz
+(0 to 255), the hat, 14 buttons. (4) The owner pressed every control
+with the scratch reader on it: Square, Cross, Circle, Triangle buttons 1
+to 4; L1, R1 5, 6; L2, R2 7, 8, with Rx and Ry moving smoothly 0 to
+about 250; Create, Options 9, 10; L3, R3 11, 12; PS 13; the touchpad
+press 14; left stick X and Y; right stick Z and Rz; the d-pad right in
+every direction (its hat starts at 0, so K437 does not apply). The
+layout is `hgame`'s generic one (joystick button codes, right stick on
+Z/Rz, triggers on Rx/Ry); a driver for it is not part of G7b. The mouse
+stayed connected. Read as root, asked: `<id>.device` (242 octets) and
+`<id>.sdp` (346 octets), both 0600; the `hid` line `054c 0ce6 0100`.
+Logged once: `bthid: …: held keys will not be released: Report Map not
+understood` (bthid's release of held controls on link loss does not
+cover this Report Map; normal use unaffected). (5) `btctl disconnect`:
+`paired`, not connected; `event14` kept with its link down. The kernel
+logged twice `unexpected L2CAP data packet. Invalid channel state,
+cid=68, state=5`: state 5 is waiting for the device's Disconnection
+Response (`ng_l2cap.h`), so a report sent after our request was dropped;
+harmless. `btctl` answered with LE's wording ("it stays away until
+btctl connect or until bluetoothd restarts"), not true for Classic,
+which has no reconnect list: to be reworded. (6) PS pressed: not
+reconnected, as expected (the device connects to us; G7c). Not tried:
+`btctl connect` by itself, which the connection after pairing shares
+(`classic_connect_now()`).
 
 #### K466. xbox_btgp made optional (2026-12-30, Tested, scripts)
 D465. `build-modules.sh`: all modules rebuilt, no compiler warnings.
