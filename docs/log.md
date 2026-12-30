@@ -6749,6 +6749,41 @@ no owner, no `service`): the same files, modes and contents as
 `install-bth.sh` and `remove-bth.sh -k -U` leave there. README.md's
 "Patching by hand" commands only read, apart from those trials.
 
+#### K428. ng_ubt with main's length check; patches against main at S1c (2026-12-30, Tested)
+A small fix agreed by the owner (D179): K427's six lines. `build-modules.sh`:
+no warnings; only `ng_ubt.ko` changed (`fa1505465c813b14`, was
+`f2d8852b7c7598a2`), the other modules identical to the installed ones.
+With the check in `freebsd/`, the 16-current patch made against S1 adds
+it, and on S1c `patch -N` ignores both hunks of `ng_ubt_intel.c` as
+already applied and `git apply --check` refuses it; so its base moved to
+S1c (`bt-update-16-current-b90ebb89476c.patch`, 24 files, 3,887 lines).
+**A fault, and an unasked download:** in a clone fetched with
+`--filter=blob:none`, `git archive` of the patched paths asked
+git.FreeBSD.org for the files of the whole tree (with lazy fetching off
+it names `.arcconfig`, at the top of the tree, as the first missing
+object): about 335 MiB arrived before it was stopped, all in
+`obj/patch-bases/16-current`, which was deleted. `make-patches.sh` now
+reads each file with `git ls-tree` and `git cat-file` with
+`GIT_NO_LAZY_FETCH=1`, allowing lazy fetching only for the sparse
+checkout, which fetches only the sparse paths. Its fetch route, never
+run before, failed at that checkout until then; with all clones hidden
+(`SEARCH=/nonexistent`) it then fetched the three bases, 16, 17 and
+17 MiB, and wrote patches identical to those read from the full clones.
+`tools/tests/patches-test.sh`: 44 passed, 0 failed, both reading only
+those sparse copies (whose size did not change) and with the full
+clones. The kernel test of the new `ng_ubt` is K429.
+
+#### K429. Kernel test: ng_ubt with main's length check (2026-12-30, Planned)
+On `kernel.btupdate` (`15.1-RELEASE-p8`, `3eb35a58c777`), each root step
+asked first: (1) `tools/install-bth.sh -u`, replacing only
+`/boot/kernel.btupdate/ng_ubt.ko` (`f2d8852b7c7598a2`, kept in
+`/var/backups/bth`) with `fa1505465c813b14`, and `kldxref`; (2) restart
+into `kernel.btupdate`; (3) check that `ubt0` attaches (the AX201 path
+through `ubt_intel_get_img_type()`), `bth` starts by itself, and the
+mouse and keyboard work. Way back: the stock kernel (Bluetooth missing,
+testing.md), then `cp /var/backups/bth/ng_ubt.ko /boot/kernel.btupdate/`
+and `kldxref`.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6989,3 +7024,4 @@ for, and are proposals until the owner or a test changes them.
 | D419 | Added to F12 at the owner's request (2026-12-30): the main patch named `bt-update-16-current-<S1>.patch`; the patches kept in `patches/` in the repository; "Installing by hand" in settings.md, each step of `install-bth.sh` and `remove-bth.sh` as plain commands, README.md pointing to it. Agreed | Phase 2b | D407, D412 |
 | D422 | A patch for each supported release, not only the running kernel's (K421): `make-patches.sh` reads each release's files from a local clone or fetches only the patched paths (about 17 MiB each, said and asked); `patches/` holds 15.1's, 15.2's and the 16-current one; each tested by applying it to its release's files; built and run only on 15.1 until the laptop moves. Proposed, to be agreed by the owner | Phase 2b | K421, D419 |
 | D423 | D422 agreed by the owner (2026-12-30), and today's main checked (K424, K425) | Phase 2b | D422 |
+| D426 | F12 done, by the owner (2026-12-30): `make-patches.sh` and its 44 tests, `patches/` for 15.1, 15.2 and 16-current, "Patching by hand" in README.md and the hand steps in settings.md (K418, K421, K425, K428) | Phase 2b | D407, D412, D419, D422 |

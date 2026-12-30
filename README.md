@@ -46,8 +46,7 @@ same steps as plain commands, "To install it by hand".
 ## Patching by hand
 
 [`patches/`](patches/) holds this project's kernel changes as patch files,
-for FreeBSD 15.1, 15.2, and 16-CURRENT at the commit its files were
-copied from. Each says at its top what it is against. Only 15.1's has
+for FreeBSD 15.1, 15.2, and 16-CURRENT at a recent commit of `main`. Each says at its top what it is against. Only 15.1's has
 been built and run; the others are only checked to apply. In a source
 tree of exactly the running kernel's version, such as `/usr/src`:
 

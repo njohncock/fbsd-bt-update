@@ -92,28 +92,22 @@ check "a second run the same" sh -c "env OUT='$T/new2' '$MP' && \
     diff -r '$T/new' '$T/new2'"
 check "no time stamps" sh -c "! grep -E '^(---|\+\+\+) .*	' '$PATCHES'/*.patch"
 
-# base repo commit dir: a clean copy of the base's files in dir
+# base name dir: a clean copy of the base's files in dir
 base() {
-	mkdir -p "$3"
-	have=
-	for p in $PATHS; do
-		[ -n "$(git -C "$1" ls-tree --name-only "$2" -- "$p")" ] &&
-		    have="$have $p"
-	done
-	git -C "$1" archive "$2" $have | tar -x -C "$3"
+	"$MP" -x "$1" "$2"
 }
 
 while read -r name commit repo; do
 	f=$(ls "$PATCHES"/bt-update-"$name"*.patch)
 	echo "== $name, with patch(1)"
-	base "$repo" "$commit" "$T/p-$name"
+	base "$name" "$T/p-$name"
 	check "patch -p1 --dry-run" sh -c "cd '$T/p-$name' && patch -p1 -V none -s --dry-run < '$f'"
 	check "patch -p1" sh -c "cd '$T/p-$name' && patch -p1 -V none -s < '$f'"
 	check "no .orig or .rej left" sh -c \
 	    "[ -z \"\$(find '$T/p-$name' -name '*.orig' -o -name '*.rej')\" ]"
 	check "the same as freebsd/" same_as_ours "$T/p-$name"
 	echo "== $name, with git apply"
-	base "$repo" "$commit" "$T/g-$name"
+	base "$name" "$T/g-$name"
 	check "git apply --check" sh -c "cd '$T/g-$name' && git apply --check '$f'"
 	check "git apply" sh -c "cd '$T/g-$name' && git apply '$f'"
 	check "the same as freebsd/" same_as_ours "$T/g-$name"

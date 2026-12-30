@@ -31,18 +31,20 @@
 # source themselves (task F12, D419, D422).  As an ordinary user; builds
 # and installs nothing, and changes nothing in freebsd/.
 #
-# usage: tools/make-patches.sh [-n] [-y] [-l]
+# usage: tools/make-patches.sh [-n] [-y] [-l] [-x name dir]
 #
 #   -n	Only say what would be fetched, if anything.
 #   -y	Fetch without asking.
 #   -l	Only list each base: its name, commit and the clone it is read
 #	from (for the tests); fetches nothing.
+#   -x	Only write base name's files into dir (for the tests).
 #
 # Output, in patches/ (OUT may be set):
 #
 #   bt-update-16-current-<commit>.patch
-#	against FreeBSD main at S1, the commit this project's copies were
-#	taken from (D48): only this project's changes
+#	against FreeBSD main at the commit in BASES below, which these
+#	files have been brought up to (S1, D48; S1c, K424): only this
+#	project's changes
 #   bt-update-15.1.patch, bt-update-15.2.patch
 #	against each release's branch at the commit in BASES below: this
 #	project's changes, and main's changes to the same files since
@@ -54,8 +56,11 @@
 # starts from /dev/null.  Each starts with a few lines saying what it is
 # against.
 #
-# A base's files are read with git archive from the first clone that has
-# its commit, whatever is checked out there: the clones named in SEARCH
+# A base's files are read one by one (git ls-tree, git cat-file) from the
+# first clone that has its commit, whatever is checked out there, with
+# lazy fetching off (GIT_NO_LAZY_FETCH): git archive in a clone fetched
+# without its files asks the server for every file of the tree.  The
+# clones: the clones named in SEARCH
 # (../freebsd-src and ../freebsd-src-<release> beside this repository by
 # default), then obj/patch-bases/<name>.  Missing ones are fetched there
 # from GIT_URL, only the paths below, after saying so and asking.
@@ -73,23 +78,32 @@ FETCH_DL="about 17 MiB"
 PATHS="sys/netgraph/bluetooth sys/dev/hid/bthid.c sys/dev/hid/bthid.h
     sys/modules/netgraph/bluetooth sys/modules/hid/bthid
     share/man/man4/ng_hci.4 share/man/man4/ng_btsocket.4"
-# name commit date branch; the first is main, where the copies came from
-BASES="16-current eda7715f4ff00735ca7371708a17d95d54c406dd 2026-12-22 main
+# name commit date branch; the first is main, whose files ours are as of
+# that commit plus this project's changes: when main changes them, bring
+# freebsd/ up to it and move this commit with it
+BASES="16-current b90ebb89476cad22dcffd4c3153f7188edfeb43c 2026-12-30 main
 15.1 3eb35a58c777061124012cd868fda7e47771c022 2026-12-02 releng/15.1
 15.2 188a89823921121b43c933fdee8060a1775d8dab 2026-12-11 releng/15.2"
-USAGE="usage: $0 [-n] [-y] [-l]"
+USAGE="usage: $0 [-n] [-y] [-l] [-x name dir]"
+export GIT_NO_LAZY_FETCH=1
 
-dry=false yes=false list=false
-while getopts nyl opt; do
+dry=false yes=false list=false extract=
+while getopts nylx: opt; do
 	case $opt in
 	n) dry=true ;;
 	y) yes=true ;;
 	l) list=true ;;
+	x) extract=$OPTARG ;;
 	*) echo "$USAGE" >&2; exit 2 ;;
 	esac
 done
 shift $((OPTIND - 1))
-[ $# -eq 0 ] || { echo "$USAGE" >&2; exit 2; }
+if [ -n "$extract" ]; then
+	[ $# -eq 1 ] || { echo "$USAGE" >&2; exit 2; }
+	xdir=$1
+else
+	[ $# -eq 0 ] || { echo "$USAGE" >&2; exit 2; }
+fi
 
 die() {
 	echo "make-patches: $*" >&2
@@ -124,6 +138,35 @@ echo "$BASES" | while read -r name commit date branch; do
 	fi
 done
 $list && exit 0
+
+# read_base repo commit dir: the patched paths at the commit into dir,
+# file by file
+read_base() {
+	# shellcheck disable=SC2086
+	git -C "$1" ls-tree -r "$2" -- $PATHS > "$3.list" ||
+	    die "git ls-tree of $2 failed in $1"
+	while read -r _mode _type _sha _path; do
+		[ "$_type" = blob ] || die "$_path in $2 is a $_type"
+		mkdir -p "$3/$(dirname "$_path")"
+		case $_mode in
+		120000) ln -s "$(git -C "$1" cat-file blob "$_sha")" "$3/$_path" ;;
+		*) git -C "$1" cat-file blob "$_sha" > "$3/$_path" ||
+			die "$_path is not in $1: fetch it again" ;;
+		esac
+	done < "$3.list"
+	rm "$3.list"
+}
+
+if [ -n "$extract" ]; then
+	line=$(echo "$BASES" | awk -v n="$extract" '$1 == n')
+	[ -n "$line" ] || die "no base $extract"
+	set -- $line
+	r=$(find_repo "$1" "$2")
+	[ -n "$r" ] || die "no clone has $2"
+	mkdir -p "$xdir"
+	read_base "$r" "$2" "$xdir"
+	exit 0
+fi
 missing=$(echo "$BASES" | while read -r name commit date branch; do
 	[ -n "$(find_repo "$name" "$commit")" ] || echo "$name"
 done)
@@ -167,10 +210,18 @@ if [ -n "$missing" ]; then
 		# shellcheck disable=SC2086
 		git -C "$g" sparse-checkout set --no-cone $PATHS
 		say "fetching $branch at $(short "$commit")"
-		git -C "$g" fetch -q --depth 1 --filter=blob:none origin \
-		    "$commit" || die "git fetch of $commit failed"
-		git -C "$g" -c advice.detachedHead=false checkout -q "$commit" ||
-		    die "git checkout of $commit failed"
+		if ! git -C "$g" fetch -q --depth 1 --filter=blob:none origin \
+		    "$commit"; then
+			rm -rf "$g"
+			die "git fetch of $commit failed"
+		fi
+		# The checkout fetches the files of the sparse paths only, so
+		# lazy fetching is allowed for it alone
+		if ! GIT_NO_LAZY_FETCH=0 git -C "$g" -c advice.detachedHead=false \
+		    checkout -q "$commit"; then
+			rm -rf "$g"
+			die "git checkout of $commit failed"
+		fi
 	done
 fi
 $dry && { say "-n: every base is here; nothing written"; exit 0; }
@@ -190,18 +241,8 @@ done
 base() {
 	_r=$(find_repo "$1" "$2")
 	[ -n "$_r" ] || die "no clone has $2"
-	# Only the paths it has: a missing one (bthid, new) would make git
-	# archive refuse the lot
-	_have=
-	for _p in $PATHS; do
-		[ -n "$(git -C "$_r" ls-tree --name-only "$2" -- "$_p")" ] &&
-		    _have="$_have $_p"
-	done
 	mkdir -p "$W/$1/a"
-	# shellcheck disable=SC2086
-	git -C "$_r" archive -o "$W/$1.tar" "$2" $_have ||
-	    die "git archive of $2 failed in $_r"
-	tar -x -f "$W/$1.tar" -C "$W/$1/a"
+	read_base "$_r" "$2" "$W/$1/a"
 	cp -Rp "$W/ours" "$W/$1/b"
 }
 
@@ -238,9 +279,9 @@ while read -r name commit date branch; do
 			echo "fbsd-bt-update: its kernel changes, for patch -p1 or git apply"
 			echo "Against:  FreeBSD $branch ($name) at $commit ($date)"
 			echo "Files:    $n"
-			echo "Only this project's changes: its files are copies from"
-			echo "this commit.  Later commits to main may need the patch"
-			echo "to apply with an offset, or not at all."
+			echo "Only this project's changes: its files are this commit's,"
+			echo "changed.  Later commits to main may need the patch to"
+			echo "apply with an offset, or not at all."
 			echo "$progs"
 			echo
 			printf '%s\n' "$body"
@@ -253,7 +294,7 @@ while read -r name commit date branch; do
 			echo "fbsd-bt-update: its kernel changes, for patch -p1 or git apply"
 			echo "Against:  FreeBSD $branch at $commit ($date)"
 			echo "Files:    $n"
-			echo "This project's files are copies from FreeBSD main at"
+			echo "This project's files are FreeBSD main's at"
 			echo "$(short "$maincommit"), so this patch also carries main's changes"
 			echo "to them since $name: $both of these files differ between"
 			echo "main and $name."

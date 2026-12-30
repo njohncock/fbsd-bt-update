@@ -1,9 +1,9 @@
 fbsd-bt-update: its kernel changes, for patch -p1 or git apply
 Against:  FreeBSD releng/15.2 at 188a89823921121b43c933fdee8060a1775d8dab (2026-12-11)
 Files:    31
-This project's files are copies from FreeBSD main at
-eda7715f4ff0, so this patch also carries main's changes
-to them since 15.2: 13 of these files differ between
+This project's files are FreeBSD main's at
+b90ebb89476c, so this patch also carries main's changes
+to them since 15.2: 14 of these files differ between
 main and 15.2.
 The programs (bluetoothd, btctl, rc.d/bth) are new files, not
 patches: build them from this project with tools/build.sh.  ng_ubt's one
@@ -1773,7 +1773,20 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  /* List of supported bluetooth devices */
 --- a/sys/netgraph/bluetooth/drivers/ubt/ng_ubt_intel.c
 +++ b/sys/netgraph/bluetooth/drivers/ubt/ng_ubt_intel.c
-@@ -245,11 +245,17 @@
+@@ -160,6 +160,12 @@
+ 	if (error != USB_ERR_NORMAL_COMPLETION)
+ 		goto exit;
+ 
++	/* Reject lengths that would underflow or run past the buffer */
++	if (evt->header.length < UBT_HCI_EVENT_COMPL_HEAD_SIZE + 1 ||
++	    evt->header.length >
++	    UBT_INTEL_MAX_EVT_SIZE - sizeof(struct ubt_hci_evhdr))
++		goto exit;
++
+ 	datalen = evt->header.length - UBT_HCI_EVENT_COMPL_HEAD_SIZE;
+ 	data = evt->data;
+ 	status = *data++;
+@@ -245,11 +251,17 @@
  		 */
  		if (ubt_intel_do_hci_request(uaa->device,
  		    NG_HCI_OPCODE(NG_HCI_OGF_VENDOR, 0x05),

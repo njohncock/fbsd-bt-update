@@ -2037,3 +2037,12 @@ underflow and reading past the buffer). This project's copy does not
 have it. Outside them, `sys/dev/hid/hid.h` adds `HUP_WACOM_DIGITIZERS`
 (0xff0d), and `hidrdesc.h` and `hpen.c` changed.
 
+#### K427. main's length check in ng_ubt_intel.c, adopted (2026-12-30, Code)
+The six lines K424 describes, copied unchanged from S1c's
+`sys/netgraph/bluetooth/drivers/ubt/ng_ubt_intel.c`
+(`ubt_intel_get_img_type()`, before `datalen` is computed) into
+`freebsd/`'s copy, BSD-2-Clause as the file. This project's AX201 fix
+(L3, K195) calls that function. The file now differs from S1c only by
+that fix, and every other patched file is the same in S1 and S1c, so
+`freebsd/`'s kernel files are main's at S1c with this project's changes.
+
