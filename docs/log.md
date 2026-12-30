@@ -6968,6 +6968,26 @@ on 0xFF80, 17 feature reports (IDs 0x05, 0x08, 0x09, 0x0B, 0x20, 0x22,
 and which report the controller sends by default, is not known: no
 report has been received.
 
+#### K456. G7b part 1: the Classic channels in the Casper service (2026-12-30, Tested, simulated)
+`bluetoothd.casper`'s `l2cap_connect` switches on `sdp` (PSM 0x0001),
+`hid-control` (0x0011) and `hid-interrupt` (0x0013) (K450, D455), as
+docs/casper.md section 4 planned: Classic only; `encrypted` must be false,
+since the kernel ignores it on a Classic PSM (K56); `mtu`, when given,
+sets `SO_L2CAP_IMTU` (a 16-bit value, `ng_l2cap_cfg_opt_val_t`), with the
+kernel's default of 672 already what HIDP asks (5.2.3.1), so
+`priv_l2cap_connect()` gains channel numbers but no MTU argument. The
+socket is bound with `BDADDR_BREDR` for these (the kernel's bind ignores
+the type) and connects to the PSM with CID 0. `att` and `smp` unchanged.
+`l2cap_listen` still refuses everything (G7c). Built as an ordinary user
+with `tools/build.sh`: no compiler warnings; `kyua test` 353 of 354
+(`sandbox_test:drop` skipped, needs root). `priv_test` (12 cases): the
+three names refused for LE peers ("Classic only"), with `encrypted` true
+("no effect"), and with an MTU of 47 or 65536; through the separate
+service too; near-miss names (`SDP`, `hid`, `hid-control `,
+`hid_interrupt`) still "not switched on". A connect that succeeds is not
+tested: it would page a real device, and comes with the laptop test of
+G7b. Only compiled and unit-tested; nothing installed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

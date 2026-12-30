@@ -398,10 +398,14 @@ static const struct key connect_keys[] = {
 /* The channels switched on (docs/casper.md, section 4). */
 static const struct {
 	const char	*name;
-	uint16_t	 cid;
+	uint16_t	 cid;		/* An LE fixed channel, or 0 */
+	uint16_t	 psm;		/* A Classic PSM, or 0 */
 } channels[] = {
-	{ "att", NG_L2CAP_ATT_CID },
-	{ "smp", NG_L2CAP_SMP_CID },
+	{ "att", NG_L2CAP_ATT_CID, 0 },
+	{ "smp", NG_L2CAP_SMP_CID, 0 },
+	{ "sdp", 0, NG_L2CAP_PSM_SDP },
+	{ "hid-control", 0, 0x0011 },	/* HID_Control, K450 */
+	{ "hid-interrupt", 0, 0x0013 },	/* HID_Interrupt, K450 */
 };
 
 static int
@@ -411,8 +415,8 @@ cmd_l2cap_connect(const char *cmd, const nvlist_t *in, nvlist_t *out)
 	bdaddr_t source, peer;
 	cap_rights_t rights;
 	const char *type, *channel;
-	uint64_t mtu;
-	uint16_t enc;
+	uint64_t mtu = 0;
+	uint16_t enc, imtu;
 	uint8_t peer_type;
 	size_t c;
 	int s, error;
@@ -444,15 +448,32 @@ cmd_l2cap_connect(const char *cmd, const nvlist_t *in, nvlist_t *out)
 			break;
 	if (c == nitems(channels))
 		return (refuse(ENOTCAPABLE, cmd, "channel not switched on"));
-	/* att and smp are LE fixed channels: no Classic, no MTU. */
-	if (peer_type == BDADDR_BREDR)
-		return (refuse(ENOTCAPABLE, cmd, "%s is LE only", channel));
-	if (nvlist_exists_number(in, "mtu"))
-		return (refuse(ENOTCAPABLE, cmd, "no mtu for %s", channel));
-	/* Pairing makes the key, so smp cannot wait for encryption. */
 	enc = nvlist_get_bool(in, "encrypted") ? 1 : 0;
-	if (enc && channels[c].cid == NG_L2CAP_SMP_CID)
-		return (refuse(ENOTCAPABLE, cmd, "smp cannot be encrypted"));
+	if (channels[c].cid != 0) {
+		/* att and smp are LE fixed channels: no Classic, no MTU. */
+		if (peer_type == BDADDR_BREDR)
+			return (refuse(ENOTCAPABLE, cmd, "%s is LE only",
+			    channel));
+		if (nvlist_exists_number(in, "mtu"))
+			return (refuse(ENOTCAPABLE, cmd, "no mtu for %s",
+			    channel));
+		/* Pairing makes the key, so smp cannot wait for it. */
+		if (enc && channels[c].cid == NG_L2CAP_SMP_CID)
+			return (refuse(ENOTCAPABLE, cmd,
+			    "smp cannot be encrypted"));
+	} else {
+		if (peer_type != BDADDR_BREDR)
+			return (refuse(ENOTCAPABLE, cmd, "%s is Classic only",
+			    channel));
+		/*
+		 * The kernel ignores the option on a Classic PSM (K56), so
+		 * asking for it is refused: the Classic engine checks
+		 * encryption itself.
+		 */
+		if (enc)
+			return (refuse(ENOTCAPABLE, cmd,
+			    "encrypted has no effect on %s", channel));
+	}
 
 	s = socket(PF_BLUETOOTH, SOCK_SEQPACKET | SOCK_CLOEXEC |
 	    SOCK_NONBLOCK, BLUETOOTH_PROTO_L2CAP);
@@ -462,12 +483,19 @@ cmd_l2cap_connect(const char *cmd, const nvlist_t *in, nvlist_t *out)
 	if (setsockopt(s, SOL_L2CAP, SO_L2CAP_ENCRYPTED, &enc,
 	    sizeof(enc)) != 0)
 		goto fail;
+	if (nvlist_exists_number(in, "mtu")) {
+		imtu = (uint16_t)mtu;
+		if (setsockopt(s, SOL_L2CAP, SO_L2CAP_IMTU, &imtu,
+		    sizeof(imtu)) != 0)
+			goto fail;
+	}
 	/* Bound to source: unbound, the kernel picks an adapter (K39). */
 	memset(&sa, 0, sizeof(sa));
 	sa.l2cap_len = sizeof(sa);
 	sa.l2cap_family = AF_BLUETOOTH;
 	bdaddr_copy(&sa.l2cap_bdaddr, &source);
-	sa.l2cap_bdaddr_type = BDADDR_LE_PUBLIC;
+	sa.l2cap_bdaddr_type = channels[c].cid != 0 ? BDADDR_LE_PUBLIC :
+	    BDADDR_BREDR;
 	if (bind(s, (struct sockaddr *)&sa, sizeof(sa)) != 0)
 		goto fail;
 	memset(&sa, 0, sizeof(sa));
@@ -475,6 +503,7 @@ cmd_l2cap_connect(const char *cmd, const nvlist_t *in, nvlist_t *out)
 	sa.l2cap_family = AF_BLUETOOTH;
 	bdaddr_copy(&sa.l2cap_bdaddr, &peer);
 	sa.l2cap_cid = channels[c].cid;
+	sa.l2cap_psm = htole16(channels[c].psm);
 	sa.l2cap_bdaddr_type = peer_type;
 	/* Handed over unfinished: the service never waits for a radio. */
 	if (connect(s, (struct sockaddr *)&sa, sizeof(sa)) != 0 &&
@@ -759,7 +788,8 @@ priv_l2cap_connect(const uint8_t source[PRIV_ADDR_SIZE],
     bool encrypted, int *sock)
 {
 	static const char *types[] = { "classic", "le-public", "le-random" };
-	static const char *names[] = { "att", "smp" };
+	static const char *names[] = { "att", "smp", "sdp", "hid-control",
+	    "hid-interrupt" };
 	nvlist_t *in, *out;
 	int error;
 

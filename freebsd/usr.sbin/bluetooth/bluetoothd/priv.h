@@ -72,6 +72,9 @@ struct nvlist;
 /* l2cap_connect's channel */
 #define	PRIV_CHANNEL_ATT	0
 #define	PRIV_CHANNEL_SMP	1
+#define	PRIV_CHANNEL_SDP	2
+#define	PRIV_CHANNEL_HID_CONTROL	3
+#define	PRIV_CHANNEL_HID_INTERRUPT	4
 
 /*
  * The service.  Returns 0 or an errno, which libcasper would put in the

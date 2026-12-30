@@ -207,8 +207,10 @@ ATF_TC_BODY(bad_arguments, tc)
 ATF_TC_WITHOUT_HEAD(not_allowed);
 ATF_TC_BODY(not_allowed, tc)
 {
-	static const char *off[] = { "sdp", "hid-control", "hid-interrupt",
-	    "avctp", "avdtp", "ATT", "att ", "", "rfcomm" };
+	static const char *off[] = { "avctp", "avdtp", "ATT", "att ", "",
+	    "rfcomm", "SDP", "hid", "hid-control ", "hid_interrupt" };
+	static const char *classic[] = { "sdp", "hid-control",
+	    "hid-interrupt" };
 	static const char *cmds[] = { "adapter_list", "bthid_open",
 	    "adapter_attach", "adapter_id", "l2cap_connect", "l2cap_listen" };
 	nvlist_t *in;
@@ -246,6 +248,51 @@ ATF_TC_BODY(not_allowed, tc)
 	nvlist_free(in, "channel");
 	nvlist_add_string(in, "channel", "smp");
 	expect("smp encrypted", "l2cap_connect", in, ENOTCAPABLE);
+	/* The Classic channels: Classic only, never "encrypted" (K56). */
+	for (i = 0; i < nitems(classic); i++) {
+		in = good_connect();
+		nvlist_free(in, "channel");
+		nvlist_add_string(in, "channel", classic[i]);
+		nvlist_free(in, "encrypted");
+		nvlist_add_bool(in, "encrypted", false);
+		expect(classic[i], "l2cap_connect", in, ENOTCAPABLE);
+		ATF_CHECK(strstr(last_log, "Classic only") != NULL);
+		in = good_connect();
+		nvlist_free(in, "channel");
+		nvlist_add_string(in, "channel", classic[i]);
+		nvlist_free(in, "peer-type");
+		nvlist_add_string(in, "peer-type", "le-public");
+		nvlist_free(in, "encrypted");
+		nvlist_add_bool(in, "encrypted", false);
+		expect(classic[i], "l2cap_connect", in, ENOTCAPABLE);
+		in = good_connect();
+		nvlist_free(in, "channel");
+		nvlist_add_string(in, "channel", classic[i]);
+		nvlist_free(in, "peer-type");
+		nvlist_add_string(in, "peer-type", "classic");
+		nvlist_free(in, "encrypted");
+		nvlist_add_bool(in, "encrypted", true);
+		expect(classic[i], "l2cap_connect", in, ENOTCAPABLE);
+		ATF_CHECK(strstr(last_log, "no effect") != NULL);
+		in = good_connect();
+		nvlist_free(in, "channel");
+		nvlist_add_string(in, "channel", classic[i]);
+		nvlist_free(in, "peer-type");
+		nvlist_add_string(in, "peer-type", "classic");
+		nvlist_free(in, "encrypted");
+		nvlist_add_bool(in, "encrypted", false);
+		nvlist_add_number(in, "mtu", 47);
+		expect(classic[i], "l2cap_connect", in, EINVAL);
+		in = good_connect();
+		nvlist_free(in, "channel");
+		nvlist_add_string(in, "channel", classic[i]);
+		nvlist_free(in, "peer-type");
+		nvlist_add_string(in, "peer-type", "classic");
+		nvlist_free(in, "encrypted");
+		nvlist_add_bool(in, "encrypted", false);
+		nvlist_add_number(in, "mtu", 65536);
+		expect(classic[i], "l2cap_connect", in, EINVAL);
+	}
 	in = nvlist_create(0);
 	nvlist_add_binary(in, "source", addr_a, 6);
 	nvlist_add_string(in, "channel", "hid-control");
@@ -285,7 +332,15 @@ ATF_TC_BODY(calls_refuse, tc)
 	    true, &s), EINVAL);
 	ATF_CHECK_EQ(s, -1);
 	ATF_CHECK_EQ(priv_l2cap_connect(addr_a, addr_b, PRIV_PEER_LE_PUBLIC,
-	    2, true, &s), EINVAL);
+	    5, true, &s), EINVAL);
+	ATF_CHECK_EQ(priv_l2cap_connect(addr_a, addr_b, PRIV_PEER_LE_PUBLIC,
+	    -1, false, &s), EINVAL);
+	ATF_CHECK_EQ(priv_l2cap_connect(addr_a, addr_b, PRIV_PEER_LE_PUBLIC,
+	    PRIV_CHANNEL_HID_CONTROL, false, &s), ENOTCAPABLE);
+	ATF_CHECK_EQ(priv_l2cap_connect(addr_a, addr_b, PRIV_PEER_CLASSIC,
+	    PRIV_CHANNEL_SDP, true, &s), ENOTCAPABLE);
+	ATF_CHECK_EQ(priv_l2cap_connect(addr_a, addr_b, PRIV_PEER_CLASSIC,
+	    PRIV_CHANNEL_ATT, false, &s), ENOTCAPABLE);
 	ATF_CHECK_EQ(priv_l2cap_connect(addr_a, zero, PRIV_PEER_LE_PUBLIC,
 	    PRIV_CHANNEL_ATT, true, &s), EINVAL);
 	ATF_CHECK_EQ(priv_l2cap_connect(addr_a, addr_b, PRIV_PEER_LE_PUBLIC,
@@ -486,7 +541,11 @@ ATF_TC_BODY(service_survives, tc)
 	ATF_CHECK_EQ(through("l2cap_connect", in), EINVAL);
 	in = good_connect();
 	nvlist_free(in, "channel");
-	nvlist_add_string(in, "channel", "sdp");
+	nvlist_add_string(in, "channel", "avctp");
+	ATF_CHECK_EQ(through("l2cap_connect", in), ENOTCAPABLE);
+	in = good_connect();
+	nvlist_free(in, "channel");
+	nvlist_add_string(in, "channel", "hid-interrupt");
 	ATF_CHECK_EQ(through("l2cap_connect", in), ENOTCAPABLE);
 	in = good_connect();
 	nvlist_free(in, "channel");

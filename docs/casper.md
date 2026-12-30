@@ -184,15 +184,18 @@ and returns `hid`. Rights: read, write, event, and only the four ioctls of
 | --- | --- | --- | --- | --- |
 | `att` | LE, CID 4 | Yes | No | Version 0 |
 | `smp` | LE, CID 6 | Yes | No | Version 0 |
-| `sdp` | Classic, PSM 0x0001 | Yes | No, `sdpd` does | Classic engine |
-| `hid-control` | Classic, PSM 0x0011 | Yes | Yes | Classic engine |
-| `hid-interrupt` | Classic, PSM 0x0013 | Yes | Yes | Classic engine |
+| `sdp` | Classic, PSM 0x0001 | Yes | No, `sdpd` does | G7b, connect only (D455) |
+| `hid-control` | Classic, PSM 0x0011 | Yes | Yes | G7b, connect; listen in G7c |
+| `hid-interrupt` | Classic, PSM 0x0013 | Yes | Yes | G7b, connect; listen in G7c |
 | `avctp` | Classic, PSM 0x0017 | Yes | Yes | Media buttons |
 | `avdtp` | Classic, PSM 0x0019 | Yes | Undecided | Not needed: the audio handoff is dropped, `virtual_oss` opens its own (D164) |
 
 **A row is switched on in the change that first needs it.** Until then it is
-refused like any unknown name. In version 0, therefore, `l2cap_listen` always
-refuses. A name with the wrong `peer-type` is refused too.
+refused like any unknown name. Until G7c, therefore, `l2cap_listen` always
+refuses. A name with the wrong `peer-type` is refused too: `att` and `smp`
+are LE only, the PSM channels Classic only, and on those `encrypted` must be
+false and `mtu`, if given, sets the incoming MTU (`SO_L2CAP_IMTU`; the
+kernel's default, 672, is what HIDP asks for, K450).
 
 Sensors and other BLE devices need nothing new: they all use `att`.
 
