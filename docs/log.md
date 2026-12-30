@@ -7702,7 +7702,8 @@ userspace". As the owner, `pactl load-module module-oss
 device=/dev/dsp.bt sink_name=bt_headset playback=1 record=0` added the
 output `bt_headset` (s16le, 2 channels, 48 kHz); settings.md now says so.
 A generated 30 s tune, its format set, played smoothly, as the owner
-heard.
+heard. Sound from a website in the browser, through PulseAudio's
+`bt_headset`, played smoothly too.
 
 ## Decisions
 
