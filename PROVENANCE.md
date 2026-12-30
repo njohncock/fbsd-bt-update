@@ -2046,3 +2046,15 @@ The six lines K424 describes, copied unchanged from S1c's
 that fix, and every other patched file is the same in S1 and S1c, so
 `freebsd/`'s kernel files are main's at S1c with this project's changes.
 
+
+#### K432. hgame maps only Generic Desktop axes; Simulation page 0xC4 and 0xC5 (2026-12-30, Read)
+`hgame_map` (`sys/dev/hid/hgame.c:62-74`, BSD-2-Clause; the same in
+15.1 and S1) maps buttons 1 to 57 and, on the Generic Desktop page only,
+X, Y, Z, Rx, Ry and Rz to `ABS_X` to `ABS_RZ`, the hat switch and the
+D-pad usages; any other usage in a Game Pad or Joystick collection gets
+no evdev event. FreeBSD's usage table names page 2 "Simulation
+Controls", and in it 0xC4 "Accelerator" and 0xC5 "Brake"
+(`share/misc/usb_hid_usages:84,125,126`; the file has no licence header
+and only these facts were taken). evdev has `ABS_GAS` (0x09) and
+`ABS_BRAKE` (0x0a) (`/usr/include/dev/evdev/input-event-codes.h:785-786`
+on 15.1).

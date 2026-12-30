@@ -6800,6 +6800,31 @@ the adapter may have kept its firmware (K244) and the AX201 path
 through `ubt_intel_get_img_type()` may not have been fully exercised;
 a start from power off is unchecked.
 
+
+#### K433. G6a: an Xbox controller is LE, pairs, and loses its triggers (2026-12-30, Tested on the laptop)
+On `kernel.btupdate` with K429's `ng_ubt`, as an ordinary user. A first
+`btctl scan 20` with the controller in pairing mode found nothing that
+could be it; the second, `btctl scan 30` with the logo flashing fast,
+found a new LE device of kind `gamepad`, with no name and no Classic
+entry; a 6-second scan before pairing gave its name, "Xbox Wireless
+Controller". So the owner's controller uses LE (HOGP), not Classic HID.
+No address recorded. `btctl pair <id> -y`: `paired`, no code asked.
+`btctl devices`: `paired, connected`, `[gamepad]`, battery 50%. The
+kernel made `bthid2` (vendor `0x045e`, product `0x0b13`), `hidbus6` and
+`hgame0` "Xbox Wireless Controller Gamepad", as
+`/dev/input/event17` (`root:games`, 0660); mouse and keyboard stayed
+connected. Asked through `EVIOCGBIT` and `EVIOCGABS` by a scratch
+program: `ABS_X`, `ABS_Y`, `ABS_Z`, `ABS_RZ` (0 to 65535), `ABS_HAT0X`,
+`ABS_HAT0Y` and 15 keys from `BTN_TRIGGER`; no trigger axis. The owner
+saw the triggers not working. The Report Map, read as root (asked) from
+the controller's GATT cache file into a scratch folder and decoded
+there: report ID 1, a Game Pad collection holding X and Y, then Z and
+Rz, as 16-bit values from 0 to 65535; then Simulation Controls Brake
+(0xC5) and Accelerator (0xC4), each 10 bits from 0 to 1023 with 6
+padding bits; a hat switch, 15 buttons, and a Consumer page field; an
+output report ID 3 on the Physical Interface page. `hgame` maps only
+Generic Desktop axes (K432), so the triggers are dropped in the kernel,
+before evdev; `bthid` and `bluetoothd` pass them through.
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -7042,3 +7067,4 @@ for, and are proposals until the owner or a test changes them.
 | D423 | D422 agreed by the owner (2026-12-30), and today's main checked (K424, K425) | Phase 2b | D422 |
 | D426 | F12 done, by the owner (2026-12-30): `make-patches.sh` and its 44 tests, `patches/` for 15.1, 15.2 and 16-current, "Patching by hand" in README.md and the hand steps in settings.md (K418, K421, K425, K428) | Phase 2b | D407, D412, D419, D422 |
 | D430 | Task G6a (an Xbox controller: finding out, no code; a scan, a pairing attempt only if it is LE, and the reading for Classic HID if it is Classic) as written in docs/tasks.md, at the owner's request. Proposed, to be agreed by the owner | Phase 3 | — |
+| D431 | Task G6a agreed by the owner as written (2026-12-30) | Phase 3 | D430 |
