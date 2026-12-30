@@ -1,0 +1,4231 @@
+fbsd-bt-update: its kernel changes, for patch -p1 or git apply
+Against:  FreeBSD releng/15.1 at 3eb35a58c777061124012cd868fda7e47771c022 (2026-12-02)
+Files:    31
+This project's files are copies from FreeBSD main at
+eda7715f4ff0, so this patch also carries main's changes
+to them since 15.1: 16 of these files differ between
+main and 15.1.
+The programs (bluetoothd, btctl, rc.d/bth) are new files, not
+patches: build them from this project with tools/build.sh.  ng_ubt's one
+change is a fix for the Intel AX201 adapter, which others do not need.
+
+--- a/share/man/man4/ng_btsocket.4
++++ b/share/man/man4/ng_btsocket.4
+@@ -24,12 +24,12 @@
+ .\"
+ .\" $Id: ng_btsocket.4,v 1.7 2003/05/21 19:37:35 max Exp $
+ .\"
+-.Dd November 13, 2012
++.Dd December 21, 2026
+ .Dt NG_BTSOCKET 4
+ .Os
+ .Sh NAME
+ .Nm ng_btsocket
+-.Nd Bluetooth sockets layer
++.Nd Bluetooth sockets layer netgraph nodes
+ .Sh SYNOPSIS
+ .In sys/types.h
+ .In sys/socket.h
+@@ -97,8 +97,8 @@
+ .It Dv SIOC_HCI_RAW_NODE_GET_NEIGHBOR_CACHE
+ Returns content of the neighbor cache for the HCI node.
+ .It Dv SIOC_HCI_RAW_NODE_GET_CON_LIST
+-Returns list of active baseband connections (i.e., ACL and SCO links) for
+-the HCI node.
++Returns list of active connections (ACL, SCO and LE links) for the HCI
++node.
+ .It SIOC_HCI_RAW_NODE_GET_LINK_POLICY_MASK
+ Returns current link policy settings mask for the HCI node.
+ .It SIOC_HCI_RAW_NODE_SET_LINK_POLICY_MASK
+@@ -111,6 +111,15 @@
+ Returns current value of the role switch parameter for the HCI node.
+ .It SIOC_HCI_RAW_NODE_SET_ROLE_SWITCH
+ Sets new value of the role switch parameter for the HCI node.
++.It Dv SIOC_HCI_RAW_NODE_GET_LE_AUTOCONNECT
++Returns current value of the LE auto-connect parameter for the HCI node.
++.It Dv SIOC_HCI_RAW_NODE_SET_LE_AUTOCONNECT
++Sets new value of the LE auto-connect parameter for the HCI node; see
++.Xr ng_hci 4 .
++Only the super-user can set it.
++The node acts on it after the request returns: a following
++.Dv SIOC_HCI_RAW_NODE_GET_LE_AUTOCONNECT
++waits until it has.
+ .El
+ .Pp
+ The
+@@ -236,6 +245,18 @@
+ the address associated with the Bluetooth device through which packets are
+ being transmitted and received, and PSM (Protocol/Service Multiplexor).
+ .Pp
++On a Bluetooth Low Energy link, an active socket may instead connect to a
++fixed channel, ATT
++.Pq Dv NG_L2CAP_ATT_CID
++or SMP
++.Pq Dv NG_L2CAP_SMP_CID ,
++given as the channel ID with the PSM left at zero.
++Only one socket at a time may be connecting or connected to a given
++fixed channel of a given device; while there is one,
++.Xr connect 2
++on another fails with
++.Er EADDRINUSE .
++.Pp
+ L2CAP sockets support number of options defined at
+ .Dv SOL_L2CAP
+ level which can be set with
+--- a/share/man/man4/ng_hci.4
++++ b/share/man/man4/ng_hci.4
+@@ -24,13 +24,12 @@
+ .\"
+ .\" $Id: ng_hci.4,v 1.3 2003/05/21 19:37:35 max Exp $
+ .\"
+-.Dd June 25, 2002
++.Dd December 19, 2026
+ .Dt NG_HCI 4
+ .Os
+ .Sh NAME
+ .Nm ng_hci
+-.Nd Netgraph node type that is also a Bluetooth Host Controller Interface
+-(HCI) layer
++.Nd Bluetooth Host Controller Interface layer netgraph node
+ .Sh SYNOPSIS
+ .In sys/types.h
+ .In netgraph/bluetooth/include/ng_hci.h
+@@ -333,7 +332,10 @@
+ .It Dv NGM_HCI_NODE_FLUSH_NEIGHBOR_CACHE
+ Remove all neighbor cache entries.
+ .It Dv NGM_HCI_NODE_GET_CON_LIST
+-Returns list of active baseband connections (i.e., ACL and SCO links).
++Returns list of active connections: ACL, SCO and LE links.
++For an LE link the link type gives the remote device's address type,
++public or random, and the role says whether the local device is Central
++(master) or Peripheral (slave).
+ .It Dv NGM_HCI_NODE_GET_STAT
+ Returns various statistic counters.
+ .It Dv NGM_HCI_NODE_RESET_STAT
+@@ -364,6 +366,18 @@
+ hardware supports role switch and it was enabled.
+ .It NGM_HCI_NODE_GET_ROLE_SWITCH
+ Returns the value of the role switch for the node.
++.It Dv NGM_HCI_NODE_SET_LE_AUTOCONNECT
++Sets the value of LE auto-connect.
++While it is not zero, the node keeps an LE connection pending that uses
++the controller's Filter Accept List, so the controller connects to any
++device on that list as soon as it advertises.
++The node cancels the pending connection while it makes a connection that
++an upper layer asked for, and starts it again afterwards.
++The Filter Accept List is filled by user space, which must clear this
++value before it changes the list.
++It is off by default, and a controller reset clears it.
++.It Dv NGM_HCI_NODE_GET_LE_AUTOCONNECT
++Returns the value of LE auto-connect for the node.
+ .El
+ .Sh SHUTDOWN
+ This node shuts down upon receipt of a
+--- /dev/null
++++ b/sys/dev/hid/bthid.c
+@@ -0,0 +1,1503 @@
++/*-
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2026 fbsd-bt-update contributors
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
++ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
++ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
++ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
++ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ * SUCH DAMAGE.
++ */
++
++/*
++ * bthid: Bluetooth input devices for hidbus, driven from a program
++ * through /dev/bthid.  See docs/bthid.md in fbsd-bt-update.
++ *
++ * Each open of /dev/bthid is an instance.  BTHID_CREATE gives it a
++ * report descriptor; a kernel thread then adds a bthid device under
++ * root, with hidbus below it, and queues a READY record for read(2).
++ * The last close deletes the device.  Only that close removes it: a
++ * detach from outside, such as "devctl detach", is refused.
++ *
++ * write(2) carries one input report to hidbus.  Output reports from
++ * drivers, such as keyboard LEDs, are queued as OUTPUT records for
++ * read(2), with poll(2) and kqueue(2).  Set and get report are questions:
++ * a SET or GET record, answered with BTHID_ANSWER, one at a time, each
++ * within hw.bthid.timeout_ms.  While the link is down (BTHID_SET_LINK),
++ * and from suspend until the drivers have resumed, questions fail at
++ * once with ENOTCONN: nobody could answer them.
++ */
++
++#include <sys/param.h>
++#include <sys/systm.h>
++#include <sys/bus.h>
++#include <sys/cnv.h>
++#include <sys/conf.h>
++#include <sys/event.h>
++#include <sys/fcntl.h>
++#include <sys/filio.h>
++#include <sys/kernel.h>
++#include <sys/lock.h>
++#include <sys/malloc.h>
++#include <sys/module.h>
++#include <sys/mutex.h>
++#include <sys/nv.h>
++#include <sys/poll.h>
++#include <sys/priority.h>
++#include <sys/queue.h>
++#include <sys/selinfo.h>
++#include <sys/sysctl.h>
++#include <sys/taskqueue.h>
++#include <sys/uio.h>
++
++#include <dev/evdev/input.h>
++#include <dev/hid/hid.h>
++#include <dev/hid/bthid.h>
++
++#include "hid_if.h"
++
++static MALLOC_DEFINE(M_BTHID, "bthid", "Bluetooth HID instances");
++
++enum bthid_state {
++	BTHID_STATE_NEW,	/* Opened, nothing created */
++	BTHID_STATE_ATTACHING,	/* BTHID_CREATE done, READY not yet queued */
++	BTHID_STATE_READY,	/* hidbus attached */
++	BTHID_STATE_FAILED,	/* Attaching failed */
++};
++
++/* A record waiting for read(2): the header, then length bytes. */
++struct bthid_req {
++	TAILQ_ENTRY(bthid_req)	link;
++	struct bthid_record	rec;
++	uint8_t			*data;	/* rec.length bytes, or NULL */
++};
++TAILQ_HEAD(bthid_reqs, bthid_req);
++
++/*
++ * A question from a driver: set or get report (docs/bthid.md, 5).  It
++ * belongs to the thread that asks, which frees it.  The others touch it
++ * only with the instance's mtx held, and only while it is bi->q.
++ */
++struct bthid_question {
++	struct bthid_req	req;	/* The SET or GET record */
++	bool			read;	/* Taken off the queue by read(2) */
++	bool			answered;
++	int			error;	/* From the answer */
++	uint8_t			*buf;	/* GET: where the report goes */
++	hid_size_t		maxlen;	/* GET: its size */
++	hid_size_t		actlen;	/* GET: bytes answered */
++};
++
++/* One per open of /dev/bthid. */
++struct bthid_instance {
++	struct mtx		mtx;	/* Protects the fields marked (m) */
++	enum bthid_state	state;	/* (m) */
++	bool			closing; /* (m) Last close has begun */
++	bool			creating; /* (m) BTHID_CREATE is running */
++	bool			ready_read; /* (m) READY was returned */
++	bool			link_up; /* (m) The peripheral is connected */
++	bool			suspended; /* (m) Suspend until resumed */
++	device_t		dev;	/* (m) The bthid device, or NULL */
++
++	/*
++	 * Records for read(2), in the order they were made.  READY has a
++	 * place of its own, so it is never refused (docs/bthid.md, 5).
++	 */
++	struct bthid_reqs	queue;	/* (m) */
++	u_int			nqueued; /* (m) On queue, READY not counted */
++	struct bthid_req	ready;	/* (m) */
++	struct selinfo		rsel;	/* poll and kqueue; knlist uses mtx */
++
++	/* Questions, one at a time. */
++	struct bthid_question	*q;	/* (m) The open question, or NULL */
++	bool			q_busy;	/* (m) A question has its turn */
++	uint32_t		q_seq;	/* (m) Last sequence number used */
++	u_int			users;	/* (m) Threads asking a question */
++
++	/* Set by BTHID_CREATE, then constant. */
++	char			name[BTHID_MAX_NAME + 1];
++	char			device_id[BTHID_MAX_NAME + 1];
++	uint16_t		vendor;
++	uint16_t		product;
++	uint16_t		version;
++	void			*rdesc;
++	hid_size_t		rdesc_len;
++	hid_size_t		isize;	/* Longest input report, ID included */
++	bool			uses_ids; /* Input reports start with an ID */
++	bool			out_ids; /* Output reports start with an ID */
++	struct taskqueue	*tq;
++	struct task		attach_task;
++
++	/* Protected by bthid_global_mtx. */
++	LIST_ENTRY(bthid_instance) link; /* On bthid_devices once created */
++	bool			listed;
++};
++
++/* One per bthid device. */
++struct bthid_softc {
++	device_t		dev;
++	struct bthid_instance	*bi;
++	struct hid_device_info	hw;
++
++	/*
++	 * Input.  intr_mtx is held while a report is delivered, so that
++	 * stopping input waits for one in flight (docs/bthid.md, 8).
++	 */
++	struct mtx		intr_mtx;
++	hid_intr_t		*intr;
++	void			*intr_ctx;
++	bool			intr_on;
++	hid_size_t		rdsize;	/* Write limit, last given to hidbus */
++	bool			uses_ids;
++};
++
++static d_open_t		bthid_open;
++static d_read_t		bthid_read;
++static d_write_t	bthid_write;
++static d_ioctl_t	bthid_ioctl;
++static d_poll_t		bthid_poll;
++static d_kqfilter_t	bthid_kqfilter;
++
++static struct cdevsw bthid_cdevsw = {
++	.d_version =	D_VERSION,
++	.d_open =	bthid_open,
++	.d_read =	bthid_read,
++	.d_write =	bthid_write,
++	.d_ioctl =	bthid_ioctl,
++	.d_poll =	bthid_poll,
++	.d_kqfilter =	bthid_kqfilter,
++	.d_name =	"bthid",
++};
++
++static int	bthid_kqread(struct knote *kn, long hint);
++static void	bthid_kqdetach(struct knote *kn);
++
++static const struct filterops bthid_filterops_read = {
++	.f_isfd =	1,
++	.f_detach =	bthid_kqdetach,
++	.f_event =	bthid_kqread,
++	.f_copy =	knote_triv_copy,
++};
++
++static struct cdev *bthid_cdev;
++
++/*
++ * Global state.  The lock order is bthid_global_mtx, then an
++ * instance's mtx.  Neither is held while taking the bus topology lock
++ * (Giant); bthid_detach() takes an instance's mtx below it.
++ */
++static struct mtx bthid_global_mtx;
++static u_int bthid_instances;		/* Open instances */
++static u_int bthid_ndevices;		/* Instances on bthid_devices */
++static bool bthid_unloading;
++static LIST_HEAD(, bthid_instance) bthid_devices =
++    LIST_HEAD_INITIALIZER(bthid_devices);
++
++static SYSCTL_NODE(_hw, OID_AUTO, bthid, CTLFLAG_RD | CTLFLAG_MPSAFE, 0,
++    "Bluetooth HID devices made by a program");
++
++static u_int bthid_max_devices = BTHID_MAX_DEVICES;
++SYSCTL_UINT(_hw_bthid, OID_AUTO, max_devices, CTLFLAG_RWTUN,
++    &bthid_max_devices, 0, "Most devices that can exist at once");
++SYSCTL_UINT(_hw_bthid, OID_AUTO, devices, CTLFLAG_RD,
++    &bthid_ndevices, 0, "Devices that exist now");
++
++/*
++ * Time to answer a question.  The default is usbhid's (K29); it is a
++ * setting until answers from real devices have been measured (D59).
++ */
++#define	BTHID_TIMEOUT_MIN	100
++#define	BTHID_TIMEOUT_MAX	60000
++static u_int bthid_timeout_ms = BTHID_TIMEOUT_MS;
++
++static int
++bthid_sysctl_timeout(SYSCTL_HANDLER_ARGS)
++{
++	u_int val;
++	int error;
++
++	val = atomic_load_int(&bthid_timeout_ms);
++	error = sysctl_handle_int(oidp, &val, 0, req);
++	if (error != 0 || req->newptr == NULL)
++		return (error);
++	if (val < BTHID_TIMEOUT_MIN || val > BTHID_TIMEOUT_MAX)
++		return (EINVAL);
++	atomic_store_int(&bthid_timeout_ms, val);
++	return (0);
++}
++SYSCTL_PROC(_hw_bthid, OID_AUTO, timeout_ms,
++    CTLTYPE_UINT | CTLFLAG_RWTUN | CTLFLAG_MPSAFE, NULL, 0,
++    bthid_sysctl_timeout, "IU",
++    "Milliseconds a driver waits for an answer (100 to 60000)");
++
++/* A copy of a string from a program, safe to print. */
++static void
++bthid_printable(char *dst, const char *src, size_t size)
++{
++	size_t i;
++
++	for (i = 0; i + 1 < size && src[i] != '\0'; i++)
++		dst[i] = (src[i] >= 0x20 && src[i] < 0x7f) ? src[i] : '?';
++	dst[i] = '\0';
++}
++
++/*
++ * Tells read(2), poll(2) and kqueue(2) that a record waits.  Called with
++ * the instance's mtx held.
++ */
++static void
++bthid_notify(struct bthid_instance *bi)
++{
++	mtx_assert(&bi->mtx, MA_OWNED);
++	wakeup(bi);
++	selwakeuppri(&bi->rsel, PZERO);
++	KNOTE_LOCKED(&bi->rsel.si_note, 0);
++}
++
++/*
++ * A thread leaves a method that the closing instance must wait for.
++ * Called with the instance's mtx held.
++ */
++static void
++bthid_leave(struct bthid_instance *bi)
++{
++	mtx_assert(&bi->mtx, MA_OWNED);
++	KASSERT(bi->users > 0, ("bthid: users underflow"));
++	if (--bi->users == 0 && bi->closing)
++		wakeup(&bi->users);
++}
++
++/* Whether a question could be answered now (docs/bthid.md, 6 and 7). */
++static bool
++bthid_can_ask(struct bthid_instance *bi)
++{
++	mtx_assert(&bi->mtx, MA_OWNED);
++	return (bi->link_up && !bi->suspended);
++}
++
++/*
++ * Ends the open question and those waiting their turn: closing, the link
++ * gone, or suspend.  Called with the instance's mtx held.
++ */
++static void
++bthid_wake_questions(struct bthid_instance *bi)
++{
++	mtx_assert(&bi->mtx, MA_OWNED);
++	if (bi->q != NULL)
++		wakeup(bi->q);
++	wakeup(&bi->q_busy);
++}
++
++/* Frees the records still queued; READY is part of the instance. */
++static void
++bthid_free_queue(struct bthid_instance *bi)
++{
++	struct bthid_req *req;
++
++	while ((req = TAILQ_FIRST(&bi->queue)) != NULL) {
++		TAILQ_REMOVE(&bi->queue, req, link);
++		if (req != &bi->ready)
++			free(req, M_BTHID);
++	}
++	bi->nqueued = 0;
++}
++
++/*
++ * Newbus: the bthid device under root.
++ */
++
++static int
++bthid_probe(device_t dev)
++{
++	struct bthid_instance *bi = device_get_ivars(dev);
++	char desc[BTHID_MAX_NAME + 1];
++
++	/* Only devices that bthid_attach_task() added, by that name. */
++	if (bi == NULL || device_get_name(dev) == NULL ||
++	    strcmp(device_get_name(dev), "bthid") != 0)
++		return (ENXIO);
++
++	bthid_printable(desc, bi->name, sizeof(desc));
++	device_set_desc_copy(dev, desc);
++	return (BUS_PROBE_DEFAULT);
++}
++
++static int
++bthid_attach(device_t dev)
++{
++	struct bthid_softc *sc = device_get_softc(dev);
++	struct bthid_instance *bi = device_get_ivars(dev);
++	char id[BTHID_MAX_NAME + 1];
++	device_t child;
++
++	sc->dev = dev;
++	sc->bi = bi;
++	mtx_init(&sc->intr_mtx, "bthid intr", NULL, MTX_DEF);
++
++	/* The drivers below and evdev show it: printable too (D131). */
++	bthid_printable(sc->hw.name, bi->name, sizeof(sc->hw.name));
++	strlcpy(sc->hw.serial, bi->device_id, sizeof(sc->hw.serial));
++	sc->hw.idBus = BUS_BLUETOOTH;
++	sc->hw.idVendor = bi->vendor;
++	sc->hw.idProduct = bi->product;
++	sc->hw.idVersion = bi->version;
++	sc->hw.rdescsize = bi->rdesc_len;
++	sc->rdsize = MIN(bi->isize, BTHID_MAX_REPORT);
++	sc->uses_ids = bi->uses_ids;
++
++	bthid_printable(id, bi->device_id, sizeof(id));
++	device_printf(dev, "device ID %s, vendor 0x%04x, product 0x%04x\n",
++	    id, bi->vendor, bi->product);
++
++	child = device_add_child(dev, "hidbus", DEVICE_UNIT_ANY);
++	if (child == NULL) {
++		mtx_destroy(&sc->intr_mtx);
++		return (ENOMEM);
++	}
++	device_set_ivars(child, &sc->hw);
++	bus_attach_children(dev);
++
++	/* READY with 0 promises that hidbus attached (docs/bthid.md). */
++	if (!device_is_attached(child)) {
++		device_delete_children(dev);
++		mtx_destroy(&sc->intr_mtx);
++		return (ENXIO);
++	}
++	return (0);
++}
++
++static int
++bthid_detach(device_t dev)
++{
++	struct bthid_softc *sc = device_get_softc(dev);
++	struct bthid_instance *bi = sc->bi;
++	int error;
++
++	/* Only the last close of /dev/bthid removes the device. */
++	mtx_lock(&bi->mtx);
++	if (!bi->closing) {
++		mtx_unlock(&bi->mtx);
++		return (EBUSY);
++	}
++	mtx_unlock(&bi->mtx);
++
++	error = bus_generic_detach(dev);
++	if (error != 0)
++		return (error);
++
++	mtx_destroy(&sc->intr_mtx);
++	return (0);
++}
++
++/*
++ * hid_if methods, called by hidbus.
++ */
++
++static void
++bthid_intr_setup(device_t dev, device_t child __unused, hid_intr_t intr,
++    void *context, struct hid_rdesc_info *rdesc)
++{
++	struct bthid_softc *sc = device_get_softc(dev);
++
++	/* A NULL callback only asks whether polling works: change nothing. */
++	if (intr == NULL)
++		return;
++
++	/*
++	 * The longest input report is the limit for write(2), so that
++	 * hidraw's copy into slots of rdsize bytes cannot overflow
++	 * (docs/bthid.md, section 4).  A driver that replaces the
++	 * descriptor sets up again, with new sizes.
++	 */
++	rdesc->rdsize = MIN(rdesc->isize, BTHID_MAX_REPORT);
++	rdesc->wrsize = BTHID_MAX_REPORT;
++	rdesc->grsize = BTHID_MAX_REPORT;
++	rdesc->srsize = BTHID_MAX_REPORT;
++
++	mtx_lock(&sc->intr_mtx);
++	sc->intr = intr;
++	sc->intr_ctx = context;
++	sc->intr_on = false;
++	sc->rdsize = rdesc->rdsize;
++	sc->uses_ids = rdesc->iid != 0;
++	mtx_unlock(&sc->intr_mtx);
++}
++
++static void
++bthid_intr_unsetup(device_t dev, device_t child __unused)
++{
++	struct bthid_softc *sc = device_get_softc(dev);
++
++	mtx_lock(&sc->intr_mtx);
++	sc->intr = NULL;
++	sc->intr_ctx = NULL;
++	sc->intr_on = false;
++	mtx_unlock(&sc->intr_mtx);
++}
++
++static int
++bthid_intr_start(device_t dev, device_t child __unused)
++{
++	struct bthid_softc *sc = device_get_softc(dev);
++
++	mtx_lock(&sc->intr_mtx);
++	sc->intr_on = true;
++	mtx_unlock(&sc->intr_mtx);
++	return (0);
++}
++
++static int
++bthid_intr_stop(device_t dev, device_t child __unused)
++{
++	struct bthid_softc *sc = device_get_softc(dev);
++
++	mtx_lock(&sc->intr_mtx);
++	sc->intr_on = false;
++	mtx_unlock(&sc->intr_mtx);
++	return (0);
++}
++
++static void
++bthid_intr_poll(device_t dev __unused, device_t child __unused)
++{
++	/* No program runs when polling is needed (docs/bthid.md, 9). */
++}
++
++/*
++ * An output report from a driver, such as hkbd setting its LEDs.  It is
++ * queued as an OUTPUT record and never waits (docs/bthid.md, 5): the
++ * callers may hold locks, so the memory is taken without sleeping.
++ */
++static int
++bthid_hid_write(device_t dev, device_t child __unused, const void *data,
++    hid_size_t len)
++{
++	struct bthid_softc *sc = device_get_softc(dev);
++	struct bthid_instance *bi = sc->bi;
++	struct bthid_req *req;
++	int error;
++
++	if (len == 0)
++		return (EINVAL);
++	if (len > BTHID_MAX_REPORT)
++		return (EMSGSIZE);
++
++	req = malloc(sizeof(*req) + len, M_BTHID, M_NOWAIT | M_ZERO);
++	if (req == NULL)
++		return (ENOMEM);
++	req->data = (uint8_t *)(req + 1);
++	memcpy(req->data, data, len);
++	req->rec.operation = BTHID_OP_OUTPUT;
++	req->rec.report_type = HID_OUTPUT_REPORT;
++	req->rec.report_id = bi->out_ids ? req->data[0] : 0;
++	req->rec.length = len;
++
++	mtx_lock(&bi->mtx);
++	if (bi->closing) {
++		error = ENXIO;
++	} else if (bi->nqueued >= BTHID_QUEUE_LENGTH) {
++		error = ENOBUFS;
++	} else {
++		TAILQ_INSERT_TAIL(&bi->queue, req, link);
++		bi->nqueued++;
++		bthid_notify(bi);
++		req = NULL;
++		error = 0;
++	}
++	mtx_unlock(&bi->mtx);
++
++	free(req, M_BTHID);
++	return (error);
++}
++
++/*
++ * Asks the program a question and waits for the answer: the driver's
++ * set_report or get_report (docs/bthid.md, 5).  Callers may sleep, as
++ * with usbhid.  One question at a time; waiting one's turn is not
++ * timed, but each question ahead ends within the timeout.  A driver
++ * that holds Giant, such as hmt while attaching, gives it up while
++ * sleeping, and takes it back before the instance's mtx.
++ */
++static int
++bthid_ask(struct bthid_instance *bi, uint8_t op, uint8_t type, uint8_t id,
++    const void *data, hid_size_t len, void *buf, hid_size_t maxlen,
++    hid_size_t *actlen)
++{
++	struct bthid_question *q;
++	sbintime_t end, now;
++	u_int timeout;
++	int error;
++
++	timeout = atomic_load_int(&bthid_timeout_ms);
++	q = malloc(sizeof(*q) + len, M_BTHID, M_WAITOK | M_ZERO);
++	q->req.rec.operation = op;
++	q->req.rec.report_type = type;
++	q->req.rec.report_id = id;
++	if (len > 0) {
++		q->req.data = (uint8_t *)(q + 1);
++		memcpy(q->req.data, data, len);
++		q->req.rec.length = len;
++	}
++	q->buf = buf;
++	q->maxlen = maxlen;
++	q->req.rec.value = maxlen;
++
++	mtx_lock(&bi->mtx);
++	bi->users++;
++	while (bi->q_busy && !bi->closing && bthid_can_ask(bi))
++		mtx_sleep(&bi->q_busy, &bi->mtx, 0, "bthidtn", 0);
++	if (bi->closing || !bthid_can_ask(bi)) {
++		error = bi->closing ? ENXIO : ENOTCONN;
++		bthid_leave(bi);
++		mtx_unlock(&bi->mtx);
++		free(q, M_BTHID);
++		return (error);
++	}
++	bi->q_busy = true;
++
++	/* Numbers go up by one and skip 0. */
++	if (++bi->q_seq == 0)
++		bi->q_seq = 1;
++	q->req.rec.sequence = bi->q_seq;
++	bi->q = q;
++	TAILQ_INSERT_TAIL(&bi->queue, &q->req, link);
++	bthid_notify(bi);
++
++	/* The clock starts now, when the question is queued. */
++	end = getsbinuptime() + SBT_1MS * timeout;
++	error = ETIMEDOUT;
++	while (!q->answered && !bi->closing && bthid_can_ask(bi)) {
++		now = getsbinuptime();
++		if (now >= end)
++			break;
++		(void)msleep_sbt(q, &bi->mtx, 0, "bthidq", end - now, 0, 0);
++	}
++	if (q->answered) {
++		error = q->error;
++		if (error == 0 && actlen != NULL)
++			*actlen = q->actlen;
++	} else if (bi->closing) {
++		error = ENXIO;
++	} else if (!bthid_can_ask(bi)) {
++		error = ENOTCONN;
++	}
++
++	/* If it was never read, it is removed. */
++	if (!q->read)
++		TAILQ_REMOVE(&bi->queue, &q->req, link);
++	bi->q = NULL;
++	bi->q_busy = false;
++	wakeup(&bi->q_busy);
++	bthid_leave(bi);
++	mtx_unlock(&bi->mtx);
++
++	free(q, M_BTHID);
++	return (error);
++}
++
++static int
++bthid_hid_get_report(device_t dev, device_t child __unused, void *data,
++    hid_size_t maxlen, hid_size_t *actlen, uint8_t type, uint8_t id)
++{
++	struct bthid_softc *sc = device_get_softc(dev);
++
++	if (maxlen == 0)
++		return (EINVAL);
++	if (maxlen > BTHID_MAX_REPORT)
++		return (EMSGSIZE);
++	return (bthid_ask(sc->bi, BTHID_OP_GET, type, id, NULL, 0, data,
++	    maxlen, actlen));
++}
++
++static int
++bthid_hid_set_report(device_t dev, device_t child __unused, const void *data,
++    hid_size_t len, uint8_t type, uint8_t id)
++{
++	struct bthid_softc *sc = device_get_softc(dev);
++
++	if (len == 0)
++		return (EINVAL);
++	if (len > BTHID_MAX_REPORT)
++		return (EMSGSIZE);
++	return (bthid_ask(sc->bi, BTHID_OP_SET, type, id, data, len, NULL, 0,
++	    NULL));
++}
++
++/*
++ * Suspend and resume (docs/bthid.md, 7).  Programs are stopped before
++ * devices suspend and started after they resume (K31), so from here
++ * until the drivers below have resumed, questions fail at once.  The
++ * drivers are told, so that hkbd clears held keys and hconf can try to
++ * set the touchpad's mode again.
++ */
++static int
++bthid_suspend(device_t dev)
++{
++	struct bthid_softc *sc = device_get_softc(dev);
++	struct bthid_instance *bi = sc->bi;
++	int error;
++
++	mtx_lock(&bi->mtx);
++	bi->suspended = true;
++	bthid_wake_questions(bi);
++	mtx_unlock(&bi->mtx);
++
++	error = bus_generic_suspend(dev);
++	if (error != 0) {
++		mtx_lock(&bi->mtx);
++		bi->suspended = false;
++		mtx_unlock(&bi->mtx);
++	}
++	return (error);
++}
++
++static int
++bthid_resume(device_t dev)
++{
++	struct bthid_softc *sc = device_get_softc(dev);
++	struct bthid_instance *bi = sc->bi;
++
++	(void)bus_generic_resume(dev);
++
++	mtx_lock(&bi->mtx);
++	bi->suspended = false;
++	mtx_unlock(&bi->mtx);
++	return (0);
++}
++
++static int
++bthid_get_rdesc(device_t dev, device_t child __unused, void *data,
++    hid_size_t len)
++{
++	struct bthid_softc *sc = device_get_softc(dev);
++	struct bthid_instance *bi = sc->bi;
++
++	if (len < bi->rdesc_len)
++		return (EMSGSIZE);
++	memcpy(data, bi->rdesc, bi->rdesc_len);
++	if (len > bi->rdesc_len)
++		memset((char *)data + bi->rdesc_len, 0, len - bi->rdesc_len);
++	return (0);
++}
++
++static device_method_t bthid_methods[] = {
++	DEVMETHOD(device_probe,		bthid_probe),
++	DEVMETHOD(device_attach,	bthid_attach),
++	DEVMETHOD(device_detach,	bthid_detach),
++	DEVMETHOD(device_suspend,	bthid_suspend),
++	DEVMETHOD(device_resume,	bthid_resume),
++
++	DEVMETHOD(hid_intr_setup,	bthid_intr_setup),
++	DEVMETHOD(hid_intr_unsetup,	bthid_intr_unsetup),
++	DEVMETHOD(hid_intr_start,	bthid_intr_start),
++	DEVMETHOD(hid_intr_stop,	bthid_intr_stop),
++	DEVMETHOD(hid_intr_poll,	bthid_intr_poll),
++	DEVMETHOD(hid_get_rdesc,	bthid_get_rdesc),
++	DEVMETHOD(hid_write,		bthid_hid_write),
++	DEVMETHOD(hid_get_report,	bthid_hid_get_report),
++	DEVMETHOD(hid_set_report,	bthid_hid_set_report),
++
++	DEVMETHOD_END
++};
++
++static driver_t bthid_driver = {
++	"bthid",
++	bthid_methods,
++	sizeof(struct bthid_softc),
++};
++
++/*
++ * Attaching, on the instance's own thread, so that BTHID_CREATE
++ * returns at once and one slow device does not delay another.
++ */
++static void
++bthid_attach_task(void *arg, int pending __unused)
++{
++	struct bthid_instance *bi = arg;
++	device_t dev = NULL;
++	bool closing;
++	int error;
++
++	mtx_lock(&bi->mtx);
++	closing = bi->closing;
++	mtx_unlock(&bi->mtx);
++
++	if (closing) {
++		error = ENXIO;
++	} else {
++		bus_topo_lock();
++		dev = device_add_child(root_bus, "bthid", DEVICE_UNIT_ANY);
++		if (dev == NULL) {
++			error = ENOMEM;
++		} else {
++			device_set_ivars(dev, bi);
++			error = device_probe_and_attach(dev);
++			if (error != 0) {
++				device_delete_child(root_bus, dev);
++				dev = NULL;
++			}
++		}
++		bus_topo_unlock();
++	}
++
++	/* READY goes after any records the drivers queued while attaching. */
++	mtx_lock(&bi->mtx);
++	bi->dev = dev;
++	bi->state = error == 0 ? BTHID_STATE_READY : BTHID_STATE_FAILED;
++	bi->ready.rec.operation = BTHID_OP_READY;
++	bi->ready.rec.value = error;
++	TAILQ_INSERT_TAIL(&bi->queue, &bi->ready, link);
++	bthid_notify(bi);
++	mtx_unlock(&bi->mtx);
++}
++
++/*
++ * The character device /dev/bthid.
++ */
++
++static void
++bthid_dtor(void *data)
++{
++	struct bthid_instance *bi = data;
++	device_t dev;
++	int error;
++
++	/*
++	 * 1. Mark the instance as closing.  An open question, and those
++	 * waiting their turn, end at once with ENXIO.
++	 */
++	mtx_lock(&bi->mtx);
++	bi->closing = true;
++	bthid_wake_questions(bi);
++	mtx_unlock(&bi->mtx);
++
++	/* 2. Wait for attaching to finish; this also ends its thread. */
++	if (bi->tq != NULL) {
++		taskqueue_drain(bi->tq, &bi->attach_task);
++		taskqueue_free(bi->tq);
++	}
++
++	/* 3. Delete the device, which also removes hidbus and drivers. */
++	mtx_lock(&bi->mtx);
++	dev = bi->dev;
++	bi->dev = NULL;
++	mtx_unlock(&bi->mtx);
++	if (dev != NULL) {
++		bus_topo_lock();
++		error = device_delete_child(root_bus, dev);
++		if (error != 0)
++			device_printf(dev, "could not be deleted (error %d); "
++			    "kept until restart\n", error);
++		bus_topo_unlock();
++		if (error != 0) {
++			/*
++			 * The device still points at the instance, so it is
++			 * never freed, and it stays counted, so that the
++			 * module cannot be unloaded beneath the device.
++			 */
++			return;
++		}
++	}
++
++	/*
++	 * Wait for any thread still in a question: woken in step 1, it
++	 * may not have run yet, and it uses the instance.
++	 */
++	mtx_lock(&bi->mtx);
++	while (bi->users > 0)
++		mtx_sleep(&bi->users, &bi->mtx, 0, "bthidcl", 0);
++	mtx_unlock(&bi->mtx);
++
++	/* 4. Free the instance. */
++	mtx_lock(&bthid_global_mtx);
++	if (bi->listed) {
++		LIST_REMOVE(bi, link);
++		bthid_ndevices--;
++	}
++	KASSERT(bthid_instances > 0, ("bthid: instance count underflow"));
++	bthid_instances--;
++	mtx_unlock(&bthid_global_mtx);
++
++	bthid_free_queue(bi);
++	knlist_clear(&bi->rsel.si_note, 0);
++	seldrain(&bi->rsel);
++	knlist_destroy(&bi->rsel.si_note);
++	free(bi->rdesc, M_BTHID);
++	mtx_destroy(&bi->mtx);
++	free(bi, M_BTHID);
++}
++
++static int
++bthid_open(struct cdev *dev __unused, int oflags __unused,
++    int devtype __unused, struct thread *td __unused)
++{
++	struct bthid_instance *bi;
++	int error;
++
++	mtx_lock(&bthid_global_mtx);
++	if (bthid_unloading) {
++		mtx_unlock(&bthid_global_mtx);
++		return (ENXIO);
++	}
++	bthid_instances++;
++	mtx_unlock(&bthid_global_mtx);
++
++	bi = malloc(sizeof(*bi), M_BTHID, M_WAITOK | M_ZERO);
++	mtx_init(&bi->mtx, "bthid instance", NULL, MTX_DEF);
++	bi->state = BTHID_STATE_NEW;
++	bi->link_up = true;	/* The link starts out as connected */
++	TAILQ_INIT(&bi->queue);
++	knlist_init_mtx(&bi->rsel.si_note, &bi->mtx);
++	TASK_INIT(&bi->attach_task, 0, bthid_attach_task, bi);
++
++	error = devfs_set_cdevpriv(bi, bthid_dtor);
++	if (error != 0) {
++		/* The destructor was not set, so undo its work here. */
++		knlist_destroy(&bi->rsel.si_note);
++		mtx_destroy(&bi->mtx);
++		free(bi, M_BTHID);
++		mtx_lock(&bthid_global_mtx);
++		bthid_instances--;
++		mtx_unlock(&bthid_global_mtx);
++	}
++	return (error);
++}
++
++/* Whether read(2) would return at once with an error: Failed, READY read. */
++static bool
++bthid_read_ends(struct bthid_instance *bi)
++{
++	mtx_assert(&bi->mtx, MA_OWNED);
++	return (bi->state == BTHID_STATE_FAILED && bi->ready_read &&
++	    TAILQ_EMPTY(&bi->queue));
++}
++
++/*
++ * One record per call (docs/bthid.md, section 4).  The record is copied
++ * to a buffer of our own while the lock is held: a question belongs to
++ * the driver that asks, which may give up and free it at any moment.
++ */
++static int
++bthid_read(struct cdev *dev __unused, struct uio *uio, int ioflag)
++{
++	struct bthid_instance *bi;
++	struct bthid_question *q;
++	struct bthid_req *req;
++	uint8_t *buf;
++	uint32_t seq;
++	size_t len;
++	int error;
++
++	error = devfs_get_cdevpriv((void **)&bi);
++	if (error != 0)
++		return (error);
++
++	buf = malloc(BTHID_MAX_RECORD, M_BTHID, M_WAITOK);
++	mtx_lock(&bi->mtx);
++	if (bi->state == BTHID_STATE_NEW) {
++		error = EINVAL;
++		goto unlock;
++	}
++	while ((req = TAILQ_FIRST(&bi->queue)) == NULL) {
++		if (bthid_read_ends(bi)) {
++			error = ENXIO;
++			goto unlock;
++		}
++		if ((ioflag & O_NONBLOCK) != 0) {
++			error = EAGAIN;
++			goto unlock;
++		}
++		error = mtx_sleep(bi, &bi->mtx, PCATCH, "bthidrd", 0);
++		if (error != 0)
++			goto unlock;
++	}
++
++	/* If the buffer is too small, the record stays. */
++	len = sizeof(req->rec) + req->rec.length;
++	if (uio->uio_resid < (ssize_t)len) {
++		error = EMSGSIZE;
++		goto unlock;
++	}
++	memcpy(buf, &req->rec, sizeof(req->rec));
++	if (req->rec.length > 0)
++		memcpy(buf + sizeof(req->rec), req->data, req->rec.length);
++	TAILQ_REMOVE(&bi->queue, req, link);
++	q = bi->q != NULL && req == &bi->q->req ? bi->q : NULL;
++	seq = req->rec.sequence;
++	if (q != NULL)
++		q->read = true;	/* Now it can be answered */
++	else if (req == &bi->ready)
++		bi->ready_read = true;
++	else
++		bi->nqueued--;
++	mtx_unlock(&bi->mtx);
++
++	error = uiomove(buf, len, uio);
++
++	if (error != 0) {
++		/* Put it back in front, so that nothing is lost. */
++		mtx_lock(&bi->mtx);
++		if (q != NULL) {
++			/* Unless the driver has given up meanwhile. */
++			if (bi->q == q && q->req.rec.sequence == seq &&
++			    !q->answered) {
++				q->read = false;
++				TAILQ_INSERT_HEAD(&bi->queue, req, link);
++			}
++		} else {
++			TAILQ_INSERT_HEAD(&bi->queue, req, link);
++			if (req == &bi->ready)
++				bi->ready_read = false;
++			else
++				bi->nqueued++;
++		}
++		mtx_unlock(&bi->mtx);
++	} else if (q == NULL && req != &bi->ready) {
++		free(req, M_BTHID);
++	}
++	free(buf, M_BTHID);
++	return (error);
++
++unlock:
++	mtx_unlock(&bi->mtx);
++	free(buf, M_BTHID);
++	return (error);
++}
++
++/*
++ * poll(2) and select(2): readable when a record waits, or when read(2)
++ * would end with ENXIO.  write(2) never waits.
++ */
++static int
++bthid_poll(struct cdev *dev __unused, int events, struct thread *td)
++{
++	struct bthid_instance *bi;
++	int revents = 0;
++
++	if (devfs_get_cdevpriv((void **)&bi) != 0)
++		return (POLLNVAL);
++
++	revents |= events & (POLLOUT | POLLWRNORM);
++	if ((events & (POLLIN | POLLRDNORM)) != 0) {
++		mtx_lock(&bi->mtx);
++		if (!TAILQ_EMPTY(&bi->queue))
++			revents |= events & (POLLIN | POLLRDNORM);
++		else if (bthid_read_ends(bi))
++			revents |= (events & (POLLIN | POLLRDNORM)) | POLLHUP;
++		else
++			selrecord(td, &bi->rsel);
++		mtx_unlock(&bi->mtx);
++	}
++	return (revents);
++}
++
++/* kqueue(2): EVFILT_READ only, as hidraw and uinput do. */
++static int
++bthid_kqfilter(struct cdev *dev __unused, struct knote *kn)
++{
++	struct bthid_instance *bi;
++	int error;
++
++	error = devfs_get_cdevpriv((void **)&bi);
++	if (error != 0)
++		return (error);
++	if (kn->kn_filter != EVFILT_READ)
++		return (EINVAL);
++	kn->kn_fop = &bthid_filterops_read;
++	kn->kn_hook = bi;
++	knlist_add(&bi->rsel.si_note, kn, 0);
++	return (0);
++}
++
++/* kn_data is the size of the next record; Failed reports EV_EOF. */
++static int
++bthid_kqread(struct knote *kn, long hint __unused)
++{
++	struct bthid_instance *bi = kn->kn_hook;
++	struct bthid_req *req;
++
++	mtx_assert(&bi->mtx, MA_OWNED);
++	req = TAILQ_FIRST(&bi->queue);
++	if (req != NULL) {
++		kn->kn_data = sizeof(req->rec) + req->rec.length;
++		return (1);
++	}
++	if (bthid_read_ends(bi)) {
++		kn->kn_flags |= EV_EOF;
++		kn->kn_data = 0;
++		return (1);
++	}
++	return (0);
++}
++
++static void
++bthid_kqdetach(struct knote *kn)
++{
++	struct bthid_instance *bi = kn->kn_hook;
++
++	knlist_remove(&bi->rsel.si_note, kn, 0);
++}
++
++/*
++ * One input report per call (docs/bthid.md, section 4).  It never
++ * waits: before a driver has started input, the report is dropped.
++ */
++static int
++bthid_write(struct cdev *dev __unused, struct uio *uio, int ioflag __unused)
++{
++	struct bthid_instance *bi;
++	struct bthid_softc *sc;
++	uint8_t small[64], *buf;
++	hid_size_t limit;
++	size_t len;
++	bool uses_ids;
++	int error;
++
++	error = devfs_get_cdevpriv((void **)&bi);
++	if (error != 0)
++		return (error);
++
++	mtx_lock(&bi->mtx);
++	switch (bi->state) {
++	case BTHID_STATE_NEW:
++		error = EINVAL;
++		break;
++	case BTHID_STATE_FAILED:
++		error = ENXIO;
++		break;
++	default:
++		break;
++	}
++	mtx_unlock(&bi->mtx);
++	if (error != 0)
++		return (error);
++
++	len = uio->uio_resid;
++	if (len == 0)
++		return (EINVAL);
++	if (len > BTHID_MAX_REPORT)
++		return (EMSGSIZE);
++
++	/* Copy from the program before taking a lock. */
++	buf = len <= sizeof(small) ? small : malloc(len, M_BTHID, M_WAITOK);
++	error = uiomove(buf, len, uio);
++	if (error != 0)
++		goto out;
++
++	/*
++	 * While attaching, the device may not exist yet: check against the
++	 * descriptor as given, and drop the report.  The device cannot go
++	 * away during this call, since only the last close deletes it.
++	 */
++	mtx_lock(&bi->mtx);
++	sc = bi->dev != NULL ? device_get_softc(bi->dev) : NULL;
++	mtx_unlock(&bi->mtx);
++
++	if (sc == NULL) {
++		limit = MIN(bi->isize, BTHID_MAX_REPORT);
++		uses_ids = bi->uses_ids;
++		if (uses_ids && buf[0] == 0)
++			error = EINVAL;
++		else if (len > limit)
++			error = EMSGSIZE;
++		goto out;
++	}
++
++	mtx_lock(&sc->intr_mtx);
++	if (sc->uses_ids && buf[0] == 0)
++		error = EINVAL;
++	else if (len > sc->rdsize)
++		error = EMSGSIZE;
++	else if (sc->intr != NULL && sc->intr_on)
++		sc->intr(sc->intr_ctx, buf, len);
++	mtx_unlock(&sc->intr_mtx);
++
++out:
++	if (buf != small)
++		free(buf, M_BTHID);
++	return (error);
++}
++
++/* Checks the nvlist of BTHID_CREATE and copies it into the instance. */
++static int
++bthid_parse_create(nvlist_t *nvl, struct bthid_instance *bi)
++{
++	const char *key, *s;
++	const void *desc;
++	void *cookie;
++	uint64_t n;
++	size_t len;
++	uint8_t id;
++	int type;
++
++	cookie = NULL;
++	while ((key = nvlist_next(nvl, &type, &cookie)) != NULL) {
++		if (strcmp(key, BTHID_KEY_NAME) == 0 ||
++		    strcmp(key, BTHID_KEY_DEVICE_ID) == 0) {
++			if (type != NV_TYPE_STRING)
++				return (EINVAL);
++		} else if (strcmp(key, BTHID_KEY_DESCRIPTOR) == 0) {
++			if (type != NV_TYPE_BINARY)
++				return (EINVAL);
++		} else if (strcmp(key, BTHID_KEY_VENDOR) == 0 ||
++		    strcmp(key, BTHID_KEY_PRODUCT) == 0 ||
++		    strcmp(key, BTHID_KEY_VERSION) == 0) {
++			if (type != NV_TYPE_NUMBER)
++				return (EINVAL);
++			if (cnvlist_get_number(cookie) > UINT16_MAX)
++				return (EINVAL);
++		} else {
++			/* An unknown key is refused. */
++			return (EINVAL);
++		}
++	}
++
++	if (!nvlist_exists_string(nvl, BTHID_KEY_NAME) ||
++	    !nvlist_exists_string(nvl, BTHID_KEY_DEVICE_ID) ||
++	    !nvlist_exists_binary(nvl, BTHID_KEY_DESCRIPTOR))
++		return (EINVAL);
++
++	s = nvlist_get_string(nvl, BTHID_KEY_NAME);
++	len = strlen(s);
++	if (len == 0 || len > BTHID_MAX_NAME)
++		return (EINVAL);
++	strlcpy(bi->name, s, sizeof(bi->name));
++
++	s = nvlist_get_string(nvl, BTHID_KEY_DEVICE_ID);
++	len = strlen(s);
++	if (len == 0 || len > BTHID_MAX_NAME)
++		return (EINVAL);
++	strlcpy(bi->device_id, s, sizeof(bi->device_id));
++
++	desc = nvlist_get_binary(nvl, BTHID_KEY_DESCRIPTOR, &len);
++	if (len == 0)
++		return (EINVAL);
++	if (len > BTHID_MAX_DESCRIPTOR)
++		return (E2BIG);
++	bi->rdesc = malloc(len, M_BTHID, M_WAITOK);
++	memcpy(bi->rdesc, desc, len);
++	bi->rdesc_len = len;
++	bi->isize = hid_report_size_max(bi->rdesc, len, hid_input, &id);
++	bi->uses_ids = id != 0;
++	(void)hid_report_size_max(bi->rdesc, len, hid_output, &id);
++	bi->out_ids = id != 0;
++
++	n = nvlist_exists_number(nvl, BTHID_KEY_VENDOR) ?
++	    nvlist_get_number(nvl, BTHID_KEY_VENDOR) : 0;
++	bi->vendor = n;
++	n = nvlist_exists_number(nvl, BTHID_KEY_PRODUCT) ?
++	    nvlist_get_number(nvl, BTHID_KEY_PRODUCT) : 0;
++	bi->product = n;
++	n = nvlist_exists_number(nvl, BTHID_KEY_VERSION) ?
++	    nvlist_get_number(nvl, BTHID_KEY_VERSION) : 0;
++	bi->version = n;
++	return (0);
++}
++
++static int
++bthid_create(struct bthid_instance *bi, const struct bthid_create *bc)
++{
++	struct bthid_instance *other;
++	nvlist_t *nvl;
++	void *packed;
++	int error;
++
++	if (bc->version != BTHID_VERSION)
++		return (EPROTONOSUPPORT);
++	if (bc->length == 0)
++		return (EINVAL);
++	if (bc->length > BTHID_MAX_NVLIST)
++		return (E2BIG);
++
++	/* Only once per instance, and one call at a time. */
++	mtx_lock(&bi->mtx);
++	if (bi->state != BTHID_STATE_NEW || bi->creating) {
++		mtx_unlock(&bi->mtx);
++		return (EBUSY);
++	}
++	bi->creating = true;
++	mtx_unlock(&bi->mtx);
++
++	/* Copy everything from the program before taking a lock. */
++	packed = malloc(bc->length, M_BTHID, M_WAITOK);
++	error = copyin((const void *)(uintptr_t)bc->data, packed, bc->length);
++	if (error != 0) {
++		free(packed, M_BTHID);
++		goto fail;
++	}
++	nvl = nvlist_unpack(packed, bc->length, 0);
++	free(packed, M_BTHID);
++	if (nvl == NULL) {
++		error = EINVAL;
++		goto fail;
++	}
++	error = bthid_parse_create(nvl, bi);
++	nvlist_destroy(nvl);
++	if (error != 0)
++		goto fail;
++
++	/* While creating is set, nothing else touches tq or the config. */
++	bi->tq = taskqueue_create("bthid", M_WAITOK, taskqueue_thread_enqueue,
++	    &bi->tq);
++	error = taskqueue_start_threads(&bi->tq, 1, PWAIT, "bthid attach");
++	if (error != 0)
++		goto fail;
++
++	mtx_lock(&bthid_global_mtx);
++	if (bthid_ndevices >= bthid_max_devices) {
++		error = ENOSPC;
++	} else {
++		LIST_FOREACH(other, &bthid_devices, link) {
++			if (strcmp(other->device_id, bi->device_id) == 0) {
++				error = EEXIST;
++				break;
++			}
++		}
++	}
++	if (error == 0) {
++		LIST_INSERT_HEAD(&bthid_devices, bi, link);
++		bi->listed = true;
++		bthid_ndevices++;
++		mtx_lock(&bi->mtx);
++		bi->state = BTHID_STATE_ATTACHING;
++		bi->creating = false;
++		mtx_unlock(&bi->mtx);
++	}
++	mtx_unlock(&bthid_global_mtx);
++	if (error != 0)
++		goto fail;
++
++	taskqueue_enqueue(bi->tq, &bi->attach_task);
++	return (0);
++
++fail:
++	/* The instance stays New, so the program may try again. */
++	if (bi->tq != NULL) {
++		taskqueue_free(bi->tq);
++		bi->tq = NULL;
++	}
++	free(bi->rdesc, M_BTHID);
++	bi->rdesc = NULL;
++	bi->rdesc_len = 0;
++	mtx_lock(&bi->mtx);
++	bi->creating = false;
++	mtx_unlock(&bi->mtx);
++	return (error);
++}
++
++/*
++ * BTHID_ANSWER (docs/bthid.md, 4).  The data is copied in before the
++ * lock is taken.  Only the open question, once read, can be answered.
++ */
++static int
++bthid_answer(struct bthid_instance *bi, const struct bthid_answer *ba)
++{
++	struct bthid_question *q;
++	uint8_t *buf = NULL;
++	int error;
++
++	if (ba->reserved != 0 || ba->error > ELAST)
++		return (EINVAL);
++	if (ba->length > BTHID_MAX_REPORT)
++		return (EMSGSIZE);
++	if (ba->length > 0) {
++		if (ba->error != 0)
++			return (EINVAL);
++		buf = malloc(ba->length, M_BTHID, M_WAITOK);
++		error = copyin((const void *)(uintptr_t)ba->data, buf,
++		    ba->length);
++		if (error != 0)
++			goto out;
++	}
++
++	mtx_lock(&bi->mtx);
++	q = bi->q;
++	if (bi->state == BTHID_STATE_NEW) {
++		error = EINVAL;
++	} else if (q == NULL || q->req.rec.sequence != ba->sequence ||
++	    !q->read || q->answered) {
++		/* Too late, not yet read, or never asked. */
++		error = ESRCH;
++	} else if (q->req.rec.operation == BTHID_OP_SET && ba->length != 0) {
++		error = EINVAL;
++	} else if (q->req.rec.operation == BTHID_OP_GET && ba->error == 0 &&
++	    ba->length == 0) {
++		error = EINVAL;
++	} else if (q->req.rec.operation == BTHID_OP_GET &&
++	    ba->length > q->maxlen) {
++		error = EMSGSIZE;
++	} else if (q->req.rec.operation == BTHID_OP_GET && ba->length > 0 &&
++	    q->req.rec.report_id != 0 && buf[0] != q->req.rec.report_id) {
++		error = EINVAL;
++	} else {
++		if (ba->length > 0) {
++			memcpy(q->buf, buf, ba->length);
++			q->actlen = ba->length;
++		}
++		q->error = ba->error;
++		q->answered = true;
++		wakeup(q);
++		error = 0;
++	}
++	mtx_unlock(&bi->mtx);
++out:
++	free(buf, M_BTHID);
++	return (error);
++}
++
++/*
++ * BTHID_SET_LINK (docs/bthid.md, 4 and 6).  Repeating the current value
++ * is not an error.  With the link down, the open question and those
++ * waiting their turn end with ENOTCONN; input and OUTPUT go on.
++ */
++static int
++bthid_set_link(struct bthid_instance *bi, uint32_t up)
++{
++	int error = 0;
++
++	if (up > 1)
++		return (EINVAL);
++	mtx_lock(&bi->mtx);
++	if (bi->state == BTHID_STATE_NEW) {
++		error = EINVAL;
++	} else {
++		bi->link_up = up != 0;
++		if (!bi->link_up)
++			bthid_wake_questions(bi);
++	}
++	mtx_unlock(&bi->mtx);
++	return (error);
++}
++
++static int
++bthid_ioctl(struct cdev *dev __unused, u_long cmd, caddr_t data,
++    int fflag __unused, struct thread *td __unused)
++{
++	struct bthid_instance *bi;
++	struct bthid_info *info;
++	int error;
++
++	error = devfs_get_cdevpriv((void **)&bi);
++	if (error != 0)
++		return (error);
++
++	switch (cmd) {
++	case BTHID_GET_INFO:
++		info = (struct bthid_info *)data;
++		memset(info, 0, sizeof(*info));
++		info->version = BTHID_VERSION;
++		info->max_nvlist = BTHID_MAX_NVLIST;
++		info->max_descriptor = BTHID_MAX_DESCRIPTOR;
++		info->max_report = BTHID_MAX_REPORT;
++		info->max_record = BTHID_MAX_RECORD;
++		info->queue_length = BTHID_QUEUE_LENGTH;
++		info->timeout_ms = atomic_load_int(&bthid_timeout_ms);
++		return (0);
++
++	case BTHID_CREATE:
++		return (bthid_create(bi, (const struct bthid_create *)data));
++
++	case BTHID_ANSWER:
++		return (bthid_answer(bi, (const struct bthid_answer *)data));
++
++	case BTHID_SET_LINK:
++		return (bthid_set_link(bi, *(uint32_t *)data));
++
++	case FIONBIO:
++		/* The file's flag is kept above the driver; read(2) checks it. */
++		return (0);
++
++	case FIOASYNC:
++		/* No SIGIO: programs wait with kqueue, poll or select. */
++		return (*(int *)data != 0 ? EINVAL : 0);
++
++	default:
++		return (ENOTTY);
++	}
++}
++
++static int
++bthid_modevent(module_t mod __unused, int what, void *arg __unused)
++{
++	struct make_dev_args mda;
++	int error;
++
++	switch (what) {
++	case MOD_LOAD:
++		mtx_init(&bthid_global_mtx, "bthid", NULL, MTX_DEF);
++		bthid_instances = 0;
++		bthid_ndevices = 0;
++		bthid_unloading = false;
++
++		make_dev_args_init(&mda);
++		mda.mda_flags = MAKEDEV_WAITOK | MAKEDEV_CHECKNAME;
++		mda.mda_devsw = &bthid_cdevsw;
++		mda.mda_uid = UID_ROOT;
++		mda.mda_gid = GID_WHEEL;
++		mda.mda_mode = 0600;
++		error = make_dev_s(&mda, &bthid_cdev, "bthid");
++		if (error != 0)
++			mtx_destroy(&bthid_global_mtx);
++		return (error);
++
++	case MOD_QUIESCE:
++		mtx_lock(&bthid_global_mtx);
++		error = bthid_instances != 0 ? EBUSY : 0;
++		mtx_unlock(&bthid_global_mtx);
++		return (error);
++
++	case MOD_UNLOAD:
++		/* Checked again here: "kldunload -f" ignores MOD_QUIESCE. */
++		mtx_lock(&bthid_global_mtx);
++		if (bthid_instances != 0) {
++			mtx_unlock(&bthid_global_mtx);
++			return (EBUSY);
++		}
++		bthid_unloading = true;
++		mtx_unlock(&bthid_global_mtx);
++
++		/* Waits for any thread still inside the driver. */
++		destroy_dev(bthid_cdev);
++		mtx_destroy(&bthid_global_mtx);
++		return (0);
++
++	case MOD_SHUTDOWN:
++		return (0);
++
++	default:
++		return (EOPNOTSUPP);
++	}
++}
++
++/*
++ * A file's modules are unloaded in the reverse order of loading
++ * (module_register_init() in sys/kern/kern_module.c).  The character
++ * device is loaded last, so that it is unloaded first and can refuse
++ * while an instance is open, before the drivers are removed.
++ */
++extern driver_t hidbus_driver;
++
++DRIVER_MODULE_ORDERED(bthid, root, bthid_driver, NULL, NULL,
++    SI_ORDER_MIDDLE);
++DRIVER_MODULE_ORDERED(hidbus, bthid, hidbus_driver, NULL, NULL,
++    SI_ORDER_MIDDLE);
++DEV_MODULE_ORDERED(bthid, bthid_modevent, NULL, SI_ORDER_ANY);
++MODULE_VERSION(bthid, 1);
++MODULE_DEPEND(bthid, hid, 1, 1, 1);
++MODULE_DEPEND(bthid, hidbus, 1, 1, 1);
+--- /dev/null
++++ b/sys/dev/hid/bthid.h
+@@ -0,0 +1,122 @@
++/*-
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2026 fbsd-bt-update contributors
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
++ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
++ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
++ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
++ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ * SUCH DAMAGE.
++ */
++
++/*
++ * The /dev/bthid interface: a program describes an input device, and
++ * bthid gives it to hidbus.  Experimental, version 0: it may change
++ * without notice until the version reaches 1.  See docs/bthid.md in
++ * fbsd-bt-update.
++ */
++
++#ifndef _DEV_HID_BTHID_H_
++#define	_DEV_HID_BTHID_H_
++
++#include <sys/types.h>
++#include <sys/ioccom.h>
++
++#define	BTHID_VERSION		0
++
++/* Limits, as BTHID_GET_INFO reports them (docs/bthid.md, section 3). */
++#define	BTHID_MAX_NVLIST	8192
++#define	BTHID_MAX_DESCRIPTOR	4096
++#define	BTHID_MAX_REPORT	1024	/* Report with its ID byte */
++#define	BTHID_RECORD_HEADER	16	/* Header of a record from read(2) */
++#define	BTHID_MAX_RECORD	(BTHID_RECORD_HEADER + BTHID_MAX_REPORT)
++#define	BTHID_QUEUE_LENGTH	64
++#define	BTHID_TIMEOUT_MS	5000	/* Default of hw.bthid.timeout_ms */
++#define	BTHID_MAX_NAME		79	/* Bytes, without the NUL */
++#define	BTHID_MAX_DEVICES	32	/* Default of hw.bthid.max_devices */
++
++/* Keys of the nvlist given to BTHID_CREATE. */
++#define	BTHID_KEY_NAME		"name"
++#define	BTHID_KEY_DEVICE_ID	"device-id"
++#define	BTHID_KEY_DESCRIPTOR	"descriptor"
++#define	BTHID_KEY_VENDOR	"vendor"
++#define	BTHID_KEY_PRODUCT	"product"
++#define	BTHID_KEY_VERSION	"version"
++
++struct bthid_info {
++	uint32_t	version;
++	uint32_t	max_nvlist;
++	uint32_t	max_descriptor;
++	uint32_t	max_report;
++	uint32_t	max_record;
++	uint32_t	queue_length;
++	uint32_t	timeout_ms;
++	uint32_t	reserved;
++};
++
++_Static_assert(sizeof(struct bthid_info) == 32, "bthid_info is 32 bytes");
++
++struct bthid_create {
++	uint32_t	version;	/* BTHID_VERSION */
++	uint32_t	length;		/* Size of the packed nvlist */
++	uint64_t	data;		/* Its address */
++};
++
++_Static_assert(sizeof(struct bthid_create) == 16, "bthid_create is 16 bytes");
++
++/* One record returned by read(2): this header, then length bytes. */
++struct bthid_record {
++	uint8_t		operation;	/* BTHID_OP_* */
++	uint8_t		report_type;	/* 1 input, 2 output, 3 feature */
++	uint8_t		report_id;
++	uint8_t		reserved;
++	uint32_t	sequence;	/* 0 when no answer is wanted */
++	uint32_t	length;		/* Bytes that follow */
++	uint32_t	value;		/* Depends on the operation */
++};
++
++_Static_assert(sizeof(struct bthid_record) == BTHID_RECORD_HEADER,
++    "bthid_record is 16 bytes");
++
++#define	BTHID_OP_READY		1	/* value: 0, or why attaching failed */
++#define	BTHID_OP_OUTPUT		2
++#define	BTHID_OP_SET		3
++#define	BTHID_OP_GET		4
++
++/* Group 'B', numbered from 32 (docs/log.md D51). */
++/*
++ * BTHID_ANSWER: the answer to a SET or GET record (docs/bthid.md, 4).
++ * data is read only for GET with error 0.
++ */
++struct bthid_answer {
++	uint32_t	sequence;	/* From the record */
++	uint32_t	error;		/* 0, or an error number, 1 to ELAST */
++	uint32_t	length;		/* Bytes at data */
++	uint32_t	reserved;	/* 0 */
++	uint64_t	data;		/* Their address */
++};
++_Static_assert(sizeof(struct bthid_answer) == 24, "bthid_answer is 24 bytes");
++
++#define	BTHID_GET_INFO		_IOR('B', 32, struct bthid_info)
++#define	BTHID_CREATE		_IOW('B', 33, struct bthid_create)
++/* BTHID_SET_LINK: 1 when the peripheral is connected, 0 when not. */
++#define	BTHID_SET_LINK		_IOW('B', 34, uint32_t)
++#define	BTHID_ANSWER		_IOW('B', 35, struct bthid_answer)
++
++#endif /* _DEV_HID_BTHID_H_ */
+--- /dev/null
++++ b/sys/modules/hid/bthid/Makefile
+@@ -0,0 +1,7 @@
++.PATH: ${SRCTOP}/sys/dev/hid
++
++KMOD=	bthid
++SRCS=	bthid.c
++SRCS+=	bus_if.h device_if.h hid_if.h
++
++.include <bsd.kmod.mk>
+--- a/sys/netgraph/bluetooth/drivers/ubt/ng_ubt.c
++++ b/sys/netgraph/bluetooth/drivers/ubt/ng_ubt.c
+@@ -441,9 +441,19 @@
+ 	{ USB_VPI(USB_VENDOR_INTEL2, 0x0035, 0) },
+ 	{ USB_VPI(USB_VENDOR_INTEL2, 0x0036, 0) },
+ 
++	/* MediaTek MT7921 (MT7920, MT7922) */
++	{ USB_VPI(USB_VENDOR_AZUREWAVE, 0x3622, 0) },
++	{ USB_VPI(USB_VENDOR_FOXCONN,  0xe0f1, 0) },
++	{ USB_VPI(USB_VENDOR_MEDIATEK, 0x0608, 0) },
++	{ USB_VPI(USB_VENDOR_MEDIATEK, 0x1ede, 0) },
++	{ USB_VPI(USB_VENDOR_MEDIATEK, 0x223c, 0) },
++	{ USB_VPI(USB_VENDOR_MEDIATEK, 0xe02d, 0) },
++	{ USB_VPI(USB_VENDOR_MEDIATEK, 0xe616, 0) },
++
+ 	/* MediaTek MT7925 */
+ 	{ USB_VPI(USB_VENDOR_AZUREWAVE, 0x3602, 0) },
+ 	{ USB_VPI(USB_VENDOR_AZUREWAVE, 0x3604, 0) },
++	{ USB_VPI(USB_VENDOR_MEDIATEK, 0x7925, 0) },
+ };
+ 
+ /* List of supported bluetooth devices */
+--- a/sys/netgraph/bluetooth/drivers/ubt/ng_ubt_intel.c
++++ b/sys/netgraph/bluetooth/drivers/ubt/ng_ubt_intel.c
+@@ -245,11 +245,17 @@
+ 		 */
+ 		if (ubt_intel_do_hci_request(uaa->device,
+ 		    NG_HCI_OPCODE(NG_HCI_OGF_VENDOR, 0x05),
+-		    &version, sizeof(version)) != USB_ERR_NORMAL_COMPLETION)
+-			return (ENXIO);
+-		if (version.fw_variant != 0x23)
+-			return (ENXIO);
+-		break;
++		    &version, sizeof(version)) == USB_ERR_NORMAL_COMPLETION &&
++		    version.fw_variant == 0x23)
++			break;
++		/*
++		 * Some devices sharing these product IDs (e.g. AX201, 0x0026)
++		 * are TLV-based like the 9260 family; iwmbtfw(8) detects this
++		 * at runtime.  Fall back to the TLV image type check.
++		 */
++		if (ubt_intel_get_img_type(uaa->device) == 0x03)
++			break;
++		return (ENXIO);
+ 
+ 	case UBT_INTEL_DEVICE_9260:
+ 		/*
+--- a/sys/netgraph/bluetooth/hci/ng_hci_cmds.c
++++ b/sys/netgraph/bluetooth/hci/ng_hci_cmds.c
+@@ -250,6 +250,24 @@
+ 			NG_HCI_OGF(ep->opcode), NG_HCI_OCF(ep->opcode), 
+ 			*mtod(e, u_int8_t *));
+ 
++		/*
++		 * LE Create Connection Cancel with nothing to cancel
++		 * (Command Disallowed, Vol 4 Part E, 7.8.13): no initiation
++		 * is pending, whatever the node thought. Its LE Connection
++		 * Complete event came first, or was lost; either way the
++		 * next may start, rather than requests waiting for an event
++		 * that will not come.
++		 */
++		if (NG_HCI_OGF(ep->opcode) == NG_HCI_OGF_LE &&
++		    NG_HCI_OCF(ep->opcode) ==
++		    NG_HCI_OCF_LE_CREATE_CONNECTION_CANCEL &&
++		    *mtod(e, u_int8_t *) == NG_HCI_ERR_CMD_DISALLOWED &&
++		    unit->le_initiating && !ng_hci_le_create_queued(unit)) {
++			unit->le_initiating = 0;
++			unit->le_background = 0;
++			ng_hci_le_initiate(unit, 1);
++		}
++
+ 		NG_FREE_M(cp);
+ 		NG_FREE_M(e);
+ 	}
+@@ -654,7 +672,11 @@
+ 		NG_HCI_BUFF_SCO_TOTAL(unit->buffer, size);
+ 		NG_HCI_BUFF_SCO_FREE(unit->buffer, size);
+ 
++		NG_HCI_BUFF_LE_TOTAL(unit->buffer, size);
++		NG_HCI_BUFF_LE_FREE(unit->buffer, size);
++
+ 		unit->state &= ~NG_HCI_UNIT_INITED;
++		ng_hci_le_reset(unit);
+ 		} break;
+ 
+ 	default:
+@@ -820,8 +842,30 @@
+ 	int	error = 0;
+ 
+ 	switch (ocf){
++	case NG_HCI_OCF_LE_READ_BUFFER_SIZE: {
++		ng_hci_le_read_buffer_size_rp	*rp = NULL;
++
++		/*
++		 * Taken whenever it comes, unlike Read Buffer Size: the host
++		 * sends it after the node is up (Vol 4 Part E, 7.8.2).
++		 */
++		NG_HCI_M_PULLUP(mrp, sizeof(*rp));
++		if (mrp == NULL) {
++			error = ENOBUFS;
++			break;
++		}
++		rp = mtod(mrp, ng_hci_le_read_buffer_size_rp *);
++		if (rp->status != 0)
++			break;
++
++		ng_hci_buff_le_set(unit, le16toh(rp->hc_le_data_packet_length),
++			rp->hc_total_num_le_data_packets);
++
++		/* Data may be waiting for the new buffer */
++		ng_hci_send_data(unit);
++		} break;
++
+ 	case NG_HCI_OCF_LE_SET_EVENT_MASK:
+-	case NG_HCI_OCF_LE_READ_BUFFER_SIZE:
+ 	case NG_HCI_OCF_LE_READ_LOCAL_SUPPORTED_FEATURES:
+ 	case NG_HCI_OCF_LE_SET_RANDOM_ADDRESS:
+ 	case NG_HCI_OCF_LE_SET_ADVERTISING_PARAMETERS:
+@@ -873,6 +917,83 @@
+ 
+ }
+ 
++/*
++ * The controller refused an LE Create Connection (Command Status with an
++ * error; Vol 4 Part E, 7.8.12): no LE Connection Complete event follows.
++ * Fail the request at once rather than at its timeout, or forget the
++ * background initiation (not tried again until the next LE Connection
++ * Complete event or auto-connect setting, so a controller that keeps
++ * refusing it does not loop). A refused command from the RAW hook is not
++ * ours: nothing changes. LE Extended Create Connection (7.8.66) is
++ * refused the same way; its parameters are in another order.
++ */
++static void
++le_create_connection_refused(ng_hci_unit_p unit, int status,
++    struct mbuf **mcpp, int extended)
++{
++	ng_hci_le_create_connection_cp		*cp = NULL;
++	ng_hci_le_extended_create_connection_cp	*xp = NULL;
++	ng_hci_unit_con_p			 con = NULL;
++	int					 link_type;
++	u_int8_t				 policy, type;
++	bdaddr_t				 addr;
++
++	if (*mcpp == NULL || (*mcpp)->m_pkthdr.len <
++	    (extended? sizeof(*xp) : sizeof(*cp)))
++		return;
++	NG_HCI_M_PULLUP(*mcpp, extended? sizeof(*xp) : sizeof(*cp));
++	if (*mcpp == NULL)
++		return;
++	if (extended) {
++		xp = mtod(*mcpp, ng_hci_le_extended_create_connection_cp *);
++		policy = xp->filter_policy;
++		type = xp->peer_addr_type;
++		bcopy(&xp->peer_addr, &addr, sizeof(addr));
++	} else {
++		cp = mtod(*mcpp, ng_hci_le_create_connection_cp *);
++		policy = cp->filter_policy;
++		type = cp->peer_addr_type;
++		bcopy(&cp->peer_addr, &addr, sizeof(addr));
++	}
++
++	NG_HCI_WARN(
++"%s: %s - LE %sCreate Connection refused, status=%#x, filter policy=%d\n",
++		__func__, NG_NODE_NAME(unit->node), extended? "Extended " : "",
++		status, policy);
++
++	if (policy != 0) {
++		/* As in le_connection_complete(): off, not retried at once. */
++		if (unit->le_initiating && unit->le_background) {
++			unit->le_initiating = 0;
++			unit->le_background = 0;
++		}
++		unit->le_autoconnect = 0;
++		return;
++	}
++
++	link_type = (type)? NG_HCI_LINK_LE_RANDOM : NG_HCI_LINK_LE_PUBLIC;
++	LIST_FOREACH(con, &unit->con_list, next)
++		if (con->link_type == link_type &&
++		    con->state == NG_HCI_CON_W4_CONN_COMPLETE &&
++		    !(con->flags & NG_HCI_CON_LE_DEFERRED) &&
++		    bcmp(&con->bdaddr, &addr, sizeof(bdaddr_t)) == 0)
++			break;
++	if (con == NULL)
++		return;
++
++	unit->le_initiating = 0;
++	if (ng_hci_con_untimeout(con) == 0) {
++		ng_hci_lp_con_cfm(con, status);
++		ng_hci_free_con(con);
++	}
++	/*
++	 * Else the timeout is already queued: it fails the request, and
++	 * would cancel an initiation that is not there (harmless).
++	 */
++
++	ng_hci_le_initiate(unit, 1);
++}
++
+ static int
+ process_le_status(ng_hci_unit_p unit,ng_hci_command_status_ep *ep,
+ 		struct mbuf *mcp)
+@@ -881,6 +1002,13 @@
+ 
+ 	switch (NG_HCI_OCF(ep->opcode)){
+ 	case NG_HCI_OCF_LE_CREATE_CONNECTION:
++	case NG_HCI_OCF_LE_EXTENDED_CREATE_CONNECTION:
++		if (ep->status != 0)
++			le_create_connection_refused(unit, ep->status, &mcp,
++			    NG_HCI_OCF(ep->opcode) ==
++			    NG_HCI_OCF_LE_EXTENDED_CREATE_CONNECTION);
++		break;
++
+ 	case NG_HCI_OCF_LE_CONNECTION_UPDATE:
+ 	case NG_HCI_OCF_LE_READ_REMOTE_USED_FEATURES:
+ 	case NG_HCI_OCF_LE_START_ENCRYPTION:
+--- a/sys/netgraph/bluetooth/hci/ng_hci_evnt.c
++++ b/sys/netgraph/bluetooth/hci/ng_hci_evnt.c
+@@ -121,7 +121,13 @@
+ 	case NG_HCI_EVENT_REMOTE_NAME_REQ_COMPL:
+ 	case NG_HCI_EVENT_READ_REMOTE_VER_INFO_COMPL:
+ 	case NG_HCI_EVENT_IO_CAPABILITY_REQUEST:
++	case NG_HCI_EVENT_IO_CAPABILITY_RESPONSE:
++	case NG_HCI_EVENT_USER_CONFIRMATION_REQUEST:
++	case NG_HCI_EVENT_USER_PASSKEY_REQUEST:
++	case NG_HCI_EVENT_REMOTE_OOB_DATA_REQUEST:
+ 	case NG_HCI_EVENT_SIMPLE_PAIRING_COMPLETE:
++	case NG_HCI_EVENT_USER_PASSKEY_NOTIFICATION:
++	case NG_HCI_EVENT_KEYPRESS_NOTIFICATION:
+ 		/* These do not need post processing */
+ 		NG_FREE_M(event);
+ 		break;
+@@ -227,11 +233,24 @@
+ 		__func__, NG_NODE_NAME(unit->node), count);
+ 
+ 	if (count > 0) {
+-		count = send_data_packets(unit, NG_HCI_LINK_ACL, count);
++		count = send_data_packets(unit, NG_HCI_BUFF_ACL, count);
+ 		NG_HCI_STAT_ACL_SENT(unit->stat, count);
+ 		NG_HCI_BUFF_ACL_USE(unit->buffer, count);
+ 	}
+ 
++	/* Send LE data, if the controller has a buffer of its own for it */
++	NG_HCI_BUFF_LE_AVAIL(unit->buffer, count);
++
++	NG_HCI_INFO(
++"%s: %s - sending LE data packets, count=%d\n",
++		__func__, NG_NODE_NAME(unit->node), count);
++
++	if (count > 0) {
++		count = send_data_packets(unit, NG_HCI_BUFF_LE, count);
++		NG_HCI_STAT_ACL_SENT(unit->stat, count);
++		NG_HCI_BUFF_LE_USE(unit->buffer, count);
++	}
++
+ 	/* Send SCO data */
+ 	NG_HCI_BUFF_SCO_AVAIL(unit->buffer, count);
+ 
+@@ -240,7 +259,7 @@
+ 		__func__, NG_NODE_NAME(unit->node), count);
+ 
+ 	if (count > 0) {
+-		count = send_data_packets(unit, NG_HCI_LINK_SCO, count);
++		count = send_data_packets(unit, NG_HCI_BUFF_SCO, count);
+ 		NG_HCI_STAT_SCO_SENT(unit->stat, count);
+ 		NG_HCI_BUFF_SCO_USE(unit->buffer, count);
+ 	}
+@@ -251,10 +270,9 @@
+  */
+ 
+ static int
+-send_data_packets(ng_hci_unit_p unit, int link_type, int limit)
++send_data_packets(ng_hci_unit_p unit, int buff, int limit)
+ {
+ 	ng_hci_unit_con_p	con = NULL, winner = NULL;
+-	int			reallink_type;
+ 	item_p			item = NULL;
+ 	int			min_pending, total_sent, sent, error, v;
+ 
+@@ -268,11 +286,8 @@
+ 		 */
+ 
+ 		LIST_FOREACH(con, &unit->con_list, next) {
+-			reallink_type = (con->link_type == NG_HCI_LINK_SCO)?
+-				NG_HCI_LINK_SCO: NG_HCI_LINK_ACL;
+-			if (reallink_type != link_type){
++			if (ng_hci_con_buff(unit, con) != buff)
+ 				continue;
+-			}
+ 			if (NG_BT_ITEMQ_LEN(&con->conq) == 0)
+ 				continue;
+         
+@@ -468,35 +483,98 @@
+ 	return (error);
+ } /* inquiry_result */
+ 
+-static int le_connection_complete(ng_hci_unit_p unit, struct mbuf *event)
++/*
++ * What LE Connection Complete (7.7.65.1) and LE Enhanced Connection
++ * Complete (7.7.65.10) both say, as le_con_done() takes it.
++ */
++struct le_con_info {
++	u_int8_t	status;
++	u_int16_t	handle;		/* as on the wire, little-endian */
++	u_int8_t	role;
++	u_int8_t	address_type;	/* 0x00 to 0x03 */
++	bdaddr_t	address;
++};
++
++/* Unreadable: the end of the pending initiation, not an event lost. */
++static int
++le_con_unreadable(ng_hci_unit_p unit)
+ {
+-	int			 error = 0;
++	unit->le_initiating = 0;
++	unit->le_background = 0;
++	ng_hci_le_initiate(unit, 0);
++	return (ENOBUFS);
++}
+ 
+-	ng_hci_le_connection_complete_ep	*ep = NULL;
++static int
++le_con_done(ng_hci_unit_p unit, struct mbuf *event,
++    const struct le_con_info *ep)
++{
++	int			 error = 0;
+ 	ng_hci_unit_con_p	 con = NULL;
+-	int link_type;
++	int link_type, background, peripheral;
+ 	uint8_t uclass[3] = {0,0,0};//dummy uclass
+ 
+-	NG_HCI_M_PULLUP(event, sizeof(*ep));
+-	if (event == NULL)
+-		return (ENOBUFS);
++	background = unit->le_initiating && unit->le_background;
+ 
+-	ep = mtod(event, ng_hci_le_connection_complete_ep *);
+-	link_type = (ep->address_type)? NG_HCI_LINK_LE_RANDOM :
++	/* 0x01 and 0x03 random, 0x00 and 0x02 public (7.7.65.10) */
++	link_type = (ep->address_type & 0x01)? NG_HCI_LINK_LE_RANDOM :
+ 	  NG_HCI_LINK_LE_PUBLIC;
++
++	/*
++	 * A connection made with the local device in the Peripheral role
++	 * leaves a pending LE Create Connection pending (Vol 4 Part E,
++	 * 7.8.12), and is no answer to a request: it is announced as one
++	 * nobody requested. Any other LE Connection Complete event ends the
++	 * pending one, whatever initiated it (7.8.12, 7.8.13); only its
++	 * initiator receives a failure (7.7.65.1).
++	 */
++	peripheral = (ep->status == 0 && ep->role == NG_HCI_ROLE_SLAVE);
++	if (peripheral)
++		background = 0;
++	else {
++		unit->le_initiating = 0;
++		unit->le_background = 0;
++	}
++
++	/*
++	 * The background connection failed (other than by our cancel):
++	 * switch auto-connect off rather than retry at once, which a
++	 * controller failing the same way again would turn into a loop.
++	 * The user space that set it (bluetoothd) sets it again on its next
++	 * check.
++	 */
++	if (background && ep->status != 0 &&
++	    ep->status != NG_HCI_ERR_UNKNOWN_CON_ID) {
++		NG_HCI_WARN(
++"%s: %s - LE auto-connect failed, status=%#x; switched off\n",
++			__func__, NG_NODE_NAME(unit->node), ep->status);
++		unit->le_autoconnect = 0;
++	}
++
+ 	/*
+ 	 * Find the first connection descriptor that matches the following:
+ 	 *
+ 	 * 1) con->link_type == link_type
+ 	 * 2) con->state == NG_HCI_CON_W4_CONN_COMPLETE
+ 	 * 3) con->bdaddr == ep->address
++	 *
++	 * A request still deferred (not sent) is satisfied by a connection
++	 * that the background initiation made to the same device, but a
++	 * failure is not its own.
+ 	 */
+ 	LIST_FOREACH(con, &unit->con_list, next)
+-		if (con->link_type == link_type &&
++		if (!peripheral && con->link_type == link_type &&
+ 		    con->state == NG_HCI_CON_W4_CONN_COMPLETE &&
+ 		    bcmp(&con->bdaddr, &ep->address, sizeof(bdaddr_t)) == 0)
+ 			break;
+ 
++	if (con != NULL && (con->flags & NG_HCI_CON_LE_DEFERRED)) {
++		if (ep->status != 0)
++			con = NULL;
++		else
++			con->flags &= ~NG_HCI_CON_LE_DEFERRED;
++	}
++
+ 	/*
+ 	 * Two possible cases:
+ 	 *
+@@ -506,12 +584,15 @@
+ 	 *    then timeout message already went into node's queue. In this case
+ 	 *    ignore Connection_Complete event and let timeout deal with it.
+ 	 *
+-	 * 2) We do not have connection descriptor. That means upper layer
+-	 *    nas not requested this connection , (less likely) we gave up
+-	 *    on this connection (timeout) or as node act as slave role.
+-	 *    The most likely scenario is that
+-	 *    we have received LE_Create_Connection command 
+-	 *    from the RAW hook
++	 * 2) We do not have connection descriptor. Upper layers did not
++	 *    request this connection: the background initiation made it
++	 *    (LE auto-connect), an LE_Create_Connection command came from the
++	 *    RAW hook, a remote Central made it (Peripheral role), or we
++	 *    gave up on a request just as it completed.
++	 *    Announce it to the upper layer (LP_ConnectInd) and confirm it
++	 *    at once: an LE connection has no accept step. With
++	 *    NG_HCI_CON_NOTIFY_ACL set, LP_ConnectCfm carries the
++	 *    connection handle up, which L2CAP needs to use the link.
+ 	 */
+ 
+ 	if (con == NULL) {
+@@ -524,13 +605,10 @@
+ 			goto out;
+ 		}
+ 
+-		con->state = NG_HCI_CON_W4_LP_CON_RSP;
+-		ng_hci_con_timeout(con);
+-
+ 		bcopy(&ep->address, &con->bdaddr, sizeof(con->bdaddr));
++		con->flags |= NG_HCI_CON_NOTIFY_ACL;
+ 		error = ng_hci_lp_con_ind(con, uclass);
+ 		if (error != 0) {
+-			ng_hci_con_untimeout(con);
+ 			ng_hci_free_con(con);
+ 			goto out;
+ 		}
+@@ -545,6 +623,8 @@
+ 
+ 	con->con_handle = NG_HCI_CON_HANDLE(le16toh(ep->handle));
+ 	con->encryption_mode = NG_HCI_ENCRYPTION_MODE_NONE;
++	/* Central or Peripheral (Vol 4 Part E, 7.7.65.1), for GET_CON_LIST */
++	con->role = ep->role;
+ 
+ 	ng_hci_lp_con_cfm(con, ep->status);
+ 
+@@ -564,10 +644,54 @@
+ out:
+ 	NG_FREE_M(event);
+ 
++	/* The next deferred request, or the background connection again. */
++	ng_hci_le_initiate(unit, 1);
++
+ 	return (error);
+ 
+ }
+ 
++static int le_connection_complete(ng_hci_unit_p unit, struct mbuf *event)
++{
++	ng_hci_le_connection_complete_ep	*ep = NULL;
++	struct le_con_info			 ci;
++
++	NG_HCI_M_PULLUP(event, sizeof(*ep));
++	if (event == NULL)
++		return (le_con_unreadable(unit));
++	ep = mtod(event, ng_hci_le_connection_complete_ep *);
++	ci.status = ep->status;
++	ci.handle = ep->handle;
++	ci.role = ep->role;
++	ci.address_type = ep->address_type;
++	bcopy(&ep->address, &ci.address, sizeof(ci.address));
++	return (le_con_done(unit, event, &ci));
++}
++
++/*
++ * LE Enhanced Connection Complete [v1] (7.7.65.10): sent instead of LE
++ * Connection Complete when both are unmasked, and the answer to LE
++ * Extended Create Connection (7.8.66). Its Peer_Address_Type 0x02 and
++ * 0x03 are a resolved private address, given as the identity address,
++ * public or random (static); the private addresses are not used.
++ */
++static int le_enh_connection_complete(ng_hci_unit_p unit, struct mbuf *event)
++{
++	ng_hci_le_enh_conn_compl_ep	*ep = NULL;
++	struct le_con_info		 ci;
++
++	NG_HCI_M_PULLUP(event, sizeof(*ep));
++	if (event == NULL)
++		return (le_con_unreadable(unit));
++	ep = mtod(event, ng_hci_le_enh_conn_compl_ep *);
++	ci.status = ep->status;
++	ci.handle = ep->connection_handle;
++	ci.role = ep->role;
++	ci.address_type = ep->peer_addr_type;
++	bcopy(&ep->peer_addr, &ci.address, sizeof(ci.address));
++	return (le_con_done(unit, event, &ci));
++}
++
+ static int le_connection_update(ng_hci_unit_p unit, struct mbuf *event)
+ {
+ 	int error = 0;
+@@ -593,6 +717,9 @@
+ 	case NG_HCI_LEEV_CON_COMPL:
+ 		le_connection_complete(unit, event);
+ 		break;
++	case NG_HCI_LEEV_ENH_CONN_COMPL:
++		le_enh_connection_complete(unit, event);
++		break;
+ 	case NG_HCI_LEEV_ADVREP:
+ 		le_advertizing_report(unit, event);
+ 		break;
+@@ -968,8 +1095,17 @@
+ "%s: %s - failed to change encryption mode, status=%d\n",
+ 			__func__, NG_NODE_NAME(unit->node), ep->status);
+ 
+-	/*Anyway, propagete encryption status to upper layer*/
+-	ng_hci_lp_enc_change(con, con->encryption_mode);
++	/*
++	 * Anyway, propagate encryption status to upper layer, if the link
++	 * is known: an event for an unknown handle, whatever its status,
++	 * has no connection to tell about.
++	 */
++	if (con != NULL)
++		ng_hci_lp_enc_change(con, con->encryption_mode);
++	else if (ep->status != 0)
++		NG_HCI_ALERT(
++"%s: %s - invalid connection handle=%d\n",
++			__func__, NG_NODE_NAME(unit->node), h);
+ 
+ 	NG_FREE_M(event);
+ 
+@@ -1161,10 +1297,7 @@
+ 			}
+ 
+ 			/* Update buffer descriptor */
+-			if (con->link_type != NG_HCI_LINK_SCO)
+-				NG_HCI_BUFF_ACL_FREE(unit->buffer, p);
+-			else 
+-				NG_HCI_BUFF_SCO_FREE(unit->buffer, p);
++			ng_hci_buff_free(unit, ng_hci_con_buff(unit, con), p);
+ 		} else
+ 			NG_HCI_ALERT(
+ "%s: %s - invalid connection handle=%d\n",
+--- a/sys/netgraph/bluetooth/hci/ng_hci_main.c
++++ b/sys/netgraph/bluetooth/hci/ng_hci_main.c
+@@ -33,12 +33,16 @@
+  */
+ 
+ #include <sys/param.h>
++#include <sys/devctl.h>
++#include <sys/sbuf.h>
+ #include <sys/systm.h>
++#include <sys/syslog.h>
+ #include <sys/kernel.h>
+ #include <sys/endian.h>
+ #include <sys/malloc.h>
+ #include <sys/mbuf.h>
+ #include <sys/queue.h>
++#include <sys/sysctl.h>
+ #include <netgraph/ng_message.h>
+ #include <netgraph/netgraph.h>
+ #include <netgraph/ng_parse.h>
+@@ -94,6 +98,15 @@
+ MODULE_VERSION(ng_hci, NG_BLUETOOTH_VERSION);
+ MODULE_DEPEND(ng_hci, ng_bluetooth, NG_BLUETOOTH_VERSION,
+ 	NG_BLUETOOTH_VERSION, NG_BLUETOOTH_VERSION);
++
++/*
++ * Marks this ng_hci as fbsd-bt-update's, which bluetoothd needs, and
++ * numbers what it adds; the stock module has no such sysctl (task F10).
++ */
++#define	NG_HCI_BTUPDATE	1
++SYSCTL_INT(_net_bluetooth_hci, OID_AUTO, btupdate, CTLFLAG_RD,
++	SYSCTL_NULL_INT_PTR, NG_HCI_BTUPDATE,
++	"fbsd-bt-update's ng_hci, and its interface version");
+ static int ng_hci_linktype_to_addrtype(int linktype);
+ 
+ static int ng_hci_linktype_to_addrtype(int linktype)
+@@ -110,6 +123,42 @@
+ 	}
+ 	return BDADDR_BREDR;
+ }
++
++/*
++ * Append bdaddr_t as "xx:xx:xx:xx:xx:xx" to sbuf.
++ */
++
++static void
++ng_hci_append_bdaddr_to_sbuf(struct sbuf *sb, const bdaddr_t *ba)
++{
++	sbuf_printf(sb, "%02x:%02x:%02x:%02x:%02x:%02x",
++		ba->b[5], ba->b[4], ba->b[3],
++		ba->b[2], ba->b[1], ba->b[0]);
++} /* ng_hci_append_bdaddr_to_sbuf */
++
++static void
++ng_hci_notify_devd(node_p node, ng_hci_unit_p unit, const char *event)
++{
++	char		buf[NG_NODESIZ + 32];
++	struct sbuf	sb;
++
++	sbuf_new(&sb, buf, sizeof(buf), SBUF_FIXEDLEN);
++	sbuf_printf(&sb, "node=%s bdaddr=", NG_NODE_NAME(node));
++	ng_hci_append_bdaddr_to_sbuf(&sb, &unit->bdaddr);
++	sbuf_printf(&sb, "\n");
++
++	if (sbuf_finish(&sb) != 0)
++		log(LOG_WARNING,
++		    "hci: failed to signal %s to devd: "
++		    "%02x:%02x:%02x:%02x:%02x:%02x\n", event,
++		    unit->bdaddr.b[5], unit->bdaddr.b[4], unit->bdaddr.b[3],
++		    unit->bdaddr.b[2], unit->bdaddr.b[1], unit->bdaddr.b[0]);
++	else
++		devctl_notify("BLUETOOTH", "HCI", event, sbuf_data(&sb));
++
++	sbuf_delete(&sb);
++}
++
+ /*****************************************************************************
+  *****************************************************************************
+  **                   Netgraph methods implementation
+@@ -145,6 +194,7 @@
+ 	NG_HCI_BUFF_CMD_SET(unit->buffer, 1);
+ 	NG_HCI_BUFF_ACL_SET(unit->buffer, 1, 17, 1);  
+ 	NG_HCI_BUFF_SCO_SET(unit->buffer, 1, 10, 1);
++	NG_HCI_BUFF_LE_SET(unit->buffer, 0, 0, 0);	/* none until told */
+ 
+ 	/* Init command queue & command timeout handler */
+ 	ng_callout_init(&unit->cmd_timo);
+@@ -268,6 +318,9 @@
+ 		/* Connection terminated by local host */
+ 		ng_hci_unit_clean(unit, 0x16);
+ 		unit->state &= ~(NG_HCI_UNIT_CONNECTED|NG_HCI_UNIT_INITED);
++
++		/* Signal power off to devd */
++		ng_hci_notify_devd(NG_HOOK_NODE(hook), unit, "POWERED_OFF");
+ 	} else
+ 		return (EINVAL);
+ 
+@@ -371,6 +424,10 @@
+ 
+ 			ng_hci_node_is_up(unit->node, unit->acl, NULL, 0);
+ 			ng_hci_node_is_up(unit->node, unit->sco, NULL, 0);
++
++			/* Signal init to devd */
++			ng_hci_notify_devd(node, unit, "INITIALIZED");
++
+ 			break;
+ 
+ 		/* Get node debug level */
+@@ -416,6 +473,23 @@
+ 			NG_HCI_BUFF_SCO_SIZE(unit->buffer, ep->sco_size);
+ 			} break;
+ 
++		/* Get LE buffer info */
++		case NGM_HCI_NODE_GET_LE_BUFFER: {
++			ng_hci_node_le_buffer_ep	*ep = NULL;
++
++			NG_MKRESPONSE(rsp, msg, sizeof(*ep), M_NOWAIT);
++			if (rsp == NULL) {
++				error = ENOMEM;
++				break;
++			}
++
++			ep = (ng_hci_node_le_buffer_ep *)(rsp->data);
++
++			NG_HCI_BUFF_LE_AVAIL(unit->buffer, ep->le_free);
++			NG_HCI_BUFF_LE_TOTAL(unit->buffer, ep->le_pkts);
++			NG_HCI_BUFF_LE_SIZE(unit->buffer, ep->le_size);
++			} break;
++
+ 		/* Get BDADDR */
+ 		case NGM_HCI_NODE_GET_BDADDR:
+ 			NG_MKRESPONSE(rsp, msg, sizeof(bdaddr_t), M_NOWAIT);
+@@ -635,6 +709,64 @@
+ 				*((ng_hci_node_role_switch_ep *)(msg->data));
+ 			break;
+ 
++		case NGM_HCI_NODE_GET_LE_AUTOCONNECT:
++			NG_MKRESPONSE(rsp, msg, sizeof(unit->le_autoconnect),
++				M_NOWAIT);
++			if (rsp == NULL) {
++				error = ENOMEM;
++				break;
++			}
++
++			*((ng_hci_node_le_autoconnect_ep *)(rsp->data)) =
++				unit->le_autoconnect;
++			break;
++
++		case NGM_HCI_NODE_SET_LE_AUTOCONNECT:
++			if (msg->header.arglen !=
++					sizeof(ng_hci_node_le_autoconnect_ep)) {
++				error = EMSGSIZE;
++				break;
++			}
++
++			if ((unit->state & NG_HCI_UNIT_READY) !=
++					NG_HCI_UNIT_READY) {
++				error = ENXIO;
++				break;
++			}
++
++			error = ng_hci_le_set_autoconnect(unit,
++			    *((ng_hci_node_le_autoconnect_ep *)(msg->data)));
++			break;
++
++		case NGM_HCI_NODE_GET_LE_EXTENDED:
++			NG_MKRESPONSE(rsp, msg, sizeof(unit->le_extended),
++				M_NOWAIT);
++			if (rsp == NULL) {
++				error = ENOMEM;
++				break;
++			}
++
++			*((ng_hci_node_le_extended_ep *)(rsp->data)) =
++				unit->le_extended;
++			break;
++
++		case NGM_HCI_NODE_SET_LE_EXTENDED:
++			if (msg->header.arglen !=
++					sizeof(ng_hci_node_le_extended_ep)) {
++				error = EMSGSIZE;
++				break;
++			}
++
++			/* The pending command is of the kind it was. */
++			if (unit->le_initiating) {
++				error = EBUSY;
++				break;
++			}
++
++			unit->le_extended =
++			    *((ng_hci_node_le_extended_ep *)(msg->data))? 1 : 0;
++			break;
++
+ 		default:
+ 			error = EINVAL;
+ 			break;
+@@ -683,6 +815,11 @@
+ 			error = ng_hci_lp_qos_req(unit, item, lasthook);
+ 			break;
+ 
++		case NGM_HCI_LP_LE_CON_UPDATE_REQ:
++			error = ng_hci_lp_le_con_update_req(unit, item,
++			    lasthook);
++			break;
++
+ 		default:
+ 			error = ng_hci_default_rcvmsg(node, item, lasthook);
+ 			break;
+@@ -794,7 +931,10 @@
+ 	u_int16_t		 con_handle;
+ 	int			 size, error = 0;
+ 
++	/* The larger of the two: each link's own is checked below */
+ 	NG_HCI_BUFF_ACL_SIZE(unit->buffer, size);
++	if (unit->buffer.le_pkts > 0 && unit->buffer.le_size > size)
++		NG_HCI_BUFF_LE_SIZE(unit->buffer, size);
+ 	/* Check packet */
+ 	NGI_GET_M(item, m);
+ 
+@@ -869,6 +1009,27 @@
+ 		goto drop;
+ 	}
+ 
++	/* An LE link with an LE buffer: its packets fit that buffer */
++	if (ng_hci_con_buff(unit, con) == NG_HCI_BUFF_LE) {
++		if (size > unit->buffer.le_size) {
++			NG_HCI_ALERT(
++"%s: %s - HCI ACL data packet too long for the LE buffer, con_handle=%d, " \
++"length=%d, mtu=%d\n",	__func__, NG_NODE_NAME(unit->node), con_handle,
++				size, unit->buffer.le_size);
++
++			error = EMSGSIZE;
++			goto drop;
++		}
++	} else if (size > unit->buffer.acl_size) {
++		NG_HCI_ALERT(
++"%s: %s - HCI ACL data packet too long, con_handle=%d, length=%d, mtu=%d\n",
++			__func__, NG_NODE_NAME(unit->node), con_handle, size,
++			unit->buffer.acl_size);
++
++		error = EMSGSIZE;
++		goto drop;
++	}
++
+ 	if (NG_BT_ITEMQ_FULL(&con->conq)) {
+ 		NG_HCI_ALERT(
+ "%s: %s - dropping HCI ACL data packet, con_handle=%d, len=%d, queue_len=%d\n",
+--- a/sys/netgraph/bluetooth/hci/ng_hci_misc.c
++++ b/sys/netgraph/bluetooth/hci/ng_hci_misc.c
+@@ -107,9 +107,12 @@
+ 		if (hook == unit->acl) {
+ 			NG_HCI_BUFF_ACL_SIZE(unit->buffer, ep->pkt_size);
+ 			NG_HCI_BUFF_ACL_TOTAL(unit->buffer, ep->num_pkts);
++			/* 0 without an LE buffer: LE data is cut as ACL */
++			NG_HCI_BUFF_LE_SIZE(unit->buffer, ep->le_pkt_size);
+ 		} else {
+ 			NG_HCI_BUFF_SCO_SIZE(unit->buffer, ep->pkt_size);
+ 			NG_HCI_BUFF_SCO_TOTAL(unit->buffer, ep->num_pkts);
++			ep->le_pkt_size = 0;
+ 		} 
+ 
+ 		bcopy(&unit->bdaddr, &ep->bdaddr, sizeof(ep->bdaddr));
+@@ -164,8 +167,13 @@
+ 	NG_HCI_BUFF_SCO_TOTAL(unit->buffer, size);
+ 	NG_HCI_BUFF_SCO_FREE(unit->buffer, size);
+ 
++	NG_HCI_BUFF_LE_TOTAL(unit->buffer, size);
++	NG_HCI_BUFF_LE_FREE(unit->buffer, size);
++
+ 	/* Clean up neighbors list */
+ 	ng_hci_flush_neighbor_cache(unit);
++
++	ng_hci_le_reset(unit);
+ } /* ng_hci_unit_clean */
+ 
+ /*
+@@ -315,10 +323,8 @@
+ 	 * flushed these packets and we can free them too
+ 	 */
+ 
+-	if (con->link_type != NG_HCI_LINK_SCO)
+-		NG_HCI_BUFF_ACL_FREE(con->unit->buffer, con->pending);
+-	else
+-		NG_HCI_BUFF_SCO_FREE(con->unit->buffer, con->pending);
++	ng_hci_buff_free(con->unit, ng_hci_con_buff(con->unit, con),
++		con->pending);
+ 
+ 	NG_BT_ITEMQ_DESTROY(&con->conq);
+ 
+@@ -327,6 +333,94 @@
+ } /* ng_hci_free_con */
+ 
+ /*
++ * The controller buffer that a connection's data goes to: SCO, ACL, or for
++ * an LE link the LE buffer, if the controller has one. Without one, LE data
++ * shares the ACL buffer (Vol 4 Part E, 7.8.2).
++ */
++
++int
++ng_hci_con_buff(ng_hci_unit_p unit, ng_hci_unit_con_p con)
++{
++	if (con->link_type == NG_HCI_LINK_SCO)
++		return (NG_HCI_BUFF_SCO);
++	if ((con->link_type == NG_HCI_LINK_LE_PUBLIC ||
++	     con->link_type == NG_HCI_LINK_LE_RANDOM) &&
++	    unit->buffer.le_pkts > 0)
++		return (NG_HCI_BUFF_LE);
++
++	return (NG_HCI_BUFF_ACL);
++} /* ng_hci_con_buff */
++
++/*
++ * Give back n packets to one of the controller buffers
++ */
++
++void
++ng_hci_buff_free(ng_hci_unit_p unit, int buff, int n)
++{
++	switch (buff) {
++	case NG_HCI_BUFF_SCO:
++		NG_HCI_BUFF_SCO_FREE(unit->buffer, n);
++		break;
++	case NG_HCI_BUFF_LE:
++		NG_HCI_BUFF_LE_FREE(unit->buffer, n);
++		break;
++	default:
++		NG_HCI_BUFF_ACL_FREE(unit->buffer, n);
++		break;
++	}
++} /* ng_hci_buff_free */
++
++/*
++ * Set the LE buffer from the return parameters of LE Read Buffer Size
++ * (Vol 4 Part E, 7.8.2). A length of 0 or a count of 0 means that the
++ * controller has no LE buffer, and LE data shares the ACL buffer; lengths
++ * 0x0001 to 0x001A are reserved, and are taken the same way. The command
++ * may come at any time, with LE links open: the packets they have in the
++ * controller are moved from the buffer they were counted in to the new one.
++ */
++
++void
++ng_hci_buff_le_set(ng_hci_unit_p unit, int size, int pkts)
++{
++	ng_hci_unit_con_p	con = NULL;
++	int			pending = 0, avail;
++
++	LIST_FOREACH(con, &unit->con_list, next) {
++		if (con->link_type != NG_HCI_LINK_LE_PUBLIC &&
++		    con->link_type != NG_HCI_LINK_LE_RANDOM)
++			continue;
++
++		ng_hci_buff_free(unit, ng_hci_con_buff(unit, con),
++			con->pending);
++		pending += con->pending;
++	}
++
++	if (size < 0x001b || pkts == 0) {
++		if (size != 0 || pkts != 0)
++			NG_HCI_WARN(
++"%s: %s - no usable LE buffer, size=%d, pkts=%d; sharing the ACL buffer\n",
++				__func__, NG_NODE_NAME(unit->node), size, pkts);
++
++		NG_HCI_BUFF_LE_SET(unit->buffer, 0, 0, 0);
++
++		NG_HCI_BUFF_ACL_AVAIL(unit->buffer, avail);
++		NG_HCI_BUFF_ACL_USE(unit->buffer, min(avail, pending));
++	} else {
++		avail = (pkts > pending)? pkts - pending : 0;
++		NG_HCI_BUFF_LE_SET(unit->buffer, pkts, size, avail);
++	}
++
++	NG_HCI_INFO(
++"%s: %s - LE buffer size=%d, pkts=%d, free=%d, LE pending=%d\n",
++		__func__, NG_NODE_NAME(unit->node), unit->buffer.le_size,
++		unit->buffer.le_pkts, unit->buffer.le_free, pending);
++
++	/* Tell L2CAP the size to cut LE packets to (NODE_UP le_pkt_size) */
++	ng_hci_node_is_up(unit->node, unit->acl, NULL, 0);
++} /* ng_hci_buff_le_set */
++
++/*
+  * Lookup connection for given unit and connection handle.
+  */
+ 
+--- a/sys/netgraph/bluetooth/hci/ng_hci_misc.h
++++ b/sys/netgraph/bluetooth/hci/ng_hci_misc.h
+@@ -47,6 +47,9 @@
+ 
+ ng_hci_unit_con_p ng_hci_new_con                (ng_hci_unit_p, int);
+ void              ng_hci_free_con               (ng_hci_unit_con_p);
++int               ng_hci_con_buff               (ng_hci_unit_p, ng_hci_unit_con_p);
++void              ng_hci_buff_free              (ng_hci_unit_p, int, int);
++void              ng_hci_buff_le_set            (ng_hci_unit_p, int, int);
+ ng_hci_unit_con_p ng_hci_con_by_handle          (ng_hci_unit_p, int);
+ ng_hci_unit_con_p ng_hci_con_by_bdaddr          (ng_hci_unit_p, bdaddr_p, int);
+ 
+--- a/sys/netgraph/bluetooth/hci/ng_hci_prse.h
++++ b/sys/netgraph/bluetooth/hci/ng_hci_prse.h
+@@ -78,6 +78,19 @@
+ 	&ng_hci_buffer_type_fields
+ };
+ 
++/* LE buffer info */
++static const struct ng_parse_struct_field	ng_hci_le_buffer_type_fields[] =
++{
++	{ "le_size",	&ng_parse_uint16_type, },
++	{ "le_pkts",	&ng_parse_uint16_type, },
++	{ "le_free",	&ng_parse_uint16_type, },
++	{ NULL, }
++};
++static const struct ng_parse_type		ng_hci_le_buffer_type = {
++	&ng_parse_struct_type,
++	&ng_hci_le_buffer_type_fields
++};
++
+ /* Stat info */
+ static const struct ng_parse_struct_field	ng_hci_stat_type_fields[] =
+ {
+@@ -138,6 +151,13 @@
+ 	},
+ 	{
+ 		NGM_HCI_COOKIE,
++		NGM_HCI_NODE_GET_LE_BUFFER,
++		"get_le_buffer",
++		NULL,
++		&ng_hci_le_buffer_type
++	},
++	{
++		NGM_HCI_COOKIE,
+ 		NGM_HCI_NODE_GET_BDADDR,
+ 		"get_bdaddr",
+ 		NULL,
+--- a/sys/netgraph/bluetooth/hci/ng_hci_ulpi.c
++++ b/sys/netgraph/bluetooth/hci/ng_hci_ulpi.c
+@@ -485,13 +485,8 @@
+ static int
+ ng_hci_lp_le_con_req(ng_hci_unit_p unit, item_p item, hook_p hook, int link_type)
+ {
+-	struct acl_con_req {
+-		ng_hci_cmd_pkt_t	 hdr;
+-		ng_hci_le_create_connection_cp	 cp;
+-	} __attribute__ ((packed))	*req = NULL;
+ 	ng_hci_lp_con_req_ep		*ep = NULL;
+ 	ng_hci_unit_con_p		 con = NULL;
+-	struct mbuf			*m = NULL;
+ 	int				 error = 0;
+ 
+ 	ep = (ng_hci_lp_con_req_ep *)(NGI_MSG(item)->data);
+@@ -600,38 +595,10 @@
+ 
+ 	bcopy(&ep->bdaddr, &con->bdaddr, sizeof(con->bdaddr));
+ 
+-	/* 
+-	 * Create HCI command 
+-	 */
+-
+-	MGETHDR(m, M_NOWAIT, MT_DATA);
+-	if (m == NULL) {
+-		ng_hci_free_con(con);
+-		error = ENOBUFS;
+-		goto out;
+-	}
+-
+-	m->m_pkthdr.len = m->m_len = sizeof(*req);
+-	req = mtod(m, struct acl_con_req *);
+-	req->hdr.type = NG_HCI_CMD_PKT;
+-	req->hdr.length = sizeof(req->cp);
+-	req->hdr.opcode = htole16(NG_HCI_OPCODE(NG_HCI_OGF_LE,
+-					NG_HCI_OCF_LE_CREATE_CONNECTION));
+-
+-	bcopy(&ep->bdaddr, &req->cp.peer_addr, sizeof(req->cp.peer_addr));
+-	req->cp.own_address_type = 0;
+-	req->cp.peer_addr_type = (link_type == NG_HCI_LINK_LE_RANDOM)? 1:0;
+-	req->cp.scan_interval = htole16(4);
+-	req->cp.scan_window = htole16(4);
+-	req->cp.filter_policy = 0;
+-	req->cp.conn_interval_min = htole16(0xf);
+-	req->cp.conn_interval_max = htole16(0xf);
+-	req->cp.conn_latency = htole16(0);
+-	req->cp.supervision_timeout = htole16(0xc80);
+-	req->cp.min_ce_length = htole16(1);
+-	req->cp.max_ce_length = htole16(1);
+-	/* 
+-	 * Adust connection state 
++	/*
++	 * Adjust connection state. The LE Create Connection command goes
++	 * out when no other one is pending (ng_hci_le_initiate): a
++	 * background one is cancelled first.
+ 	 */
+ 
+ 	if (hook != unit->sco)
+@@ -639,22 +606,17 @@
+ 	else
+ 		con->flags |= NG_HCI_CON_NOTIFY_SCO;
+ 
++	con->flags |= NG_HCI_CON_LE_DEFERRED;
+ 	con->state = NG_HCI_CON_W4_CONN_COMPLETE;
+ 	ng_hci_con_timeout(con);
+ 
+-	/* 
+-	 * Queue and send HCI command 
+-	 */
+-
+-	NG_BT_MBUFQ_ENQUEUE(&unit->cmdq, m);
+-	if (!(unit->state & NG_HCI_UNIT_COMMAND_PENDING))
+-		error = ng_hci_send_command(unit);
++	ng_hci_le_initiate(unit, 1);
+ out:
+ 	if (item != NULL)
+ 		NG_FREE_ITEM(item);
+ 
+ 	return (error);
+-} /* ng_hci_lp_acl_con_req */
++} /* ng_hci_lp_le_con_req */
+ 
+ /*
+  * Process LP_DisconnectReq event from the upper layer protocol
+@@ -1143,6 +1105,89 @@
+ } /* ng_hci_lp_discon_ind */
+ 
+ /*
++ * Process LP_LEConUpdateReq from the upper layer protocol: send
++ * HCI_LE_Connection_Update (Vol 4 Part E, 7.8.18) for an open LE
++ * connection on which we are Central. The parameters were checked by the
++ * upper layer; the controller checks them again.
++ */
++
++int
++ng_hci_lp_le_con_update_req(ng_hci_unit_p unit, item_p item,
++    hook_p hook __unused)
++{
++	struct le_con_update_req {
++		ng_hci_cmd_pkt_t			hdr;
++		ng_hci_le_connection_update_cp		cp;
++	} __attribute__ ((packed))	*req = NULL;
++	ng_hci_lp_le_con_update_req_ep	*ep = NULL;
++	ng_hci_unit_con_p		 con = NULL;
++	struct mbuf			*m = NULL;
++	int				 error = 0;
++
++	if ((unit->state & NG_HCI_UNIT_READY) != NG_HCI_UNIT_READY) {
++		error = ENXIO;
++		goto out;
++	}
++
++	if (NGI_MSG(item)->header.arglen != sizeof(*ep)) {
++		NG_HCI_ALERT(
++"%s: %s - invalid LP_LEConUpdateReq message size=%d\n",
++			__func__, NG_NODE_NAME(unit->node),
++			NGI_MSG(item)->header.arglen);
++
++		error = EMSGSIZE;
++		goto out;
++	}
++
++	ep = (ng_hci_lp_le_con_update_req_ep *)(NGI_MSG(item)->data);
++
++	con = ng_hci_con_by_handle(unit, ep->con_handle);
++	if (con == NULL ||
++	    (con->link_type != NG_HCI_LINK_LE_PUBLIC &&
++	     con->link_type != NG_HCI_LINK_LE_RANDOM) ||
++	    con->state != NG_HCI_CON_OPEN ||
++	    con->role != NG_HCI_ROLE_MASTER) {
++		NG_HCI_ERR(
++"%s: %s - no open LE connection as Central, handle=%d\n",
++			__func__, NG_NODE_NAME(unit->node), ep->con_handle);
++
++		error = EINVAL;
++		goto out;
++	}
++
++	MGETHDR(m, M_NOWAIT, MT_DATA);
++	if (m == NULL) {
++		error = ENOBUFS;
++		goto out;
++	}
++
++	m->m_pkthdr.len = m->m_len = sizeof(*req);
++	req = mtod(m, struct le_con_update_req *);
++	bzero(req, sizeof(*req));
++	req->hdr.type = NG_HCI_CMD_PKT;
++	req->hdr.length = sizeof(req->cp);
++	req->hdr.opcode = htole16(NG_HCI_OPCODE(NG_HCI_OGF_LE,
++			NG_HCI_OCF_LE_CONNECTION_UPDATE));
++
++	req->cp.connection_handle = htole16(con->con_handle);
++	req->cp.conn_interval_min = htole16(ep->interval_min);
++	req->cp.conn_interval_max = htole16(ep->interval_max);
++	req->cp.conn_latency = htole16(ep->latency);
++	req->cp.supervision_timeout = htole16(ep->timeout);
++	/* As for new connections (ng_hci_le_send_create) */
++	req->cp.minimum_ce_length = htole16(1);
++	req->cp.maximum_ce_length = htole16(1);
++
++	NG_BT_MBUFQ_ENQUEUE(&unit->cmdq, m);
++	if (!(unit->state & NG_HCI_UNIT_COMMAND_PENDING))
++		error = ng_hci_send_command(unit);
++out:
++	NG_FREE_ITEM(item);
++
++	return (error);
++} /* ng_hci_lp_le_con_update_req */
++
++/*
+  * Process LP_QoSReq action from the upper layer protocol
+  */
+ 
+@@ -1413,6 +1458,19 @@
+ 		break;
+ 
+ 	case NG_HCI_CON_W4_CONN_COMPLETE:
++		/*
++		 * An LE Create Connection the controller is still working
++		 * on stays pending there until cancelled (Vol 4 Part E,
++		 * 7.8.13), refusing every other one meanwhile. Its
++		 * LE Connection Complete event (0x02, Unknown Connection
++		 * Identifier) then ends the initiation.
++		 */
++		if ((con->link_type == NG_HCI_LINK_LE_PUBLIC ||
++		     con->link_type == NG_HCI_LINK_LE_RANDOM) &&
++		    !(con->flags & NG_HCI_CON_LE_DEFERRED) &&
++		    unit->le_initiating && !unit->le_background)
++			ng_hci_le_cancel(unit);
++
+ 		ng_hci_lp_con_cfm(con, 0xee);
+ 		break;
+ 
+@@ -1424,4 +1482,264 @@
+ 	}
+ 
+ 	ng_hci_free_con(con);
++
++	/* A deferred request, or the background connection, may go now. */
++	ng_hci_le_initiate(unit, 1);
+ } /* ng_hci_process_con_timeout */
++
++/*
++ * LE connection initiation.
++ *
++ * The controller takes one LE Create Connection at a time (Vol 4 Part E,
++ * 7.8.12: Command Disallowed while one is pending). unit->le_initiating says
++ * one of ours is pending there (sent or still queued), and unit->le_background
++ * that it is the background one, with Initiator_Filter_Policy 0x01. Every LE
++ * Connection Complete event ends the pending one, as does a Command Status
++ * event refusing it.
++ */
++
++/*
++ * Queue LE Extended Create Connection [v1] (7.8.66) with the same
++ * parameters as the legacy command, on the LE 1M PHY only (Initiating_PHYs
++ * bit 0): a controller in the extended mode refuses the legacy one
++ * (Vol 4 Part E, 3.1.1).
++ */
++static int
++ng_hci_le_send_create_ext(ng_hci_unit_p unit, ng_hci_unit_con_p con,
++    const ng_hci_le_create_connection_cp *lp)
++{
++	struct le_ext_con_req {
++		ng_hci_cmd_pkt_t			 hdr;
++		ng_hci_le_extended_create_connection_cp	 cp;
++	} __attribute__ ((packed))			*req = NULL;
++	struct mbuf					*m = NULL;
++
++	MGETHDR(m, M_NOWAIT, MT_DATA);
++	if (m == NULL)
++		return (ENOBUFS);
++
++	m->m_pkthdr.len = m->m_len = sizeof(*req);
++	req = mtod(m, struct le_ext_con_req *);
++	bzero(req, sizeof(*req));
++	req->hdr.type = NG_HCI_CMD_PKT;
++	req->hdr.length = sizeof(req->cp);
++	req->hdr.opcode = htole16(NG_HCI_OPCODE(NG_HCI_OGF_LE,
++				NG_HCI_OCF_LE_EXTENDED_CREATE_CONNECTION));
++
++	req->cp.filter_policy = lp->filter_policy;
++	req->cp.own_address_type = lp->own_address_type;
++	req->cp.peer_addr_type = lp->peer_addr_type;
++	bcopy(&lp->peer_addr, &req->cp.peer_addr, sizeof(req->cp.peer_addr));
++	req->cp.initiating_phys = NG_HCI_LE_PHY_1M;
++	req->cp.scan_interval = lp->scan_interval;
++	req->cp.scan_window = lp->scan_window;
++	req->cp.conn_interval_min = lp->conn_interval_min;
++	req->cp.conn_interval_max = lp->conn_interval_max;
++	req->cp.conn_latency = lp->conn_latency;
++	req->cp.supervision_timeout = lp->supervision_timeout;
++	req->cp.min_ce_length = lp->min_ce_length;
++	req->cp.max_ce_length = lp->max_ce_length;
++
++	NG_BT_MBUFQ_ENQUEUE(&unit->cmdq, m);
++	unit->le_initiating = 1;
++	unit->le_background = (con == NULL)? 1 : 0;
++
++	if (!(unit->state & NG_HCI_UNIT_COMMAND_PENDING))
++		ng_hci_send_command(unit);
++
++	return (0);
++} /* ng_hci_le_send_create_ext */
++
++/* Queue LE Create Connection: to con, or, with con NULL, the background one. */
++static int
++ng_hci_le_send_create(ng_hci_unit_p unit, ng_hci_unit_con_p con)
++{
++	struct le_con_req {
++		ng_hci_cmd_pkt_t		 hdr;
++		ng_hci_le_create_connection_cp	 cp;
++	} __attribute__ ((packed))		*req = NULL;
++	struct mbuf				*m = NULL;
++
++	MGETHDR(m, M_NOWAIT, MT_DATA);
++	if (m == NULL)
++		return (ENOBUFS);
++
++	m->m_pkthdr.len = m->m_len = sizeof(*req);
++	req = mtod(m, struct le_con_req *);
++	bzero(req, sizeof(*req));
++	req->hdr.type = NG_HCI_CMD_PKT;
++	req->hdr.length = sizeof(req->cp);
++	req->hdr.opcode = htole16(NG_HCI_OPCODE(NG_HCI_OGF_LE,
++					NG_HCI_OCF_LE_CREATE_CONNECTION));
++
++	req->cp.own_address_type = 0;
++	if (con != NULL) {
++		bcopy(&con->bdaddr, &req->cp.peer_addr,
++			sizeof(req->cp.peer_addr));
++		req->cp.peer_addr_type =
++			(con->link_type == NG_HCI_LINK_LE_RANDOM)? 1 : 0;
++		req->cp.scan_interval = htole16(4);
++		req->cp.scan_window = htole16(4);
++		req->cp.filter_policy = 0;
++	} else {
++		/*
++		 * The peer address is ignored: the Filter Accept List
++		 * decides. Scanning 30 ms in every 60 ms (units of
++		 * 0.625 ms), so a device that wakes up is found within a
++		 * few advertising events without scanning all the time.
++		 */
++		req->cp.scan_interval = htole16(0x0060);
++		req->cp.scan_window = htole16(0x0030);
++		req->cp.filter_policy = 1;
++	}
++	/*
++	 * 30 to 50 ms with no latency, the initial connection interval GAP
++	 * recommends for the LE 1M PHY (Vol 3 Part C, 9.3.12.2 and
++	 * Appendix A); a device asks for other timing with a Connection
++	 * Parameter Update Request. A lost link is noticed after 4 s rather
++	 * than the maximum, 32 s; this must exceed (1 + latency) x
++	 * interval max x 2, here 100 ms (Vol 4 Part E, 7.8.12).
++	 */
++	req->cp.conn_interval_min = htole16(0x0018);	/* x 1.25 ms */
++	req->cp.conn_interval_max = htole16(0x0028);
++	req->cp.conn_latency = htole16(0);
++	req->cp.supervision_timeout = htole16(0x0190);	/* x 10 ms */
++	req->cp.min_ce_length = htole16(1);
++	req->cp.max_ce_length = htole16(1);
++
++	if (unit->le_extended) {
++		int error = ng_hci_le_send_create_ext(unit, con, &req->cp);
++
++		NG_FREE_M(m);
++		return (error);
++	}
++
++	NG_BT_MBUFQ_ENQUEUE(&unit->cmdq, m);
++	unit->le_initiating = 1;
++	unit->le_background = (con == NULL)? 1 : 0;
++
++	if (!(unit->state & NG_HCI_UNIT_COMMAND_PENDING))
++		ng_hci_send_command(unit);
++
++	return (0);
++} /* ng_hci_le_send_create */
++
++/*
++ * Whether an LE Create Connection, legacy or extended, waits in the
++ * command queue, not yet sent.
++ */
++int
++ng_hci_le_create_queued(ng_hci_unit_p unit)
++{
++	struct mbuf	*m;
++	u_int16_t	 op;
++
++	for (m = unit->cmdq.head; m != NULL; m = m->m_nextpkt) {
++		if (m->m_len < sizeof(ng_hci_cmd_pkt_t))
++			continue;
++		op = mtod(m, ng_hci_cmd_pkt_t *)->opcode;
++		if (op == htole16(NG_HCI_OPCODE(NG_HCI_OGF_LE,
++		    NG_HCI_OCF_LE_CREATE_CONNECTION)) ||
++		    op == htole16(NG_HCI_OPCODE(NG_HCI_OGF_LE,
++		    NG_HCI_OCF_LE_EXTENDED_CREATE_CONNECTION)))
++			return (1);
++	}
++
++	return (0);
++} /* ng_hci_le_create_queued */
++
++/* Queue LE Create Connection Cancel for the pending initiation. */
++void
++ng_hci_le_cancel(ng_hci_unit_p unit)
++{
++	ng_hci_cmd_pkt_t	*hdr = NULL;
++	struct mbuf		*m = NULL;
++
++	MGETHDR(m, M_NOWAIT, MT_DATA);
++	if (m == NULL) {
++		NG_HCI_ALERT(
++"%s: %s - no mbuf for LE Create Connection Cancel; a waiting request " \
++"waits for its timeout\n", __func__, NG_NODE_NAME(unit->node));
++		return;
++	}
++
++	m->m_pkthdr.len = m->m_len = sizeof(*hdr);
++	hdr = mtod(m, ng_hci_cmd_pkt_t *);
++	hdr->type = NG_HCI_CMD_PKT;
++	hdr->length = 0;
++	hdr->opcode = htole16(NG_HCI_OPCODE(NG_HCI_OGF_LE,
++				NG_HCI_OCF_LE_CREATE_CONNECTION_CANCEL));
++
++	NG_BT_MBUFQ_ENQUEUE(&unit->cmdq, m);
++	unit->le_background = 0;
++
++	if (!(unit->state & NG_HCI_UNIT_COMMAND_PENDING))
++		ng_hci_send_command(unit);
++} /* ng_hci_le_cancel */
++
++/*
++ * Start the next LE initiation if none is pending: the oldest deferred
++ * request or, if background is set and auto-connect is on, the background
++ * connection. If the pending one is the background connection and a request
++ * waits, cancel it: its LE Connection Complete event comes back here.
++ */
++void
++ng_hci_le_initiate(ng_hci_unit_p unit, int background)
++{
++	ng_hci_unit_con_p	con = NULL, oldest = NULL;
++
++	if ((unit->state & NG_HCI_UNIT_READY) != NG_HCI_UNIT_READY)
++		return;
++
++	/* New descriptors go at the head of the list: the last is oldest. */
++	LIST_FOREACH(con, &unit->con_list, next)
++		if (con->state == NG_HCI_CON_W4_CONN_COMPLETE &&
++		    (con->flags & NG_HCI_CON_LE_DEFERRED))
++			oldest = con;
++
++	if (unit->le_initiating) {
++		if (oldest != NULL && unit->le_background)
++			ng_hci_le_cancel(unit);
++		return;
++	}
++
++	if (oldest != NULL) {
++		if (ng_hci_le_send_create(unit, oldest) == 0)
++			oldest->flags &= ~NG_HCI_CON_LE_DEFERRED;
++		else
++			NG_HCI_ALERT(
++"%s: %s - no mbuf for LE Create Connection; the request waits for the " \
++"next LE event or its timeout\n", __func__, NG_NODE_NAME(unit->node));
++		return;
++	}
++
++	if (background && unit->le_autoconnect &&
++	    ng_hci_le_send_create(unit, NULL) != 0)
++		NG_HCI_ALERT(
++"%s: %s - no mbuf for the background LE Create Connection; auto-connect " \
++"waits for the next LE event\n", __func__, NG_NODE_NAME(unit->node));
++} /* ng_hci_le_initiate */
++
++/* NGM_HCI_NODE_SET_LE_AUTOCONNECT */
++int
++ng_hci_le_set_autoconnect(ng_hci_unit_p unit, int on)
++{
++	unit->le_autoconnect = on? 1 : 0;
++
++	if (on)
++		ng_hci_le_initiate(unit, 1);
++	else if (unit->le_initiating && unit->le_background)
++		ng_hci_le_cancel(unit);
++
++	return (0);
++} /* ng_hci_le_set_autoconnect */
++
++/* The controller has forgotten everything (HCI_Reset, or it went away). */
++void
++ng_hci_le_reset(ng_hci_unit_p unit)
++{
++	unit->le_autoconnect = 0;
++	unit->le_initiating = 0;
++	unit->le_background = 0;
++	unit->le_extended = 0;
++} /* ng_hci_le_reset */
+--- a/sys/netgraph/bluetooth/hci/ng_hci_ulpi.h
++++ b/sys/netgraph/bluetooth/hci/ng_hci_ulpi.h
+@@ -46,10 +46,16 @@
+ int  ng_hci_lp_con_rsp                   (ng_hci_unit_p, item_p, hook_p);
+ int  ng_hci_lp_discon_ind                (ng_hci_unit_con_p, int);
+ int  ng_hci_lp_qos_req                   (ng_hci_unit_p, item_p, hook_p);
++int  ng_hci_lp_le_con_update_req         (ng_hci_unit_p, item_p, hook_p);
+ int  ng_hci_lp_qos_cfm                   (ng_hci_unit_con_p, int);
+ int  ng_hci_lp_qos_ind                   (ng_hci_unit_con_p);
+ int  ng_hci_lp_enc_change                (ng_hci_unit_con_p, int);
+ 
+ void ng_hci_process_con_timeout          (node_p, hook_p, void *, int);
++int  ng_hci_le_set_autoconnect           (ng_hci_unit_p, int);
++void ng_hci_le_initiate                  (ng_hci_unit_p, int);
++void ng_hci_le_reset                     (ng_hci_unit_p);
++void ng_hci_le_cancel                    (ng_hci_unit_p);
++int  ng_hci_le_create_queued             (ng_hci_unit_p);
+ 
+ #endif /* ndef _NETGRAPH_HCI_ULPI_H_ */
+--- a/sys/netgraph/bluetooth/hci/ng_hci_var.h
++++ b/sys/netgraph/bluetooth/hci/ng_hci_var.h
+@@ -51,9 +51,7 @@
+ /* Wrapper around m_pullup */
+ #define NG_HCI_M_PULLUP(m, s) 				\
+ 	do { 						\
+-		if ((m)->m_len < (s)) 			\
+-			(m) = m_pullup((m), (s)); 	\
+-		if ((m) == NULL) 			\
++		if (((m) = m_pullup((m), (s))) == NULL)	\
+ 			NG_HCI_ALERT("%s: %s - m_pullup(%zd) failed\n", \
+ 				__func__, NG_NODE_NAME(unit->node), (s)); \
+ 	} while (0)
+@@ -72,8 +70,21 @@
+ 	u_int16_t			acl_size; /* max. size of one packet */
+ 	u_int16_t			acl_pkts; /* size of buffer (packets) */
+ 	u_int16_t			acl_free; /* space available (packets)*/
++
++	/*
++	 * The LE buffer, from LE Read Buffer Size (Vol 4 Part E, 7.8.2).
++	 * le_pkts 0: the controller has none, and LE data uses the ACL one.
++	 */
++	u_int16_t			le_size;  /* max. size of one packet */
++	u_int16_t			le_pkts;  /* size of buffer (packets) */
++	u_int16_t			le_free;  /* space available (packets)*/
+ } ng_hci_unit_buff_t;
+ 
++/* The buffer a connection's data goes to (ng_hci_con_buff()) */
++#define NG_HCI_BUFF_ACL			0
++#define NG_HCI_BUFF_SCO			1
++#define NG_HCI_BUFF_LE			2
++
+ /* 
+  * These macro's must be used everywhere in the code. So if extra locking 
+  * is required later, it can be added without much troubles.
+@@ -117,6 +128,23 @@
+ 		(b).sco_pkts = (n); 			\
+ 	} while (0)
+ 
++#define NG_HCI_BUFF_LE_USE(b, v)	(b).le_free -= (v)
++#define NG_HCI_BUFF_LE_FREE(b, v) 			\
++	do { 						\
++		(b).le_free += (v); 			\
++		if ((b).le_free > (b).le_pkts) 		\
++			(b).le_free = (b).le_pkts; 	\
++	} while (0)
++#define NG_HCI_BUFF_LE_AVAIL(b, v)	(v) = (b).le_free
++#define NG_HCI_BUFF_LE_TOTAL(b, v)	(v) = (b).le_pkts
++#define NG_HCI_BUFF_LE_SIZE(b, v)	(v) = (b).le_size
++#define NG_HCI_BUFF_LE_SET(b, n, s, f) 			\
++	do { 						\
++		(b).le_free = (f); 			\
++		(b).le_size = (s); 			\
++		(b).le_pkts = (n); 			\
++	} while (0)
++
+ /* 
+  * Unit (Node private)
+  */
+@@ -138,6 +166,17 @@
+ 	ng_hci_node_packet_mask_ep	packet_mask;	/* packet mask */
+ 	ng_hci_node_role_switch_ep	role_switch;	/* role switch */
+ 
++	/*
++	 * LE connection initiation. The controller takes one LE Create
++	 * Connection at a time (Vol 4 Part E, 7.8.12), so requested
++	 * connections wait their turn (NG_HCI_CON_LE_DEFERRED) and the
++	 * background one (le_autoconnect) runs only while nothing else does.
++	 */
++	ng_hci_node_le_autoconnect_ep	le_autoconnect;	/* setting */
++	u_int8_t			le_initiating;	/* one is pending */
++	u_int8_t			le_background;	/* and it is ours */
++	ng_hci_node_le_extended_ep	le_extended;	/* 7.8.66, not 7.8.12 */
++
+ 	ng_hci_node_stat_ep		stat;           /* statistic */
+ #define NG_HCI_STAT_CMD_SENT(s)		(s).cmd_sent ++
+ #define NG_HCI_STAT_EVNT_RECV(s)	(s).evnt_recv ++
+@@ -165,6 +204,10 @@
+ } ng_hci_unit_t;
+ typedef ng_hci_unit_t *			ng_hci_unit_p;
+ 
++/* Controller error codes used here (Vol 1, Part F) */
++#define NG_HCI_ERR_UNKNOWN_CON_ID		0x02
++#define NG_HCI_ERR_CMD_DISALLOWED		0x0c
++
+ /* 
+  * Unit connection descriptor
+  */
+@@ -177,6 +220,7 @@
+ #define NG_HCI_CON_TIMEOUT_PENDING		(1 << 0)
+ #define NG_HCI_CON_NOTIFY_ACL			(1 << 1)
+ #define NG_HCI_CON_NOTIFY_SCO			(1 << 2)
++#define NG_HCI_CON_LE_DEFERRED			(1 << 3) /* not sent yet */
+ 
+ 	bdaddr_t			bdaddr;          /* remote address */
+ 	u_int16_t			con_handle;      /* con. handle */
+--- a/sys/netgraph/bluetooth/include/ng_btsocket.h
++++ b/sys/netgraph/bluetooth/include/ng_btsocket.h
+@@ -191,6 +191,26 @@
+ 	_IOWR('b', NGM_HCI_NODE_SET_ROLE_SWITCH, \
+ 		struct ng_btsocket_hci_raw_node_role_switch)
+ 
++struct ng_btsocket_hci_raw_node_le_autoconnect {
++	ng_hci_node_le_autoconnect_ep	le_autoconnect;
++};
++#define SIOC_HCI_RAW_NODE_GET_LE_AUTOCONNECT \
++	_IOWR('b', NGM_HCI_NODE_GET_LE_AUTOCONNECT, \
++		struct ng_btsocket_hci_raw_node_le_autoconnect)
++#define SIOC_HCI_RAW_NODE_SET_LE_AUTOCONNECT \
++	_IOWR('b', NGM_HCI_NODE_SET_LE_AUTOCONNECT, \
++		struct ng_btsocket_hci_raw_node_le_autoconnect)
++
++struct ng_btsocket_hci_raw_node_le_extended {
++	ng_hci_node_le_extended_ep	le_extended;
++};
++#define SIOC_HCI_RAW_NODE_GET_LE_EXTENDED \
++	_IOWR('b', NGM_HCI_NODE_GET_LE_EXTENDED, \
++		struct ng_btsocket_hci_raw_node_le_extended)
++#define SIOC_HCI_RAW_NODE_SET_LE_EXTENDED \
++	_IOWR('b', NGM_HCI_NODE_SET_LE_EXTENDED, \
++		struct ng_btsocket_hci_raw_node_le_extended)
++
+ /* Get list of HCI node names */
+ struct ng_btsocket_hci_raw_node_list_names {
+ 	u_int32_t	 num_names;
+--- a/sys/netgraph/bluetooth/include/ng_btsocket_l2cap.h
++++ b/sys/netgraph/bluetooth/include/ng_btsocket_l2cap.h
+@@ -106,9 +106,6 @@
+ void ng_btsocket_l2cap_raw_detach     (struct socket *);
+ int  ng_btsocket_l2cap_raw_disconnect (struct socket *);
+ int  ng_btsocket_l2cap_raw_peeraddr   (struct socket *, struct sockaddr *);
+-int  ng_btsocket_l2cap_raw_send       (struct socket *, int, struct mbuf *,
+-                                       struct sockaddr *, struct mbuf *,
+-                                       struct thread *);
+ int  ng_btsocket_l2cap_raw_sockaddr   (struct socket *, struct sockaddr *);
+ 
+ #endif /* _KERNEL */
+--- a/sys/netgraph/bluetooth/include/ng_hci.h
++++ b/sys/netgraph/bluetooth/include/ng_hci.h
+@@ -265,29 +265,34 @@
+ #define NG_HCI_EVMSK_INQUIRY_RESULT_W_RSSI	0x0000000200000000
+ #define NG_HCI_EVMSK_READ_REM_EXT_FEAT_COMPL	0x0000000400000000
+ 
+-/* 0x0000000800000000 -	0x0000080000000000 - not in use */ 
++/* 0x0000000800000000 - 0x0000040000000000 - not in use */
+ 
+-#define NG_HCI_EVMSK_SYNC_CONN_COMPL		0x0000100000000000
+-#define NG_HCI_EVMSK_SYNC_CONN_CHANGED		0x0000200000000000
+-#define NG_HCI_EVMSK_SNIFF_SUBRATING		0x0000400000000000
+-#define NG_HCI_EVMSK_EXT_INQUIRY_RESULT		0x0000800000000000
+-#define NG_HCI_EVMSK_ENC_KEY_REFRESH_COMPL	0x0001000000000000
+-#define NG_HCI_EVMSK_IO_CAPABILITY_REQ		0x0002000000000000
+-#define NG_HCI_EVMSK_IO_CAPABILITY_RESP		0x0004000000000000
+-#define NG_HCI_EVMSK_USER_CONFIRMATION_REQ	0x0008000000000000
+-#define NG_HCI_EVMSK_USER_PASSKEY_REQ		0x0010000000000000
+-#define NG_HCI_EVMSK_REM_OOB_DATA_REQ		0x0020000000000000
+-#define NG_HCI_EVMSK_SIMPLE_PAIRING_COMPL	0x0040000000000000
++#define NG_HCI_EVMSK_SYNC_CONN_COMPL		0x0000080000000000
++#define NG_HCI_EVMSK_SYNC_CONN_CHANGED		0x0000100000000000
++#define NG_HCI_EVMSK_SNIFF_SUBRATING		0x0000200000000000
++#define NG_HCI_EVMSK_EXT_INQUIRY_RESULT		0x0000400000000000
++#define NG_HCI_EVMSK_ENC_KEY_REFRESH_COMPL	0x0000800000000000
++#define NG_HCI_EVMSK_IO_CAPABILITY_REQ		0x0001000000000000
++#define NG_HCI_EVMSK_IO_CAPABILITY_RESP		0x0002000000000000
++#define NG_HCI_EVMSK_USER_CONFIRMATION_REQ	0x0004000000000000
++#define NG_HCI_EVMSK_USER_PASSKEY_REQ		0x0008000000000000
++#define NG_HCI_EVMSK_REM_OOB_DATA_REQ		0x0010000000000000
++#define NG_HCI_EVMSK_SIMPLE_PAIRING_COMPL	0x0020000000000000
++/* 0x0040000000000000 - not in use */
+ #define NG_HCI_EVMSK_LINK_SUPERV_TO_CHANGED	0x0080000000000000
+ #define NG_HCI_EVMSK_ENH_FLUSH_COMPL		0x0100000000000000
+-#define NG_HCI_EVMSK_USER_PASSKEY_NOTIFICATION	0x0200000000000000
+-#define NG_HCI_EVMSK_KEYPRESS_NOTIFICATION	0x0400000000000000
+-#define NG_HCI_EVMSK_REM_HOST_SUPP_FEAT_NOTIFI	0x0800000000000000
+-#define NG_HCI_EVMSK_LE_META			0x1000000000000000
+-/* 0x1000000100000000 - 0x8000000000000000 - reserved for future use */
++/* 0x0200000000000000 - not in use */
++#define NG_HCI_EVMSK_USER_PASSKEY_NOTIFICATION	0x0400000000000000
++#define NG_HCI_EVMSK_KEYPRESS_NOTIFICATION	0x0800000000000000
++#define NG_HCI_EVMSK_REM_HOST_SUPP_FEAT_NOTIFI	0x1000000000000000
++#define NG_HCI_EVMSK_LE_META			0x2000000000000000
++/* 0x4000000000000000 - 0x8000000000000000 - reserved for future use */
+ 
+-/* LE events masks*/
+-#define NG_HCI_LEEVMSK_ALL			0x000000003fffffff
++/*
++ * LE events masks, Core v7.0, Vol 4 Part E, 7.8.1.  Bits 34 to 58 and
++ * 64 to 66 are also defined there; only the bits named here are in ALL.
++ */
++#define NG_HCI_LEEVMSK_ALL			0x00000003ffffffff
+ #define NG_HCI_LEEVMSK_NONE			0x0000000000000000
+ #define NG_HCI_LEEVMSK_DEFAULT			0x000000000000001f
+ #define NG_HCI_LEEVMSK_CONN_COMPLETE		0x0000000000000001
+@@ -310,21 +315,21 @@
+ #define NG_HCI_LEEVMSK_ADV_SET_TERM		0x0000000000020000
+ #define NG_HCI_LEEVMSK_SCAN_REQ_RCVD		0x0000000000040000
+ #define NG_HCI_LEEVMSK_CHAN_SEL_ALGO		0x0000000000080000
+-#define NG_HCI_LEEVMSK_CONNLESS_IQ_REP		0x0000000000010000
+-#define NG_HCI_LEEVMSK_CONN_IQ_REP		0x0000000000020000
+-#define NG_HCI_LEEVMSK_CTE_REQ_FAILED		0x0000000000040000
+-#define NG_HCI_LEEVMSK_PER_ADV_SYN_TRF_RCVD	0x0000000000080000
+-#define NG_HCI_LEEVMSK_CIS_EST			0x0000000000100000
+-#define NG_HCI_LEEVMSK_CIS_REQ			0x0000000000200000
+-#define NG_HCI_LEEVMSK_CREATE_BIG_COMPL		0x0000000000400000
+-#define NG_HCI_LEEVMSK_TERM_BIG_COMPL		0x0000000000800000
+-#define NG_HCI_LEEVMSK_BIG_SYNC_EST		0x0000000001000000
+-#define NG_HCI_LEEVMSK_BIG_SYNC_LOST		0x0000000002000000
+-#define NG_HCI_LEEVMSK_REQ_PEER_SCA_COMPL	0x0000000004000000
+-#define NG_HCI_LEEVMSK_PATH_LOSS_THRESHOLD	0x0000000008000000
+-#define NG_HCI_LEEVMSK_TX_PWR_REP		0x0000000010000000
+-#define NG_HCI_LEEVMSK_BIGINFO_ADV_REP		0x0000000020000000
+-/* 0x0000000040000000 - 0x8000000000000000 - reserved for future use */
++#define NG_HCI_LEEVMSK_CONNLESS_IQ_REP		0x0000000000100000
++#define NG_HCI_LEEVMSK_CONN_IQ_REP		0x0000000000200000
++#define NG_HCI_LEEVMSK_CTE_REQ_FAILED		0x0000000000400000
++#define NG_HCI_LEEVMSK_PER_ADV_SYN_TRF_RCVD	0x0000000000800000
++#define NG_HCI_LEEVMSK_CIS_EST			0x0000000001000000
++#define NG_HCI_LEEVMSK_CIS_REQ			0x0000000002000000
++#define NG_HCI_LEEVMSK_CREATE_BIG_COMPL		0x0000000004000000
++#define NG_HCI_LEEVMSK_TERM_BIG_COMPL		0x0000000008000000
++#define NG_HCI_LEEVMSK_BIG_SYNC_EST		0x0000000010000000
++#define NG_HCI_LEEVMSK_BIG_SYNC_LOST		0x0000000020000000
++#define NG_HCI_LEEVMSK_REQ_PEER_SCA_COMPL	0x0000000040000000
++#define NG_HCI_LEEVMSK_PATH_LOSS_THRESHOLD	0x0000000080000000
++#define NG_HCI_LEEVMSK_TX_PWR_REP		0x0000000100000000
++#define NG_HCI_LEEVMSK_BIGINFO_ADV_REP		0x0000000200000000
++/* 0x0000000400000000 and above: not named here */
+ 
+ /* Filter types */
+ #define NG_HCI_FILTER_TYPE_NONE			0x00
+@@ -544,6 +549,22 @@
+ 	uint8_t status;
+ 	uint8_t link_type; 
+ }ng_hci_lp_enc_change_ep;
++
++/*
++ * LE Connection Update Request: new parameters for an LE connection on
++ * which we are Central, which the HCI node passes to the controller with
++ * HCI_LE_Connection_Update (Vol 4 Part E, 7.8.18). Upper layers send it
++ * after accepting the Peripheral's L2CAP Connection Parameter Update
++ * Request (Vol 3 Part A, 4.20). Units as in 7.8.18. Not answered.
++ */
++#define NGM_HCI_LP_LE_CON_UPDATE_REQ		11 /* Upper -> HCI */
++typedef struct {
++	u_int16_t	con_handle;	/* connection handle */
++	u_int16_t	interval_min;	/* x 1.25 ms */
++	u_int16_t	interval_max;	/* x 1.25 ms */
++	u_int16_t	latency;	/* connection events */
++	u_int16_t	timeout;	/* x 10 ms */
++} ng_hci_lp_le_con_update_req_ep;
+ /**************************************************************************
+  **************************************************************************
+  **                    HCI node command/event parameters
+@@ -662,7 +683,7 @@
+ typedef struct {
+ 	u_int16_t	pkt_size; /* max. ACL/SCO packet size (w/out header) */
+ 	u_int16_t	num_pkts; /* ACL/SCO packet queue size */
+-	u_int16_t	reserved; /* place holder */
++	u_int16_t	le_pkt_size; /* max. LE packet size, 0: as pkt_size */
+ 	bdaddr_t	bdaddr;	  /* bdaddr */
+ } ng_hci_node_up_ep;
+ 
+@@ -684,6 +705,46 @@
+ #define NGM_HCI_NODE_SET_ROLE_SWITCH		119 /* User -> HCI */
+ typedef u_int16_t	ng_hci_node_role_switch_ep;
+ 
++/*
++ * LE auto-connect: while set, the node keeps an LE Create Connection
++ * pending with Initiator_Filter_Policy 0x01 (Vol 4 Part E, 7.8.12), so the
++ * controller connects to whichever device on its Filter Accept List
++ * advertises first. The node cancels it for connections that upper layers
++ * request, and starts it again afterwards. Cleared by HCI_Reset. User
++ * space fills the Filter Accept List; it clears this before changing the
++ * list, since the list cannot change while such a connection is pending
++ * (7.8.16).
++ */
++#define NGM_HCI_NODE_GET_LE_AUTOCONNECT		120 /* HCI -> User */
++#define NGM_HCI_NODE_SET_LE_AUTOCONNECT		121 /* User -> HCI */
++typedef u_int16_t	ng_hci_node_le_autoconnect_ep;
++
++/*
++ * The LE buffer (Vol 4 Part E, 7.8.2), set when LE Read Buffer Size
++ * completes. le_pkts 0: none, and LE data is counted in the ACL buffer.
++ */
++#define NGM_HCI_NODE_GET_LE_BUFFER		122 /* HCI -> User */
++typedef struct {
++	u_int16_t	le_size; /* max. size of LE packet */
++	u_int16_t	le_pkts; /* number of LE packets */
++	u_int16_t	le_free; /* number of free LE packets */
++} ng_hci_node_le_buffer_ep;
++
++/*
++ * How the node makes LE connections: 0, LE Create Connection (Vol 4
++ * Part E, 7.8.12); 1, LE Extended Create Connection [v1] (7.8.66), which
++ * a controller with the LE Feature (Extended Advertising) takes. Since
++ * its last reset a controller takes only one of the two kinds of
++ * advertising command, legacy or extended (3.1.1), so user space, which
++ * knows what else it sends, chooses. Off by default and after HCI_Reset.
++ * Refused with EBUSY while an LE connection is being initiated; through
++ * the raw socket, whose set is not answered, a refusal shows in the
++ * value read back.
++ */
++#define NGM_HCI_NODE_GET_LE_EXTENDED		123 /* HCI -> User */
++#define NGM_HCI_NODE_SET_LE_EXTENDED		124 /* User -> HCI */
++typedef u_int16_t	ng_hci_node_le_extended_ep;
++
+ #define	NGM_HCI_NODE_LIST_NAMES			200 /* HCI -> User */
+ 
+ /**************************************************************************
+@@ -1689,6 +1750,30 @@
+ 	u_int16_t max_ce_length;
+ }__attribute__((packed)) ng_hci_le_create_connection_cp;
+ /* No return parameters. */
++/*
++ * LE Extended Create Connection [v1] (Vol 4 Part E, 7.8.66), with one
++ * PHY in Initiating_PHYs, so one of each arrayed parameter. Answered as
++ * LE Create Connection is, with a Command Status, then an LE Enhanced
++ * Connection Complete event (7.7.65.10).
++ */
++#define NG_HCI_OCF_LE_EXTENDED_CREATE_CONNECTION	0x0043
++#define NG_HCI_LE_PHY_1M				0x01
++typedef struct {
++	u_int8_t filter_policy;
++	u_int8_t own_address_type;
++	u_int8_t peer_addr_type;
++	bdaddr_t peer_addr;
++	u_int8_t initiating_phys;
++	u_int16_t scan_interval;
++	u_int16_t scan_window;
++	u_int16_t conn_interval_min;
++	u_int16_t conn_interval_max;
++	u_int16_t conn_latency;
++	u_int16_t supervision_timeout;
++	u_int16_t min_ce_length;
++	u_int16_t max_ce_length;
++}__attribute__((packed)) ng_hci_le_extended_create_connection_cp;
++/* No return parameters. */
+ #define NG_HCI_OCF_LE_CREATE_CONNECTION_CANCEL		0x000e
+ /*No command parameter*/	
+ typedef ng_hci_status_rp	ng_hci_le_create_connection_cancel_rp;	
+@@ -2086,23 +2171,59 @@
+ 	u_int8_t	page_scan_rep_mode; /* page scan repetition mode */
+ } __attribute__ ((packed)) ng_hci_page_scan_rep_mode_change_ep;
+ 
++#define NG_HCI_EVENT_ENC_KEY_REFRESH_COMPL	0x30
++typedef struct {
++	u_int8_t	status;     /* 0x00 - success */
++	u_int16_t	con_handle; /* connection handle */
++} __attribute__ ((packed)) ng_hci_enc_key_refresh_compl_ep;
++
+ #define	NG_HCI_EVENT_IO_CAPABILITY_REQUEST	0x31
+ typedef struct {
+ 	bdaddr_t	bdaddr;
+ } __attribute__ ((packed)) ng_hci_io_capability_request_ep;
+ 
++#define	NG_HCI_EVENT_IO_CAPABILITY_RESPONSE	0x32
++typedef struct {
++	bdaddr_t	bdaddr;
++	u_int8_t	io_capability;
++	u_int8_t	oob_data_present;
++	u_int8_t	authentication_requirements;
++} __attribute__ ((packed)) ng_hci_io_capability_response_ep;
++
+ #define	NG_HCI_EVENT_USER_CONFIRMATION_REQUEST	0x33
+ typedef struct {
+ 	bdaddr_t	bdaddr;
+ 	u_int32_t	numeric_value;
+ } __attribute__ ((packed)) ng_hci_user_confirmation_request_ep;
+ 
++#define	NG_HCI_EVENT_USER_PASSKEY_REQUEST	0x34
++typedef struct {
++	bdaddr_t	bdaddr;
++} __attribute__ ((packed)) ng_hci_user_passkey_request_ep;
++
++#define	NG_HCI_EVENT_REMOTE_OOB_DATA_REQUEST	0x35
++typedef struct {
++	bdaddr_t	bdaddr;
++} __attribute__ ((packed)) ng_hci_remote_oob_data_request_ep;
++
+ #define	NG_HCI_EVENT_SIMPLE_PAIRING_COMPLETE	0x36
+ typedef struct {
+ 	u_int8_t	status;
+ 	bdaddr_t	bdaddr;
+ } __attribute__ ((packed)) ng_hci_simple_pairing_complete_ep;
+ 
++#define	NG_HCI_EVENT_USER_PASSKEY_NOTIFICATION	0x3b
++typedef struct {
++	bdaddr_t	bdaddr;
++	u_int32_t	passkey;
++} __attribute__ ((packed)) ng_hci_user_passkey_notification_ep;
++
++#define	NG_HCI_EVENT_KEYPRESS_NOTIFICATION	0x3c
++typedef struct {
++	bdaddr_t	bdaddr;
++	u_int8_t	notification_type;
++} __attribute__ ((packed)) ng_hci_keypress_notification_ep;
++
+ #define NG_HCI_EVENT_LE				0x3e
+ typedef struct {
+ 	u_int8_t	subevent_code;	
+@@ -2117,7 +2238,7 @@
+ 	u_int8_t 	address_type;
+ 	bdaddr_t	address;
+ 	u_int16_t 	interval;
+-	u_int8_t	latency;
++	u_int16_t	latency;	/* 2 octets (Vol 4 Part E, 7.7.65.1) */
+ 	u_int16_t	supervision_timeout;
+ 	u_int8_t	master_clock_accuracy;
+ 
+--- a/sys/netgraph/bluetooth/l2cap/ng_l2cap_evnt.c
++++ b/sys/netgraph/bluetooth/l2cap/ng_l2cap_evnt.c
+@@ -357,12 +357,60 @@
+ 	return (0);
+ } /* ng_l2cap_process_signal_cmd */
+ /*Update Paramater Request*/
+-static int ng_l2cap_process_cmd_urq(ng_l2cap_con_p con, uint8_t ident)
++/*
++ * L2CAP_CONNECTION_PARAMETER_UPDATE_REQ (Vol 3 Part A, 4.20): a
++ * Peripheral asks for new connection parameters. Accept them and pass
++ * them to the controller (HCI_LE_Connection_Update), or reject them if
++ * they are out of range: the fields mean what they mean in
++ * LL_CONNECTION_PARAM_REQ (Vol 6 Part B, 2.4.2.16), with the ranges of
++ * HCI_LE_Connection_Update (Vol 4 Part E, 7.8.18). Answering "accepted"
++ * without passing them on, as before, left the device believing in
++ * parameters that were never used.
++ */
++static int
++ng_l2cap_process_cmd_urq(ng_l2cap_con_p con, uint8_t ident)
+ {
+-	/* We do not implement parameter negotiation for now. */
+-	send_l2cap_param_urs(con, ident, NG_L2CAP_UPDATE_PARAM_ACCEPT);
++	ng_l2cap_p			 l2cap = con->l2cap;
++	ng_l2cap_param_update_req_cp	 cp;
++	u_int16_t			 result = NG_L2CAP_UPDATE_PARAM_REJECT;
++
++	NG_L2CAP_M_PULLUP(con->rx_pkt, sizeof(cp));
++	if (con->rx_pkt == NULL)
++		return (send_l2cap_param_urs(con, ident, result));
++	bcopy(mtod(con->rx_pkt, caddr_t), &cp, sizeof(cp));
+ 	NG_FREE_M(con->rx_pkt);
+-	return 0;
++
++	cp.interval_min = le16toh(cp.interval_min);
++	cp.interval_max = le16toh(cp.interval_max);
++	cp.slave_latency = le16toh(cp.slave_latency);
++	cp.timeout_mpl = le16toh(cp.timeout_mpl);
++
++	/*
++	 * Intervals 0x0006-0x0C80 (x 1.25 ms), latency up to 0x01F3,
++	 * timeout 0x000A-0x0C80 (x 10 ms), and the timeout longer than
++	 * (1 + latency) x interval_max x 2 (7.8.18; no subrating), that is
++	 * 10 x timeout > 2.5 x (1 + latency) x interval_max.
++	 */
++	if ((con->linktype == NG_HCI_LINK_LE_PUBLIC ||
++	     con->linktype == NG_HCI_LINK_LE_RANDOM) &&
++	    cp.interval_min >= 0x0006 && cp.interval_max <= 0x0c80 &&
++	    cp.interval_min <= cp.interval_max &&
++	    cp.slave_latency <= 0x01f3 &&
++	    cp.timeout_mpl >= 0x000a && cp.timeout_mpl <= 0x0c80 &&
++	    4 * (u_int32_t)cp.timeout_mpl >
++	    (1 + (u_int32_t)cp.slave_latency) * cp.interval_max &&
++	    ng_l2cap_lp_le_con_update_req(con, &cp) == 0)
++		result = NG_L2CAP_UPDATE_PARAM_ACCEPT;
++
++	NG_L2CAP_INFO(
++"%s: %s - connection parameter update request, handle=%d, interval=%d-%d, " \
++"latency=%d, timeout=%d: %s\n",
++		__func__, NG_NODE_NAME(l2cap->node), con->con_handle,
++		cp.interval_min, cp.interval_max, cp.slave_latency,
++		cp.timeout_mpl, result == NG_L2CAP_UPDATE_PARAM_ACCEPT ?
++		"accepted" : "rejected");
++
++	return (send_l2cap_param_urs(con, ident, result));
+ }
+ 
+ static int ng_l2cap_process_cmd_urs(ng_l2cap_con_p con, uint8_t ident)
+--- a/sys/netgraph/bluetooth/l2cap/ng_l2cap_llpi.c
++++ b/sys/netgraph/bluetooth/l2cap/ng_l2cap_llpi.c
+@@ -249,6 +249,21 @@
+ 	if (con == NULL)
+ 		return (ENOMEM);
+ 
++	/*
++	 * An LE connection is already established when it is announced:
++	 * there is nothing to accept (Vol 4 Part E, 7.7.65.1), and the HCI
++	 * node follows LP_ConnectInd with LP_ConnectCfm, which gives the
++	 * connection its handle. Answering with LP_ConnectRsp (as for
++	 * ACL, below) would find no connection waiting for one.
++	 */
++	if (ep->link_type == NG_HCI_LINK_LE_PUBLIC ||
++	    ep->link_type == NG_HCI_LINK_LE_RANDOM) {
++		con->state = NG_L2CAP_W4_LP_CON_CFM;
++		ng_l2cap_lp_timeout(con);
++
++		return (0);
++	}
++
+ 	/* Create and send LP_ConnectRsp event */
+ 	NG_MKMESSAGE(rsp, NGM_HCI_COOKIE, NGM_HCI_LP_CON_RSP,
+ 		sizeof(*rp), M_NOWAIT);
+@@ -407,6 +422,40 @@
+ } /* ng_l2cap_lp_con_req */
+ 
+ /*
++ * Send LP_LEConUpdateReq to the lower layer protocol, with parameters
++ * already checked and in host byte order.
++ */
++
++int
++ng_l2cap_lp_le_con_update_req(ng_l2cap_con_p con,
++    ng_l2cap_param_update_req_cp *cp)
++{
++	ng_l2cap_p			 l2cap = con->l2cap;
++	struct ng_mesg			*msg = NULL;
++	ng_hci_lp_le_con_update_req_ep	*ep = NULL;
++	int				 error = 0;
++
++	if (l2cap->hci == NULL || NG_HOOK_NOT_VALID(l2cap->hci))
++		return (ENOTCONN);
++
++	NG_MKMESSAGE(msg, NGM_HCI_COOKIE, NGM_HCI_LP_LE_CON_UPDATE_REQ,
++		sizeof(*ep), M_NOWAIT);
++	if (msg == NULL)
++		return (ENOMEM);
++
++	ep = (ng_hci_lp_le_con_update_req_ep *) (msg->data);
++	ep->con_handle = con->con_handle;
++	ep->interval_min = cp->interval_min;
++	ep->interval_max = cp->interval_max;
++	ep->latency = cp->slave_latency;
++	ep->timeout = cp->timeout_mpl;
++
++	NG_SEND_MSG_HOOK(error, l2cap->node, msg, l2cap->hci, 0);
++
++	return (error);
++} /* ng_l2cap_lp_le_con_update_req */
++
++/*
+  * Process LP_QoSSetupCfm from the lower layer protocol
+  */
+ 
+@@ -547,6 +596,7 @@
+         ng_hci_acldata_pkt_t	*acl_hdr = NULL;
+         struct mbuf		*m_last = NULL, *m = NULL;
+         int			 len, flag = (con->linktype == NG_HCI_LINK_ACL) ? NG_HCI_PACKET_START : NG_HCI_LE_PACKET_START;
++	int			 size;
+ 
+ 	KASSERT((con->tx_pkt == NULL),
+ ("%s: %s - another packet pending?!\n", __func__, NG_NODE_NAME(l2cap->node)));
+@@ -569,6 +619,14 @@
+ 	l2cap_hdr->dcid = htole16(dcid);
+ 
+ 	/*
++	 * An LE link is cut to the controller's LE buffer, if it has one
++	 * (Vol 4 Part E, 7.8.2); otherwise LE and ACL share one size.
++	 */
++	size = l2cap->pkt_size;
++	if (con->linktype != NG_HCI_LINK_ACL && l2cap->le_pkt_size > 0)
++		size = l2cap->le_pkt_size;
++
++	/*
+ 	 * Segment single L2CAP packet according to the HCI layer MTU. Convert 
+ 	 * each segment into ACL data packet and prepend it with ACL data packet
+ 	 * header. Link all segments together via m_nextpkt link. 
+@@ -579,16 +637,16 @@
+ 	while (m0 != NULL) {
+ 		/* Check length of the packet against HCI MTU */
+ 		len = m0->m_pkthdr.len;
+-		if (len > l2cap->pkt_size) {
+-			m = m_split(m0, l2cap->pkt_size, M_NOWAIT);
++		if (len > size) {
++			m = m_split(m0, size, M_NOWAIT);
+ 			if (m == NULL) {
+ 				NG_L2CAP_ALERT(
+ "%s: %s - m_split(%d) failed\n",	__func__, NG_NODE_NAME(l2cap->node),
+-					l2cap->pkt_size);
++					size);
+ 				goto fail;
+ 			}
+ 
+-			len = l2cap->pkt_size;
++			len = size;
+ 		}
+ 
+ 		/* Convert packet fragment into ACL data packet */
+@@ -740,7 +798,7 @@
+ 		l2cap_hdr = mtod(m, ng_l2cap_hdr_t *);
+ 
+ 		NG_L2CAP_INFO(
+-"%s: %s - staring new L2CAP packet, con_handle=%d, length=%d\n",
++"%s: %s - starting new L2CAP packet, con_handle=%d, length=%d\n",
+ 			__func__, NG_NODE_NAME(l2cap->node), con_handle,
+ 			le16toh(l2cap_hdr->length));
+ 
+@@ -828,6 +886,14 @@
+ 
+ 		if(m->m_flags &M_PROTO2){
+ 			ng_l2cap_lp_receive(con->l2cap, m);
++			/*
++			 * A packet answered here, such as the opening of an
++			 * LE fixed channel, never reaches the controller, so
++			 * no completed packets will come back to run the next
++			 * queued command: run it now.
++			 */
++			if (con->tx_pkt == NULL)
++				ng_l2cap_con_wakeup(con);
+ 			continue;
+ 		}
+ 		NG_L2CAP_INFO(
+--- a/sys/netgraph/bluetooth/l2cap/ng_l2cap_llpi.h
++++ b/sys/netgraph/bluetooth/l2cap/ng_l2cap_llpi.h
+@@ -40,6 +40,8 @@
+ int  ng_l2cap_lp_con_ind             (ng_l2cap_p, struct ng_mesg *);
+ int  ng_l2cap_lp_discon_ind          (ng_l2cap_p, struct ng_mesg *);
+ int  ng_l2cap_lp_qos_req             (ng_l2cap_p, u_int16_t, ng_l2cap_flow_p);
++int  ng_l2cap_lp_le_con_update_req   (ng_l2cap_con_p,
++				      ng_l2cap_param_update_req_cp *);
+ int  ng_l2cap_lp_qos_cfm             (ng_l2cap_p, struct ng_mesg *);
+ int  ng_l2cap_lp_qos_ind             (ng_l2cap_p, struct ng_mesg *);
+ int  ng_l2cap_lp_enc_change             (ng_l2cap_p, struct ng_mesg *);
+--- a/sys/netgraph/bluetooth/l2cap/ng_l2cap_main.c
++++ b/sys/netgraph/bluetooth/l2cap/ng_l2cap_main.c
+@@ -273,16 +273,19 @@
+ 
+ 				NG_L2CAP_INFO(
+ "%s: %s - HCI node is up, bdaddr: %x:%x:%x:%x:%x:%x, " \
+-"pkt_size=%d bytes, num_pkts=%d\n",	__func__, NG_NODE_NAME(l2cap->node),
++"pkt_size=%d bytes, num_pkts=%d, le_pkt_size=%d bytes\n",
++					__func__, NG_NODE_NAME(l2cap->node),
+ 					ep->bdaddr.b[5], ep->bdaddr.b[4],
+ 					ep->bdaddr.b[3], ep->bdaddr.b[2],
+ 					ep->bdaddr.b[1], ep->bdaddr.b[0],
+-					ep->pkt_size, ep->num_pkts);
++					ep->pkt_size, ep->num_pkts,
++					ep->le_pkt_size);
+ 
+ 				bcopy(&ep->bdaddr, &l2cap->bdaddr,
+ 					sizeof(l2cap->bdaddr));
+ 				l2cap->pkt_size = ep->pkt_size;
+ 				l2cap->num_pkts = ep->num_pkts;
++				l2cap->le_pkt_size = ep->le_pkt_size;
+ 
+ 				/* Notify upper layers */
+ 				ng_l2cap_send_hook_info(l2cap->node,
+--- a/sys/netgraph/bluetooth/l2cap/ng_l2cap_misc.c
++++ b/sys/netgraph/bluetooth/l2cap/ng_l2cap_misc.c
+@@ -594,7 +594,7 @@
+ ng_l2cap_prepend(struct mbuf *m, int size)
+ {
+ 	M_PREPEND(m, size, M_NOWAIT);
+-	if (m == NULL || (m->m_len < size && (m = m_pullup(m, size)) == NULL))
++	if (m == NULL || (m = m_pullup(m, size)) == NULL)
+ 		return (NULL);
+ 
+ 	return (m);
+--- a/sys/netgraph/bluetooth/l2cap/ng_l2cap_var.h
++++ b/sys/netgraph/bluetooth/l2cap/ng_l2cap_var.h
+@@ -51,9 +51,7 @@
+ /* Wrapper around m_pullup */
+ #define NG_L2CAP_M_PULLUP(m, s) \
+ 	do { \
+-		if ((m)->m_len < (s)) \
+-			(m) = m_pullup((m), (s)); \
+-		if ((m) == NULL) \
++		if (((m) = m_pullup((m), (s))) == NULL)			\
+ 			NG_L2CAP_ALERT("%s: %s - m_pullup(%zd) failed\n", \
+ 				__func__, NG_NODE_NAME(l2cap->node), (s)); \
+ 	} while (0)
+@@ -84,6 +82,7 @@
+ 	ng_l2cap_node_auto_discon_ep	discon_timo;  /* auto discon. timeout */
+ 
+ 	u_int16_t			pkt_size;     /* max. ACL packet size */
++	u_int16_t			le_pkt_size;  /* max. LE one, 0: pkt_size */
+ 	u_int16_t			num_pkts;     /* out queue size */
+ 	bdaddr_t			bdaddr;       /* unit BDADDR */
+ 
+--- a/sys/netgraph/bluetooth/socket/ng_btsocket.c
++++ b/sys/netgraph/bluetooth/socket/ng_btsocket.c
+@@ -98,7 +98,6 @@
+ 	.pr_detach =		ng_btsocket_l2cap_raw_detach,
+ 	.pr_disconnect =	ng_btsocket_l2cap_raw_disconnect,
+ 	.pr_peeraddr =		ng_btsocket_l2cap_raw_peeraddr,
+-	.pr_send =		ng_btsocket_l2cap_raw_send,
+ 	.pr_sockaddr =		ng_btsocket_l2cap_raw_sockaddr,
+ 	.pr_close =		ng_btsocket_l2cap_raw_close,
+ };
+--- a/sys/netgraph/bluetooth/socket/ng_btsocket_hci_raw.c
++++ b/sys/netgraph/bluetooth/socket/ng_btsocket_hci_raw.c
+@@ -1345,6 +1345,54 @@
+ 			error = EPERM;
+ 		} break;
+ 
++	case SIOC_HCI_RAW_NODE_GET_LE_AUTOCONNECT: {
++		struct ng_btsocket_hci_raw_node_le_autoconnect	*p =
++			(struct ng_btsocket_hci_raw_node_le_autoconnect *) data;
++
++		error = ng_btsocket_hci_raw_send_sync_ngmsg(pcb, path,
++				NGM_HCI_NODE_GET_LE_AUTOCONNECT,
++				&p->le_autoconnect, sizeof(p->le_autoconnect));
++		} break;
++
++	case SIOC_HCI_RAW_NODE_SET_LE_AUTOCONNECT: {
++		struct ng_btsocket_hci_raw_node_le_autoconnect	*p =
++			(struct ng_btsocket_hci_raw_node_le_autoconnect *) data;
++
++		if (pcb->flags & NG_BTSOCKET_HCI_RAW_PRIVILEGED)
++			error = ng_btsocket_hci_raw_send_ngmsg(path,
++					NGM_HCI_NODE_SET_LE_AUTOCONNECT,
++					&p->le_autoconnect,
++					sizeof(p->le_autoconnect));
++		else
++			error = EPERM;
++		} break;
++
++	case SIOC_HCI_RAW_NODE_GET_LE_EXTENDED: {
++		struct ng_btsocket_hci_raw_node_le_extended	*p =
++			(struct ng_btsocket_hci_raw_node_le_extended *) data;
++
++		error = ng_btsocket_hci_raw_send_sync_ngmsg(pcb, path,
++				NGM_HCI_NODE_GET_LE_EXTENDED,
++				&p->le_extended, sizeof(p->le_extended));
++		} break;
++
++	/*
++	 * Not answered: a refusal (EBUSY) shows in the value read back,
++	 * which bluetoothd reads after every set.
++	 */
++	case SIOC_HCI_RAW_NODE_SET_LE_EXTENDED: {
++		struct ng_btsocket_hci_raw_node_le_extended	*p =
++			(struct ng_btsocket_hci_raw_node_le_extended *) data;
++
++		if (pcb->flags & NG_BTSOCKET_HCI_RAW_PRIVILEGED)
++			error = ng_btsocket_hci_raw_send_ngmsg(path,
++					NGM_HCI_NODE_SET_LE_EXTENDED,
++					&p->le_extended,
++					sizeof(p->le_extended));
++		else
++			error = EPERM;
++		} break;
++
+ 	case SIOC_HCI_RAW_NODE_LIST_NAMES: {
+ 		struct ng_btsocket_hci_raw_node_list_names	*nl =
+ 			(struct ng_btsocket_hci_raw_node_list_names *) data;
+@@ -1586,11 +1634,9 @@
+ 		goto drop;
+ 	}
+ 
+-	if (m->m_len < sizeof(ng_hci_cmd_pkt_t)) {
+-		if ((m = m_pullup(m, sizeof(ng_hci_cmd_pkt_t))) == NULL) {
+-			error = ENOBUFS;
+-			goto drop;
+-		}
++	if ((m = m_pullup(m, sizeof(ng_hci_cmd_pkt_t))) == NULL) {
++		error = ENOBUFS;
++		goto drop;
+ 	}
+ 	if (*mtod(m, u_int8_t *) != NG_HCI_CMD_PKT) {
+ 		error = ENOTSUP;
+--- a/sys/netgraph/bluetooth/socket/ng_btsocket_l2cap.c
++++ b/sys/netgraph/bluetooth/socket/ng_btsocket_l2cap.c
+@@ -45,6 +45,7 @@
+ #include <sys/malloc.h>
+ #include <sys/mbuf.h>
+ #include <sys/mutex.h>
++#include <sys/priv.h>
+ #include <sys/protosw.h>
+ #include <sys/queue.h>
+ #include <sys/socket.h>
+@@ -132,6 +133,18 @@
+ 	&ng_btsocket_l2cap_queue.drops, 0,
+ 	"Bluetooth SEQPACKET L2CAP sockets input queue drops");
+ 
++/*
++ * ATT and SMP carry pairing and the HID Service of every LE device, and
++ * only one socket per device may hold each (ng_btsocket_l2cap_fixed_in_use):
++ * connecting to them needs the privilege raw sockets need, unless this is
++ * turned off.
++ */
++static u_int32_t				ng_btsocket_l2cap_le_fixed_privileged = 1;
++SYSCTL_UINT(_net_bluetooth_l2cap_sockets_seq, OID_AUTO, le_fixed_privileged,
++	CTLFLAG_RW,
++	&ng_btsocket_l2cap_le_fixed_privileged, 1,
++	"Connecting to the LE ATT and SMP channels needs privilege");
++
+ /* Debug */
+ #define NG_BTSOCKET_L2CAP_INFO \
+ 	if (ng_btsocket_l2cap_debug_level >= NG_BTSOCKET_INFO_LEVEL && \
+@@ -212,6 +225,8 @@
+ static ng_btsocket_l2cap_pcb_p     ng_btsocket_l2cap_pcb_by_addr(bdaddr_p, int);
+ static ng_btsocket_l2cap_pcb_p     ng_btsocket_l2cap_pcb_by_token(u_int32_t);
+ static ng_btsocket_l2cap_pcb_p     ng_btsocket_l2cap_pcb_by_cid (bdaddr_p, int,int);
++static int                         ng_btsocket_l2cap_fixed_in_use
++				(ng_btsocket_l2cap_pcb_p, bdaddr_p, int);
+ static int                         ng_btsocket_l2cap_result2errno(int);
+ 
+ static int ng_btsock_l2cap_addrtype_to_linktype(int addrtype);
+@@ -1431,11 +1446,8 @@
+ 		goto drop;
+ 	}
+ 
+-	if (m->m_len < sizeof(*hdr)) { 
+-		m = m_pullup(m, sizeof(*hdr));
+-		if (m == NULL)
+-			goto drop;
+-	}
++	if ((m = m_pullup(m, sizeof(*hdr))) == NULL)
++		goto drop;
+ 
+ 	/* Strip L2CAP packet header and verify packet length */
+ 	hdr = mtod(m, ng_l2cap_hdr_t *);
+@@ -1482,6 +1494,25 @@
+ 
+ 		mtx_lock(&pcb->pcb_mtx);
+ 
++		/*
++		 * A channel that asked for encryption waits for it before
++		 * taking data. A device may send some first, such as an ATT
++		 * notification as soon as the link is up: it is dropped,
++		 * which is expected, so it is not logged as an error.
++		 */
++		if (pcb->state == NG_BTSOCKET_L2CAP_W4_ENC_CHANGE) {
++			NG_BTSOCKET_L2CAP_INFO(
++"%s: Data before encryption dropped, src bdaddr=%x:%x:%x:%x:%x:%x, " \
++"dcid=%d\n",			__func__,
++				rt->src.b[5], rt->src.b[4], rt->src.b[3],
++				rt->src.b[2], rt->src.b[1], rt->src.b[0],
++				hdr->dcid);
++
++			mtx_unlock(&pcb->pcb_mtx);
++			mtx_unlock(&ng_btsocket_l2cap_sockets_mtx);
++			goto drop;
++		}
++
+ 		if (pcb->state != NG_BTSOCKET_L2CAP_OPEN) {
+ 			NG_BTSOCKET_L2CAP_ERR(
+ "%s: No connected socket found, src bdaddr=%x:%x:%x:%x:%x:%x, dcid=%d, " \
+@@ -1568,11 +1599,8 @@
+ 			goto drop;
+ 		}
+ 
+-		if (m->m_len < sizeof(*clt_hdr)) {
+-			m = m_pullup(m, sizeof(*clt_hdr));
+-			if (m == NULL)
+-				goto drop;
+-		}
++		if ((m = m_pullup(m, sizeof(*clt_hdr))) == NULL)
++			goto drop;
+ 
+ 		/* Strip connectionless header and deliver packet */
+ 		clt_hdr = mtod(m, ng_l2cap_clt_hdr_t *);
+@@ -1584,7 +1612,7 @@
+ 			__func__,
+ 			rt->src.b[5], rt->src.b[4], rt->src.b[3],
+ 			rt->src.b[2], rt->src.b[1], rt->src.b[0],
+-			clt_hdr->psm, hdr->length);
++			clt_hdr->psm, m->m_pkthdr.len);
+ 
+ 		mtx_lock(&ng_btsocket_l2cap_sockets_mtx);
+ 
+@@ -2189,6 +2217,9 @@
+ 			// Not supported yet
+ 			return EINVAL;
+ 		}
++		if (ng_btsocket_l2cap_le_fixed_privileged != 0 &&
++		    (error = priv_check(td, PRIV_NETBLUETOOTH_RAW)) != 0)
++			return (error);
+ 	}
+ 	if (pcb->psm != 0 && pcb->psm != le16toh(sa->l2cap_psm))
+ 		return (EINVAL);
+@@ -2201,6 +2232,22 @@
+ 
+ 	mtx_lock(&ng_btsocket_l2cap_rt_mtx);
+ 	mtx_lock(&ng_btsocket_l2cap_sockets_mtx);
++
++	/*
++	 * One socket per fixed channel (ATT or SMP) and device: incoming
++	 * data and disconnect indications on a fixed channel find their
++	 * socket by connection handle alone (ng_btsocket_l2cap_pcb_by_cid),
++	 * so a second socket would silently take the first one's traffic.
++	 */
++	if ((idtype == NG_L2CAP_L2CA_IDTYPE_ATT ||
++	     idtype == NG_L2CAP_L2CA_IDTYPE_SMP) &&
++	    ng_btsocket_l2cap_fixed_in_use(pcb, &sa->l2cap_bdaddr, idtype)) {
++		mtx_unlock(&ng_btsocket_l2cap_sockets_mtx);
++		mtx_unlock(&ng_btsocket_l2cap_rt_mtx);
++
++		return (EADDRINUSE);
++	}
++
+ 	mtx_lock(&pcb->pcb_mtx);
+ 
+ 	/* Send destination address and PSM */
+@@ -2644,8 +2691,7 @@
+ 	/* Create L2CA packet header */
+ 	M_PREPEND(m, sizeof(*hdr), M_NOWAIT);
+ 	if (m != NULL)
+-		if (m->m_len < sizeof(*hdr))
+-			m = m_pullup(m, sizeof(*hdr));
++		m = m_pullup(m, sizeof(*hdr));
+ 
+ 	if (m == NULL) {
+ 		NG_BTSOCKET_L2CAP_ERR(
+@@ -2775,6 +2821,40 @@
+ } /* ng_btsocket_l2cap_pcb_by_cid */
+ 
+ /*
++ * Whether a socket other than pcb is connecting or connected to the
++ * fixed channel idtype (ATT or SMP) of the device dst. A socket that is
++ * closed, or disconnecting, does not count. Caller must hold
++ * ng_btsocket_l2cap_sockets_mtx, and not pcb->pcb_mtx.
++ */
++
++static int
++ng_btsocket_l2cap_fixed_in_use(ng_btsocket_l2cap_pcb_p pcb, bdaddr_p dst,
++		int idtype)
++{
++	ng_btsocket_l2cap_pcb_p	p = NULL;
++	int			in_use = 0;
++
++	mtx_assert(&ng_btsocket_l2cap_sockets_mtx, MA_OWNED);
++
++	LIST_FOREACH(p, &ng_btsocket_l2cap_sockets, next) {
++		if (p == pcb)
++			continue;
++
++		mtx_lock(&p->pcb_mtx);
++		in_use = (p->idtype == idtype &&
++		    p->state != NG_BTSOCKET_L2CAP_CLOSED &&
++		    p->state != NG_BTSOCKET_L2CAP_DISCONNECTING &&
++		    bcmp(&p->dst, dst, sizeof(p->dst)) == 0);
++		mtx_unlock(&p->pcb_mtx);
++
++		if (in_use)
++			break;
++	}
++
++	return (in_use);
++} /* ng_btsocket_l2cap_fixed_in_use */
++
++/*
+  * Set timeout on socket
+  */
+ 
+--- a/sys/netgraph/bluetooth/socket/ng_btsocket_l2cap_raw.c
++++ b/sys/netgraph/bluetooth/socket/ng_btsocket_l2cap_raw.c
+@@ -1228,20 +1228,6 @@
+ }
+ 
+ /*
+- * Send data to socket
+- */
+-
+-int
+-ng_btsocket_l2cap_raw_send(struct socket *so, int flags, struct mbuf *m,
+-		struct sockaddr *nam, struct mbuf *control, struct thread *td)
+-{
+-	NG_FREE_M(m); /* Checks for m != NULL */
+-	NG_FREE_M(control);
+-
+-	return (EOPNOTSUPP);
+-} /* ng_btsocket_l2cap_raw_send */
+-
+-/*
+  * Get socket address
+  */
+ 
+--- a/sys/netgraph/bluetooth/socket/ng_btsocket_rfcomm.c
++++ b/sys/netgraph/bluetooth/socket/ng_btsocket_rfcomm.c
+@@ -1823,13 +1823,10 @@
+ 
+ 	/* Pullup as much as we can into first mbuf (for direct access) */
+ 	length = min(m0->m_pkthdr.len, MHLEN);
+-	if (m0->m_len < length) {
+-		if ((m0 = m_pullup(m0, length)) == NULL) {
+-			NG_BTSOCKET_RFCOMM_ALERT(
+-"%s: m_pullup(%d) failed\n", __func__, length);
+-
+-			return (ENOBUFS);
+-		}
++	if ((m0 = m_pullup(m0, length)) == NULL) {
++		NG_BTSOCKET_RFCOMM_ALERT("%s: m_pullup(%d) failed\n",
++		    __func__, length);
++		return (ENOBUFS);
+ 	}
+ 
+ 	hdr = mtod(m0, struct rfcomm_frame_hdr *);
+--- a/sys/netgraph/bluetooth/socket/ng_btsocket_sco.c
++++ b/sys/netgraph/bluetooth/socket/ng_btsocket_sco.c
+@@ -721,11 +721,8 @@
+ 		goto drop;
+ 	}
+ 
+-	if (m->m_len < sizeof(*hdr)) { 
+-		m = m_pullup(m, sizeof(*hdr));
+-		if (m == NULL)
+-			goto drop;
+-	}
++	if ((m = m_pullup(m, sizeof(*hdr))) == NULL)
++		goto drop;
+ 
+ 	/* Strip SCO packet header and verify packet length */
+ 	hdr = mtod(m, ng_hci_scodata_pkt_t *);
+@@ -1736,8 +1733,7 @@
+ 		/* Create SCO packet header */
+ 		M_PREPEND(m, sizeof(*hdr), M_NOWAIT);
+ 		if (m != NULL)
+-			if (m->m_len < sizeof(*hdr))
+-				m = m_pullup(m, sizeof(*hdr));
++			m = m_pullup(m, sizeof(*hdr));
+ 
+ 		if (m == NULL) {
+ 			error = ENOBUFS;

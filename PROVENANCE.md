@@ -71,6 +71,7 @@ Original code and changes in this repository are BSD-2-Clause
 | S1 | FreeBSD source, `main` | commit `eda7715f4ff00735ca7371708a17d95d54c406dd`, 2026-12-22 | BSD-2-Clause for the Bluetooth paths (K26); check each other file before adapting it | The stack being extended, and base patterns to follow. Paths below are relative to it. |
 | S1a | FreeBSD source, `releng/15.1` | commit `3eb35a58c777061124012cd868fda7e47771c022` | as S1 | The development and test system |
 | S1b | FreeBSD source, `releng/15.2` | commit `188a89823921121b43c933fdee8060a1775d8dab`, 2026-12-11; only `sys/netgraph/bluetooth`, `sys/dev/hid`, `sys/modules/netgraph/bluetooth`, `sys/modules/hid`, `ng_hci.4`, `ng_btsocket.4` and `newvers.sh` fetched | as S1 | Whether 15.2 needs its own patch (F12) |
+| S1c | FreeBSD source, `main` | commit `b90ebb89476cad22dcffd4c3153f7188edfeb43c`, 2026-12-30; only `sys/netgraph/bluetooth`, `sys/dev/hid`, `sys/modules/netgraph/bluetooth`, `sys/modules/hid`, `ng_hci.4` and `ng_btsocket.4` fetched | as S1 | Whether the 16-CURRENT patch still applies (F12) |
 | S2 | `njohncock/fbsd-ble` | commit `4919de3f6f22dcab52052dd5fc43deb97e495da6`, 2026-12-22 | BSD-2-Clause | Code to adapt: kernel LE changes, SMP, GATT, HOGP and their tests. Not a source of facts (rule 5). |
 | S3 | Bluetooth Core Specification | v7.0, version date 2026-11-02, 3810 pages, SHA-256 `23757eead2262efd99e2a85786e25a60cfa1350db23c448314655258adf80343`. Cited as "Core, Vol N Part X, §n". | © Bluetooth SIG | Protocol facts |
 | S4 | HID over GATT Profile | v1.2, version date 2026-04-21, SHA-256 `dd35da33c68ab7a002dd4af5d136511e2721931852ec24fcf351f150f13bfce3` | © Bluetooth SIG | HOGP |
@@ -2025,4 +2026,14 @@ others. Read in S1b against S1a and S1: of the files the patches cover,
 `bthid.c` uses that header; it adds `ps5dsense`, and changes `ietp.c`
 and `u2f.c`. `newvers.sh` there says `REVISION="15.2"`,
 `BRANCH="RELEASE"`.
+
+#### K424. main since S1, in the patched paths (2026-12-30, Read)
+Read in S1c against S1: of the files the patches cover, only
+`drivers/ubt/ng_ubt_intel.c` changed: before computing `datalen`, the
+event's length is now refused if it is less than
+`UBT_HCI_EVENT_COMPL_HEAD_SIZE + 1` or more than
+`UBT_INTEL_MAX_EVT_SIZE - sizeof(struct ubt_hci_evhdr)` (a check against
+underflow and reading past the buffer). This project's copy does not
+have it. Outside them, `sys/dev/hid/hid.h` adds `HUP_WACOM_DIGITIZERS`
+(0xff0d), and `hidrdesc.h` and `hpen.c` changed.
 

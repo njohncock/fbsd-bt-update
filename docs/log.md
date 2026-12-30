@@ -6725,6 +6725,30 @@ of 15.2's `sys/`, and running it needs a 15.2 kernel; 15.2's change to
 must not be loaded into a 15.2 kernel (they are rebuilt for each kernel
 anyway, D49).
 
+#### K425. F12: a patch per release, patches/, and the hand steps (2026-12-30, Tested)
+`tools/make-patches.sh` now writes `patches/bt-update-16-current-eda7715f4ff0.patch`
+(24 files), `bt-update-15.1.patch` (31) and `bt-update-15.2.patch` (31;
+13 of its files differ between main and 15.2), against commits fixed in
+the script, read with `git archive` from the first clone that has each:
+here `../freebsd-src` has all three. The patches hold no commit of this
+repository, so a test can tell they are current. `tools/tests/patches-test.sh`,
+no network: 44 passed, 0 failed: each committed patch the same as a new
+run's, and no other; two runs the same; each applied to its base with
+`patch -p1 -V none` and `git apply`, identical to `freebsd/`, a second
+`git apply` refused; the 15.1 patch built in a whole source tree, all
+seven modules identical to `build-modules.sh`'s. Today's main (S1c):
+the 16-current patch applies with `patch -N` (one hunk 6 lines on) and
+`git apply --check`, and the result keeps main's new length check in
+`ng_ubt_intel.c` (K424). `make install KMODDIR=/boot/kernel.btupdate`
+in the two module folders, into a scratch `DESTDIR` with my own owner
+and group, put all six modules there and ran `kldxref`; `ng_hci`,
+`bthid` and `ng_ubt` identical to `build-modules.sh`'s. settings.md's
+"To install it by hand" and "To remove it by hand", run as written with
+every system path moved under a scratch root (and `pw -R`, `sysrc -f`,
+no owner, no `service`): the same files, modes and contents as
+`install-bth.sh` and `remove-bth.sh -k -U` leave there. README.md's
+"Patching by hand" commands only read, apart from those trials.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -6964,3 +6988,4 @@ for, and are proposals until the owner or a test changes them.
 | D417 | F11 done, by the owner (2026-12-30): `get-source.sh` (K406 to K409, a real download K415), `build.sh` (K410), `install-bth.sh` (K413) and `remove-bth.sh` (K414), with the scratch tests passing (110 install and removal, 52 `get-source.sh`); on the laptop the root install changed nothing and both devices kept working, and `remove-bth.sh -n` refused while `bth` is enabled (K416). Not run as root on a real system: making the kernel folder and users, and a removal; covered only by the scratch tests | Phase 2b | D233, D234, D404 to D406 |
 | D419 | Added to F12 at the owner's request (2026-12-30): the main patch named `bt-update-16-current-<S1>.patch`; the patches kept in `patches/` in the repository; "Installing by hand" in settings.md, each step of `install-bth.sh` and `remove-bth.sh` as plain commands, README.md pointing to it. Agreed | Phase 2b | D407, D412 |
 | D422 | A patch for each supported release, not only the running kernel's (K421): `make-patches.sh` reads each release's files from a local clone or fetches only the patched paths (about 17 MiB each, said and asked); `patches/` holds 15.1's, 15.2's and the 16-current one; each tested by applying it to its release's files; built and run only on 15.1 until the laptop moves. Proposed, to be agreed by the owner | Phase 2b | K421, D419 |
+| D423 | D422 agreed by the owner (2026-12-30), and today's main checked (K424, K425) | Phase 2b | D422 |

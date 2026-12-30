@@ -375,6 +375,49 @@ them going to `daemon.log` as well, add the line `!-bluetoothd` to
 `/etc/syslog.conf` just before its `daemon.info` line: that is a change to
 the base system's file, so it is left to you.
 
+**To install it by hand,** without the script, from this repository as
+root, after `tools/build.sh`. These are the steps `tools/install-bth.sh`
+takes; it also checks first that the modules were built for this kernel
+(`obj/modules/KERNEL` must appear in `/boot/kernel.btupdate/kernel`), and
+keeps a copy of each file it replaces.
+
+```sh
+# A kernel folder of its own, the first time
+cp -Rp /boot/kernel /boot/kernel.btupdate
+# This project's modules (add ng_ubt.ko for the Intel AX201 fix)
+for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid; do
+    install -o root -g wheel -m 555 obj/modules/$m.ko /boot/kernel.btupdate/
+done
+kldxref /boot/kernel.btupdate
+# The user and groups, if missing
+pw groupadd _bluetooth -g 27
+pw useradd _bluetooth -u 27 -g 27 -d /var/empty -s /usr/sbin/nologin \
+    -c "Bluetooth Daemon"
+pw groupadd bluetooth -g 28
+# The programs, startup script and manual pages
+P=obj/prog$PWD/freebsd/$(uname -m).$(uname -p)/usr.sbin/bluetooth
+S=freebsd/usr.sbin/bluetooth
+install -o root -g wheel -m 555 $P/bluetoothd/bluetoothd /usr/local/sbin/
+install -o root -g wheel -m 555 $P/btctl/btctl /usr/local/bin/
+install -o root -g wheel -m 555 freebsd/libexec/rc/rc.d/bth /usr/local/etc/rc.d/
+install -d /usr/local/share/man/man1 /usr/local/share/man/man8
+install -o root -g wheel -m 444 $S/btctl/btctl.1 /usr/local/share/man/man1/
+install -o root -g wheel -m 444 $S/bluetoothd/bluetoothd.8 /usr/local/share/man/man8/
+# The log settings, and the log file, which syslogd does not create
+install -d /usr/local/etc/syslog.d /usr/local/etc/newsyslog.conf.d
+install -o root -g wheel -m 444 $S/bluetoothd/bluetoothd.syslog.conf \
+    /usr/local/etc/syslog.d/bluetoothd.conf
+install -o root -g wheel -m 444 $S/bluetoothd/bluetoothd.newsyslog.conf \
+    /usr/local/etc/newsyslog.conf.d/bluetoothd.conf
+install -o root -g wheel -m 644 /dev/null /var/log/bluetoothd.log
+service syslogd reload
+```
+
+To add someone to the group allowed to control it:
+`pw groupmod bluetooth -m <user>`. After a FreeBSD update, build again
+and make the kernel folder again from `/boot/kernel` before putting the
+modules in.
+
 **To use this one,** as root:
 
 ```sh
@@ -431,6 +474,27 @@ service syslogd reload
 - If it was installed with `KERNDIR=/boot/kernel` and `-K`, give the same
   to `remove-bth.sh`: it puts the stock modules back from
   `/var/backups/bth`.
+
+**To remove it by hand,** after going back, as root (the steps
+`tools/remove-bth.sh` takes, without its checks):
+
+```sh
+rm /usr/local/sbin/bluetoothd /usr/local/bin/btctl /usr/local/etc/rc.d/bth
+rm /usr/local/share/man/man1/btctl.1 /usr/local/share/man/man8/bluetoothd.8
+rm /usr/local/etc/syslog.d/bluetoothd.conf
+rm /usr/local/etc/newsyslog.conf.d/bluetoothd.conf
+service syslogd reload
+sysrc -x bth_enable bth_bluetoothd bth_btctl
+# Only when not running from it, and loader.conf does not name it
+rm -r /boot/kernel.btupdate
+# Only if nothing else uses them
+pw userdel _bluetooth
+pw groupdel bluetooth
+```
+
+`sysrc -x` says `unknown variable` for each of the three that was never
+set, usually `bth_bluetoothd` and `bth_btctl`; that is harmless.
+`pw userdel` removes the group `_bluetooth` with the user.
 
 The log `/var/log/bluetoothd.log` and its rotated copies can be deleted
 too.

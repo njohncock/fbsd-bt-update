@@ -25,10 +25,12 @@
 # OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 # SUCH DAMAGE.
 #
-# Tests for tools/make-patches.sh, as an ordinary user, with no network:
-# each patch is applied to a clean copy of its base, with patch(1) and
-# with git apply, and the result compared with freebsd/; then the
-# release patch is applied to a copy of the whole kernel source and the
+# Tests for tools/make-patches.sh, as an ordinary user, with no network
+# (every base must already be in a clone: make-patches.sh -l): the
+# patches in patches/ must be what the script writes now; each is applied
+# to a clean copy of its base, with patch(1) and with git apply, and the
+# result compared with freebsd/; then the running release's patch is
+# applied to a copy of the whole kernel source in obj/source and the
 # modules built there with plain make, as README.md's "Patching by hand"
 # says, and compared with tools/build-modules.sh's (run first).
 #
@@ -39,9 +41,7 @@ set -u
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 MP=$REPO/tools/make-patches.sh
-OUT=$REPO/obj/patches
-MAIN=${MAIN:-$(cd "$REPO/.." && pwd)/freebsd-src}
-S1=eda7715f4ff00735ca7371708a17d95d54c406dd
+PATCHES=$REPO/patches
 PATHS="sys/netgraph/bluetooth sys/dev/hid/bthid.c sys/dev/hid/bthid.h
     sys/modules/netgraph/bluetooth sys/modules/hid/bthid
     share/man/man4/ng_hci.4 share/man/man4/ng_btsocket.4"
@@ -52,7 +52,7 @@ trap 'chmod -R u+w "$T" 2> /dev/null; rm -rf "$T"' EXIT
 . "$REPO/tools/source.sh"
 src_chosen "$REPO/obj/source" progs || { echo "$SRC_WHY"; exit 1; }
 release=$(uname -r | sed 's/-.*//')
-RELP=$OUT/bt-update-$release.patch
+RELP=$PATCHES/bt-update-$release.patch
 
 ok() { pass=$((pass + 1)); echo "ok   $*"; }
 no() { fail=$((fail + 1)); echo "FAIL $*"; }
@@ -67,7 +67,7 @@ check() {
 	fi
 }
 
-# same_as_ours dir: every path in dir as in freebsd/, nothing more
+# same_as_ours dir: every path in dir as in freebsd/
 same_as_ours() {
 	for p in $PATHS; do
 		[ -e "$1/$p" ] || continue
@@ -75,51 +75,60 @@ same_as_ours() {
 	done
 }
 
-echo "== writing"
-check "first run" "$MP"
-cp "$OUT/bt-update-main.patch" "$RELP" "$T/"
-check "second run" "$MP"
-check "main patch the same" cmp "$T/bt-update-main.patch" \
-    "$OUT/bt-update-main.patch"
-check "release patch the same" cmp "$T/$(basename "$RELP")" "$RELP"
-check "no time stamps" sh -c "! grep -E '^(---|\+\+\+) .*	' '$RELP' \
-    '$OUT/bt-update-main.patch'"
+"$MP" -l > "$T/bases"
+if grep -q ' -$' "$T/bases"; then
+	echo "a base is in no clone: run tools/make-patches.sh first"
+	exit 1
+fi
 
-# base name dir: a clean copy of the patch's base files in dir
+echo "== writing"
+check "a run into a scratch folder" env OUT="$T/new" "$MP"
+for f in "$PATCHES"/*.patch; do
+	check "$(basename "$f") is current" cmp "$f" "$T/new/$(basename "$f")"
+done
+check "no other patch written" sh -c \
+    "[ \$(ls '$T/new' | wc -l) -eq \$(ls '$PATCHES'/*.patch | wc -l) ]"
+check "a second run the same" sh -c "env OUT='$T/new2' '$MP' && \
+    diff -r '$T/new' '$T/new2'"
+check "no time stamps" sh -c "! grep -E '^(---|\+\+\+) .*	' '$PATCHES'/*.patch"
+
+# base repo commit dir: a clean copy of the base's files in dir
 base() {
-	mkdir -p "$2"
-	if [ "$1" = main ]; then
-		have=
-		for p in $PATHS; do
-			[ -n "$(git -C "$MAIN" ls-tree --name-only "$S1" -- "$p")" ] &&
-			    have="$have $p"
-		done
-		git -C "$MAIN" archive "$S1" $have | tar -x -C "$2"
-	else
-		for p in $PATHS; do
-			[ -e "$BASE/$p" ] || continue
-			(cd "$BASE" && tar -cf - "$p") | tar -xf - -C "$2"
-		done
-	fi
+	mkdir -p "$3"
+	have=
+	for p in $PATHS; do
+		[ -n "$(git -C "$1" ls-tree --name-only "$2" -- "$p")" ] &&
+		    have="$have $p"
+	done
+	git -C "$1" archive "$2" $have | tar -x -C "$3"
 }
 
-for which in main "$release"; do
-	f=$OUT/bt-update-$which.patch
-	echo "== $which, with patch(1)"
-	base "$which" "$T/p-$which"
-	check "patch -p1 --dry-run" sh -c "cd '$T/p-$which' && patch -p1 -V none -s --dry-run < '$f'"
-	check "patch -p1" sh -c "cd '$T/p-$which' && patch -p1 -V none -s < '$f'"
+while read -r name commit repo; do
+	f=$(ls "$PATCHES"/bt-update-"$name"*.patch)
+	echo "== $name, with patch(1)"
+	base "$repo" "$commit" "$T/p-$name"
+	check "patch -p1 --dry-run" sh -c "cd '$T/p-$name' && patch -p1 -V none -s --dry-run < '$f'"
+	check "patch -p1" sh -c "cd '$T/p-$name' && patch -p1 -V none -s < '$f'"
 	check "no .orig or .rej left" sh -c \
-	    "[ -z \"\$(find '$T/p-$which' -name '*.orig' -o -name '*.rej')\" ]"
-	check "the same as freebsd/" same_as_ours "$T/p-$which"
-	echo "== $which, with git apply"
-	base "$which" "$T/g-$which"
-	check "git apply --check" sh -c "cd '$T/g-$which' && git apply --check '$f'"
-	check "git apply" sh -c "cd '$T/g-$which' && git apply '$f'"
-	check "the same as freebsd/" same_as_ours "$T/g-$which"
+	    "[ -z \"\$(find '$T/p-$name' -name '*.orig' -o -name '*.rej')\" ]"
+	check "the same as freebsd/" same_as_ours "$T/p-$name"
+	echo "== $name, with git apply"
+	base "$repo" "$commit" "$T/g-$name"
+	check "git apply --check" sh -c "cd '$T/g-$name' && git apply --check '$f'"
+	check "git apply" sh -c "cd '$T/g-$name' && git apply '$f'"
+	check "the same as freebsd/" same_as_ours "$T/g-$name"
 	check "applied twice: refused" sh -c \
-	    "cd '$T/g-$which' && ! git apply --check '$f' 2> /dev/null"
-done
+	    "cd '$T/g-$name' && ! git apply --check '$f' 2> /dev/null"
+done < "$T/bases"
+
+relcommit=$(awk -v r="$release" '$1 == r { print $2 }' "$T/bases")
+case $relcommit in
+"$(src_kernel_commit)"*) ;;
+*)	echo "== build skipped: the running kernel is not $release's base"
+	echo "$pass passed, $fail failed"
+	[ "$fail" -eq 0 ]
+	exit ;;
+esac
 
 echo "== building from a patched copy of the $release source"
 mkdir -p "$T/src"

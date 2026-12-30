@@ -40,6 +40,51 @@ a restart into the normal kernel. `tools/remove-bth.sh` takes it all out
 again. Each step, and what it changes, is in
 [docs/settings.md](docs/settings.md), "Starting at boot".
 
+Not wanting a script to change your system? docs/settings.md has the
+same steps as plain commands, "To install it by hand".
+
+## Patching by hand
+
+[`patches/`](patches/) holds this project's kernel changes as patch files,
+for FreeBSD 15.1, 15.2, and 16-CURRENT at the commit its files were
+copied from. Each says at its top what it is against. Only 15.1's has
+been built and run; the others are only checked to apply. In a source
+tree of exactly the running kernel's version, such as `/usr/src`:
+
+```sh
+cd /usr/src
+patch -p1 -V none --dry-run < ~/fbsd-bt-update/patches/bt-update-15.1.patch
+patch -p1 -V none < ~/fbsd-bt-update/patches/bt-update-15.1.patch
+```
+
+`-V none` stops FreeBSD's `patch` keeping an `.orig` copy of each file;
+`git apply` works too. Then build only the modules, as yourself, with
+nothing in the kernel rebuilt, and install them as root in a kernel
+folder of their own, made first with `cp -Rp /boot/kernel
+/boot/kernel.btupdate`:
+
+```sh
+export MAKEOBJDIRPREFIX=$HOME/obj
+for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid; do
+    make -C $m obj && make -C $m
+done
+# as root, with the same MAKEOBJDIRPREFIX:
+for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid; do
+    make -C $m install KMODDIR=/boot/kernel.btupdate
+done
+```
+
+- `make obj` must run on its own first. Run `make` inside the source tree
+  without `-m`: it finds that tree's own `share/mk`, and with another
+  tree's it builds that tree instead.
+- Modules built from any other version's source can crash the kernel.
+- `make install` without `KMODDIR` puts them in `/boot/kernel`, over the
+  base system's. A FreeBSD update puts those back, and `bth` then does not
+  start; there is also no kernel left without them.
+- The programs (`bluetoothd`, `btctl`, `rc.d/bth`) are new files, not
+  patches: build them with `tools/build.sh` and install them as in
+  docs/settings.md, "To install it by hand".
+
 ## Documents
 
 - [ROADMAP.md](ROADMAP.md): the design, the decisions behind it, and the
