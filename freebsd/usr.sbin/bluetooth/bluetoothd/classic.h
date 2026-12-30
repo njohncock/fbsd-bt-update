@@ -176,6 +176,15 @@ int		 classic_hid_set(struct classic *c, uint32_t req,
    given up (ECANCELED); ENGINE_DONE for req, ENOTCONN if neither. */
 int		 classic_disconnect(struct classic *c, uint32_t req,
 		    uint32_t dev);
+/*
+ * For a device being forgotten (G7d): if connected and its record says
+ * HIDVirtualCable TRUE, VIRTUAL_CABLE_UNPLUG is sent on Control and the
+ * channels are closed once the device closes Interrupt, or after 2 s
+ * (ENGINE_DISCONNECTED then); ENGINE_DONE for req at once.  Otherwise as
+ * classic_disconnect().
+ */
+int		 classic_unplug(struct classic *c, uint32_t req,
+		    uint32_t dev);
 int		 classic_fd(const struct classic *c);
 void		 classic_run(struct classic *c);
 /*

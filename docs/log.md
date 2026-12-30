@@ -7473,6 +7473,49 @@ and `ps5dsense` in `main` maps them the same way
 fault. (5) Not done: the Xbox controller was not at hand; to be done
 when it is, with K444's step 4.
 
+#### K479. G7d: virtual cable unplug both ways (2026-12-30, Tested, simulated)
+As agreed in D478. **From the device:** `classic_conn.c`'s
+`control_input()`, on HID_CONTROL VIRTUAL_CABLE_UNPLUG (0x15), drops a
+pending GET or SET (ENOTCONN), sends no HANDSHAKE, closes Interrupt then
+Control (ENGINE_DISCONNECTED, as before), then queues the new
+ENGINE_UNPLUGGED; other HID_CONTROL from a device stay ignored. The
+daemon, for a known device not being paired, forgets it with
+`forget_dev()`, the body of `daemon_forget()` moved out unchanged but
+for the Classic link: the file, the input device, the engine's record
+(`classic_sdp_set()` with none) and its link key go and clients see it
+removed, with nothing sent to the engine; while it is being paired it is
+kept and logged. **From us:** the engine keeps HIDVirtualCable from the
+record (`crecord.cabled`) and notes it when a connection comes up
+(`cconn.cabled`). `daemon_forget()` now calls the new
+`classic_unplug()`: for a connected device with a Virtual Cable it drops
+a pending question and a reading again (ENGINE_SDP, ECANCELED), sends
+HID_CONTROL VIRTUAL_CABLE_UNPLUG on Control, answers the request at once,
+and waits in the new state K_UNPLUG, ignoring what the device sends,
+until the device closes a channel, the link goes, or 2 s pass; then
+Interrupt and Control are closed (ENGINE_DISCONNECTED). A disconnect
+meanwhile is answered `ok` and changes nothing. Without a Virtual Cable,
+or if the send fails, it is `classic_disconnect()`. Docs: client.md,
+store.md section 6 and `btctl.1` (`forget`, `.Dd` December 30). Built as
+an ordinary user (`tools/build.sh`), no compiler warnings; `bluetoothd`
+e330349e97e9e2ae, `btctl` unchanged (7a90726ef47684db). Tests:
+`classic_test:hid_down` now expects ENGINE_UNPLUGGED after an unplug from
+the device, with a GET pending (ENOTCONN, only the GET on Control, no
+HANDSHAKE), and SUSPEND from the device ignored; new
+`classic_test:unplug`: with a Virtual Cable, the device closing
+Interrupt, not closing (nothing at 1999 ms, closed at 2000 ms), the link
+going, the engine freed (no event), and without one, nothing sent;
+`daemon_test:classic_connect_wiring` expects `classic_unplug()` from
+`forget`; new `daemon_test:classic_unplugged`: kept while being paired,
+then forgotten (file, key, record, the removed event; no unplug or
+disconnect of ours), a second unplug ignored, `forget` afterwards
+ENOENT. On this system an AF_UNIX SOCK_SEQPACKET socket pair returned
+the GET (2 octets) and the unplug (1 octet) together in one 3-octet
+`recv()`, so the test reads them by length. `kyua test` 402 of 403
+(`sandbox_test:drop` skipped, root); the same built with K161's flags,
+`MAKEOBJDIRPREFIX` `obj/san`, every compile with them: 402 of 403, no
+AddressSanitizer or UndefinedBehaviorSanitizer report. Only compiled and
+unit-tested; the laptop check of D478 is still to come.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

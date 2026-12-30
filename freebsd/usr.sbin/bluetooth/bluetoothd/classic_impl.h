@@ -76,8 +76,9 @@
  * then up (K_UP), the sdp channel closed.
  */
 /* K_CTL_IN: the device opened Control, its Interrupt awaited (G7c) */
+/* K_UNPLUG: VIRTUAL_CABLE_UNPLUG sent, the device's close awaited (G7d) */
 enum kstate { K_FREE, K_OPENING, K_HID, K_PNP, K_SECURE, K_CONTROL,
-    K_INTERRUPT, K_CTL_IN, K_UP };
+    K_INTERRUPT, K_CTL_IN, K_UP, K_UNPLUG };
 
 struct cconn {
 	enum kstate		 state;
@@ -90,6 +91,7 @@ struct cconn {
 	bool			 reread;	/* read again once up (4c) */
 	int			 sstep;		/* once up: 1 HID, 2 PnP asked */
 	bool			 incoming;	/* the device connected (G7c) */
+	bool			 cabled;	/* HIDVirtualCable TRUE, once up */
 	bool			 sdp_opening;	/* once up, for reading again */
 	/* One GET_REPORT or SET_REPORT at a time (HIDP 3.2.1) */
 	bool			 asking;
@@ -120,6 +122,7 @@ struct crecord {
 	uint32_t		 dev;		/* 0: free */
 	uint8_t			 addr[6];	/* LSB first; 0 if not given */
 	bool			 reconnects;	/* HIDReconnectInitiate TRUE */
+	bool			 cabled;	/* HIDVirtualCable TRUE */
 	uint64_t		 used;		/* for replacing the oldest */
 	bool			 verified;	/* read over SDP in this run */
 	uint8_t			 saved[SDP_SAVED_MAX];

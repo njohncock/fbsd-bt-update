@@ -2576,6 +2576,144 @@ ATF_TC_BODY(reread, tc)
 	l2_close();
 }
 
+/*
+ * As held_up(), from a record that says HIDVirtualCable TRUE (G7d); the
+ * reading again asked, not answered.
+ */
+static struct classic *
+cabled_up(uint32_t req, uint32_t dev)
+{
+	uint8_t saved[SDP_SAVED_MAX];
+	struct classic *c = conn_start();
+	struct sdp_hid h;
+	struct de d;
+	size_t len;
+	uint16_t tid;
+
+	ds_hid_lists(&d);
+	ATF_REQUIRE_EQ(sdp_read_hid(d.b, d.n, &h), 0);
+	h.virtual_cable = 1;
+	len = sdp_hid_save(&h, saved, sizeof(saved));
+	ATF_REQUIRE_EQ(classic_sdp_set(c, dev, NULL, saved, len, NULL), 0);
+	secure_link(c, 0);
+	ATF_REQUIRE_EQ(classic_connect(c, req, dev, ds_addr), 0);
+	run2(c);
+	run2(c);
+	dev_ev(ENGINE_CONNECTED, dev, 0);
+	done_ev(req, 0);
+	no_more_events();
+	ATF_REQUIRE_EQ(sdp_req(&tid), 0x1124);
+	return (c);
+}
+
+/*
+ * classic_unplug() (G7d): with a Virtual Cable, a pending question and
+ * the reading again dropped, VIRTUAL_CABLE_UNPLUG sent on Control, the
+ * request done at once; reports ignored; the device closing Interrupt,
+ * or 2 s, ends it (both closed, ENGINE_DISCONNECTED); a disconnect
+ * meanwhile changes nothing; the link going ends it too.  Without one,
+ * as classic_disconnect(): nothing sent.
+ */
+ATF_TC_WITHOUT_HEAD(unplug);
+ATF_TC_BODY(unplug, tc)
+{
+	struct classic *c;
+	uint8_t b[16];
+
+	/* The device closes Interrupt */
+	c = cabled_up(7, 3);
+	ATF_CHECK_EQ(classic_hid_get(c, 10, 3, 3, 5), 0);
+	run2(c);
+	ATF_CHECK_EQ(classic_unplug(c, 9, 3), 0);
+	run2(c);
+	done_ev(10, ENOTCONN);
+	sdp_ev(3, ECANCELED);
+	done_ev(9, 0);
+	no_more_events();
+	ATF_CHECK_EQ(recv(FAR_SDP, b, sizeof(b), 0), 0);	/* closed */
+	/* Read by length: a local SOCK_SEQPACKET may join the two (K479) */
+	ATF_CHECK_EQ(recv(FAR_CTL, b, 2, 0), 2);	/* the GET */
+	ATF_CHECK(b[0] == 0x43 && b[1] == 5);
+	ATF_REQUIRE_EQ(recv(FAR_CTL, b, sizeof(b), 0), 1);
+	ATF_CHECK_EQ(b[0], 0x15);		/* HID_CONTROL, unplug */
+	from_dev(c, FAR_INT, "\xa1\x01\x02", 3);	/* ignored */
+	from_dev(c, FAR_CTL, "\x00", 1);
+	no_more_events();
+	ATF_CHECK_EQ(classic_hid_send(c, 8, 3, (const uint8_t *)"\x01", 1),
+	    0);
+	run2(c);
+	done_ev(8, ENOTCONN);
+	ATF_CHECK_EQ(classic_disconnect(c, 11, 3), 0);
+	run2(c);
+	done_ev(11, 0);
+	no_more_events();
+	close(FAR_INT);
+	FAR_INT = -1;
+	run2(c);
+	dev_ev(ENGINE_DISCONNECTED, 3, 0);
+	no_more_events();
+	ATF_CHECK_EQ(recv(FAR_CTL, b, sizeof(b), 0), 0);	/* closed */
+	classic_free(c);
+	l2_close();
+
+	/* It does not close: 2 s */
+	c = cabled_up(7, 3);
+	ATF_CHECK_EQ(classic_unplug(c, 9, 3), 0);
+	run2(c);
+	sdp_ev(3, ECANCELED);
+	done_ev(9, 0);
+	now_ms += 1999;
+	run2(c);
+	no_more_events();
+	now_ms += 1;
+	run2(c);
+	dev_ev(ENGINE_DISCONNECTED, 3, 0);
+	no_more_events();
+	ATF_CHECK_EQ(recv(FAR_CTL, b, sizeof(b), 0), 1);	/* unplug */
+	ATF_CHECK_EQ(recv(FAR_CTL, b, sizeof(b), 0), 0);
+	ATF_CHECK_EQ(recv(FAR_INT, b, sizeof(b), 0), 0);
+	classic_free(c);
+	l2_close();
+
+	/* The link goes meanwhile */
+	c = cabled_up(7, 3);
+	ATF_CHECK_EQ(classic_unplug(c, 9, 3), 0);
+	run2(c);
+	sdp_ev(3, ECANCELED);
+	done_ev(9, 0);
+	disconn_ev(c);
+	dev_ev(ENGINE_DISCONNECTED, 3, 0);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+
+	/* Freed meanwhile: no event */
+	c = cabled_up(7, 3);
+	ATF_CHECK_EQ(classic_unplug(c, 9, 3), 0);
+	run2(c);
+	sdp_ev(3, ECANCELED);
+	done_ev(9, 0);
+	classic_free(c);
+	no_more_events();
+	l2_close();
+
+	/* Without a Virtual Cable: a disconnect, nothing sent */
+	c = hid_up(7, 3);
+	ATF_CHECK_EQ(classic_unplug(c, 9, 3), 0);
+	run2(c);
+	dev_ev(ENGINE_DISCONNECTED, 3, 0);
+	done_ev(9, 0);
+	no_more_events();
+	ATF_CHECK_EQ(recv(FAR_CTL, b, sizeof(b), 0), 0);
+	ATF_CHECK_EQ(recv(FAR_INT, b, sizeof(b), 0), 0);
+	ATF_CHECK_EQ(classic_unplug(c, 9, 3), 0);
+	run2(c);
+	done_ev(9, ENOTCONN);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+}
+
 /* What classic_connect() refuses, and how. */
 ATF_TC_WITHOUT_HEAD(connect_refused);
 ATF_TC_BODY(connect_refused, tc)
@@ -3054,12 +3192,32 @@ ATF_TC_BODY(hid_down, tc)
 	classic_free(c);
 	l2_close();
 
+	/*
+	 * VIRTUAL_CABLE_UNPLUG (G7d): a question pending dropped, no
+	 * HANDSHAKE, both channels closed, then ENGINE_UNPLUGGED.
+	 */
 	c = hid_up(7, 3);
-	from_dev(c, FAR_CTL, "\x15", 1);	/* VIRTUAL_CABLE_UNPLUG */
+	ATF_CHECK_EQ(classic_hid_get(c, 10, 3, 3, 5), 0);
+	run2(c);
+	from_dev(c, FAR_CTL, "\x15", 1);
+	done_ev(10, ENOTCONN);
 	dev_ev(ENGINE_DISCONNECTED, 3, 0);
+	dev_ev(ENGINE_UNPLUGGED, 3, 0);
 	no_more_events();
 	ATF_CHECK_EQ(recv(FAR_INT, b, sizeof(b), 0), 0);
+	ATF_CHECK_EQ(recv(FAR_CTL, b, sizeof(b), 0), 2);	/* the GET only */
 	ATF_CHECK_EQ(recv(FAR_CTL, b, sizeof(b), 0), 0);
+	classic_free(c);
+	l2_close();
+
+	/* Another HID_CONTROL from the device is ignored (3.1.2.2.3) */
+	c = hid_up(7, 3);
+	from_dev(c, FAR_CTL, "\x13", 1);	/* SUSPEND */
+	no_more_events();
+	ATF_CHECK_EQ(classic_hid_send(c, 8, 3, (const uint8_t *)"\x01", 1),
+	    0);
+	run2(c);
+	done_ev(8, 0);
 	classic_free(c);
 	l2_close();
 
@@ -3423,6 +3581,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, hid_reports);
 	ATF_TP_ADD_TC(tp, hid_get_set);
 	ATF_TP_ADD_TC(tp, hid_down);
+	ATF_TP_ADD_TC(tp, unplug);
 	ATF_TP_ADD_TC(tp, sdp_records);
 	ATF_TP_ADD_TC(tp, pin_ok);
 	ATF_TP_ADD_TC(tp, pin_failed);

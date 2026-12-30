@@ -27,7 +27,7 @@
 .\" Task F7 (D204): docs/settings.md, followed word for word where it
 .\" says the same thing.
 .\"
-.Dd December 28, 2026
+.Dd December 30, 2026
 .Dt BTCTL 1
 .Os
 .Sh NAME
@@ -175,6 +175,9 @@ Without
 asks for the PIN when the device wants one; an empty answer refuses.
 .It Cm forget Ar device
 Removes the device's keys, its record and its input device.
+A connected Classic device that keeps a virtual cable to one computer
+is told to forget this one too.
+A device that says so itself is forgotten in the same way.
 To pair a known device again,
 .Cm forget
 it first, then pair it as above: a device often takes a new address when

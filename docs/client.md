@@ -210,7 +210,12 @@ lists, then apply events.
   device just shows as connected. After a Classic pairing, a peripheral
   (Class of Device major class 0x05) is connected once by `bluetoothd`
   itself. `disconnect` closes its HID channels at once and replies `ok`;
-  there is no reconnect list for Classic yet.
+  there is no reconnect list for Classic yet. `forget` of a connected
+  device whose record says it has a Virtual Cable (HIDVirtualCable true)
+  first sends it VIRTUAL_CABLE_UNPLUG, so that it forgets us too, and
+  closes the channels once it does or after 2 seconds (task G7d). A
+  device that sends VIRTUAL_CABLE_UNPLUG itself is forgotten as if
+  `forget` had been given: clients see it removed.
 - **`alias`** is cleaned as names are (section 4) before it is saved, and an
   empty one removes it. Devices then carry it beside their own `name`.
   `reconnect` takes effect at once, and turning it off leaves an open link

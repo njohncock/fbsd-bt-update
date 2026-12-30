@@ -626,25 +626,18 @@ daemon_disconnect(struct daemon *d, uint32_t req,
 	return (0);
 }
 
+/*
+ * A known device forgotten: by a client, or (unplugged) because it sent
+ * VIRTUAL_CABLE_UNPLUG and its channels are closed already (G7d, HIDP
+ * 3.1.2.2.3).  v is freed.  0, or errno if the store kept it.
+ */
 int
-daemon_forget(struct daemon *d, uint32_t req,
-    const uint8_t id[DAEMON_ID_SIZE])
+forget_dev(struct daemon *d, struct dev *v, bool unplugged)
 {
 	struct ereq *r;
-	struct dev *v;
 
-	if ((v = by_id(d, id)) == NULL || !v->known) {
-		daemon_reply(d, req, ENOENT);
-		return (0);
-	}
-	if (d->p.active && d->p.num == v->num) {
-		daemon_reply(d, req, EBUSY);
-		return (0);
-	}
-	if (device_store_forget(d->dirfd, v->rec.id) != 0) {
-		daemon_reply(d, req, errno);
-		return (0);
-	}
+	if (device_store_forget(d->dirfd, v->rec.id) != 0)
+		return (errno);
 	hid_remove(d->hid, v->num);
 	if (d->le != NULL)
 		(void)le_cache_set(d->le, v->num, NULL, 0);
@@ -653,10 +646,13 @@ daemon_forget(struct daemon *d, uint32_t req,
 		if (d->classic != NULL) {	/* G7b part 4c */
 			(void)classic_sdp_set(d->classic, v->num, NULL, NULL, 0,
 			    NULL);
-			if ((r = ereq_new(d, E_DISCONNECT)) == NULL)
+			/* Unplugged from us too, if it has a Virtual Cable */
+			if (unplugged)
+				;
+			else if ((r = ereq_new(d, E_DISCONNECT)) == NULL)
 				log_msg(LOG_ERR, "link not let go: too many "
 				    "requests");
-			else if (classic_disconnect(d->classic, r->num,
+			else if (classic_unplug(d->classic, r->num,
 			    v->num) != 0)
 				r->used = false;
 		}
@@ -670,7 +666,24 @@ daemon_forget(struct daemon *d, uint32_t req,
 	dev_free(v);
 	reconnect(d);
 	classic_keys_now(d);		/* its link key no longer answered */
-	daemon_reply(d, req, 0);
+	return (0);
+}
+
+int
+daemon_forget(struct daemon *d, uint32_t req,
+    const uint8_t id[DAEMON_ID_SIZE])
+{
+	struct dev *v;
+
+	if ((v = by_id(d, id)) == NULL || !v->known) {
+		daemon_reply(d, req, ENOENT);
+		return (0);
+	}
+	if (d->p.active && d->p.num == v->num) {
+		daemon_reply(d, req, EBUSY);
+		return (0);
+	}
+	daemon_reply(d, req, forget_dev(d, v, false));
 	return (0);
 }
 

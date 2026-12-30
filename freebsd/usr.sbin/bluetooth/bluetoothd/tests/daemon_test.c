@@ -4253,14 +4253,86 @@ ATF_TC_BODY(classic_connect_wiring, tc)
 	ev_done(fake.classic_disconnect_req, ENOTCONN);
 	run();
 	iE = nE;
-	/* btctl forget: the record dropped, the link ended */
+	/* btctl forget: the record dropped, the link ended (G7d: unplugged) */
 	ATF_CHECK_EQ(0, daemon_forget(D, 45, id));
 	run();
 	reply_among(45, 0);
-	ATF_CHECK_EQ(2, fake.nclassic_disconnect);
+	ATF_CHECK_EQ(1, fake.nclassic_disconnect);
+	ATF_REQUIRE_EQ(1, fake.nclassic_unplug);
+	ATF_CHECK_EQ(n, fake.classic_unplug_dev);
 	ATF_REQUIRE(fake.nclassic_sdp_set > 0);
 	ATF_CHECK_EQ(n, fake.classic_sdp_set_dev);
 	ATF_CHECK_EQ(0, fake.classic_sdp_set_len);
+	stop();
+}
+
+/*
+ * Task G7d: a Classic device that sent VIRTUAL_CABLE_UNPLUG is forgotten
+ * as btctl forget does (its file, record, key; clients told), without
+ * an unplug or disconnect of ours; a second ENGINE_UNPLUGGED, or one for
+ * a device being paired, changes nothing.
+ */
+ATF_TC_WITHOUT_HEAD(classic_unplugged);
+ATF_TC_BODY(classic_unplugged, tc)
+{
+	const struct daemon_event *e;
+	char name[DEVICE_STORE_NAME_SIZE];
+	uint8_t id[DAEMON_ID_SIZE];
+	uint32_t n;
+	int sdp_sets;
+
+	found_class = 0x002508;
+	classic_found(0x55, id);
+	found_class = 0x240404;
+	classic_paired(30, id);
+	n = fake.classic_connect_dev;
+	ev_done(fake.classic_connect_req, 0);
+	run();
+	file_of(id, name);
+	ATF_REQUIRE(faccessat(dirfd_, name, F_OK, 0) == 0);
+	ATF_REQUIRE_EQ(1, (int)fake.classic_nkeys);
+	sdp_sets = fake.nclassic_sdp_set;
+	iE = nE;
+	ev(ENGINE_CONNECTED, n);
+	run();
+	iE = nE;
+	/* While pairing it again: kept */
+	ATF_CHECK_EQ(0, daemon_pair(D, 31, id, true, true));
+	ev(ENGINE_DISCONNECTED, n);
+	ev(ENGINE_UNPLUGGED, n);
+	run();
+	ATF_CHECK(faccessat(dirfd_, name, F_OK, 0) == 0);
+	ev_done(fake.classic_pair_req, ECANCELED);
+	run();
+	iE = nE;
+	/* Unplugged: forgotten */
+	ev(ENGINE_CONNECTED, n);
+	run();
+	iE = nE;
+	ev(ENGINE_DISCONNECTED, n);
+	ev(ENGINE_UNPLUGGED, n);
+	run();
+	while (iE < nE && !(E[iE].kind == DAEMON_DEVICE && E[iE].removed))
+		iE++;
+	if ((e = next(DAEMON_DEVICE)) != NULL) {
+		ATF_CHECK(e->removed);
+		ATF_CHECK(memcmp(e->device.id, id, sizeof(id)) == 0);
+	}
+	iE = nE;
+	ATF_CHECK(faccessat(dirfd_, name, F_OK, 0) != 0);
+	ATF_CHECK_EQ(0, (int)fake.classic_nkeys);
+	ATF_CHECK_EQ(sdp_sets + 1, fake.nclassic_sdp_set);
+	ATF_CHECK_EQ(n, fake.classic_sdp_set_dev);
+	ATF_CHECK_EQ(0, fake.classic_sdp_set_len);
+	ATF_CHECK_EQ(0, fake.nclassic_unplug);
+	ATF_CHECK_EQ(0, fake.nclassic_disconnect);
+	/* Again: nothing */
+	ev(ENGINE_UNPLUGGED, n);
+	run();
+	no_more();
+	ATF_CHECK_EQ(0, daemon_forget(D, 32, id));
+	run();
+	check_reply(32, ENOENT);
 	stop();
 }
 
@@ -4692,6 +4764,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, classic_sdp);
 	ATF_TP_ADD_TC(tp, classic_hid);
 	ATF_TP_ADD_TC(tp, classic_connect_wiring);
+	ATF_TP_ADD_TC(tp, classic_unplugged);
 	ATF_TP_ADD_TC(tp, classic_sdp_given);
 	ATF_TP_ADD_TC(tp, irk_passed);
 	ATF_TP_ADD_TC(tp, ready_time);

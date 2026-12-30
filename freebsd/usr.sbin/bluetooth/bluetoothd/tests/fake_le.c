@@ -659,3 +659,14 @@ classic_disconnect(struct classic *c, uint32_t req, uint32_t dev)
 	return (0);
 }
 
+int
+classic_unplug(struct classic *c, uint32_t req, uint32_t dev)
+{
+
+	(void)c;
+	fake.nclassic_unplug++;
+	fake.classic_unplug_req = req;
+	fake.classic_unplug_dev = dev;
+	return (0);
+}
+

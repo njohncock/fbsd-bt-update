@@ -145,6 +145,9 @@ struct fake {
 	uint8_t			classic_connect_addr[6];
 	int			nclassic_disconnect;
 	uint32_t		classic_disconnect_req, classic_disconnect_dev;
+	/* G7d */
+	int			nclassic_unplug;
+	uint32_t		classic_unplug_req, classic_unplug_dev;
 	int			nclassic_sdp_set;
 	uint32_t		classic_sdp_set_dev;
 	size_t			classic_sdp_set_len;

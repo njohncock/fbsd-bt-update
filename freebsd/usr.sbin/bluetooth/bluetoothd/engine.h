@@ -110,6 +110,9 @@ enum engine_event_kind {
 				   classic_sdp_get() */
 	ENGINE_HID_ANSWER,	/* req, dev, report: GET_REPORT's data, before
 				   ENGINE_DONE for req (G7b) */
+	ENGINE_UNPLUGGED,	/* dev: it sent VIRTUAL_CABLE_UNPLUG, after
+				   ENGINE_DISCONNECTED; its bond to be
+				   deleted (G7d, HIDP 3.1.2.2.3) */
 };
 
 /* A PnP Information record (DI 5), from the Classic engine (G7b). */

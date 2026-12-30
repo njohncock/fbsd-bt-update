@@ -193,6 +193,7 @@ void	daemon_found(struct daemon *d, const struct engine_found *f);
 void	scan_ended(struct daemon *d);
 void	expire_found(struct daemon *d);
 void	link_down(struct daemon *d, struct dev *v);
+int	forget_dev(struct daemon *d, struct dev *v, bool unplugged);
 void	connect_done(struct daemon *d, const struct ereq *r, int error);
 void	classic_hid_up(struct daemon *d, struct dev *v);
 int	classic_connect_now(struct daemon *d, uint32_t req, struct dev *v);

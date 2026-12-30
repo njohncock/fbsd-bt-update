@@ -65,6 +65,7 @@
  */
 #define	STEP_MS		30000
 #define	ASK_MS		5000
+#define	UNPLUG_MS	2000	/* for the device to close after our unplug */
 #define	SDP_MTU		672	/* the kernel's default incoming MTU (K456) */
 #define	HIDP_MTU	672	/* HIDP 5.2.3.1; the kernel's default too */
 
@@ -176,8 +177,11 @@ rec_put(struct classic *c, uint32_t dev, const uint8_t *addr,
 		memcpy(r->addr, addr, 6);
 	else if (r->dev != dev)
 		memset(r->addr, 0, 6);
-	r->reconnects = sdp_hid_restore(saved, len, &h) == 0 &&
-	    h.reconnect_initiate > 0;
+	r->reconnects = r->cabled = false;
+	if (sdp_hid_restore(saved, len, &h) == 0) {
+		r->reconnects = h.reconnect_initiate > 0;
+		r->cabled = h.virtual_cable > 0;
+	}
 	r->dev = dev;
 	r->verified = verified;
 	r->used = NOW();
@@ -284,7 +288,7 @@ static void
 end(struct classic *c, struct cconn *k, int error)
 {
 
-	if (k->state == K_UP)
+	if (k->state == K_UP || k->state == K_UNPLUG)
 		down(c, k);
 	else
 		fail(c, k, error);
@@ -378,9 +382,11 @@ reread_start(struct classic *c, struct cconn *k)
 static void
 go_up(struct classic *c, struct cconn *k)
 {
+	const struct crecord *r = rec_find(c, k->dev);
 	int error;
 
 	k->state = K_UP;
+	k->cabled = r != NULL && r->cabled;
 	queue_dev(c, ENGINE_CONNECTED, k->dev, 0);
 	if (k->req != 0)
 		classic_done(c, k->req, 0);
@@ -627,10 +633,18 @@ control_input(struct classic *c, struct cconn *k, const uint8_t *b, size_t n)
 	int error;
 
 	if (type == HIDP_HID_CONTROL && param == HIDP_UNPLUG) {
-		/* Its bond is G7d's; here the channels are closed (4.5). */
+		uint32_t dev = k->dev;
+
+		/*
+		 * No HANDSHAKE; Interrupt, then Control closed, a pending
+		 * question dropped; the daemon deletes the bond (HIDP
+		 * 3.1.2.2.3, 4.5.2).  The kernel ends the link once its
+		 * last channel has gone (K477).
+		 */
 		log_msg(LOG_NOTICE, "classic: device %u unplugged itself",
-		    k->dev);
+		    dev);
 		down(c, k);
+		queue_dev(c, ENGINE_UNPLUGGED, dev, 0);
 		return;
 	}
 	if (!k->asking)
@@ -733,7 +747,10 @@ cconn_timer(struct classic *c)
 		k = &c->conns[i];
 		if (k->state == K_FREE)
 			continue;
-		if (k->state == K_UP) {
+		if (k->state == K_UNPLUG) {
+			if (now >= k->deadline)
+				down(c, k);	/* it did not close: we do */
+		} else if (k->state == K_UP) {
 			if (k->asking && now >= k->ask_deadline)
 				ask_end(c, k, ETIMEDOUT);
 			if (k->sdp_opening && now >= k->deadline)
@@ -832,7 +849,7 @@ cconn_cancel_all(struct classic *c)
 
 	for (i = 0; i < CONNS_MAX; i++) {
 		k = &c->conns[i];
-		if (k->state == K_UP) {
+		if (k->state == K_UP || k->state == K_UNPLUG) {
 			ask_end(c, k, ECANCELED);
 			sdp_end(c, k, ECANCELED);
 			release(k);
@@ -947,10 +964,43 @@ classic_disconnect(struct classic *c, uint32_t req, uint32_t dev)
 		classic_done(c, req, ENOTCONN);
 		return (0);
 	}
-	if (k->state == K_UP)
+	if (k->state == K_UNPLUG)
+		;			/* already ending */
+	else if (k->state == K_UP)
 		down(c, k);
 	else
 		fail(c, k, ECANCELED);
+	classic_done(c, req, 0);
+	return (0);
+}
+
+int
+classic_unplug(struct classic *c, uint32_t req, uint32_t dev)
+{
+	struct cconn *k;
+	int error;
+
+	if ((k = by_dev(c, dev)) == NULL || k->state != K_UP ||
+	    !k->cabled)
+		return (classic_disconnect(c, req, dev));
+	/*
+	 * HIDP 3.1.2.2.3: the recipient closes Interrupt, then Control.
+	 * A pending question and a reading again are dropped; anything
+	 * the device sends meanwhile is ignored.
+	 */
+	ask_end(c, k, ENOTCONN);
+	if (k->reading || k->sdp_opening || k->sdp >= 0)
+		reread_end(c, k, ECANCELED);
+	if ((error = hidp_send(k->ctl, HIDP_HID_CONTROL << 4 | HIDP_UNPLUG,
+	    NULL, 0)) != 0) {
+		log_msg(LOG_NOTICE, "classic: device %u: unplug not sent: %s",
+		    k->dev, strerror(error));
+		down(c, k);
+	} else {
+		log_msg(LOG_INFO, "classic: device %u unplugged", k->dev);
+		k->state = K_UNPLUG;
+		k->deadline = NOW() + UNPLUG_MS;
+	}
 	classic_done(c, req, 0);
 	return (0);
 }
@@ -1102,7 +1152,7 @@ take(struct classic *c, struct crecord *r, bool control, int fd)
 		    k->state != K_SECURE)) {
 			log_msg(LOG_NOTICE, "classic: device %u opened HID "
 			    "Control while %s: closed", r->dev,
-			    k->state == K_UP ? "connected" : "connecting");
+			    k->state >= K_UP ? "connected" : "connecting");
 			close(fd);
 			return;
 		}

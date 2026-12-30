@@ -176,7 +176,9 @@ paired again.
 
 - **`forget`** deletes all its files, then removes the device from the adapter's
   list, closes its input device and lets go of its link, if it has one
-  (K148). It succeeds even if the device is absent.
+  (K148). It succeeds even if the device is absent. A Classic HID device
+  with a Virtual Cable is sent VIRTUAL_CABLE_UNPLUG first; one that sends
+  it is forgotten the same way (G7d, HIDP 3.1.2.2.3).
 - **Pairing again** keeps the ID and settings and replaces the keys.
 - **Import** from `hcsecd` writes ordinary device files. The old files are only
   read. Phase 3, or earlier as a separate tool for `fbsd-ble`'s LE keys.

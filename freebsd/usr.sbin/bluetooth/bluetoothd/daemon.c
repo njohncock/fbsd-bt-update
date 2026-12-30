@@ -605,6 +605,25 @@ handle(struct daemon *d, const struct engine_event *ev)
 	case ENGINE_DISCONNECTED:
 		link_down(d, v);
 		break;
+	case ENGINE_UNPLUGGED: {
+		int error;
+
+		/* HIDP 3.1.2.2.3: its bond deleted, as a forget does */
+		if (!v->known)
+			break;
+		if (d->p.active && d->p.num == v->num) {
+			log_msg(LOG_NOTICE, "a device unplugged itself while "
+			    "being paired: kept");
+			break;
+		}
+		if ((error = forget_dev(d, v, true)) != 0)
+			log_msg(LOG_ERR, "a device unplugged itself, and was "
+			    "not forgotten: %s", strerror(error));
+		else
+			log_msg(LOG_NOTICE, "a device unplugged itself: "
+			    "forgotten");
+		break;
+	}
 	case ENGINE_BATTERY:
 		/* Task F6a, D167: only while connected, told on change */
 		if (!v->connected || ev->code > 100 ||
