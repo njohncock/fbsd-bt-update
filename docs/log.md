@@ -6773,7 +6773,7 @@ run before, failed at that checkout until then; with all clones hidden
 those sparse copies (whose size did not change) and with the full
 clones. The kernel test of the new `ng_ubt` is K429.
 
-#### K429. Kernel test: ng_ubt with main's length check (2026-12-30, Planned)
+#### K429. Kernel test: ng_ubt with main's length check (2026-12-30, Tested on the laptop)
 On `kernel.btupdate` (`15.1-RELEASE-p8`, `3eb35a58c777`), each root step
 asked first: (1) `tools/install-bth.sh -u`, replacing only
 `/boot/kernel.btupdate/ng_ubt.ko` (`f2d8852b7c7598a2`, kept in
@@ -6783,6 +6783,22 @@ through `ubt_intel_get_img_type()`), `bth` starts by itself, and the
 mouse and keyboard work. Way back: the stock kernel (Bluetooth missing,
 testing.md), then `cp /var/backups/bth/ng_ubt.ko /boot/kernel.btupdate/`
 and `kldxref`.
+
+**Result: passed.** Steps 1 and 2 were done before the check:
+`/boot/kernel.btupdate/ng_ubt.ko` is `fa1505465c813b14` (written
+16:14:08, `linker.hints` 16:14:09), and the laptop booted
+`kernel.btupdate` at 16:15:06, after it; `kldstat` shows `ng_ubt.ko`
+loaded from that file. Step 3, read as an ordinary user:
+`ubt0` (`0x8087:0x0026`) attached at 16:15:35 with no `ubt` errors in
+`dmesg` or `/var/log/messages`; `net.bluetooth.hci.btupdate` = 1;
+`bluetoothd` running under `daemon(8)` from 16:15:35 with its Casper
+service, so `bth` started by itself; `btctl devices` showed the KM BT5.0
+and the K580 paired and connected, and `bthid0` and `bthid1` attached
+`hms1`, `hkbd2` and `hkbd3`. The owner confirmed that both the mouse and
+the keyboard work. **Limit:** this was most likely a warm restart, so
+the adapter may have kept its firmware (K244) and the AX201 path
+through `ubt_intel_get_img_type()` may not have been fully exercised;
+a start from power off is unchecked.
 
 ## Decisions
 
