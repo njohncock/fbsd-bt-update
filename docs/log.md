@@ -7695,7 +7695,14 @@ set its format, as players do. Also seen: once a name is in
 place of the address. Two kernel messages about the headset's link,
 "role_change: … ACL connection does not exist" and "unexpected
 LP_DisconnectInd … con_handle=256", came around the connection; not
-looked into.
+looked into. The owner's desktop mixer (PulseAudio) did not list the
+headset: its `module-oss` was loaded for `/dev/dsp0` and `/dev/dsp1`
+only, while `/dev/sndstat` listed `dsp.bt` under "Installed devices from
+userspace". As the owner, `pactl load-module module-oss
+device=/dev/dsp.bt sink_name=bt_headset playback=1 record=0` added the
+output `bt_headset` (s16le, 2 channels, 48 kHz); settings.md now says so.
+A generated 30 s tune, its format set, played smoothly, as the owner
+heard.
 
 ## Decisions
 

@@ -303,7 +303,23 @@ virtual_oss -B -C 2 -c 2 -r 48000 -b 16 -s 4ms -R /dev/null \
 This makes `/dev/dsp.bt`, open to every user. Play to it, for example
 `mpg123 -a /dev/dsp.bt song.mp3`. `bluetoothd` gives the speaker its link
 key and encrypts the link, which the speaker requires (K293). Stop it with
-`kill $(cat /var/run/virtual_oss.bt.pid)`.
+`kill $(cat /var/run/virtual_oss.bt.pid)`. A program playing to
+`/dev/dsp.bt` should set its sample format, as players do: sound written
+without one may play far too fast (K494).
+
+**With PulseAudio,** the device does not appear in the desktop's mixer by
+itself: PulseAudio sets up its OSS devices when it starts, and
+`/dev/dsp.bt` is made later (K494). Add it as your own user, no root:
+
+```sh
+pactl load-module module-oss device=/dev/dsp.bt sink_name=bt_headset \
+    playback=1 record=0
+```
+
+It then shows as the output `bt_headset`. It lasts until PulseAudio
+restarts or you log out; `pactl unload-module N`, with the number the
+first command printed, removes it. When `virtual_oss` is stopped or
+started again for another device, load it again.
 
 ## Starting at boot
 
