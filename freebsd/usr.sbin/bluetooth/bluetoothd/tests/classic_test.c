@@ -2861,6 +2861,58 @@ ATF_TC_BODY(pair_then_connect_scan, tc)
 	l2_close();
 }
 
+/*
+ * K485: the scan going on after a pairing, its Inquiry sent but its
+ * status not back, when the connection after pairing comes: no page
+ * until the inquiry, once started, is cancelled; likewise a pairing;
+ * and a scan turned off then is cancelled once started.
+ */
+ATF_TC_WITHOUT_HEAD(connect_inquiry_pending);
+ATF_TC_BODY(connect_inquiry_pending, tc)
+{
+	struct classic *c = conn_start();
+
+	scan_on(c, 2);
+	ATF_CHECK_EQ(classic_pair(c, 5, PDEV, spk, true), 0);
+	ATF_CHECK_EQ(cmd(OP_CANCEL, NULL), 0);
+	complete(c, OP_CANCEL, 0);
+	ATF_REQUIRE_EQ(cmd(OP_CONNECT, NULL), 13);
+	status_ev(c, OP_CONNECT, 0);
+	conn_ev(c, 0x04, spk);
+	done_ev(5, ENOTCONN);
+	ATF_REQUIRE_EQ(cmd(OP_INQUIRY, NULL), 5);	/* no status yet */
+	ATF_CHECK_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	no_command();
+	ATF_CHECK_EQ(l2.n, 0);
+	status_ev(c, OP_INQUIRY, 0);		/* started: cancelled */
+	ATF_CHECK_EQ(cmd(OP_CANCEL, NULL), 0);
+	ATF_CHECK_EQ(l2.n, 0);
+	complete(c, OP_CANCEL, 0);
+	ATF_CHECK_EQ(l2.n, 1);			/* paged now */
+	ATF_REQUIRE_EQ(cmd(OP_INQUIRY, NULL), 5);
+	/* A pairing while this one is pending waits too */
+	ATF_CHECK_EQ(classic_pair(c, 6, PDEV, tv, true), 0);
+	no_command();
+	status_ev(c, OP_INQUIRY, 0);
+	ATF_CHECK_EQ(cmd(OP_CANCEL, NULL), 0);
+	complete(c, OP_CANCEL, 0);
+	ATF_REQUIRE_EQ(cmd(OP_CONNECT, NULL), 13);
+	status_ev(c, OP_CONNECT, 0);
+	conn_ev(c, 0x04, tv);
+	done_ev(6, ENOTCONN);
+	/* The scan turned off while its Inquiry is pending */
+	ATF_REQUIRE_EQ(cmd(OP_INQUIRY, NULL), 5);
+	ATF_CHECK_EQ(classic_scan(c, 9, false), 0);
+	status_ev(c, OP_INQUIRY, 0);
+	done_ev(9, 0);
+	ATF_CHECK_EQ(cmd(OP_CANCEL, NULL), 0);
+	complete(c, OP_CANCEL, 0);
+	no_command();
+	no_more_events();
+	classic_free(c);
+	l2_close();
+}
+
 /* What classic_connect() refuses, and how. */
 ATF_TC_WITHOUT_HEAD(connect_refused);
 ATF_TC_BODY(connect_refused, tc)
@@ -3732,6 +3784,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, connect_scan_fail);
 	ATF_TP_ADD_TC(tp, connect_names_wait);
 	ATF_TP_ADD_TC(tp, pair_then_connect_scan);
+	ATF_TP_ADD_TC(tp, connect_inquiry_pending);
 	ATF_TP_ADD_TC(tp, unplug);
 	ATF_TP_ADD_TC(tp, sdp_records);
 	ATF_TP_ADD_TC(tp, pin_ok);

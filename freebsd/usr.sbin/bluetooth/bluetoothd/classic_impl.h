@@ -172,6 +172,8 @@ struct classic {
 
 	bool			 want;		/* scanning asked for */
 	bool			 inquiring;	/* Inquiry under way */
+	bool			 inq_pending;	/* Inquiry sent, its status not
+						   back yet (K485) */
 	bool			 scan_busy;
 	uint32_t		 scan_req;
 

@@ -149,6 +149,7 @@ static void	secure(struct classic *, uint16_t);
 static void	sec_drop(struct classic *, uint16_t);
 static void	name_next(struct classic *);
 static void	pair_go(struct classic *);
+static void	cancelled(void *, int, uint8_t, const uint8_t *, size_t);
 
 /* --- Events for the daemon, delivered from classic_run() --- */
 
@@ -537,7 +538,7 @@ static void
 radio_free(struct classic *c)
 {
 
-	if (c->inquiring || c->naming)
+	if (c->inquiring || c->naming || c->inq_pending)
 		return;
 	if (c->ps == P_WAIT)
 		pair_go(c);
@@ -554,6 +555,7 @@ inquiry_started(void *arg, int error, uint8_t status, const uint8_t *ret,
 	(void)len;
 	if (c->freeing)
 		return;
+	c->inq_pending = false;
 	if (error == 0 && status != 0)
 		error = EIO;
 	c->inquiring = error == 0;
@@ -564,6 +566,19 @@ inquiry_started(void *arg, int error, uint8_t status, const uint8_t *ret,
 	}
 	if (c->scan_busy)
 		scan_end(c, error);
+	/*
+	 * Started after a pairing or a connection began to wait, or the
+	 * scan was turned off meanwhile (K485): cancelled now.
+	 */
+	if (c->inquiring && (paused(c) || !c->want)) {
+		if (hci_cmd(c->hci, OP_INQUIRY_CANCEL, NULL, 0, cancelled,
+		    c) != 0) {
+			c->inquiring = false;
+			if (paused(c))
+				radio_free(c);
+		}
+	} else if (!c->inquiring && paused(c))
+		radio_free(c);
 }
 
 static void
@@ -587,7 +602,8 @@ inquire(struct classic *c)
 		c->want = false;
 		if (c->scan_busy)
 			scan_end(c, error);
-	}
+	} else
+		c->inq_pending = true;
 }
 
 static void
@@ -748,7 +764,7 @@ pair_end(struct classic *c, int error)
 	c->keyed = false;
 	c->perror = 0;
 	done(c, req, error);
-	if (c->want && !c->inquiring && !c->naming)
+	if (c->want && !c->inquiring && !c->naming && !c->inq_pending)
 		inquire(c);		/* the scan goes on */
 }
 
@@ -823,7 +839,7 @@ pair_go(struct classic *c)
 	size_t i;
 	int error;
 
-	if (c->ps != P_WAIT || c->inquiring || c->naming)
+	if (c->ps != P_WAIT || c->inquiring || c->naming || c->inq_pending)
 		return;
 	memcpy(p, c->paddr, 6);
 	le16enc(p + 6, PACKET_TYPES);
@@ -1015,7 +1031,7 @@ classic_hold(struct classic *c)
 	    cancelled, c) != 0)
 		c->inquiring = false;
 	rearm(c);
-	return (!c->inquiring && !c->naming);
+	return (!c->inquiring && !c->naming && !c->inq_pending);
 }
 
 void
@@ -1025,7 +1041,7 @@ classic_unhold(struct classic *c)
 	if (c->conn_hold > 0)
 		c->conn_hold--;
 	if (!c->freeing && !paused(c) && c->want && !c->inquiring &&
-	    !c->naming)
+	    !c->naming && !c->inq_pending)
 		inquire(c);		/* the scan goes on */
 }
 
@@ -1680,7 +1696,7 @@ classic_scan(struct classic *c, uint32_t req, bool on)
 	c->scan_req = req;
 	if (on) {
 		c->nasked = 0;
-		if (c->inquiring || c->naming)
+		if (c->inquiring || c->naming || c->inq_pending)
 			scan_end(c, 0);		/* the next one follows */
 		else
 			inquire(c);

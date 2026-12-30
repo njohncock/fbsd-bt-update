@@ -7594,6 +7594,35 @@ skipped, root); the same with K161's flags in `obj/san`: 406 of 407, no
 ASan or UBSan report. Only compiled and unit-tested; the laptop check is
 to come.
 
+#### K485. G7e on the laptop, and the inquiry not yet started (2026-12-30, Tested on the laptop, then simulated)
+On `kernel.btupdate`, each root step asked: `bluetoothd` 6f680e35441e0a60
+(K484) installed with `install-bth.sh -x` (only it changed) and `service
+bth restart`; the K580 back at once, the KM BT5.0 22 s later, once
+woken. (1) `btctl connect` of the UE BOOM 2 (off) while `btctl scan 25`
+ran: "SDP: Host is down", `unreachable`, after 5.12 s, as with no scan
+in K484: paged, not refused; the scan ran to its end. (2) The DualSense
+forgotten (not connected, nothing sent), put in pairing mode, found by a
+40 s scan, `btctl pair … -y` 10 s in, the scan still running: `paired`,
+but again "SDP: Device busy" and "not connected after pairing". Cause,
+read in `classic.c`: `pair_end()` restarts the scan by sending Inquiry,
+and `inquiring` became true only when its Command Status came back; the
+daemon's connection after pairing came in between, found no inquiry,
+held nothing back and paged, and the adapter, by then inquiring,
+refused. A pairing asked at that moment had the same gap. **Fix:**
+`inq_pending`, from the Inquiry sent until its status; `radio_free()`,
+`pair_go()`, `classic_hold()`, `classic_unhold()`, `pair_end()` and a
+scan turned on treat it as an inquiry under way; `inquiry_started()`,
+when the inquiry has started while a pairing or connection waits or the
+scan was turned off meanwhile, cancels it at once, and when it failed
+lets those waiting go on. New `classic_test:connect_inquiry_pending`: a
+connection after pairing while the Inquiry is pending pages only once it
+has started and been cancelled; a pairing likewise; a scan turned off
+then cancelled once started. Built as an ordinary user, no warnings;
+`bluetoothd` 5932445ba3631deb. `kyua test` 407 of 408 (`drop` skipped,
+root); with K161's flags in `obj/san` 407 of 408, no ASan or UBSan
+report. The DualSense is left paired on our side only, to be forgotten
+and paired again with the fix installed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
