@@ -1904,8 +1904,9 @@ test_dsense(void)
 
 	ds_report(r, DS_REST, DS_REST, DS_REST, DS_REST, DS_HAT_NONE,
 	    1 << 13, 0, 0);
+	/* Nothing changes for evdev, so no frame comes: write_frame()'s -1 */
 	n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
-	check(n >= 0 && !has_code(ev, n, EV_KEY, BTN_LEFT),
+	check(n == -1 || !has_code(ev, n, EV_KEY, BTN_LEFT),
 	    "dsense: the touchpad press (button 14) sends no key");
 	ds_report(r, DS_REST, DS_REST, DS_REST, DS_REST, DS_HAT_NONE, 0, 0,
 	    0);
@@ -1926,6 +1927,10 @@ test_dsense(void)
 	    !has_code(ev, n, EV_ABS, ABS_RY),
 	    "dsense: R2 (Ry) at 100 is ABS_RZ 100");
 
+	/* The triggers back at rest first, so that only the sticks move */
+	ds_report(r, DS_REST, DS_REST, DS_REST, DS_REST, DS_HAT_NONE, 0, 0,
+	    0);
+	(void)write_frame(fd, evfd, r, sizeof(r), ev, 32);
 	ds_report(r, 255, 0, 250, 10, DS_HAT_NONE, 0, 0, 0);
 	n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
 	check(n > 0 && has_event(ev, n, EV_ABS, ABS_X, 255) &&
