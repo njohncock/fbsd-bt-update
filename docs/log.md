@@ -6671,6 +6671,16 @@ with a stand-in `pkg` that copies the package where `pkg fetch -o` puts
 it: 52 passed, 0 failed; the same case against the old search stops
 with "no package file". `obj/source` put back and the download deleted.
 
+#### K416. F11 laptop steps: install-bth.sh as root, remove-bth.sh -n (2026-12-30, Tested)
+On `kernel.btupdate`, with the owner's agreement, after K415's rebuild
+from `../freebsd-src-15.1`. `doas -n tools/install-bth.sh` reported every
+module (`ng_bluetooth`, `ng_hci`, `ng_l2cap`, `ng_btsocket`, `bthid`),
+the user and groups and every file "already installed", `ng_ubt` "this
+project's, left as it is", ran no `install` or `kldxref`, and exited 0;
+`bluetoothd` kept running (same three processes). `tools/remove-bth.sh -n`
+as an ordinary user stopped, exit 1, "bth is still enabled", as it
+should while `bth_enable` is YES.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
