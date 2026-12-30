@@ -7052,6 +7052,55 @@ forget removes all), and `.sdp` names left alone by a load. `kyua test`
 373 of 374 (`sandbox_test:drop` skipped, root); the same under ASan and
 UBSan, no report. Only compiled and unit-tested.
 
+#### K460. G7b part 4a: the SDP records read on a connection (2026-12-30, Tested, simulated)
+As agreed in the session: `classic_conn.c`, new, makes the Classic
+engine's connections. `classic_connect(c, req, dev, addr)` opens the
+`sdp` channel through the Casper service (K456) from the adapter's
+address, which the daemon now gives with `classic_local()` from
+`le_addr()`; the kernel pages the device and makes the link, and a
+paired device's link is secured by `classic.c` as before (K293). The
+channel's socket is watched in the engine's kqueue (writable: connected,
+checked with `SO_ERROR`; then readable). The HID record (service class
+0x1124: the protocol lists, then attributes 0x0201 to 0x020E) is asked,
+then the PnP Information record (0x1200: 0x0201 to 0x0205), the channel
+closed, `ENGINE_SDP` (dev, error) queued, then `ENGINE_DONE` for the
+request. ENOENT: no usable HID record, and no PnP question. A failed or
+empty PnP question is not a failure: the record is kept without vendor
+numbers. Our own limit of 30 s on the channel's opening; `sdp.c`'s 10 s
+on each request. Refused through `ENGINE_DONE`: ENOTSUP before set-up,
+ENXIO without the adapter's address, EBUSY for a device already being
+connected, ENOSPC past 4 at once; EINVAL for device 0. Freeing the
+engine cancels each (ECANCELED). The engine holds up to 8 records, the
+oldest replaced; `classic_sdp_get()` gives one in `sdp_hid_save()`'s
+form with its PnP values (`struct engine_pnp`, new in engine.h, so
+events stay small), and `classic_sdp_set()` takes a saved one back
+(for part 4c). The daemon, on `ENGINE_SDP` without error for a paired
+device, saves `<id>.sdp` (D456) and, if the vendor numbers were issued
+by USB (source 2), the device file's `hid` line, as for LE. `struct
+classic` moved from `classic.c` to `classic_impl.h`, unchanged but for
+the new fields; `rearm()` and `classic_run()` take in the connections'
+timers and sockets; the connection functions are named `cconn_*`, as
+`le_conn.c` already has a `conn_timeout()`. Nothing calls
+`classic_connect()` yet (part 4c). Built as an ordinary user, no
+compiler warnings. New cases in `classic_test` (the test plays the
+device's SDP server over a socket pair): `connect_sdp` (the DualSense's
+records end to end: the channel to its address from ours, Classic, not
+"encrypted"; HID then PnP; the channel closed; the record and USB-IF
+numbers read back), `connect_refused`, `connect_open_timeout` (not
+before 30 s), `connect_open_fails`, `connect_no_hid`, `connect_no_pnp`
+(empty, and SDP_ERROR_RSP), `connect_sdp_timeout` (not before 10 s),
+`connect_dropped` (ENOTCONN), `connect_damaged` (EPROTO, nothing held),
+`sdp_records` (given back, damaged refused, the oldest replaced past
+8); in `daemon_test`, `classic_sdp` (the address given; an error saves
+nothing; saved with USB's numbers, the rest of the device kept;
+numbers from the SIG not saved; nothing for an unknown device; forget
+deletes the file). The DualSense's descriptor moved to `tests/ds_desc.h`,
+shared by `sdp_test` and `classic_test`. The first run found two
+mistakes in the new tests, not the code (a closed channel read as a
+request; the set-up's own ECANCELED on freeing), both fixed. `kyua
+test` 384 of 385 (`sandbox_test:drop` skipped, root); the same under
+ASan and UBSan, no report. Only compiled and unit-tested.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

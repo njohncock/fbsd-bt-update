@@ -606,6 +606,9 @@ handle(struct daemon *d, const struct engine_event *ev)
 	case ENGINE_CACHE:
 		cache_changed(d, v);
 		break;
+	case ENGINE_SDP:
+		sdp_changed(d, v, ev);
+		break;
 	case ENGINE_GATT_NOTIFY:
 		gatt_notify(d, v, ev);
 		break;

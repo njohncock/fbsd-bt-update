@@ -1,0 +1,201 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+/*
+ * What the parts of the Classic engine share: classic.c (set-up, inquiry,
+ * pairing, securing links) and classic_conn.c (connections to devices,
+ * task G7b).  Not for use outside the engine; classic.h is its interface.
+ */
+
+#ifndef _CLASSIC_IMPL_H_
+#define	_CLASSIC_IMPL_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "classic.h"
+#include "clock.h"
+#include "engine.h"
+#include "evq.h"
+#include "hci.h"
+#include "sdp.h"
+
+#ifdef CLASSIC_TESTING
+#define	L2CAP		classic_l2cap
+#define	SOCKERROR	classic_sockerror
+#else
+#define	L2CAP		priv_l2cap_connect
+#define	SOCKERROR	classic_sys_sockerror
+#endif
+
+#define	NOW()			clock_ms()
+#define	NAMES_MAX		16
+#define	SECURE_MAX	4	/* links being secured at once */
+#define	KEYS_MAX		64
+#define	CONNS_MAX		4	/* connections being made at once */
+#define	RECORDS_MAX		8	/* SDP records held for the daemon */
+#define	KQ_WAKE			1
+#define	KQ_TIMER		2
+
+/*
+ * A connection being made (G7b part 4a): the sdp channel opening
+ * (K_OPENING), the HID record asked (K_HID), then the PnP Information
+ * record (K_PNP).  The link itself is the kernel's, made by the channel.
+ */
+enum kstate { K_FREE, K_OPENING, K_HID, K_PNP };
+
+struct cconn {
+	enum kstate		 state;
+	uint32_t		 req, dev;
+	uint8_t			 addr[6];
+	int			 sdp;		/* the channel, or -1 */
+	uint64_t		 deadline;	/* while K_OPENING */
+	struct sdp_query	*q;
+	bool			 qdone;		/* q has called done() */
+	int			 qerror;
+	int			 herror;	/* the HID record's reading */
+	uint8_t			 saved[SDP_SAVED_MAX];
+	size_t			 saved_len;
+	bool			 has_pnp;
+	struct sdp_pnp		 pnp;
+};
+
+/* A device's HID record and PnP values, until replaced or forgotten. */
+struct crecord {
+	uint32_t		 dev;		/* 0: free */
+	uint64_t		 used;		/* for replacing the oldest */
+	uint8_t			 saved[SDP_SAVED_MAX];
+	size_t			 saved_len;
+	bool			 has_pnp;
+	struct sdp_pnp		 pnp;
+};
+
+/*
+ * The set-up, in order (G2b1, D155, K284): Simple Pairing Mode read; if
+ * off, Scan_Enable read and, if not 0, set to 0, since the adapter refuses
+ * the write while it is connectable (GAP: "prior to entering Connectable
+ * Mode"); the mode written; Scan_Enable put back; the inquiry mode.
+ */
+enum step { S_NONE, S_SSP, S_SCAN_READ, S_SCAN_OFF, S_SSP_WRITE,
+    S_SCAN_BACK, S_MODE };
+
+struct named {
+	uint8_t		addr[6];
+	uint8_t		psrm;
+	uint16_t	clock;
+	uint32_t	cod;
+};
+
+/*
+ * A pairing: the inquiry paused (P_WAIT), Create Connection (P_CONNECT),
+ * authentication and its questions (P_AUTH), the link closed (P_CLOSE).
+ */
+enum pstate { P_NONE, P_WAIT, P_CONNECT, P_AUTH, P_CLOSE };
+
+struct classic {
+	engine_event_fn		*fn;
+	void			*arg;
+	struct hci		*hci;
+	int			 kq;
+	bool			 freeing;
+
+	enum step		 step;
+	uint32_t		 start_req;
+	bool			 ready;
+	bool			 ssp_off;	/* read as off: to be written */
+	bool			 ssp_unwanted;	/* set off (G2b2b, D165) */
+	bool			 scan_known;	/* scan read, to be put back */
+	uint8_t			 scan;		/* Scan_Enable as it was */
+
+	bool			 want;		/* scanning asked for */
+	bool			 inquiring;	/* Inquiry under way */
+	bool			 scan_busy;
+	uint32_t		 scan_req;
+
+	/* Devices to ask their name, after the inquiry */
+	struct named		 names[NAMES_MAX];
+	size_t			 nnames;
+	bool			 naming;
+	struct named		 asked[NAMES_MAX];	/* this scan */
+	size_t			 nasked;
+
+	/* Clock data of the devices last found, for Create Connection */
+	struct named		 seen[NAMES_MAX];
+	size_t			 nseen, seen_next;
+
+	/* The pairing (G2b2a) */
+	enum pstate		 ps;
+	uint32_t		 preq, pdev;
+	uint8_t			 paddr[6];
+	uint16_t		 handle;	/* in P_AUTH and P_CLOSE */
+	bool			 can_show;	/* the client shows a code */
+	bool			 peer_known;	/* its IO Capability Response */
+	uint8_t			 peer_io, peer_auth;
+	bool			 asking;	/* a question unanswered */
+	uint16_t		 ask_neg;	/* its Negative Reply */
+	bool			 keyed;		/* the key was given */
+	int			 perror;	/* the first failure seen */
+	uint64_t		 deadline;	/* in P_AUTH, P_CLOSE */
+	uint64_t		 ask_until;	/* while asking */
+	bool			 stray;		/* cancelled while connecting */
+	uint8_t			 stray_addr[6];
+
+	/* Links to paired devices being secured (K293) */
+	struct secure {
+		struct classic	*c;
+		uint16_t	 handle;
+		enum { SEC_FREE, SEC_AUTH, SEC_ENCRYPT } step;
+	}			 sec[SECURE_MAX];
+
+	/* Link keys to answer Link Key Request with */
+	struct classic_key	 keys[KEYS_MAX];
+	size_t			 nkeys;
+
+	struct evq		 ev;		/* events to deliver */
+
+	/* Connections to devices, and their SDP records (G7b, D455) */
+	int			 hci_fd;
+	bool			 have_local;
+	uint8_t			 local[6];	/* the adapter, LSB first */
+	struct cconn		 conns[CONNS_MAX];
+	struct crecord		 recs[RECORDS_MAX];
+};
+
+/* classic.c */
+void	classic_queue(struct classic *c, const struct engine_event *e);
+void	classic_done(struct classic *c, uint32_t req, int error);
+int	classic_sys_sockerror(int fd);
+
+/* classic_conn.c */
+void	cconn_ready(struct classic *c, int fd);
+void	cconn_input(struct classic *c, int fd);
+void	cconn_timer(struct classic *c);
+int	cconn_timeout(const struct classic *c);	/* ms, or -1: none */
+void	cconn_cancel_all(struct classic *c);
+
+#endif /* !_CLASSIC_IMPL_H_ */

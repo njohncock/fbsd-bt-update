@@ -153,6 +153,44 @@ cache_changed(struct daemon *d, struct dev *v)
 		log_msg(LOG_WARNING, "a GATT cache not deleted: %m");
 }
 
+/*
+ * The Classic engine read v's SDP records (G7b, D456): the HID record
+ * saved as "<id>.sdp", and vendor numbers issued by USB in the device
+ * file, as for LE (bthid.md, 4).
+ */
+void
+sdp_changed(struct daemon *d, struct dev *v, const struct engine_event *ev)
+{
+	static uint8_t buf[DEVICE_STORE_SDP_MAX];
+	struct engine_pnp pnp;
+	ssize_t len;
+
+	if (ev->error != 0 || !v->known || d->classic == NULL ||
+	    d->dirfd < 0)
+		return;
+	if ((len = classic_sdp_get(d->classic, v->num, buf, sizeof(buf),
+	    &pnp)) <= 0)
+		return;
+	if (device_store_sdp_save(d->dirfd, v->rec.id, buf, (size_t)len) != 0)
+		log_msg(LOG_WARNING, "an SDP record not saved: %m");
+	if (pnp.present && pnp.source == 2 &&
+	    (!v->rec.have_hid || v->rec.hid_vendor != pnp.vendor ||
+	    v->rec.hid_product != pnp.product ||
+	    v->rec.hid_version != pnp.version)) {
+		struct device_store_device r = v->rec;
+
+		r.have_hid = 1;
+		r.hid_vendor = pnp.vendor;
+		r.hid_product = pnp.product;
+		r.hid_version = pnp.version;
+		if (device_store_save(d->dirfd, &r) == 0)
+			v->rec = r;
+		else
+			log_msg(LOG_WARNING, "vendor numbers not saved: %m");
+		explicit_bzero(&r, sizeof(r));
+	}
+}
+
 /* --- The Classic engine --- */
 
 /* The saved link keys, for the Classic engine's Link Key Requests. */
@@ -203,6 +241,12 @@ classic_attach_now(struct daemon *d)
 		return;
 	}
 	classic_ssp(d->classic, d->saved.ssp_off == 0);	/* G2b2b, D165 */
+	if (d->le != NULL) {
+		uint8_t addr[ENGINE_ADDR_SIZE];
+
+		le_addr(d->le, addr);
+		classic_local(d->classic, addr);	/* G7b */
+	}
 	EV_SET(&k, classic_fd(d->classic), EVFILT_READ, EV_ADD, 0, 0, NULL);
 	if (kevent(d->kq, &k, 1, NULL, 0, NULL) != 0) {
 		log_msg(LOG_WARNING, "%s: no Classic engine: %s", d->adapter,

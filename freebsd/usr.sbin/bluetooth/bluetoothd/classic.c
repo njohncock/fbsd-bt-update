@@ -45,7 +45,7 @@
 #include <unistd.h>
 
 #include "ad.h"
-#include "classic.h"
+#include "classic_impl.h"
 #include "clock.h"
 #include "evq.h"
 #include "hci.h"
@@ -56,6 +56,9 @@
 #ifdef CLASSIC_TESTING
 int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
     priv_adapter_attach;
+int (*classic_l2cap)(const uint8_t *, const uint8_t *, int, int, bool,
+    int *) = priv_l2cap_connect;
+int (*classic_sockerror)(int) = classic_sys_sockerror;
 #define	ATTACH		classic_attach
 #else
 #define	ATTACH		priv_adapter_attach
@@ -132,99 +135,10 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 #define	KEY_DEBUG		0x03	/* 7.7.24: Debug Combination Key */
 #define	ANSWER_SECONDS		25	/* within the LMP response timeout */
 #define	PAIR_MS			60000	/* from the link to its end */
-#define	SECURE_MAX	4	/* links being secured at once */
-#define	KEYS_MAX		64
 
-#define	NOW()			clock_ms()
-#define	NAMES_MAX		16
 #define	EVENTS_MAX		256
 
-#define	KQ_WAKE			1
-#define	KQ_TIMER		2
 
-/*
- * The set-up, in order (G2b1, D155, K284): Simple Pairing Mode read; if
- * off, Scan_Enable read and, if not 0, set to 0, since the adapter refuses
- * the write while it is connectable (GAP: "prior to entering Connectable
- * Mode"); the mode written; Scan_Enable put back; the inquiry mode.
- */
-enum step { S_NONE, S_SSP, S_SCAN_READ, S_SCAN_OFF, S_SSP_WRITE,
-    S_SCAN_BACK, S_MODE };
-
-struct named {
-	uint8_t		addr[6];
-	uint8_t		psrm;
-	uint16_t	clock;
-	uint32_t	cod;
-};
-
-/*
- * A pairing: the inquiry paused (P_WAIT), Create Connection (P_CONNECT),
- * authentication and its questions (P_AUTH), the link closed (P_CLOSE).
- */
-enum pstate { P_NONE, P_WAIT, P_CONNECT, P_AUTH, P_CLOSE };
-
-struct classic {
-	engine_event_fn		*fn;
-	void			*arg;
-	struct hci		*hci;
-	int			 kq;
-	bool			 freeing;
-
-	enum step		 step;
-	uint32_t		 start_req;
-	bool			 ready;
-	bool			 ssp_off;	/* read as off: to be written */
-	bool			 ssp_unwanted;	/* set off (G2b2b, D165) */
-	bool			 scan_known;	/* scan read, to be put back */
-	uint8_t			 scan;		/* Scan_Enable as it was */
-
-	bool			 want;		/* scanning asked for */
-	bool			 inquiring;	/* Inquiry under way */
-	bool			 scan_busy;
-	uint32_t		 scan_req;
-
-	/* Devices to ask their name, after the inquiry */
-	struct named		 names[NAMES_MAX];
-	size_t			 nnames;
-	bool			 naming;
-	struct named		 asked[NAMES_MAX];	/* this scan */
-	size_t			 nasked;
-
-	/* Clock data of the devices last found, for Create Connection */
-	struct named		 seen[NAMES_MAX];
-	size_t			 nseen, seen_next;
-
-	/* The pairing (G2b2a) */
-	enum pstate		 ps;
-	uint32_t		 preq, pdev;
-	uint8_t			 paddr[6];
-	uint16_t		 handle;	/* in P_AUTH and P_CLOSE */
-	bool			 can_show;	/* the client shows a code */
-	bool			 peer_known;	/* its IO Capability Response */
-	uint8_t			 peer_io, peer_auth;
-	bool			 asking;	/* a question unanswered */
-	uint16_t		 ask_neg;	/* its Negative Reply */
-	bool			 keyed;		/* the key was given */
-	int			 perror;	/* the first failure seen */
-	uint64_t		 deadline;	/* in P_AUTH, P_CLOSE */
-	uint64_t		 ask_until;	/* while asking */
-	bool			 stray;		/* cancelled while connecting */
-	uint8_t			 stray_addr[6];
-
-	/* Links to paired devices being secured (K293) */
-	struct secure {
-		struct classic	*c;
-		uint16_t	 handle;
-		enum { SEC_FREE, SEC_AUTH, SEC_ENCRYPT } step;
-	}			 sec[SECURE_MAX];
-
-	/* Link keys to answer Link Key Request with */
-	struct classic_key	 keys[KEYS_MAX];
-	size_t			 nkeys;
-
-	struct evq		 ev;		/* events to deliver */
-};
 
 static void	next_step(struct classic *);
 static bool	known(const struct classic *, const uint8_t *);
@@ -276,6 +190,32 @@ done(struct classic *c, uint32_t req, int error)
 	queue(c, &e);
 }
 
+void
+classic_queue(struct classic *c, const struct engine_event *e)
+{
+
+	queue(c, e);
+}
+
+void
+classic_done(struct classic *c, uint32_t req, int error)
+{
+
+	done(c, req, error);
+}
+
+int
+classic_sys_sockerror(int fd)
+{
+	socklen_t len;
+	int error;
+
+	len = sizeof(error);
+	if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &len) != 0)
+		return (errno);
+	return (error);
+}
+
 static void
 deliver(struct classic *c)
 {
@@ -294,9 +234,12 @@ static void
 rearm(struct classic *c)
 {
 	struct kevent k;
-	int t;
+	int t, ct;
 
 	t = hci_timeout(c->hci);
+	ct = cconn_timeout(c);
+	if (ct >= 0 && (t < 0 || ct < t))
+		t = ct;
 	if (c->ps == P_AUTH || c->ps == P_CLOSE) {
 		uint64_t now = NOW();
 		uint64_t end = c->asking && c->ask_until < c->deadline ?
@@ -1412,6 +1355,7 @@ classic_new(const char *adapter, uint32_t req, engine_event_fn *fn,
 		close(fd);
 		goto fail;
 	}
+	c->hci_fd = fd;
 	if ((error = hci_listen(c->hci, codes, sizeof(codes))) != 0) {
 		errno = error;
 		goto fail;
@@ -1447,6 +1391,7 @@ classic_free(struct classic *c)
 		done(c, c->scan_req, ECANCELED);
 	if (c->ps != P_NONE)
 		done(c, c->preq, ECANCELED);
+	cconn_cancel_all(c);
 	hci_free(c->hci);	/* no callbacks: freeing */
 	while (evq_pop(&c->ev, &e)) {
 		c->fn(c->arg, &e);
@@ -1473,11 +1418,18 @@ classic_run(struct classic *c)
 	int n, i;
 
 	while ((n = kevent(c->kq, NULL, 0, evs, nitems(evs), &zero)) > 0)
-		for (i = 0; i < n; i++)
-			if (evs[i].filter == EVFILT_READ)
+		for (i = 0; i < n; i++) {
+			if (evs[i].filter == EVFILT_READ &&
+			    (int)evs[i].ident == c->hci_fd)
 				hci_input(c->hci);
+			else if (evs[i].filter == EVFILT_READ)
+				cconn_input(c, (int)evs[i].ident);
+			else if (evs[i].filter == EVFILT_WRITE)
+				cconn_ready(c, (int)evs[i].ident);
+		}
 	hci_timer(c->hci);
 	pair_timer(c);
+	cconn_timer(c);
 	deliver(c);
 	rearm(c);
 }

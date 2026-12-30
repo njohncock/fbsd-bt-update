@@ -530,3 +530,59 @@ classic_keys(struct classic *c, const struct classic_key *k, size_t n)
 		memcpy(fake.classic_key, k[0].key, 16);
 	}
 }
+
+/* G7b part 4a */
+void
+classic_local(struct classic *c, const uint8_t addr[6])
+{
+
+	(void)c;
+	memcpy(fake.classic_local, addr, 6);
+	fake.nclassic_local++;
+}
+
+int
+classic_connect(struct classic *c, uint32_t req, uint32_t dev,
+    const uint8_t addr[6])
+{
+
+	(void)c;
+	(void)req;
+	(void)dev;
+	(void)addr;
+	return (ENOTSUP);
+}
+
+ssize_t
+classic_sdp_get(const struct classic *c, uint32_t dev, uint8_t *buf,
+    size_t size, struct engine_pnp *pnp)
+{
+
+	(void)c;
+	(void)dev;
+	if (fake.classic_sdp_len == 0) {
+		errno = ENOENT;
+		return (-1);
+	}
+	if (fake.classic_sdp_len > size) {
+		errno = ENOSPC;
+		return (-1);
+	}
+	memcpy(buf, fake.classic_sdp, fake.classic_sdp_len);
+	*pnp = fake.classic_pnp;
+	return ((ssize_t)fake.classic_sdp_len);
+}
+
+int
+classic_sdp_set(struct classic *c, uint32_t dev, const uint8_t *buf,
+    size_t len, const struct engine_pnp *pnp)
+{
+
+	(void)c;
+	(void)dev;
+	(void)buf;
+	(void)len;
+	(void)pnp;
+	return (0);
+}
+

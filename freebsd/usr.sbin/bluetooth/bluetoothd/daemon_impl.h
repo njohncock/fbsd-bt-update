@@ -177,6 +177,8 @@ void	handle(struct daemon *d, const struct engine_event *ev);
 
 /* daemon_attach.c */
 void	cache_changed(struct daemon *d, struct dev *v);
+void	sdp_changed(struct daemon *d, struct dev *v,
+	    const struct engine_event *ev);
 void	classic_keys_now(struct daemon *d);
 int	attach(struct daemon *d);
 

@@ -72,8 +72,9 @@ CFLAGS.client_test.c+=	-DCLIENT_TESTING -DDAEMON_TESTING -DCLOCK_TESTING \
 LIBADD.client_test+=	bluetooth nv casper usbhid
 # The Classic engine, with hci.c underneath (task G2a).
 ATF_TESTS_C+=	classic_test
-SRCS.classic_test=	classic_test.c classic.c ad.c hci.c log.c priv.c \
-			clock.c evq.c
+SRCS.classic_test=	classic_test.c classic.c classic_conn.c ad.c hci.c \
+			log.c priv.c clock.c evq.c sdp.c
+CFLAGS.classic_conn.c+=	-DCLASSIC_TESTING -I${SRCTOP}/sys
 CFLAGS.classic.c+=	-DCLASSIC_TESTING -DHCI_TESTING -I${SRCTOP}/sys
 CFLAGS.classic_test.c+=	-DCLASSIC_TESTING -DHCI_TESTING -DCLOCK_TESTING \
 		-I${SRCTOP}/sys

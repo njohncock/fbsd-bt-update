@@ -8,7 +8,7 @@ SRCS=	bluetoothd.c client.c daemon.c daemon_adapter.c daemon_attach.c \
 	hid_release.c \
 	device_store.c le.c le_conn.c le_pair.c le_hid.c le_browse.c hci.c \
 	log.c priv.c sandbox.c stack.c le_pairing.c \
-	le_crypto.c hogp.c gatt.c att.c ad.c classic.c clock.c evq.c sdp.c
+	le_crypto.c hogp.c gatt.c att.c ad.c classic.c classic_conn.c clock.c evq.c sdp.c
 MAN=	bluetoothd.8
 
 CFLAGS+=	-I${SRCTOP}/sys -DOPENSSL_API_COMPAT=0x30000000L

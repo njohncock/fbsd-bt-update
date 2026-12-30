@@ -35,6 +35,8 @@
 #ifndef _CLASSIC_H_
 #define	_CLASSIC_H_
 
+#include <sys/types.h>
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -112,6 +114,33 @@ void		 classic_keys(struct classic *c, const struct classic_key *k,
 		    size_t n);
 
 /* A kqueue: readable when classic_run() has work. */
+/*
+ * Connections (task G7b).  The adapter's own address, which channels are
+ * opened from, LSB first: without it classic_connect() gives ENXIO.
+ */
+void		 classic_local(struct classic *c, const uint8_t addr[6]);
+/*
+ * Reads dev's HID and PnP Information records over SDP (part 4a): the
+ * kernel makes the link for the channel, and a paired device's link is
+ * secured as any other (K293).  Ends with ENGINE_SDP for dev (0, ENOENT
+ * if it has no usable HID record, or why it failed), then ENGINE_DONE
+ * for req.  0, or EINVAL for dev 0; every other failure comes as
+ * ENGINE_DONE: ENOTSUP before set-up, ENXIO without classic_local(),
+ * EBUSY if dev is being connected, ENOSPC past CONNS_MAX.
+ */
+int		 classic_connect(struct classic *c, uint32_t req,
+		    uint32_t dev, const uint8_t addr[6]);
+/*
+ * dev's record after ENGINE_SDP, or one given back with classic_sdp_set():
+ * its saved form (sdp.h, "<id>.sdp") into buf, the length, and its PnP
+ * values into *pnp.  -1 with errno ENOENT (none) or ENOSPC (too small).
+ */
+ssize_t		 classic_sdp_get(const struct classic *c, uint32_t dev,
+		    uint8_t *buf, size_t size, struct engine_pnp *pnp);
+/* A saved record for dev: 0, or EINVAL if sdp_hid_restore() refuses it. */
+int		 classic_sdp_set(struct classic *c, uint32_t dev,
+		    const uint8_t *buf, size_t len,
+		    const struct engine_pnp *pnp);
 int		 classic_fd(const struct classic *c);
 void		 classic_run(struct classic *c);
 /*
@@ -124,6 +153,9 @@ int		 classic_scan(struct classic *c, uint32_t req, bool on);
 
 #ifdef CLASSIC_TESTING
 extern int (*classic_attach)(const char *, int *, bool *, uint32_t *);
+extern int (*classic_l2cap)(const uint8_t *, const uint8_t *, int, int,
+    bool, int *);
+extern int (*classic_sockerror)(int);
 #endif
 
 #endif

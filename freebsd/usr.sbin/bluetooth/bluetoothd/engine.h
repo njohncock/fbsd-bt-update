@@ -106,6 +106,17 @@ enum engine_event_kind {
 	ENGINE_GATT_VALUE,	/* req, dev, report.data/len: a value read */
 	ENGINE_GATT_NOTIFY,	/* dev, code: handle, report.data/len (F6b2b) */
 	ENGINE_GATT_CHANGED,	/* dev: its layout and watches dropped (F6b2c) */
+	ENGINE_SDP,		/* dev, error: its SDP records read (G7b);
+				   classic_sdp_get() */
+};
+
+/* A PnP Information record (DI 5), from the Classic engine (G7b). */
+struct engine_pnp {
+	bool		present;
+	uint16_t	source;		/* 1 Bluetooth SIG, 2 USB-IF */
+	uint16_t	vendor;
+	uint16_t	product;
+	uint16_t	version;
 };
 
 /* One attribute of a device's layout, for clients (task F6b1, D169). */

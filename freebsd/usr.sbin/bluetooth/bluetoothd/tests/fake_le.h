@@ -121,6 +121,12 @@ struct fake {
 	int			nclassic_cancel;
 	int			nclassic_keys;
 	size_t			classic_nkeys;
+	/* G7b part 4a */
+	uint8_t			classic_local[6];
+	int			nclassic_local;
+	uint8_t			classic_sdp[8192];	/* classic_sdp_get */
+	size_t			classic_sdp_len;	/* 0: ENOENT */
+	struct engine_pnp	classic_pnp;
 	uint8_t			classic_key_addr[6];	/* the first */
 	uint8_t			classic_key[16];
 	/* GATT for clients (task F6b1): the layout a test sets */

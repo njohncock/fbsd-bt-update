@@ -1807,6 +1807,108 @@ fake_cache(uint32_t dev)
 	return (buf);
 }
 
+static const char *
+got_sdp(const uint8_t *id)
+{
+	static char buf[64];
+	char name[DEVICE_STORE_NAME_SIZE + 8];
+	ssize_t n;
+	int fd;
+
+	device_store_file(id, ".sdp", name);
+	if ((fd = openat(dirfd_, name, O_RDONLY)) < 0)
+		return ("");
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	buf[n > 0 ? n : 0] = '\0';
+	return (buf);
+}
+
+static void
+got_rec(const uint8_t *id, struct device_store_device *r)
+{
+	char name[DEVICE_STORE_NAME_SIZE + 8];
+	char buf[4096];
+	ssize_t len;
+	int fd;
+
+	file_of(id, name);
+	ATF_REQUIRE((fd = openat(dirfd_, name, O_RDONLY)) >= 0);
+	ATF_REQUIRE((len = read(fd, buf, sizeof(buf))) > 0);
+	close(fd);
+	ATF_REQUIRE_EQ(0, device_store_parse(buf, (size_t)len, r, NULL));
+}
+
+/*
+ * Task G7b part 4a: the Classic engine given the adapter's address;
+ * ENGINE_SDP saves the record as "<id>.sdp", and vendor numbers issued
+ * by USB in the device file; nothing for errors, unpaired devices, or
+ * numbers issued by the SIG.
+ */
+ATF_TC_WITHOUT_HEAD(classic_sdp);
+ATF_TC_BODY(classic_sdp, tc)
+{
+	struct device_store_device a, b, r;
+	struct engine_event *e;
+	uint32_t n;
+
+	mkrec(&a, 0xa1, true, true, "DualSense");
+	mkrec(&b, 0xb1, false, false, "Unpaired");
+	preload(&a);
+	preload(&b);
+	start();
+	ATF_CHECK_EQ(1, fake.nclassic_local);
+	ATF_CHECK(memcmp(fake.classic_local, fake.addr, 6) == 0);
+	n = num_of(0xa1);
+	/* An error: nothing saved */
+	memcpy(fake.classic_sdp, "first", 5);
+	fake.classic_sdp_len = 5;
+	fake.classic_pnp = (struct engine_pnp){ true, 2, 0x054c, 0x0ce6,
+	    0x0100 };
+	e = mk(ENGINE_SDP, n);
+	e->error = ETIMEDOUT;
+	fake_event(e);
+	run();
+	ATF_CHECK_STREQ("", got_sdp(a.id));
+	got_rec(a.id, &r);
+	ATF_CHECK(!r.have_hid);
+	/* Read: saved, with USB's numbers */
+	ev(ENGINE_SDP, n);
+	run();
+	ATF_CHECK_STREQ("first", got_sdp(a.id));
+	got_rec(a.id, &r);
+	ATF_CHECK(r.have_hid);
+	ATF_CHECK_EQ(0x054c, r.hid_vendor);
+	ATF_CHECK_EQ(0x0ce6, r.hid_product);
+	ATF_CHECK_EQ(0x0100, r.hid_version);
+	ATF_CHECK(r.ltk.have);			/* the rest kept */
+	/* Read again, numbers issued by the SIG: the record only */
+	memcpy(fake.classic_sdp, "second", 6);
+	fake.classic_sdp_len = 6;
+	fake.classic_pnp.source = 1;
+	fake.classic_pnp.vendor = 0x0001;
+	ev(ENGINE_SDP, n);
+	run();
+	ATF_CHECK_STREQ("second", got_sdp(a.id));
+	got_rec(a.id, &r);
+	ATF_CHECK_EQ(0x054c, r.hid_vendor);
+	/* No record held by the engine: nothing changed */
+	fake.classic_sdp_len = 0;
+	ev(ENGINE_SDP, n);
+	run();
+	ATF_CHECK_STREQ("second", got_sdp(a.id));
+	/* A device the daemon does not know: nothing */
+	fake.classic_sdp_len = 5;
+	ev(ENGINE_SDP, 999);
+	run();
+	ATF_CHECK_STREQ("", got_sdp(b.id));
+	/* Forgotten: the file goes */
+	ATF_CHECK_EQ(0, daemon_forget(D, 30, a.id));
+	run();
+	ATF_CHECK_STREQ("", got_sdp(a.id));
+	stop();
+}
+
 /*
  * Task F4b (D147): the caches of paired devices given to each new engine;
  * saved and deleted as the engine says; deleted by forget and by pairing
@@ -4235,6 +4337,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, hid_abilities);
 	ATF_TP_ADD_TC(tp, pair_kind);
 	ATF_TP_ADD_TC(tp, gatt_cache);
+	ATF_TP_ADD_TC(tp, classic_sdp);
 	ATF_TP_ADD_TC(tp, irk_passed);
 	ATF_TP_ADD_TC(tp, ready_time);
 	ATF_TP_ADD_TC(tp, adapter_waits);
