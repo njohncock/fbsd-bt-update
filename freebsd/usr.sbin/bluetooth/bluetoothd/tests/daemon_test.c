@@ -4308,6 +4308,8 @@ ATF_TC_BODY(classic_sdp_given, tc)
 	start();
 	ATF_REQUIRE_EQ(1, fake.nclassic_sdp_set);
 	ATF_CHECK_EQ(1, fake.classic_sdp_set_dev);
+	/* With its address, for it to connect to us (G7c) */
+	ATF_CHECK(memcmp(fake.classic_sdp_set_addr, a.addr, 6) == 0);
 	ATF_CHECK_EQ(len, fake.classic_sdp_set_len);
 	ATF_CHECK(fake.classic_sdp_set_pnp.present);
 	ATF_CHECK_EQ(2, fake.classic_sdp_set_pnp.source);

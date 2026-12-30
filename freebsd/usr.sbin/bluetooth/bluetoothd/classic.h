@@ -143,9 +143,17 @@ int		 classic_connect(struct classic *c, uint32_t req,
  */
 ssize_t		 classic_sdp_get(const struct classic *c, uint32_t dev,
 		    uint8_t *buf, size_t size, struct engine_pnp *pnp);
-/* A saved record for dev: 0, or EINVAL if sdp_hid_restore() refuses it. */
+/*
+ * A saved record for dev, a paired device at addr (LSB first): 0, or
+ * EINVAL if sdp_hid_restore() refuses it. len 0 drops dev's record. With
+ * a record, the device may also connect to us (G7c): HID Control, then
+ * Interrupt, each accepted once the kernel has seen the link encrypted;
+ * then ENGINE_CONNECTED for dev, as for classic_connect(), with no
+ * request. Page scan is turned on if a record's device reconnects by
+ * itself (HIDReconnectInitiate) and it is off.
+ */
 int		 classic_sdp_set(struct classic *c, uint32_t dev,
-		    const uint8_t *buf, size_t len,
+		    const uint8_t addr[6], const uint8_t *buf, size_t len,
 		    const struct engine_pnp *pnp);
 /*
  * A connected device's reports (part 4b), data as bthid gives it, the
@@ -183,6 +191,9 @@ extern int (*classic_attach)(const char *, int *, bool *, uint32_t *);
 extern int (*classic_l2cap)(const uint8_t *, const uint8_t *, int, int,
     bool, int *);
 extern int (*classic_sockerror)(int);
+/* priv_l2cap_listen(); and accept4() with the peer's address, LSB first */
+extern int (*classic_listen)(const uint8_t *, int, int *);
+extern int (*classic_accept)(int, int *, uint8_t *);
 #endif
 
 #endif

@@ -38,6 +38,7 @@
 #define	L2CAP_SOCKET_CHECKED
 #include <bluetooth.h>
 #include <errno.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
@@ -59,6 +60,8 @@ int (*classic_attach)(const char *, int *, bool *, uint32_t *) =
 int (*classic_l2cap)(const uint8_t *, const uint8_t *, int, int, bool,
     int *) = priv_l2cap_connect;
 int (*classic_sockerror)(int) = classic_sys_sockerror;
+int (*classic_listen)(const uint8_t *, int, int *) = priv_l2cap_listen;
+int (*classic_accept)(int, int *, uint8_t *) = classic_sys_accept;
 #define	ATTACH		classic_attach
 #else
 #define	ATTACH		priv_adapter_attach
@@ -214,6 +217,28 @@ classic_sys_sockerror(int fd)
 	if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &len) != 0)
 		return (errno);
 	return (error);
+}
+
+/* An accepted channel, non-blocking, and its device's address. */
+int
+classic_sys_accept(int lfd, int *fd, uint8_t addr[6])
+{
+	struct sockaddr_l2cap sa;
+	socklen_t len = sizeof(sa);
+
+	memset(&sa, 0, sizeof(sa));
+	*fd = accept4(lfd, (struct sockaddr *)&sa, &len,
+	    SOCK_NONBLOCK | SOCK_CLOEXEC);
+	if (*fd < 0)
+		return (errno);
+	if (len < offsetof(struct sockaddr_l2cap, l2cap_bdaddr) +
+	    sizeof(sa.l2cap_bdaddr)) {
+		close(*fd);
+		*fd = -1;
+		return (EPROTO);
+	}
+	memcpy(addr, &sa.l2cap_bdaddr, 6);
+	return (0);
 }
 
 static void
@@ -389,6 +414,8 @@ next_step(struct classic *c)
 		c->step = S_NONE;
 		c->ready = true;
 		done(c, c->start_req, 0);
+		cconn_listen(c);
+		classic_page_check(c);
 		return;
 	}
 	if ((error = hci_cmd(c->hci, op, n > 0 ? p : NULL, n, setup_done,
@@ -904,6 +931,72 @@ on_disconnected(void *arg, uint16_t handle, uint8_t status, uint8_t reason)
 	pair_end(c, c->perror);
 }
 
+/* --- Page scan, for devices that reconnect by themselves (G7c) --- */
+
+/*
+ * HIDP 5.4.2: a device with HIDReconnectInitiate TRUE pages the host,
+ * which must then be in page scan. Base rc.d/bluetooth turns it on
+ * (K284); if it is off, page scan is turned on and inquiry scan left as
+ * it was (Scan_Enable, 7.3.17 and 7.3.18: bit 0 inquiry, bit 1 page).
+ * Read once in each run, once a record's device reconnects by itself;
+ * never turned off here.
+ */
+static void
+page_written(void *arg, int error, uint8_t status, const uint8_t *ret,
+    size_t len)
+{
+	struct classic *c = arg;
+
+	(void)ret;
+	(void)len;
+	if (c->freeing)
+		return;
+	c->page_busy = false;
+	if (error == 0 && status == 0)
+		log_msg(LOG_NOTICE, "classic: page scan turned on, for "
+		    "devices that reconnect by themselves");
+	else
+		log_msg(LOG_WARNING, "classic: page scan not turned on "
+		    "(status %#x): devices cannot reconnect by themselves",
+		    status);
+}
+
+static void
+page_read(void *arg, int error, uint8_t status, const uint8_t *ret,
+    size_t len)
+{
+	struct classic *c = arg;
+	uint8_t p[1];
+
+	if (c->freeing)
+		return;
+	c->page_busy = false;
+	if (error != 0 || status != 0 || len < 2 || ret[1] > 3) {
+		log_msg(LOG_NOTICE, "classic: page scan not read (status "
+		    "%#x)", status);
+		return;
+	}
+	if ((ret[1] & 0x02) != 0)
+		return;
+	p[0] = ret[1] | 0x02;
+	c->page_busy = true;
+	if (hci_cmd(c->hci, OP_SCAN_WRITE, p, 1, page_written, c) != 0)
+		c->page_busy = false;
+}
+
+void
+classic_page_check(struct classic *c)
+{
+
+	if (!c->ready || c->step != S_NONE || c->page_checked ||
+	    c->page_busy || !classic_page_wanted(c))
+		return;
+	c->page_checked = true;
+	c->page_busy = true;
+	if (hci_cmd(c->hci, OP_SCAN_READ, NULL, 0, page_read, c) != 0)
+		c->page_busy = false;
+}
+
 /* --- Links to paired devices, secured (K293) --- */
 
 /*
@@ -1010,9 +1103,20 @@ on_auth(struct classic *c, const uint8_t *p, size_t len)
 		return;
 	if ((s = sec_find(c, le16dec(p + 1) & 0x0fff, SEC_AUTH)) != NULL) {
 		if (p[0] != 0) {
+			/*
+			 * HIDP 5.4.3.4.3: a wrong or missing key ends the
+			 * link, and no pairing is started (on_io_req
+			 * declines one); for any paired device, whose link
+			 * is of no use unauthenticated (G7c)
+			 */
 			log_msg(LOG_NOTICE, "classic: a link to a paired "
-			    "device not authenticated (status %#x)", p[0]);
+			    "device not authenticated (status %#x): "
+			    "disconnected", p[0]);
 			s->step = SEC_FREE;
+			le16enc(q, s->handle);
+			q[2] = ERR_AUTH_FAILURE;
+			(void)hci_cmd(c->hci, OP_DISCONNECT, q, sizeof(q),
+			    ignored, c);
 			return;
 		}
 		le16enc(q, s->handle);
@@ -1410,6 +1514,7 @@ classic_new(const char *adapter, uint32_t req, engine_event_fn *fn,
 	c->fn = fn;
 	c->arg = arg;
 	c->start_req = req;
+	c->lctl = c->lintr = -1;
 	if ((c->kq = kqueue()) < 0)
 		goto fail;
 	EV_SET(&k, KQ_WAKE, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
@@ -1460,6 +1565,7 @@ classic_free(struct classic *c)
 	if (c->ps != P_NONE)
 		done(c, c->preq, ECANCELED);
 	cconn_cancel_all(c);
+	cconn_unlisten(c);
 	hci_free(c->hci);	/* no callbacks: freeing */
 	while (evq_pop(&c->ev, &e)) {
 		c->fn(c->arg, &e);
@@ -1490,6 +1596,12 @@ classic_run(struct classic *c)
 			if (evs[i].filter == EVFILT_READ &&
 			    (int)evs[i].ident == c->hci_fd)
 				hci_input(c->hci);
+			else if (evs[i].filter == EVFILT_READ &&
+			    c->lctl >= 0 && (int)evs[i].ident == c->lctl)
+				cconn_accept(c, c->lctl);
+			else if (evs[i].filter == EVFILT_READ &&
+			    c->lintr >= 0 && (int)evs[i].ident == c->lintr)
+				cconn_accept(c, c->lintr);
 			else if (evs[i].filter == EVFILT_READ)
 				cconn_input(c, (int)evs[i].ident);
 			else if (evs[i].filter == EVFILT_WRITE)

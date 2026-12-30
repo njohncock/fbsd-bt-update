@@ -204,7 +204,10 @@ lists, then apply events.
   `unreachable` if it did not answer within 30 seconds at a step. A device
   that says it does not stay connectable (HIDNormallyConnectable false, as
   the DualSense) answers only while it is in pairing mode; otherwise it
-  connects to us, which is task G7c. After a Classic pairing, a peripheral
+  connects to us when woken (task G7c): `bluetoothd` accepts its HID
+  channels once the link is encrypted, if it is paired and has a saved
+  record, that is, after it was connected once; no client asked, so the
+  device just shows as connected. After a Classic pairing, a peripheral
   (Class of Device major class 0x05) is connected once by `bluetoothd`
   itself. `disconnect` closes its HID channels at once and replies `ok`;
   there is no reconnect list for Classic yet.

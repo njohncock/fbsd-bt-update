@@ -148,6 +148,7 @@ struct fake {
 	int			nclassic_sdp_set;
 	uint32_t		classic_sdp_set_dev;
 	size_t			classic_sdp_set_len;
+	uint8_t			classic_sdp_set_addr[6];
 	struct engine_pnp	classic_sdp_set_pnp;
 	uint8_t			classic_key_addr[6];	/* the first */
 	uint8_t			classic_key[16];

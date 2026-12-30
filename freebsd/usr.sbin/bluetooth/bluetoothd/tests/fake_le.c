@@ -577,12 +577,16 @@ classic_sdp_get(const struct classic *c, uint32_t dev, uint8_t *buf,
 }
 
 int
-classic_sdp_set(struct classic *c, uint32_t dev, const uint8_t *buf,
-    size_t len, const struct engine_pnp *pnp)
+classic_sdp_set(struct classic *c, uint32_t dev, const uint8_t addr[6],
+    const uint8_t *buf, size_t len, const struct engine_pnp *pnp)
 {
 
 	(void)c;
 	(void)buf;
+	if (addr != NULL)
+		memcpy(fake.classic_sdp_set_addr, addr, 6);
+	else
+		memset(fake.classic_sdp_set_addr, 0, 6);
 	fake.nclassic_sdp_set++;
 	fake.classic_sdp_set_dev = dev;
 	fake.classic_sdp_set_len = len;

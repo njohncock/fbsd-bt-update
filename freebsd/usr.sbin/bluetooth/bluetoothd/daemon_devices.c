@@ -651,7 +651,7 @@ daemon_forget(struct daemon *d, uint32_t req,
 	/* A forgotten device keeps no link (store.md, section 6). */
 	if (v->rec.transport == DEVICE_STORE_CLASSIC) {
 		if (d->classic != NULL) {	/* G7b part 4c */
-			(void)classic_sdp_set(d->classic, v->num, NULL, 0,
+			(void)classic_sdp_set(d->classic, v->num, NULL, NULL, 0,
 			    NULL);
 			if ((r = ereq_new(d, E_DISCONNECT)) == NULL)
 				log_msg(LOG_ERR, "link not let go: too many "

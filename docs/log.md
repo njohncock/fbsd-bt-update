@@ -7376,6 +7376,49 @@ needs a right the socket rightly lacks; dropped. The suite 395 of 396
 (`sandbox_test:drop` skipped, root), the same under ASan and UBSan
 (`obj/san`), no reports. Not yet used by `bluetoothd` (part 3).
 
+#### K474. G7c part 3: `bluetoothd` accepts a HID device connecting to it (2026-12-30, Tested, simulated; Read)
+Looked up: Core Vol 4 Part E 7.3.18, Scan_Enable 0x00 no scans, 0x01
+inquiry scan only, 0x02 page scan only, 0x03 both. The Classic engine
+(`classic.c`, `classic_conn.c`):
+- **Listening:** once set up and with the adapter's address, it opens
+  `hid-control` and `hid-interrupt` with `priv_l2cap_listen()` (K473),
+  tried once; on failure it logs "not listening for HID devices" and
+  connections from here still work.
+- **Who:** `classic_sdp_set()` now takes the device's address (the
+  daemon passes the stored one), so the engine knows each saved record's
+  device. A channel from an address without a saved record is closed,
+  and logged.
+- **Order (HIDP):** Control opens a connection in a new state,
+  `K_CTL_IN`, for 30 s; Interrupt from the same device then makes it
+  up, by the same path as a connection made from here (`go_up()`,
+  factored out): `ENGINE_CONNECTED`, and no `ENGINE_DONE` when no
+  request was made (`fail()` too sends none then). Interrupt first, a
+  second Control, or Control while connected, closed and logged.
+- **Collision:** a Control from the device while our own connection has
+  not yet opened Control takes over: ours stops (its sdp channel
+  closed), and our request ends `ok` once theirs is up; after our
+  Control, theirs is closed.
+- **Reading again** (D456): a record not read in this run is read over
+  an sdp channel opened, once up, over the device's link, 30 s to open.
+- **A wrong key** (HIDP 5.4.3.4.3): Authentication Complete failing on a
+  paired device's link now disconnects it, reason 0x05 Authentication
+  Failure, for any paired device; pairing outside a pairing was already
+  declined.
+- **Page scan** (HIDP 5.4.2): once a held record says
+  HIDReconnectInitiate TRUE (kept per record), Read_Scan_Enable once in
+  the run; with bit 1 (page scan) off, Write_Scan_Enable with it set,
+  bit 0 (inquiry scan) kept, logged; never turned off here.
+Tests (`classic_test`, a fake listener and accept on socket pairs):
+`incoming_ok`, `incoming_refused`, `incoming_collision`,
+`listen_fails`, `page_scan`; `secure_failed` now expects the
+disconnect; the link helper answers a page scan check under way, since
+the DualSense's record reconnects by itself. `daemon_test`: the address
+given with the record. My test mistakes on the way: a helper name taken,
+and two expectations missing the `ENGINE_SDP` of a reading again ended
+with its connection, which the engine rightly sends. The suite 400 of
+401 (`sandbox_test:drop` skipped, root), the same under ASan and UBSan,
+no reports. `client.md` updated. Not run on the laptop yet (part 4).
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

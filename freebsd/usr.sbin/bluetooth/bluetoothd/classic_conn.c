@@ -147,12 +147,37 @@ rec_slot(struct classic *c, uint32_t dev)
 	return (old);
 }
 
+/* The record of the device at addr, a paired one (G7c). */
+static struct crecord *
+rec_by_addr(struct classic *c, const uint8_t addr[6])
+{
+	static const uint8_t zero[6];
+	size_t i;
+
+	if (memcmp(addr, zero, 6) == 0)
+		return (NULL);
+	for (i = 0; i < RECORDS_MAX; i++)
+		if (c->recs[i].dev != 0 &&
+		    memcmp(c->recs[i].addr, addr, 6) == 0)
+			return (&c->recs[i]);
+	return (NULL);
+}
+
+/* addr NULL: the one held for dev kept, if any. */
 static void
-rec_put(struct classic *c, uint32_t dev, const uint8_t *saved, size_t len,
-    bool has_pnp, const struct sdp_pnp *pnp, bool verified)
+rec_put(struct classic *c, uint32_t dev, const uint8_t *addr,
+    const uint8_t *saved, size_t len, bool has_pnp,
+    const struct sdp_pnp *pnp, bool verified)
 {
 	struct crecord *r = rec_slot(c, dev);
+	struct sdp_hid h;
 
+	if (addr != NULL)
+		memcpy(r->addr, addr, 6);
+	else if (r->dev != dev)
+		memset(r->addr, 0, 6);
+	r->reconnects = sdp_hid_restore(saved, len, &h) == 0 &&
+	    h.reconnect_initiate > 0;
 	r->dev = dev;
 	r->verified = verified;
 	r->used = NOW();
@@ -197,9 +222,11 @@ sdp_end(struct classic *c, struct cconn *k, int error)
 	if (!k->reading)
 		return;
 	k->reading = false;
-	if (error == 0)
-		rec_put(c, k->dev, k->saved, k->saved_len, k->has_pnp,
-		    &k->pnp, true);
+	if (error == 0) {
+		rec_put(c, k->dev, k->addr, k->saved, k->saved_len,
+		    k->has_pnp, &k->pnp, true);
+		classic_page_check(c);
+	}
 	else if (error != ENOENT)
 		log_msg(LOG_NOTICE, "classic: device %u: SDP: %s", k->dev,
 		    strerror(error));
@@ -236,7 +263,8 @@ fail(struct classic *c, struct cconn *k, int error)
 
 	sdp_end(c, k, error);
 	release(k);
-	classic_done(c, req, error);
+	if (req != 0)			/* none if the device connected */
+		classic_done(c, req, error);
 }
 
 /* A connection made, ended: ENGINE_DISCONNECTED. */
@@ -325,6 +353,56 @@ reread_end(struct classic *c, struct cconn *k, int error)
 	sdp_end(c, k, error);
 	close_fd(&k->sdp);
 	k->sstep = 0;
+	k->sdp_opening = false;
+}
+
+/* Reading again in the background, on an open sdp channel (part 4c). */
+static void
+reread_start(struct classic *c, struct cconn *k)
+{
+	int error;
+
+	k->reading = true;
+	k->sstep = 1;
+	if ((error = ask(k, SDP_UUID_HID, hid_ranges,
+	    nitems(hid_ranges))) != 0)
+		reread_end(c, k, error);
+}
+
+/*
+ * Both channels open: ENGINE_CONNECTED, and the request ended, if any. A
+ * record not read in this run is read again: on the sdp channel still
+ * open, or, for a device that connected to us, on one opened now over
+ * its link (G7c).
+ */
+static void
+go_up(struct classic *c, struct cconn *k)
+{
+	int error;
+
+	k->state = K_UP;
+	queue_dev(c, ENGINE_CONNECTED, k->dev, 0);
+	if (k->req != 0)
+		classic_done(c, k->req, 0);
+	if (!k->reread) {
+		close_fd(&k->sdp);
+		return;
+	}
+	if (k->sdp >= 0) {
+		reread_start(c, k);
+		return;
+	}
+	k->reading = true;
+	k->sdp_opening = true;
+	k->deadline = NOW() + STEP_MS;
+	if ((error = L2CAP(c->local, k->addr, PRIV_PEER_CLASSIC,
+	    PRIV_CHANNEL_SDP, false, &k->sdp)) != 0) {
+		k->sdp = -1;
+		reread_end(c, k, error);
+		return;
+	}
+	if ((error = watch(c, k->sdp, EVFILT_WRITE, EV_ONESHOT)) != 0)
+		reread_end(c, k, error);
 }
 
 /* The records are known: wait for the link to be encrypted. */
@@ -475,6 +553,17 @@ cconn_ready(struct classic *c, int fd)
 
 	if ((k = by_fd(c, fd)) == NULL)
 		return;
+	if (k->state == K_UP && k->sdp_opening && fd == k->sdp) {
+		/* The sdp channel for reading again (G7c) */
+		k->sdp_opening = false;
+		if ((error = SOCKERROR(fd)) != 0 ||
+		    (error = watch(c, fd, EVFILT_READ, 0)) != 0) {
+			reread_end(c, k, error);
+			return;
+		}
+		reread_start(c, k);
+		return;
+	}
 	if ((k->state == K_OPENING && fd != k->sdp) ||
 	    (k->state == K_CONTROL && fd != k->ctl) ||
 	    (k->state == K_INTERRUPT && fd != k->intr) ||
@@ -505,19 +594,7 @@ cconn_ready(struct classic *c, int fd)
 			fail(c, k, error);
 		break;
 	default:			/* K_INTERRUPT: connected */
-		k->state = K_UP;
-		queue_dev(c, ENGINE_CONNECTED, k->dev, 0);
-		classic_done(c, k->req, 0);
-		if (!k->reread || k->sdp < 0) {
-			close_fd(&k->sdp);
-			break;
-		}
-		/* A saved record: read again, once, in the background. */
-		k->reading = true;
-		k->sstep = 1;
-		if ((error = ask(k, SDP_UUID_HID, hid_ranges,
-		    nitems(hid_ranges))) != 0)
-			reread_end(c, k, error);
+		go_up(c, k);
 		break;
 	}
 }
@@ -659,6 +736,8 @@ cconn_timer(struct classic *c)
 		if (k->state == K_UP) {
 			if (k->asking && now >= k->ask_deadline)
 				ask_end(c, k, ETIMEDOUT);
+			if (k->sdp_opening && now >= k->deadline)
+				reread_end(c, k, ETIMEDOUT);
 			if (k->q != NULL && !k->qdone) {
 				sdp_query_timeout(k->q);
 				step(c, k);
@@ -702,6 +781,8 @@ cconn_timeout(const struct classic *c)
 			sooner(&t, now, k->deadline);
 		if (k->state == K_UP && k->asking)
 			sooner(&t, now, k->ask_deadline);
+		if (k->state == K_UP && k->sdp_opening)
+			sooner(&t, now, k->deadline);
 		if (k->q != NULL && !k->qdone &&
 		    (d = sdp_query_deadline(k->q)) != 0) {
 			s = clock_s();
@@ -881,6 +962,7 @@ classic_local(struct classic *c, const uint8_t addr[6])
 
 	memcpy(c->local, addr, 6);
 	c->have_local = memcmp(addr, zero, 6) != 0;
+	cconn_listen(c);
 }
 
 ssize_t
@@ -910,8 +992,8 @@ classic_sdp_get(const struct classic *c, uint32_t dev, uint8_t *buf,
 }
 
 int
-classic_sdp_set(struct classic *c, uint32_t dev, const uint8_t *buf,
-    size_t len, const struct engine_pnp *pnp)
+classic_sdp_set(struct classic *c, uint32_t dev, const uint8_t addr[6],
+    const uint8_t *buf, size_t len, const struct engine_pnp *pnp)
 {
 	struct sdp_hid h;
 	struct sdp_pnp p;
@@ -932,6 +1014,141 @@ classic_sdp_set(struct classic *c, uint32_t dev, const uint8_t *buf,
 		p.product = pnp->product;
 		p.version = pnp->version;
 	}
-	rec_put(c, dev, buf, len, pnp != NULL && pnp->present, &p, false);
+	rec_put(c, dev, addr, buf, len, pnp != NULL && pnp->present, &p,
+	    false);
+	classic_page_check(c);
 	return (0);
+}
+
+/* --- Devices connecting to us (G7c) --- */
+
+bool
+classic_page_wanted(const struct classic *c)
+{
+	size_t i;
+
+	for (i = 0; i < RECORDS_MAX; i++)
+		if (c->recs[i].dev != 0 && c->recs[i].reconnects)
+			return (true);
+	return (false);
+}
+
+/*
+ * Listening on HID Control and Interrupt, once set up and with the
+ * adapter's address; the service sets SO_L2CAP_ENCRYPTED, so the kernel
+ * holds each channel until the link is encrypted (K472). Tried once: on
+ * failure, devices only connect when we connect them.
+ */
+void
+cconn_listen(struct classic *c)
+{
+	int error;
+
+	if (!c->ready || !c->have_local || c->listen_tried)
+		return;
+	c->listen_tried = true;
+	if ((error = LISTEN(c->local, PRIV_CHANNEL_HID_CONTROL,
+	    &c->lctl)) != 0 ||
+	    (error = LISTEN(c->local, PRIV_CHANNEL_HID_INTERRUPT,
+	    &c->lintr)) != 0 ||
+	    (error = watch(c, c->lctl, EVFILT_READ, 0)) != 0 ||
+	    (error = watch(c, c->lintr, EVFILT_READ, 0)) != 0) {
+		log_msg(LOG_WARNING, "classic: not listening for HID "
+		    "devices (%s): they connect only when connected from "
+		    "here", strerror(error));
+		cconn_unlisten(c);
+		return;
+	}
+	log_msg(LOG_INFO, "classic: listening for HID devices");
+}
+
+void
+cconn_unlisten(struct classic *c)
+{
+
+	close_fd(&c->lctl);
+	close_fd(&c->lintr);
+}
+
+/* A channel a device opened, taken if it may be: Control, then Interrupt. */
+static void
+take(struct classic *c, struct crecord *r, bool control, int fd)
+{
+	struct cconn *k = by_dev(c, r->dev);
+	size_t i;
+	int error;
+
+	if (!control) {
+		if (k == NULL || k->state != K_CTL_IN || k->intr >= 0) {
+			log_msg(LOG_NOTICE, "classic: device %u opened HID "
+			    "Interrupt before Control: closed", r->dev);
+			close(fd);
+			return;
+		}
+		k->intr = fd;
+		if ((error = watch(c, fd, EVFILT_READ, 0)) != 0) {
+			fail(c, k, error);
+			return;
+		}
+		log_msg(LOG_INFO, "classic: device %u connected to us",
+		    r->dev);
+		go_up(c, k);
+		return;
+	}
+	if (k != NULL) {
+		/* Ours still before its Control: theirs taken instead */
+		if (k->incoming || (k->state != K_OPENING &&
+		    k->state != K_HID && k->state != K_PNP &&
+		    k->state != K_SECURE)) {
+			log_msg(LOG_NOTICE, "classic: device %u opened HID "
+			    "Control while %s: closed", r->dev,
+			    k->state == K_UP ? "connected" : "connecting");
+			close(fd);
+			return;
+		}
+		sdp_end(c, k, ECANCELED);
+		close_fd(&k->sdp);
+	} else {
+		for (i = 0; i < CONNS_MAX && k == NULL; i++)
+			if (c->conns[i].state == K_FREE)
+				k = &c->conns[i];
+		if (k == NULL) {
+			log_msg(LOG_WARNING, "classic: device %u: too many "
+			    "connections", r->dev);
+			close(fd);
+			return;
+		}
+		memset(k, 0, sizeof(*k));
+		k->sdp = k->ctl = k->intr = -1;
+		k->dev = r->dev;
+		memcpy(k->addr, r->addr, 6);
+	}
+	k->incoming = true;
+	k->reread = !r->verified;
+	k->state = K_CTL_IN;
+	k->ctl = fd;
+	k->deadline = NOW() + STEP_MS;
+	r->used = NOW();
+	if ((error = watch(c, fd, EVFILT_READ, 0)) != 0)
+		fail(c, k, error);
+}
+
+void
+cconn_accept(struct classic *c, int lfd)
+{
+	struct crecord *r;
+	uint8_t addr[6];
+	int fd, n;
+
+	for (n = 0; n < 4; n++) {	/* the listen backlog */
+		if (ACCEPT(lfd, &fd, addr) != 0)
+			return;		/* EAGAIN: none left */
+		if ((r = rec_by_addr(c, addr)) == NULL) {
+			log_msg(LOG_INFO, "classic: a HID channel from a "
+			    "device without a saved HID record: closed");
+			close(fd);
+			continue;
+		}
+		take(c, r, lfd == c->lctl, fd);
+	}
 }

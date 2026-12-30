@@ -229,8 +229,8 @@ give_sdp_records(struct daemon *d)
 			pnp.product = v->rec.hid_product;
 			pnp.version = v->rec.hid_version;
 		}
-		if (classic_sdp_set(d->classic, v->num, buf, (size_t)n,
-		    &pnp) != 0)
+		if (classic_sdp_set(d->classic, v->num, v->rec.addr, buf,
+		    (size_t)n, &pnp) != 0)
 			log_msg(LOG_WARNING, "an SDP record not used");
 	}
 	explicit_bzero(buf, sizeof(buf));

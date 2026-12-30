@@ -48,9 +48,13 @@
 #ifdef CLASSIC_TESTING
 #define	L2CAP		classic_l2cap
 #define	SOCKERROR	classic_sockerror
+#define	LISTEN		classic_listen
+#define	ACCEPT		classic_accept
 #else
 #define	L2CAP		priv_l2cap_connect
 #define	SOCKERROR	classic_sys_sockerror
+#define	LISTEN		priv_l2cap_listen
+#define	ACCEPT		classic_sys_accept
 #endif
 
 #define	NOW()			clock_ms()
@@ -71,8 +75,9 @@
  * Control channel opening (K_CONTROL), then Interrupt (K_INTERRUPT);
  * then up (K_UP), the sdp channel closed.
  */
+/* K_CTL_IN: the device opened Control, its Interrupt awaited (G7c) */
 enum kstate { K_FREE, K_OPENING, K_HID, K_PNP, K_SECURE, K_CONTROL,
-    K_INTERRUPT, K_UP };
+    K_INTERRUPT, K_CTL_IN, K_UP };
 
 struct cconn {
 	enum kstate		 state;
@@ -84,6 +89,8 @@ struct cconn {
 	bool			 reading;	/* the SDP records wanted */
 	bool			 reread;	/* read again once up (4c) */
 	int			 sstep;		/* once up: 1 HID, 2 PnP asked */
+	bool			 incoming;	/* the device connected (G7c) */
+	bool			 sdp_opening;	/* once up, for reading again */
 	/* One GET_REPORT or SET_REPORT at a time (HIDP 3.2.1) */
 	bool			 asking;
 	uint32_t		 ask_req;
@@ -111,6 +118,8 @@ struct clink {
 /* A device's HID record and PnP values, until replaced or forgotten. */
 struct crecord {
 	uint32_t		 dev;		/* 0: free */
+	uint8_t			 addr[6];	/* LSB first; 0 if not given */
+	bool			 reconnects;	/* HIDReconnectInitiate TRUE */
 	uint64_t		 used;		/* for replacing the oldest */
 	bool			 verified;	/* read over SDP in this run */
 	uint8_t			 saved[SDP_SAVED_MAX];
@@ -209,12 +218,20 @@ struct classic {
 	struct cconn		 conns[CONNS_MAX];
 	struct clink		 links[LINKS_MAX];
 	struct crecord		 recs[RECORDS_MAX];
+
+	/* Devices connecting to us (G7c) */
+	bool			 listen_tried;
+	int			 lctl, lintr;	/* listening, or -1 */
+	bool			 page_checked, page_busy;
 };
 
 /* classic.c */
 void	classic_queue(struct classic *c, const struct engine_event *e);
 void	classic_done(struct classic *c, uint32_t req, int error);
 int	classic_sys_sockerror(int fd);
+int	classic_sys_accept(int lfd, int *fd, uint8_t addr[6]);
+bool	classic_page_wanted(const struct classic *c);
+void	classic_page_check(struct classic *c);
 
 /* classic_conn.c */
 void	cconn_ready(struct classic *c, int fd);
@@ -224,6 +241,9 @@ int	cconn_timeout(const struct classic *c);	/* ms, or -1: none */
 void	cconn_cancel_all(struct classic *c);
 void	cconn_link_secured(struct classic *c, const uint8_t addr[6], bool ok);
 void	cconn_link_down(struct classic *c, const uint8_t addr[6]);
+void	cconn_listen(struct classic *c);
+void	cconn_accept(struct classic *c, int lfd);
+void	cconn_unlisten(struct classic *c);
 bool	classic_known(const struct classic *c, const uint8_t addr[6]);
 const struct clink *classic_link(const struct classic *c,
 	    const uint8_t addr[6]);
