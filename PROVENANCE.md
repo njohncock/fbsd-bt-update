@@ -2068,3 +2068,8 @@ declared from 1 to 8 with a null state, reporting 0 when released, is
 therefore read one step round: released as up, up as up-right, right as
 down-right. `hidmap` checks values against `lmin` and `lmax` for keys and
 plain axes (`hidmap.c:225-282`), not for a callback.
+
+#### K439. Consumer usage 0xB2 is Record; evdev's KEY_RECORD (2026-12-30, Read)
+FreeBSD's usage table names page 12 "Consumer" and in it 0xB2 "Record"
+(`share/misc/usb_hid_usages:609,681`). evdev has `KEY_RECORD` (167)
+(`/usr/include/dev/evdev/input-event-codes.h:237` on 15.1).

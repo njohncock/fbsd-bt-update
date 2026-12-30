@@ -6842,6 +6842,19 @@ predicts for this controller's hat (1 to 8, null state). The triggers
 and the Consumer field send nothing to evdev (K433), so they were not
 in this pass.
 
+#### K440. G6b: the controller's triggers and Share button (2026-12-30, Tested on the laptop)
+`hidraw.ko` (stock, from `/boot/kernel.btupdate`) loaded by `kldload`,
+asked first: `hidraw0` to `hidraw6`, one beside each HID device, the
+controller's `hidraw6`; `hgame0`, the mouse and the keyboard kept their
+drivers. The nodes are `root:operator` 0600, so a scratch reader that
+decodes only the trigger and Consumer fields of report 1 (byte offsets
+from K433's Report Map) ran as root, asked first, on `/dev/hidraw6` for
+60 s while the owner pressed each trigger slowly down and up, then
+Share. Every report was 17 octets with ID 1, as the Report Map gives.
+Left trigger: Brake (0xC5), 0 at rest rising smoothly to 1023; right
+trigger: Accelerator (0xC4), the same. Share: the Consumer field, usage
+0xB2 Record (K439), 1 while pressed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
