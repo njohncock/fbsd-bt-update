@@ -7419,6 +7419,33 @@ with its connection, which the engine rightly sends. The suite 400 of
 401 (`sandbox_test:drop` skipped, root), the same under ASan and UBSan,
 no reports. `client.md` updated. Not run on the laptop yet (part 4).
 
+#### K475. Laptop test: the DualSense connecting to us (2026-12-30, Planned)
+A stage 3 test (`docs/testing.md`, section 6): `ng_l2cap.ko` and
+`ng_btsocket.ko` change (K471, K472). Commit under test: the one that
+records this plan. Built: `build-modules.sh` and `build.sh`, no
+warnings. Dry run of `install-bth.sh -x`: `ng_l2cap.ko` 931b90e408976c8f
+(replacing a9b848c4548d018c) and `ng_btsocket.ko` 828161787bc6a7f0
+(replacing 8bc85960ee5fbd38) in `/boot/kernel.btupdate`, `kldxref`, and
+`bluetoothd` cd5ed4f838233db8 (replacing 421b2c0b385bc549); the old
+copies kept in `/var/backups/bth`; nothing else changes.
+1. Install with `install-bth.sh -x`, as root. The running system keeps
+   its loaded modules and `bluetoothd` until the restart.
+2. Restart, choosing `kernel.btupdate` in the boot menu. This is also
+   K444's step 4: `xbox_btgp` loaded by `kld_list` before the Xbox
+   controller connects.
+3. In a new session: `kern.bootfile`, the loaded modules and their
+   files' hashes, `bluetoothd`'s log ("listening for HID devices",
+   anything about page scan), the mouse and keyboard back.
+4. The DualSense, paired with a saved record (K464): switched off, then
+   PS pressed. Expected: it connects by itself, `btctl devices` shows it
+   connected, `bthid` and `hgame` attach, the controls work; the log
+   shows its link encrypted before "connected to us". Any kernel message
+   about a held channel noted.
+5. The Xbox controller woken: `xbox_btgp` attached (K444).
+Way back: restart and choose nothing, which starts `/boot/kernel`; or
+copy the two modules and `bluetoothd` back from `/var/backups/bth` and
+restart.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
