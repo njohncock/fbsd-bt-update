@@ -2100,3 +2100,80 @@ the sticks is this project's (Judgement): K438 saw them rest up to about
 `freebsd/tests/sys/hid/bthid_descs.h` is the controller's own Report
 Map, as it sent it (K433), not written from FreeBSD's sources as K79's
 descriptors were; it holds no address or key.
+
+#### K450. Classic HID: what HIDP, DI and Assigned Numbers say (2026-12-30, Read)
+S24 (HIDP). **Channels:** two L2CAP channels, Control and Interrupt
+(5.2), on PSMs 0x0011 HID_Control and 0x0013 HID_Interrupt (S6, 2.5);
+the Control channel is opened first and closed last; the connection is
+established when both are open; a baseband disconnect closes both at
+once (5.2.2). A host in Report Protocol Mode uses an MTU of at least 672
+(5.2.3.1). **Messages** (3.1.1, Table 3.1): one header octet, type in
+bits 7..4 and a parameter in 3..0: HANDSHAKE 0 (device only, Control
+only; results 0 SUCCESSFUL, 1 NOT_READY, 2 ERR_INVALID_REPORT_ID, 3
+ERR_UNSUPPORTED_REQUEST, 4 ERR_INVALID_PARAMETER, 0xE ERR_UNKNOWN, 0xF
+ERR_FATAL), HID_CONTROL 1 (3 SUSPEND, 4 EXIT_SUSPEND, 5
+VIRTUAL_CABLE_UNPLUG; the only one a device may send is the unplug),
+GET_REPORT 4 (bit 3 Size: a 2-octet little-endian BufferSize follows;
+bits 1..0 report type 1 Input, 2 Output, 3 Feature; a Report ID octet
+follows when the descriptor declares IDs), SET_REPORT 5, GET_PROTOCOL 6,
+SET_PROTOCOL 7 (bit 0: 0 Boot, 1 Report; the default is Report),
+GET_IDLE 8 and SET_IDLE 9 deprecated (a host shall not send GET_IDLE and
+should not send SET_IDLE), DATA 0xA (bits 1..0 report type, 0 Other),
+DATC 0xB deprecated (shall not be sent). DATA is the only type on the
+Interrupt channel: input reports from the device, output reports to it
+(3.2.2); a report whose length does not match the descriptor, or whose
+ID is unknown, is ignored (3.2). A host has at most one Control transfer
+outstanding, apart from an unplug (3.2.1); SET_* is answered by
+HANDSHAKE, GET_* by DATA or an error HANDSHAKE. **Virtual cable** (4.5,
+3.1.2.2.3): either side may send VIRTUAL_CABLE_UNPLUG; both then delete
+the bond; the receiver answers by closing Interrupt, then Control, not
+by HANDSHAKE; an L2CAP or ACL disconnect is not an unplug (4.5.2).
+**Reconnection** (5.4.2, Table 5.7): HIDReconnectInitiate (0x0205) TRUE
+means the device pages the host, which must be page scanning;
+HIDNormallyConnectable (0x020D) TRUE means the device stays in page scan
+and the host may page it; a device-initiated reconnection is followed by
+the device opening Control and Interrupt again; attempts may stop after
+about 30 s (5.1.5). The host sets the link supervision timeout,
+HIDSupervisionTimeout (0x020C) as a guide, 2 s if absent (5.1.6).
+**SDP record** (5.3.3, Table 5.3): service class 0x1124; Protocol
+Descriptor List with the Control PSM; Additional Protocol Descriptor
+Lists (0x000D) with the Interrupt PSM; HIDParserVersion 0x0201,
+HIDDeviceSubclass 0x0202, HIDCountryCode 0x0203, HIDVirtualCable
+0x0204, HIDReconnectInitiate 0x0205, HIDDescriptorList 0x0206 (a
+sequence of (type, data) pairs, type 0x22 Report, data an octet array
+as a text string, 5.3.4.7), HIDLANGIDBaseList 0x0207, HIDBatteryPower
+0x0209, HIDRemoteWake 0x020A, HIDNormallyConnectable 0x020D,
+HIDBootDevice 0x020E. **Security** (5.4.3): SSP, legacy pairing,
+encryption and Security Mode 4 required; a host shall offer unbonding
+other than the unplug; when pairing as it opens the Control channel, a
+host should ask for General Bonding (5.4.3.4.1); with a bonded device,
+encryption shall be on before the host opens the Control channel or
+answers a Connect Request with success (5.4.3.4.3, stated for devices
+before v2.1+EDR); a wrong or missing link key shall not start pairing
+by itself but drop the link; encryption is restarted at least once per
+clock rollover, about 23.3 hours. S15 (DI), 5: the PnP Information
+record (service class 0x1200, S6) has SpecificationID 0x0200, VendorID
+0x0201, ProductID 0x0202, Version 0x0203, PrimaryRecord 0x0204 and
+VendorIDSource 0x0205 (1 Bluetooth SIG, 2 USB-IF).
+
+#### K451. Classic HID in FreeBSD's source today (2026-12-30, Read)
+S1, BSD-2-Clause throughout (`usr.sbin/bluetooth/bthidd/*`,
+`bthidcontrol/*`, `lib/libsdp/*`). `bthidd` listens on PSMs 0x11 and
+0x13 for any address (`server.c:85-148`) and also connects out
+(`client.c`); it takes devices from `bthidd.conf`, which `bthidcontrol
+query` writes after reading, through `libsdp`, the HID record's Protocol
+Descriptor List, Additional Protocol Descriptor Lists,
+HIDReconnectInitiate, HIDDescriptorList, HIDBatteryPower and
+HIDNormallyConnectable, and the PnP Information record's VendorID,
+ProductID and Version (`bthidcontrol/sdp.c:58-80, 116-170`). `libsdp`
+opens its own L2CAP connection (`sdp_open()`); ROADMAP 3.6 and
+casper.md section 5 already note that it needs a way to use a socket
+opened elsewhere. In this project's kernel, `ng_l2cap` accepts every
+incoming Classic ACL link at once (`ng_l2cap_lp_con_ind()` answers
+LP_ConnectRsp with status 0x00, `ng_l2cap_llpi.c`), and an accepted L2CAP
+socket on a Classic PSM is not held back for encryption (K56). So a
+listening `bluetoothd` would have the Control channel accepted before
+the link is encrypted, against HIDP 5.4.3.4.3 for bonded devices: to be
+settled in the plan. `classic.c` has pairing, link keys and securing a
+link to a paired device (G2b), but no L2CAP listener and no handling of
+a device that connects to us.
