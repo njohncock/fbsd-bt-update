@@ -86,7 +86,7 @@ struct dev {
 
 enum ekind { E_START, E_SCAN, E_RECONNECT, E_PAIR, E_SEND, E_DISCONNECT,
     E_CONNECT, E_CLASSIC_START, E_CLASSIC_SCAN, E_GATT_LIST, E_GATT_READ,
-    E_GATT_WRITE, E_GATT_WATCH };
+    E_GATT_WRITE, E_GATT_WATCH, E_HID_ASK };
 
 struct ereq {
 	bool		used;
@@ -99,6 +99,8 @@ struct ereq {
 	uint16_t	handle;		/* gatt watch */
 	bool		cancelled;	/* gatt watch: its client went */
 	bool		ended;		/* gatt watch: its link went first */
+	uint32_t	sequence;	/* hid ask: bthid's */
+	int		index;		/* hid ask: the input device */
 };
 
 struct pairing {
@@ -191,6 +193,7 @@ void	scan_ended(struct daemon *d);
 void	expire_found(struct daemon *d);
 void	link_down(struct daemon *d, struct dev *v);
 void	connect_done(struct daemon *d, const struct ereq *r, int error);
+void	classic_hid_up(struct daemon *d, struct dev *v);
 void	hid_ready(struct daemon *d, struct dev *v,
 	    const struct engine_event *ev);
 

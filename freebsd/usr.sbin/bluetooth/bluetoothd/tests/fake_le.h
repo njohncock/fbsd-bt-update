@@ -127,6 +127,18 @@ struct fake {
 	uint8_t			classic_sdp[8192];	/* classic_sdp_get */
 	size_t			classic_sdp_len;	/* 0: ENOENT */
 	struct engine_pnp	classic_pnp;
+	/* G7b part 4b */
+	int			nclassic_send;
+	uint32_t		classic_send_req, classic_send_dev;
+	uint8_t			classic_send[1024];
+	size_t			classic_send_len;
+	int			nclassic_ask;
+	uint32_t		classic_ask_req, classic_ask_dev;
+	bool			classic_ask_get;
+	uint8_t			classic_ask_type, classic_ask_id;
+	uint8_t			classic_ask_data[1024];
+	size_t			classic_ask_len;
+	int			classic_ask_error;	/* returned */
 	uint8_t			classic_key_addr[6];	/* the first */
 	uint8_t			classic_key[16];
 	/* GATT for clients (task F6b1): the layout a test sets */

@@ -1818,22 +1818,30 @@ ATF_TC_BODY(setup_ssp_unwanted, tc)
 	ATF_CHECK(strstr(buf, "until it is reset") != NULL);
 }
 
-/* --- Connections: the SDP records (task G7b, part 4a) --- */
+/* --- Connections (task G7b, parts 4a and 4b) --- */
 
 static const uint8_t local_addr[6] = { 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6 };
 static const uint8_t ds_addr[6] = { 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6 };
 
-/* The sdp channels classic_conn.c opened: the test holds the far ends. */
+#define	NCH	5	/* PRIV_CHANNEL_* up to HID_INTERRUPT */
+
+/* The channels classic_conn.c opened: the test holds the far ends. */
 static struct {
 	int		n;
-	int		error;		/* L2CAP's answer */
-	int		sockerror;	/* SO_ERROR when it is writable */
+	int		error;		/* L2CAP's answer, for fail_ch */
+	int		fail_ch;	/* 0: every channel */
+	int		sockerror;	/* SO_ERROR when writable, for err_ch */
+	int		err_ch;
 	bool		unconnected;	/* never writable */
-	int		peer_type, channel;
+	int		peer_type, channel, order[8];
 	bool		encrypted;
 	uint8_t		source[6], peer[6];
-	int		far;		/* the device's end */
+	int		near[NCH], far[NCH];	/* by channel */
 } l2;
+
+#define	FAR_SDP		l2.far[PRIV_CHANNEL_SDP]
+#define	FAR_CTL		l2.far[PRIV_CHANNEL_HID_CONTROL]
+#define	FAR_INT		l2.far[PRIV_CHANNEL_HID_INTERRUPT]
 
 static int
 fake_l2cap(const uint8_t *source, const uint8_t *peer, int peer_type,
@@ -1841,13 +1849,16 @@ fake_l2cap(const uint8_t *source, const uint8_t *peer, int peer_type,
 {
 	int sv[2];
 
+	ATF_REQUIRE(channel > 0 && channel < NCH);
+	if (l2.n < (int)nitems(l2.order))
+		l2.order[l2.n] = channel;
 	l2.n++;
 	memcpy(l2.source, source, 6);
 	memcpy(l2.peer, peer, 6);
 	l2.peer_type = peer_type;
 	l2.channel = channel;
 	l2.encrypted = encrypted;
-	if (l2.error != 0)
+	if (l2.error != 0 && (l2.fail_ch == 0 || l2.fail_ch == channel))
 		return (l2.error);
 	if (l2.unconnected) {
 		*sock = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0);
@@ -1856,16 +1867,19 @@ fake_l2cap(const uint8_t *source, const uint8_t *peer, int peer_type,
 	}
 	ATF_REQUIRE(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0,
 	    sv) == 0);
-	if (l2.far >= 0)
-		close(l2.far);
-	l2.far = sv[1];
+	if (l2.far[channel] >= 0)
+		close(l2.far[channel]);
+	l2.far[channel] = sv[1];
+	l2.near[channel] = sv[0];
 	*sock = sv[0];
 	return (0);
 }
 
 static int
-fake_sockerror(int fd __unused)
+fake_sockerror(int fd)
 {
+	if (l2.err_ch != 0 && l2.near[l2.err_ch] != fd)
+		return (0);
 	return (l2.sockerror);
 }
 
@@ -1882,20 +1896,69 @@ run2(struct classic *c)
 	classic_run(c);
 }
 
-/* Set up, with the hooks, and the adapter's address given. */
+static void
+l2_reset(void)
+{
+	int i;
+
+	memset(&l2, 0, sizeof(l2));
+	for (i = 0; i < NCH; i++)
+		l2.far[i] = l2.near[i] = -1;
+	classic_l2cap = fake_l2cap;
+	classic_sockerror = fake_sockerror;
+	clock_s_fn = fake_clock_s;
+}
+
+static void
+l2_close(void)
+{
+	int i;
+
+	for (i = 0; i < NCH; i++)
+		if (l2.far[i] >= 0)
+			close(l2.far[i]);
+}
+
+static void
+give_key(struct classic *c)
+{
+	struct classic_key k;
+
+	memcpy(k.addr, ds_addr, 6);
+	memset(k.key, 0x5a, 16);
+	classic_keys(c, &k, 1);
+}
+
+/* Set up, with the hooks, the adapter's address and the device's key. */
 static struct classic *
 conn_start(void)
 {
 	struct classic *c;
 
-	memset(&l2, 0, sizeof(l2));
-	l2.far = -1;
-	classic_l2cap = fake_l2cap;
-	classic_sockerror = fake_sockerror;
-	clock_s_fn = fake_clock_s;
+	l2_reset();
 	c = start();
 	classic_local(c, local_addr);
+	give_key(c);
 	return (c);
+}
+
+/* The device's link up, authenticated from its key, then encrypted. */
+static void
+secure_link(struct classic *c, uint8_t enc_status)
+{
+	uint8_t p[8];
+
+	conn_ev(c, 0, ds_addr);
+	ATF_REQUIRE_EQ(cmd(OP_AUTH, p), 2);
+	status_ev(c, OP_AUTH, 0);
+	addr_ev(c, EV_KEY_REQ, ds_addr);
+	ATF_CHECK_EQ(cmd(OP_KEY_REPLY, NULL), 22);
+	complete(c, OP_KEY_REPLY, 0);
+	auth_ev(c, 0);
+	ATF_REQUIRE_EQ(cmd(OP_ENCRYPT, p), 3);
+	status_ev(c, OP_ENCRYPT, 0);
+	enc_ev(c, enc_status, enc_status == 0 ? 1 : 0);
+	run2(c);
 }
 
 /* Data elements, as Vol 3 Part B 3 lays them out. */
@@ -2035,7 +2098,7 @@ sdp_req(uint16_t *tid)
 	uint8_t b[128];
 	ssize_t n;
 
-	n = recv(l2.far, b, sizeof(b), 0);
+	n = recv(FAR_SDP, b, sizeof(b), 0);
 	if (n <= 0)			/* none, or the channel closed */
 		return (0);
 	ATF_REQUIRE(n >= 10);
@@ -2060,20 +2123,22 @@ sdp_rsp(struct classic *c, uint16_t tid, const struct de *d)
 	b[7 + d->n] = 0;
 	n = 8 + d->n;
 	be16enc(b + 3, (uint16_t)(n - 5));
-	ATF_REQUIRE_EQ(send(l2.far, b, n, 0), (ssize_t)n);
+	ATF_REQUIRE_EQ(send(FAR_SDP, b, n, 0), (ssize_t)n);
 	run2(c);
 }
 
 static void
-sdp_ev(uint32_t dev, int error)
+dev_ev(enum engine_event_kind kind, uint32_t dev, int error)
 {
-	const struct engine_event *e = ev(ENGINE_SDP);
+	const struct engine_event *e = ev(kind);
 
 	if (e != NULL) {
 		ATF_CHECK_EQ(e->dev, dev);
 		ATF_CHECK_EQ(e->error, error);
 	}
 }
+
+#define	sdp_ev(dev, error)	dev_ev(ENGINE_SDP, dev, error)
 
 /* connect, the channel up, and the HID request read: its TID. */
 static uint16_t
@@ -2087,10 +2152,59 @@ connect_to_hid(struct classic *c, uint32_t req, uint32_t dev)
 	return (tid);
 }
 
+/* Both records answered: ENGINE_SDP. */
+static void
+answer_records(struct classic *c, uint32_t dev)
+{
+	struct de d;
+	uint16_t tid;
+
+	ds_hid_lists(&d);
+	ATF_REQUIRE_EQ(sdp_req(&tid), 0x1124);
+	sdp_rsp(c, tid, &d);
+	ATF_REQUIRE_EQ(sdp_req(&tid), 0x1200);
+	ds_pnp_lists(&d);
+	sdp_rsp(c, tid, &d);
+	sdp_ev(dev, 0);
+}
+
+/* Connected as req for dev: records read, link secured, both channels. */
+static struct classic *
+hid_up(uint32_t req, uint32_t dev)
+{
+	struct classic *c = conn_start();
+
+	ATF_REQUIRE_EQ(classic_connect(c, req, dev, ds_addr), 0);
+	run2(c);
+	answer_records(c, dev);
+	secure_link(c, 0);
+	run2(c);
+	dev_ev(ENGINE_CONNECTED, dev, 0);
+	done_ev(req, 0);
+	no_more_events();
+	return (c);
+}
+
+/* A message from the device on a channel, then the engine runs. */
+static void
+from_dev(struct classic *c, int far, const void *msg, size_t len)
+{
+	ATF_REQUIRE_EQ(send(far, msg, len, 0), (ssize_t)len);
+	run2(c);
+}
+
+/* What the device received on a channel: its length, -1 if nothing. */
+static ssize_t
+to_dev(int far, uint8_t *b, size_t size)
+{
+	return (recv(far, b, size, 0));
+}
+
 /*
- * The DualSense's records, end to end: the sdp channel to its address
- * from ours, not "encrypted" (K56); HID then PnP; the channel closed;
- * ENGINE_SDP, then the request done; the record held for the daemon.
+ * The DualSense, end to end: the sdp channel to its address from ours,
+ * not "encrypted" (K56); HID then PnP; once the link is encrypted, HID
+ * Control then Interrupt; the sdp channel closed; ENGINE_SDP,
+ * ENGINE_CONNECTED, then the request done; the record held.
  */
 ATF_TC_WITHOUT_HEAD(connect_sdp);
 ATF_TC_BODY(connect_sdp, tc)
@@ -2118,9 +2232,19 @@ ATF_TC_BODY(connect_sdp, tc)
 	ds_pnp_lists(&d);
 	sdp_rsp(c, tid, &d);
 	sdp_ev(3, 0);
+	no_more_events();			/* the link not yet secure */
+	ATF_CHECK_EQ(l2.n, 1);
+	secure_link(c, 0);
+	run2(c);
+	ATF_REQUIRE_EQ(l2.n, 3);
+	ATF_CHECK_EQ(l2.order[1], PRIV_CHANNEL_HID_CONTROL);
+	ATF_CHECK_EQ(l2.order[2], PRIV_CHANNEL_HID_INTERRUPT);
+	ATF_CHECK_EQ(l2.peer_type, PRIV_PEER_CLASSIC);
+	ATF_CHECK(!l2.encrypted);
+	dev_ev(ENGINE_CONNECTED, 3, 0);
 	done_ev(7, 0);
 	no_more_events();
-	ATF_CHECK_EQ(recv(l2.far, b, sizeof(b), 0), 0);	/* closed */
+	ATF_CHECK_EQ(recv(FAR_SDP, b, sizeof(b), 0), 0);	/* closed */
 	len = classic_sdp_get(c, 3, saved, sizeof(saved), &pnp);
 	ATF_REQUIRE(len > 0);
 	ATF_REQUIRE_EQ(sdp_hid_restore(saved, (size_t)len, &h), 0);
@@ -2134,9 +2258,56 @@ ATF_TC_BODY(connect_sdp, tc)
 	ATF_CHECK_EQ(errno, ENOSPC);
 	ATF_CHECK_EQ(classic_sdp_get(c, 4, saved, sizeof(saved), &pnp), -1);
 	ATF_CHECK_EQ(errno, ENOENT);
+	/* Connected already */
+	ATF_CHECK_EQ(classic_connect(c, 8, 3, ds_addr), 0);
+	run2(c);
+	done_ev(8, EISCONN);
 	no_command();
 	classic_free(c);
-	close(l2.far);
+	no_more_events();			/* no event for the link */
+	l2_close();
+}
+
+/*
+ * A record held, and the link encrypted before the sdp channel is up:
+ * no SDP question, no ENGINE_SDP; the channels at once.
+ */
+ATF_TC_WITHOUT_HEAD(connect_held);
+ATF_TC_BODY(connect_held, tc)
+{
+	struct classic *c = conn_start();
+	uint8_t saved[SDP_SAVED_MAX], b[8];
+	struct sdp_hid h;
+	struct de d;
+	size_t len;
+
+	ds_hid_lists(&d);
+	ATF_REQUIRE_EQ(sdp_read_hid(d.b, d.n, &h), 0);
+	len = sdp_hid_save(&h, saved, sizeof(saved));
+	ATF_REQUIRE_EQ(classic_sdp_set(c, 3, saved, len, NULL), 0);
+	l2.unconnected = true;			/* the sdp channel waits */
+	ATF_REQUIRE_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	run2(c);
+	secure_link(c, 0);
+	ATF_CHECK_EQ(l2.n, 1);
+	no_more_events();
+	classic_free(c);
+	done_ev(7, ECANCELED);
+	no_more_events();
+
+	c = conn_start();
+	ATF_REQUIRE_EQ(classic_sdp_set(c, 3, saved, len, NULL), 0);
+	secure_link(c, 0);			/* an earlier link */
+	ATF_REQUIRE_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	run2(c);
+	run2(c);
+	ATF_CHECK_EQ(l2.n, 3);
+	dev_ev(ENGINE_CONNECTED, 3, 0);
+	done_ev(7, 0);
+	no_more_events();
+	ATF_CHECK_EQ(recv(FAR_SDP, b, sizeof(b), 0), 0);	/* nothing */
+	classic_free(c);
+	l2_close();
 }
 
 /* What classic_connect() refuses, and how. */
@@ -2146,11 +2317,7 @@ ATF_TC_BODY(connect_refused, tc)
 	struct classic *c;
 	uint32_t i;
 
-	memset(&l2, 0, sizeof(l2));
-	l2.far = -1;
-	classic_l2cap = fake_l2cap;
-	classic_sockerror = fake_sockerror;
-	clock_s_fn = fake_clock_s;
+	l2_reset();
 	c = start_only();			/* not set up */
 	ATF_CHECK_EQ(classic_connect(c, 2, 3, ds_addr), 0);
 	run2(c);
@@ -2160,6 +2327,7 @@ ATF_TC_BODY(connect_refused, tc)
 	no_more_events();
 
 	c = start();				/* no address */
+	give_key(c);
 	ATF_CHECK_EQ(classic_connect(c, 2, 3, ds_addr), 0);
 	run2(c);
 	done_ev(2, ENXIO);
@@ -2169,6 +2337,11 @@ ATF_TC_BODY(connect_refused, tc)
 	done_ev(2, ENXIO);
 	classic_local(c, local_addr);
 	ATF_CHECK_EQ(classic_connect(c, 2, 0, ds_addr), EINVAL);
+	/* Not paired */
+	ATF_CHECK_EQ(classic_connect(c, 2, 3, spk), 0);
+	run2(c);
+	done_ev(2, EACCES);
+	ATF_CHECK_EQ(l2.n, 0);
 	/* The channel refused at once */
 	l2.error = EHOSTUNREACH;
 	ATF_CHECK_EQ(classic_connect(c, 2, 3, ds_addr), 0);
@@ -2176,17 +2349,17 @@ ATF_TC_BODY(connect_refused, tc)
 	done_ev(2, EHOSTUNREACH);
 	l2.error = 0;
 	l2.unconnected = true;			/* left opening */
-	for (i = 0; i < 4; i++)
+	for (i = 0; i < 8; i++)
 		ATF_CHECK_EQ(classic_connect(c, 10 + i, 3 + i, ds_addr), 0);
 	ATF_CHECK_EQ(classic_connect(c, 20, 3, ds_addr), 0);	/* again */
-	ATF_CHECK_EQ(classic_connect(c, 21, 9, ds_addr), 0);	/* fifth */
+	ATF_CHECK_EQ(classic_connect(c, 21, 99, ds_addr), 0);	/* ninth */
 	run2(c);
 	done_ev(20, EBUSY);
 	done_ev(21, ENOSPC);
 	no_more_events();
 	/* Freed: each cancelled, ENGINE_SDP then done */
 	classic_free(c);
-	for (i = 0; i < 4; i++) {
+	for (i = 0; i < 8; i++) {
 		sdp_ev(3 + i, ECANCELED);
 		done_ev(10 + i, ECANCELED);
 	}
@@ -2226,7 +2399,7 @@ ATF_TC_BODY(connect_open_fails, tc)
 	done_ev(7, EHOSTDOWN);
 	no_more_events();
 	classic_free(c);
-	close(l2.far);
+	l2_close();
 }
 
 /* No HID record: ENOENT, and no PnP question. */
@@ -2247,10 +2420,13 @@ ATF_TC_BODY(connect_no_hid, tc)
 	ATF_CHECK_EQ(sdp_req(&tid), 0);
 	ATF_CHECK_EQ(classic_sdp_get(c, 3, saved, sizeof(saved), &pnp), -1);
 	classic_free(c);
-	close(l2.far);
+	l2_close();
 }
 
-/* No PnP record, or an SDP error for it: done, without vendor numbers. */
+/*
+ * No PnP record, or an SDP error for it: the record kept without vendor
+ * numbers; a connection given up while it waits for the link.
+ */
 ATF_TC_WITHOUT_HEAD(connect_no_pnp);
 ATF_TC_BODY(connect_no_pnp, tc)
 {
@@ -2266,23 +2442,28 @@ ATF_TC_BODY(connect_no_pnp, tc)
 	ATF_REQUIRE_EQ(sdp_req(&tid), 0x1200);
 	sdp_rsp(c, tid, &none);
 	sdp_ev(3, 0);
-	done_ev(7, 0);
 	ATF_CHECK(classic_sdp_get(c, 3, saved, sizeof(saved), &pnp) > 0);
 	ATF_CHECK(!pnp.present);
+	ATF_CHECK_EQ(classic_disconnect(c, 9, 3), 0);
+	run2(c);
+	done_ev(7, ECANCELED);
+	done_ev(9, 0);
+	no_more_events();
 
 	tid = connect_to_hid(c, 8, 4);
 	sdp_rsp(c, tid, &d);
 	ATF_REQUIRE_EQ(sdp_req(&tid), 0x1200);
 	be16enc(err + 1, tid);
-	ATF_REQUIRE_EQ(send(l2.far, err, sizeof(err), 0), 7);
+	ATF_REQUIRE_EQ(send(FAR_SDP, err, sizeof(err), 0), 7);
 	run2(c);
 	sdp_ev(4, 0);
-	done_ev(8, 0);
 	no_more_events();
 	ATF_CHECK(classic_sdp_get(c, 4, saved, sizeof(saved), &pnp) > 0);
 	ATF_CHECK(!pnp.present);
 	classic_free(c);
-	close(l2.far);
+	done_ev(8, ECANCELED);
+	no_more_events();
+	l2_close();
 }
 
 /* Silence: ETIMEDOUT 10 s after the request (sdp.h), not before. */
@@ -2301,7 +2482,7 @@ ATF_TC_BODY(connect_sdp_timeout, tc)
 	done_ev(7, ETIMEDOUT);
 	no_more_events();
 	classic_free(c);
-	close(l2.far);
+	l2_close();
 }
 
 /* The link or channel gone mid-query: ENOTCONN. */
@@ -2311,8 +2492,8 @@ ATF_TC_BODY(connect_dropped, tc)
 	struct classic *c = conn_start();
 
 	(void)connect_to_hid(c, 7, 3);
-	close(l2.far);
-	l2.far = -1;
+	close(FAR_SDP);
+	FAR_SDP = -1;
 	run2(c);
 	sdp_ev(3, ENOTCONN);
 	done_ev(7, ENOTCONN);
@@ -2339,7 +2520,303 @@ ATF_TC_BODY(connect_damaged, tc)
 	no_more_events();
 	ATF_CHECK_EQ(classic_sdp_get(c, 3, saved, sizeof(saved), &pnp), -1);
 	classic_free(c);
-	close(l2.far);
+	l2_close();
+}
+
+/*
+ * Failures after the records: encryption refused (EACCES), the link
+ * never encrypted (ETIMEDOUT after 30 s), the link gone while waiting,
+ * HID Control refused, HID Interrupt failing to open.
+ */
+ATF_TC_WITHOUT_HEAD(connect_hid_fails);
+ATF_TC_BODY(connect_hid_fails, tc)
+{
+	struct classic *c;
+	uint8_t b[8];
+
+	c = conn_start();
+	ATF_REQUIRE_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	run2(c);
+	answer_records(c, 3);
+	secure_link(c, 0x05);			/* Authentication Failure */
+	done_ev(7, EACCES);
+	no_more_events();
+	ATF_CHECK_EQ(l2.n, 1);
+	ATF_CHECK_EQ(recv(FAR_SDP, b, sizeof(b), 0), 0);	/* closed */
+	classic_free(c);
+	l2_close();
+
+	c = conn_start();
+	ATF_REQUIRE_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	run2(c);
+	answer_records(c, 3);
+	now_ms += 29999;
+	run2(c);
+	no_more_events();
+	now_ms += 1;
+	run2(c);
+	done_ev(7, ETIMEDOUT);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+
+	c = conn_start();
+	ATF_REQUIRE_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	run2(c);
+	answer_records(c, 3);
+	conn_ev(c, 0, ds_addr);
+	(void)cmd(OP_AUTH, NULL);
+	status_ev(c, OP_AUTH, 0);
+	disconn_ev(c);
+	done_ev(7, ENOTCONN);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+
+	c = conn_start();
+	l2.error = ECONNREFUSED;
+	l2.fail_ch = PRIV_CHANNEL_HID_CONTROL;
+	ATF_REQUIRE_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	run2(c);
+	answer_records(c, 3);
+	secure_link(c, 0);
+	done_ev(7, ECONNREFUSED);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+
+	c = conn_start();
+	l2.sockerror = ECONNREFUSED;
+	l2.err_ch = PRIV_CHANNEL_HID_INTERRUPT;
+	ATF_REQUIRE_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	run2(c);
+	answer_records(c, 3);
+	secure_link(c, 0);
+	run2(c);
+	done_ev(7, ECONNREFUSED);
+	no_more_events();
+	ATF_CHECK_EQ(recv(FAR_CTL, b, sizeof(b), 0), 0);	/* closed */
+	classic_free(c);
+	l2_close();
+}
+
+/*
+ * Reports: DATA Input on Interrupt as ENGINE_HID_REPORT, without its
+ * header; anything else, and anything on Control unasked, dropped;
+ * reports past ENGINE_HID_MAX dropped.  Output as DATA Output on
+ * Interrupt.
+ */
+ATF_TC_WITHOUT_HEAD(hid_reports);
+ATF_TC_BODY(hid_reports, tc)
+{
+	struct classic *c = hid_up(7, 3);
+	const struct engine_event *e;
+	uint8_t big[ENGINE_HID_MAX + 2], b[16];
+
+	from_dev(c, FAR_INT, "\xa1\x01\x80\x7f", 4);
+	e = ev(ENGINE_HID_REPORT);
+	ATF_REQUIRE(e != NULL);
+	ATF_CHECK_EQ(e->dev, 3);
+	ATF_CHECK_EQ(e->report.index, 0);
+	ATF_REQUIRE_EQ(e->report.len, 3);
+	ATF_CHECK(memcmp(e->report.data, "\x01\x80\x7f", 3) == 0);
+	from_dev(c, FAR_INT, "\xa1", 1);		/* empty */
+	from_dev(c, FAR_INT, "\xa2\x01", 2);		/* output: not ours */
+	from_dev(c, FAR_INT, "\xa3\x01", 2);		/* feature */
+	from_dev(c, FAR_CTL, "\xa1\x01", 2);		/* unasked */
+	from_dev(c, FAR_CTL, "\x00", 1);		/* unasked */
+	memset(big, 0x11, sizeof(big));
+	big[0] = 0xa1;
+	from_dev(c, FAR_INT, big, ENGINE_HID_MAX + 1);	/* fits */
+	e = ev(ENGINE_HID_REPORT);
+	ATF_CHECK(e != NULL && e->report.len == ENGINE_HID_MAX);
+	from_dev(c, FAR_INT, big, sizeof(big));		/* one too many */
+	no_more_events();
+	/* Output */
+	ATF_CHECK_EQ(classic_hid_send(c, 8, 3, (const uint8_t *)"\x02\x01",
+	    2), 0);
+	run2(c);
+	done_ev(8, 0);
+	ATF_REQUIRE_EQ(to_dev(FAR_INT, b, sizeof(b)), 3);
+	ATF_CHECK(memcmp(b, "\xa2\x02\x01", 3) == 0);
+	ATF_CHECK_EQ(classic_hid_send(c, 8, 3, b, 0), EINVAL);
+	ATF_CHECK_EQ(classic_hid_send(c, 9, 4, b, 1), 0);
+	run2(c);
+	done_ev(9, ENOTCONN);
+	ATF_CHECK_EQ(classic_hid_send(c, 9, 3, big, 672), 0);
+	run2(c);
+	done_ev(9, EMSGSIZE);
+	no_more_events();
+	ATF_CHECK_EQ(to_dev(FAR_CTL, b, sizeof(b)), -1);
+	classic_free(c);
+	l2_close();
+}
+
+/*
+ * GET_REPORT and SET_REPORT on Control (HIDP 3.1.2.3, 3.1.2.4): the
+ * request octets; DATA as ENGINE_HID_ANSWER then done; each HANDSHAKE
+ * result; one at a time; a GET answered by SUCCESSFUL or by the wrong
+ * type; 5 s; malformed requests.
+ */
+ATF_TC_WITHOUT_HEAD(hid_get_set);
+ATF_TC_BODY(hid_get_set, tc)
+{
+	static const struct { uint8_t result; int error; } hs[] = {
+		{ 0x00, 0 }, { 0x01, EBUSY }, { 0x02, EINVAL },
+		{ 0x03, EOPNOTSUPP }, { 0x04, EINVAL }, { 0x0e, EIO },
+		{ 0x0f, EIO },
+	};
+	struct classic *c = hid_up(7, 3);
+	const struct engine_event *e;
+	uint8_t b[16];
+	size_t i;
+
+	/* GET, a feature report with ID 5 */
+	ATF_CHECK_EQ(classic_hid_get(c, 10, 3, 3, 5), 0);
+	run2(c);
+	ATF_REQUIRE_EQ(to_dev(FAR_CTL, b, sizeof(b)), 2);
+	ATF_CHECK(b[0] == 0x43 && b[1] == 0x05);
+	ATF_CHECK_EQ(classic_hid_get(c, 11, 3, 3, 5), 0);	/* busy */
+	run2(c);
+	done_ev(11, EBUSY);
+	ATF_CHECK_EQ(classic_hid_set(c, 11, 3, 2, b, 1), 0);
+	run2(c);
+	done_ev(11, EBUSY);
+	from_dev(c, FAR_CTL, "\xa3\x05\x01\x02", 4);
+	e = ev(ENGINE_HID_ANSWER);
+	ATF_REQUIRE(e != NULL);
+	ATF_CHECK_EQ(e->req, 10);
+	ATF_CHECK_EQ(e->dev, 3);
+	ATF_REQUIRE_EQ(e->report.len, 3);
+	ATF_CHECK(memcmp(e->report.data, "\x05\x01\x02", 3) == 0);
+	done_ev(10, 0);
+	from_dev(c, FAR_CTL, "\xa3\x05", 2);		/* late: dropped */
+	no_more_events();
+	/* GET without IDs: the request octet alone */
+	ATF_CHECK_EQ(classic_hid_get(c, 12, 3, 1, 0), 0);
+	run2(c);
+	ATF_REQUIRE_EQ(to_dev(FAR_CTL, b, sizeof(b)), 1);
+	ATF_CHECK_EQ(b[0], 0x41);
+	from_dev(c, FAR_CTL, "\x00", 1);		/* SUCCESSFUL: no data */
+	done_ev(12, EPROTO);
+	ATF_CHECK_EQ(classic_hid_get(c, 13, 3, 1, 0), 0);
+	run2(c);
+	(void)to_dev(FAR_CTL, b, sizeof(b));
+	from_dev(c, FAR_CTL, "\xa3\x01", 2);		/* feature, not input */
+	done_ev(13, EPROTO);
+	ATF_CHECK_EQ(classic_hid_get(c, 14, 3, 1, 0), 0);
+	run2(c);
+	(void)to_dev(FAR_CTL, b, sizeof(b));
+	from_dev(c, FAR_CTL, "\x02", 1);		/* invalid report ID */
+	done_ev(14, EINVAL);
+	/* SET, each HANDSHAKE result */
+	for (i = 0; i < nitems(hs); i++) {
+		ATF_CHECK_EQ(classic_hid_set(c, 20 + (uint32_t)i, 3, 2,
+		    (const uint8_t *)"\x03\x09", 2), 0);
+		run2(c);
+		ATF_REQUIRE_EQ(to_dev(FAR_CTL, b, sizeof(b)), 3);
+		ATF_CHECK(memcmp(b, "\x52\x03\x09", 3) == 0);
+		from_dev(c, FAR_CTL, &hs[i].result, 1);
+		done_ev(20 + (uint32_t)i, hs[i].error);
+	}
+	/* No answer: ETIMEDOUT in 5 s, not before */
+	ATF_CHECK_EQ(classic_hid_set(c, 30, 3, 3, (const uint8_t *)"\x01",
+	    1), 0);
+	run2(c);
+	(void)to_dev(FAR_CTL, b, sizeof(b));
+	now_ms += 4999;
+	run2(c);
+	no_more_events();
+	now_ms += 1;
+	run2(c);
+	done_ev(30, ETIMEDOUT);
+	/* Malformed, and not connected */
+	ATF_CHECK_EQ(classic_hid_get(c, 31, 3, 0, 0), EINVAL);
+	ATF_CHECK_EQ(classic_hid_get(c, 31, 3, 4, 0), EINVAL);
+	ATF_CHECK_EQ(classic_hid_set(c, 31, 3, 2, b, 0), EINVAL);
+	ATF_CHECK_EQ(classic_hid_get(c, 31, 4, 1, 0), 0);
+	run2(c);
+	done_ev(31, ENOTCONN);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+}
+
+/*
+ * The end of a connection: Interrupt or Control closed by the device,
+ * the link gone, VIRTUAL_CABLE_UNPLUG, or classic_disconnect(); a
+ * question pending ends ENOTCONN first.  Freed: no event, the question
+ * cancelled.
+ */
+ATF_TC_WITHOUT_HEAD(hid_down);
+ATF_TC_BODY(hid_down, tc)
+{
+	struct classic *c;
+	uint8_t b[16];
+
+	c = hid_up(7, 3);
+	ATF_CHECK_EQ(classic_hid_get(c, 10, 3, 3, 5), 0);
+	run2(c);
+	close(FAR_INT);
+	FAR_INT = -1;
+	run2(c);
+	done_ev(10, ENOTCONN);
+	dev_ev(ENGINE_DISCONNECTED, 3, 0);
+	no_more_events();
+	ATF_CHECK_EQ(recv(FAR_CTL, b, sizeof(b), 0), 2);	/* the GET */
+	ATF_CHECK_EQ(recv(FAR_CTL, b, sizeof(b), 0), 0);	/* closed */
+	ATF_CHECK_EQ(classic_hid_send(c, 8, 3, b, 1), 0);
+	run2(c);
+	done_ev(8, ENOTCONN);
+	classic_free(c);
+	l2_close();
+
+	c = hid_up(7, 3);
+	close(FAR_CTL);
+	FAR_CTL = -1;
+	run2(c);
+	dev_ev(ENGINE_DISCONNECTED, 3, 0);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+
+	c = hid_up(7, 3);
+	disconn_ev(c);				/* the link */
+	dev_ev(ENGINE_DISCONNECTED, 3, 0);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+
+	c = hid_up(7, 3);
+	from_dev(c, FAR_CTL, "\x15", 1);	/* VIRTUAL_CABLE_UNPLUG */
+	dev_ev(ENGINE_DISCONNECTED, 3, 0);
+	no_more_events();
+	ATF_CHECK_EQ(recv(FAR_INT, b, sizeof(b), 0), 0);
+	ATF_CHECK_EQ(recv(FAR_CTL, b, sizeof(b), 0), 0);
+	classic_free(c);
+	l2_close();
+
+	c = hid_up(7, 3);
+	ATF_CHECK_EQ(classic_disconnect(c, 9, 3), 0);
+	run2(c);
+	dev_ev(ENGINE_DISCONNECTED, 3, 0);
+	done_ev(9, 0);
+	ATF_CHECK_EQ(recv(FAR_INT, b, sizeof(b), 0), 0);
+	ATF_CHECK_EQ(recv(FAR_CTL, b, sizeof(b), 0), 0);
+	ATF_CHECK_EQ(classic_disconnect(c, 9, 3), 0);
+	run2(c);
+	done_ev(9, ENOTCONN);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+
+	c = hid_up(7, 3);
+	ATF_CHECK_EQ(classic_hid_set(c, 10, 3, 2, b, 1), 0);
+	run2(c);
+	classic_free(c);
+	done_ev(10, ECANCELED);
+	no_more_events();
+	l2_close();
 }
 
 /* Records given back; refused if damaged; the oldest replaced past 8. */
@@ -2379,6 +2856,7 @@ ATF_TC_BODY(sdp_records, tc)
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, connect_sdp);
+	ATF_TP_ADD_TC(tp, connect_held);
 	ATF_TP_ADD_TC(tp, connect_refused);
 	ATF_TP_ADD_TC(tp, connect_open_timeout);
 	ATF_TP_ADD_TC(tp, connect_open_fails);
@@ -2387,6 +2865,10 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, connect_sdp_timeout);
 	ATF_TP_ADD_TC(tp, connect_dropped);
 	ATF_TP_ADD_TC(tp, connect_damaged);
+	ATF_TP_ADD_TC(tp, connect_hid_fails);
+	ATF_TP_ADD_TC(tp, hid_reports);
+	ATF_TP_ADD_TC(tp, hid_get_set);
+	ATF_TP_ADD_TC(tp, hid_down);
 	ATF_TP_ADD_TC(tp, sdp_records);
 	ATF_TP_ADD_TC(tp, pin_ok);
 	ATF_TP_ADD_TC(tp, pin_failed);

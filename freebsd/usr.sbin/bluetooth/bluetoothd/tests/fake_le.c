@@ -26,6 +26,8 @@
  */
 
 
+#include <sys/param.h>
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -584,5 +586,65 @@ classic_sdp_set(struct classic *c, uint32_t dev, const uint8_t *buf,
 	(void)len;
 	(void)pnp;
 	return (0);
+}
+
+/* G7b part 4b */
+int
+classic_hid_send(struct classic *c, uint32_t req, uint32_t dev,
+    const uint8_t *report, size_t len)
+{
+
+	(void)c;
+	fake.nclassic_send++;
+	fake.classic_send_req = req;
+	fake.classic_send_dev = dev;
+	fake.classic_send_len = MIN(len, sizeof(fake.classic_send));
+	memcpy(fake.classic_send, report, fake.classic_send_len);
+	return (0);
+}
+
+static int
+classic_ask(uint32_t req, uint32_t dev, bool get, uint8_t type, uint8_t id,
+    const uint8_t *data, size_t len)
+{
+
+	fake.nclassic_ask++;
+	fake.classic_ask_req = req;
+	fake.classic_ask_dev = dev;
+	fake.classic_ask_get = get;
+	fake.classic_ask_type = type;
+	fake.classic_ask_id = id;
+	fake.classic_ask_len = MIN(len, sizeof(fake.classic_ask_data));
+	if (len > 0)
+		memcpy(fake.classic_ask_data, data, fake.classic_ask_len);
+	return (fake.classic_ask_error);
+}
+
+int
+classic_hid_get(struct classic *c, uint32_t req, uint32_t dev, uint8_t type,
+    uint8_t id)
+{
+
+	(void)c;
+	return (classic_ask(req, dev, true, type, id, NULL, 0));
+}
+
+int
+classic_hid_set(struct classic *c, uint32_t req, uint32_t dev, uint8_t type,
+    const uint8_t *data, size_t len)
+{
+
+	(void)c;
+	return (classic_ask(req, dev, false, type, 0, data, len));
+}
+
+int
+classic_disconnect(struct classic *c, uint32_t req, uint32_t dev)
+{
+
+	(void)c;
+	(void)req;
+	(void)dev;
+	return (ENOTSUP);
 }
 

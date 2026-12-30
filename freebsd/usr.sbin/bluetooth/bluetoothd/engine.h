@@ -108,6 +108,8 @@ enum engine_event_kind {
 	ENGINE_GATT_CHANGED,	/* dev: its layout and watches dropped (F6b2c) */
 	ENGINE_SDP,		/* dev, error: its SDP records read (G7b);
 				   classic_sdp_get() */
+	ENGINE_HID_ANSWER,	/* req, dev, report: GET_REPORT's data, before
+				   ENGINE_DONE for req (G7b) */
 };
 
 /* A PnP Information record (DI 5), from the Classic engine (G7b). */
@@ -207,8 +209,8 @@ struct engine_event {
 		struct engine_found	found;	/* FOUND */
 		struct engine_keys	keys;	/* KEYS */
 		struct engine_hid_service hid;	/* HID_SERVICE */
-		struct engine_hid_report report; /* HID_REPORT, GATT_VALUE,
-						    GATT_NOTIFY */
+		struct engine_hid_report report; /* HID_REPORT, HID_ANSWER,
+						    GATT_VALUE, GATT_NOTIFY */
 	};
 };
 

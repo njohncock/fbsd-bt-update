@@ -46,6 +46,7 @@
 #include "hid_abilities.h"
 #include "le.h"
 #include "log.h"
+#include "sdp.h"
 
 /* --- Found devices and scanning --- */
 
@@ -335,6 +336,43 @@ hid_ready(struct daemon *d, struct dev *v, const struct engine_event *ev)
 		abilities_seen(d, v, ab);
 out:
 	services_free(v);
+}
+
+/*
+ * A Classic HID device connected (G7b part 4b): its input device made
+ * from the record the engine holds, which was read over SDP or given
+ * back from "<id>.sdp"; vendor numbers if USB issued them.
+ */
+void
+classic_hid_up(struct daemon *d, struct dev *v)
+{
+	static uint8_t buf[SDP_SAVED_MAX];
+	char id[HID_DEVICE_ID_SIZE];
+	struct engine_pnp pnp;
+	struct sdp_hid h;
+	const uint8_t *name;
+	size_t name_len;
+	ssize_t len;
+	int error;
+
+	if (d->classic == NULL || !v->known)
+		return;
+	v->secured = true;		/* the engine waited for it */
+	if ((len = classic_sdp_get(d->classic, v->num, buf, sizeof(buf),
+	    &pnp)) <= 0 || sdp_hid_restore(buf, (size_t)len, &h) != 0) {
+		log_msg(LOG_WARNING, "a Classic HID device without its "
+		    "record");
+		return;
+	}
+	name = v->rec.alias_len > 0 ? v->rec.alias : v->rec.name;
+	name_len = v->rec.alias_len > 0 ? v->rec.alias_len : v->rec.name_len;
+	device_id(v, 0, id);
+	if ((error = hid_attach_map(d->hid, v->num, id, name, name_len, 0,
+	    h.descriptor, h.descriptor_len, pnp.present && pnp.source == 2,
+	    pnp.vendor, pnp.product, pnp.version)) != 0)
+		log_msg(LOG_WARNING, "no input device: %s", strerror(error));
+	abilities_seen(d, v, hid_abilities(h.descriptor, h.descriptor_len));
+	explicit_bzero(buf, sizeof(buf));
 }
 
 /* --- The words that describe a device --- */

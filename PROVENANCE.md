@@ -2218,3 +2218,22 @@ ServiceClassIDList, 0x0004 ProtocolDescriptorList, 0x0009
 BluetoothProfileDescriptorList, 0x000D AdditionalProtocolDescriptorLists;
 protocol UUIDs 0x0100 L2CAP, 0x0011 HID Protocol; service class 0x1124
 HID (with K450 for the HID attributes and 0x1200 PnPInformation).
+
+#### K461. HIDP: report IDs in payloads (2026-12-30, Read)
+S24 (HIDP). GET_REPORT (3.1.2.3, Table 3.4): in Report Protocol Mode a
+1-octet ReportID follows the request octet only if the report descriptor
+declares Report ID items, and not otherwise; the payload a device returns
+(as DATA) has the Report ID first if IDs are declared, and none
+otherwise; with the Size bit, a 2-octet BufferSize follows the ReportID.
+SET_REPORT (3.1.2.4, Table 3.5): one report per transfer; if IDs are
+declared for that report type, a 1-octet Report ID is the first octet of
+the payload; the payload plus the header must be shorter than the MTU.
+3.2: reports carried on Interrupt are asynchronous and not acknowledged;
+those on Control are always started by SET_REPORT or GET_REPORT; in
+Report Protocol Mode a report whose length does not match the descriptor,
+or whose Report ID is not known, is ignored. HANDSHAKE (3.1.2.1, Table
+3.2), HID_CONTROL (Table 3.3), Control transfers (3.2.1) and Interrupt
+transfers (3.2.2) are where K450 says. These are the same rules as
+bthid's for report IDs in data (docs/bthid.md, 4), so `classic_conn.c`
+passes data through and adds or takes only the header octet.
+

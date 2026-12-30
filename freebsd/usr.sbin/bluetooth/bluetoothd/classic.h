@@ -120,13 +120,19 @@ void		 classic_keys(struct classic *c, const struct classic_key *k,
  */
 void		 classic_local(struct classic *c, const uint8_t addr[6]);
 /*
- * Reads dev's HID and PnP Information records over SDP (part 4a): the
- * kernel makes the link for the channel, and a paired device's link is
- * secured as any other (K293).  Ends with ENGINE_SDP for dev (0, ENOENT
- * if it has no usable HID record, or why it failed), then ENGINE_DONE
- * for req.  0, or EINVAL for dev 0; every other failure comes as
+ * Connects a paired HID device (parts 4a and 4b): the sdp channel opened,
+ * which makes the kernel make the link, secured as any other (K293);
+ * unless a record for dev is held, its HID and PnP Information records
+ * read, then ENGINE_SDP for dev (0, ENOENT if it has no usable HID
+ * record, or why it failed); once the link is encrypted, HID Control and
+ * Interrupt opened, then ENGINE_CONNECTED for dev.  ENGINE_DONE for req
+ * ends it.  0, or EINVAL for dev 0; every other failure comes as
  * ENGINE_DONE: ENOTSUP before set-up, ENXIO without classic_local(),
- * EBUSY if dev is being connected, ENOSPC past CONNS_MAX.
+ * EACCES if not paired or not encrypted, EBUSY if being connected,
+ * EISCONN if connected, ENOSPC past CONNS_MAX, ETIMEDOUT after 30 s at
+ * a step.  Once connected: ENGINE_HID_REPORT for each input report, and
+ * ENGINE_DISCONNECTED when either channel or the link ends, or the
+ * device sends VIRTUAL_CABLE_UNPLUG.
  */
 int		 classic_connect(struct classic *c, uint32_t req,
 		    uint32_t dev, const uint8_t addr[6]);
@@ -141,6 +147,27 @@ ssize_t		 classic_sdp_get(const struct classic *c, uint32_t dev,
 int		 classic_sdp_set(struct classic *c, uint32_t dev,
 		    const uint8_t *buf, size_t len,
 		    const struct engine_pnp *pnp);
+/*
+ * A connected device's reports (part 4b), data as bthid gives it, the
+ * report ID first if the descriptor has IDs.  Each ends with ENGINE_DONE
+ * for req (ENOTCONN if not connected); EINVAL at once if malformed.  An
+ * output report goes on Interrupt; GET_REPORT and SET_REPORT on Control,
+ * one at a time (EBUSY), answered in 5 s (ETIMEDOUT): GET's data comes
+ * as ENGINE_HID_ANSWER first; a HANDSHAKE error as EBUSY, EINVAL,
+ * EOPNOTSUPP or EIO.  type: 1 input, 2 output, 3 feature; id 0 if the
+ * descriptor has no IDs.
+ */
+int		 classic_hid_send(struct classic *c, uint32_t req,
+		    uint32_t dev, const uint8_t *report, size_t len);
+int		 classic_hid_get(struct classic *c, uint32_t req,
+		    uint32_t dev, uint8_t type, uint8_t id);
+int		 classic_hid_set(struct classic *c, uint32_t req,
+		    uint32_t dev, uint8_t type, const uint8_t *data,
+		    size_t len);
+/* Interrupt, then Control closed (ENGINE_DISCONNECTED), or the connecting
+   given up (ECANCELED); ENGINE_DONE for req, ENOTCONN if neither. */
+int		 classic_disconnect(struct classic *c, uint32_t req,
+		    uint32_t dev);
 int		 classic_fd(const struct classic *c);
 void		 classic_run(struct classic *c);
 /*

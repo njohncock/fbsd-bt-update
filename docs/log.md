@@ -7101,6 +7101,63 @@ request; the set-up's own ECANCELED on freeing), both fixed. `kyua
 test` 384 of 385 (`sandbox_test:drop` skipped, root); the same under
 ASan and UBSan, no report. Only compiled and unit-tested.
 
+#### K462. G7b part 4b: the HID channels (2026-12-30, Tested, simulated)
+As agreed in the session, GET_REPORT and SET_REPORT included. `classic.c`
+keeps a table of up to 16 ACL links (handle, address, encrypted), from
+Connection Complete (its Encryption_Enabled), Encryption Change and
+Disconnection Complete, and tells `classic_conn.c`; securing (K293) is
+unchanged. `classic_connect()` now refuses a device without a link key
+(EACCES, HIDP 5.4.3), opens the `sdp` channel (which makes the link),
+reads the records unless the engine holds them (then no ENGINE_SDP),
+waits until the link is encrypted (EACCES if encryption fails, ENOTCONN
+if the link goes), opens HID Control, then HID Interrupt, closes the
+`sdp` channel only then (so the link is never without a channel), and
+says ENGINE_CONNECTED, then ENGINE_DONE; 30 s at each step; EISCONN if
+connected; up to 8 connections. DATA Input on Interrupt becomes
+ENGINE_HID_REPORT (index 0) without its header; anything else, and
+anything on Control unasked, is dropped; reports over 512 octets are
+dropped and logged (the engine's events; the DualSense's largest input
+report is 77 octets and its ID, K452). `classic_hid_send()` sends DATA Output on Interrupt.
+`classic_hid_get()` and `classic_hid_set()` send GET_REPORT (the ID only
+if not 0) and SET_REPORT on Control, one at a time (EBUSY), 5 s
+(ETIMEDOUT); DATA of the asked type answers GET as ENGINE_HID_ANSWER, new,
+then ENGINE_DONE; HANDSHAKE results become 0, EBUSY, EINVAL, EOPNOTSUPP or
+EIO, and SUCCESSFUL or the wrong type for a GET, EPROTO (K461 for the
+octets). Either channel closing, the link going, or VIRTUAL_CABLE_UNPLUG
+from the device (logged; its bond is G7d's) ends the connection:
+Interrupt, then Control closed, a question pending ENOTCONN, then
+ENGINE_DISCONNECTED. `classic_disconnect()` does the same, or gives up a
+connection being made (ECANCELED). Freeing the engine cancels questions
+and connecting, without ENGINE_DISCONNECTED. In the daemon: on
+ENGINE_CONNECTED for a Classic device, the input device is made from the
+engine's record with the new `hid_attach_map()`, the vendor numbers if
+USB issued them, and its abilities noted; `hid.c` keeps descriptors of
+up to 4096 octets (was 512); output reports for Classic devices go to
+`classic_hid_send()`; SET and GET from the kernel, while the link is up,
+go to the Classic engine through `hid_set_ask()` and are answered with
+`hid_answer()` (data from ENGINE_HID_ANSWER; a GET done without data,
+EIO); LE devices' stay EOPNOTSUPP, as before. Built as an ordinary user,
+no compiler warnings. In `classic_test` (the test plays the three
+channels over socket pairs and the link over the fake adapter):
+`connect_sdp` now goes on to the channels, in order, after the link is
+encrypted, and checks EISCONN; new `connect_held` (a record held: no SDP
+question; a link encrypted before the connect), `connect_hid_fails`
+(encryption refused, never encrypted in 30 s, the link gone while
+waiting, Control refused, Interrupt failing), `hid_reports`,
+`hid_get_set` (the request octets, the answer, every HANDSHAKE result,
+EBUSY, EPROTO, 5 s, malformed), `hid_down` (Interrupt closed with a
+question pending, Control closed, the link gone, unplug,
+`classic_disconnect()`, freed with a question pending); the 4a cases
+reworked for a paired device; in `daemon_test`, `classic_hid` (a
+600-octet descriptor and USB's numbers given to bthid; input; output to
+the Classic engine, not LE; GET answered with its data; SET's error; a
+GET done without data; refused at once; ENOTCONN after the link went).
+Mistakes found on the way were in the new tests (events checked before
+the engine had run; a stale test store left by running `daemon_test`
+outside kyua, removed). `kyua test` 390 of 391 (`sandbox_test:drop`
+skipped, root); the same under ASan and UBSan, no report. Nothing calls
+`classic_connect()` yet (part 4c). Only compiled and unit-tested.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

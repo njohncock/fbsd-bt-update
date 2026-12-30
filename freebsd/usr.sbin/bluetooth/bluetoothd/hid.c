@@ -71,7 +71,7 @@ struct inst {
 	bool		link;		/* the link is up */
 	uint16_t	vendor, product, version;
 	uint16_t	map_len;
-	uint8_t		map[ENGINE_HID_MAX];
+	uint8_t		map[BTHID_MAX_DESCRIPTOR];	/* G7b: Classic's */
 	size_t		out_len;	/* the newest output report */
 	uint8_t		out[BTHID_MAX_REPORT];
 	bool		rel_ok;		/* the map passed hid_release_check() */
@@ -82,6 +82,7 @@ struct inst {
 struct hid {
 	int		 kq;
 	hid_send_fn	*send;
+	hid_ask_fn	*ask;		/* NULL: SET and GET not supported */
 	void		*arg;
 	struct inst	 inst[HID_INSTANCES_MAX];
 };
@@ -333,24 +334,39 @@ int
 hid_attach(struct hid *h, uint32_t dev, const char *device_id,
     const uint8_t *name, size_t name_len, const struct engine_hid_service *s)
 {
-	struct inst *in, want;
+	bool usb = s->has_pnp && s->vendor_source == SOURCE_USB;
+
+	if (s->map_len > sizeof(s->map))
+		return (EINVAL);
+	return (hid_attach_map(h, dev, device_id, name, name_len, s->index,
+	    s->map, s->map_len, usb, s->vendor, s->product, s->version));
+}
+
+int
+hid_attach_map(struct hid *h, uint32_t dev, const char *device_id,
+    const uint8_t *name, size_t name_len, int index, const uint8_t *map,
+    size_t map_len, bool usb, uint16_t vendor, uint16_t product,
+    uint16_t version)
+{
+	static struct inst want;	/* 5 KB: not on the stack */
+	struct inst *in;
 	int error, i;
 
-	if (s->map_len == 0 || s->map_len > sizeof(want.map))
+	if (map_len == 0 || map_len > sizeof(want.map))
 		return (EINVAL);
 	memset(&want, 0, sizeof(want));
 	want.dev = dev;
-	want.index = s->index;
-	want.map_len = s->map_len;
-	memcpy(want.map, s->map, s->map_len);
-	if (s->has_pnp && s->vendor_source == SOURCE_USB) {
-		want.vendor = s->vendor;
-		want.product = s->product;
-		want.version = s->version;
+	want.index = index;
+	want.map_len = (uint16_t)map_len;
+	memcpy(want.map, map, map_len);
+	if (usb) {
+		want.vendor = vendor;
+		want.product = product;
+		want.version = version;
 	}
 
 	/* The same device back from sleep: set its link up again (6). */
-	if ((in = find(h, dev, s->index)) != NULL) {
+	if ((in = find(h, dev, index)) != NULL) {
 		if (in->state == S_READY && in->map_len == want.map_len &&
 		    memcmp(in->map, want.map, want.map_len) == 0 &&
 		    in->vendor == want.vendor && in->product == want.product &&
@@ -444,15 +460,44 @@ hid_count(const struct hid *h, uint32_t dev)
 }
 
 static void
-answer(struct inst *in, uint32_t sequence, int error)
+answer_data(struct inst *in, uint32_t sequence, int error,
+    const uint8_t *data, size_t len)
 {
 	struct bthid_answer a;
 
 	memset(&a, 0, sizeof(a));
 	a.sequence = sequence;
 	a.error = (uint32_t)error;
+	if (error == 0 && len > 0) {
+		a.length = (uint32_t)len;
+		a.data = (uint64_t)(uintptr_t)data;
+	}
 	if (IOCTL(in->fd, BTHID_ANSWER, &a) != 0 && errno != ESRCH)
 		log_msg(LOG_WARNING, "bthid: answer: %m");
+}
+
+static void
+answer(struct inst *in, uint32_t sequence, int error)
+{
+
+	answer_data(in, sequence, error, NULL, 0);
+}
+
+void
+hid_set_ask(struct hid *h, hid_ask_fn *ask)
+{
+
+	h->ask = ask;
+}
+
+void
+hid_answer(struct hid *h, uint32_t dev, int index, uint32_t sequence,
+    int error, const uint8_t *data, size_t len)
+{
+	struct inst *in;
+
+	if ((in = find(h, dev, index)) != NULL && in->fd >= 0)
+		answer_data(in, sequence, error, data, len);
 }
 
 /* One record from the kernel (section 4, read); false to close. */
@@ -484,7 +529,25 @@ record(struct hid *h, struct inst *in, const uint8_t *buf, size_t len)
 			h->send(h->arg, in->dev, in->index, in->out,
 			    in->out_len);
 		break;
-	default:	/* SET, GET, and operations not known */
+	case BTHID_OP_SET:
+	case BTHID_OP_GET: {
+		int error;
+
+		if (r.sequence == 0)
+			break;
+		if (h->ask == NULL)
+			error = EOPNOTSUPP;
+		else if (!in->link)
+			error = ENOTCONN;
+		else
+			error = h->ask(h->arg, in->dev, in->index, r.sequence,
+			    r.operation == BTHID_OP_GET, r.report_type,
+			    r.report_id, buf + sizeof(r), r.length);
+		if (error != 0)
+			answer(in, r.sequence, error);
+		break;
+	}
+	default:	/* operations not known */
 		if (r.sequence != 0)
 			answer(in, r.sequence, EOPNOTSUPP);
 		break;

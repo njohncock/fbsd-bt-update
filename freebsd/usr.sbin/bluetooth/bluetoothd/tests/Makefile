@@ -51,7 +51,7 @@ DAEMON_SRCS=	daemon.c daemon_adapter.c daemon_attach.c daemon_devices.c \
 		daemon_gatt.c daemon_pair.c clock.c evq.c
 SRCS.daemon_test=	daemon_test.c fake_le.c ${DAEMON_SRCS} hid.c \
 			hid_release.c hid_abilities.c \
-			device_store.c log.c priv.c
+			device_store.c log.c priv.c sdp.c
 # The daemon's files, as one (daemon_impl.h); flags per file.
 .for f in ${DAEMON_SRCS:R}
 CFLAGS.${f}.c+=	-DDAEMON_TESTING -DHID_TESTING -I${SRCTOP}/sys
@@ -65,7 +65,7 @@ LIBADD.daemon_test+=	bluetooth nv casper usbhid
 ATF_TESTS_C+=	client_test
 SRCS.client_test=	client_test.c fake_le.c client.c ${DAEMON_SRCS} \
 			hid.c hid_release.c hid_abilities.c device_store.c log.c \
-			priv.c
+			priv.c sdp.c
 CFLAGS.client.c+=	-DCLIENT_TESTING -I${SRCTOP}/sys
 CFLAGS.client_test.c+=	-DCLIENT_TESTING -DDAEMON_TESTING -DCLOCK_TESTING \
 		-I${SRCTOP}/sys

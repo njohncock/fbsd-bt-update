@@ -53,6 +53,7 @@
 #include "device_store.h"
 #include "fake_le.h"
 #include "hid.h"
+#include "sdp.h"
 #include "le.h"
 
 #define	DIR_NAME	"001122aabbcc"	/* fake_le.c's adapter */
@@ -76,7 +77,7 @@ struct fb {
 	int		fd, peer;
 	char		name[BTHID_MAX_NAME + 1];
 	char		id[BTHID_MAX_NAME + 1];
-	uint8_t		desc[ENGINE_HID_MAX];
+	uint8_t		desc[BTHID_MAX_DESCRIPTOR];
 	size_t		desc_len;
 	bool		has_vendor;
 	uint64_t	vendor, product, version;
@@ -85,6 +86,7 @@ struct fb {
 	int		queued_at_down;	/* reports waiting when set down */
 	int		nanswer;
 	struct bthid_answer ans[16];
+	uint8_t		ans_data[16][64];	/* the first octets */
 };
 static struct fb	FB[64];
 static int		nFB, ncreate;
@@ -208,10 +210,16 @@ fb_ioctl(int fd, unsigned long cmd, void *arg)
 		}
 		return (0);
 	}
-	case BTHID_ANSWER:
+	case BTHID_ANSWER: {
+		struct bthid_answer *a = arg;
+
 		ATF_REQUIRE(f->nanswer < 16);
-		f->ans[f->nanswer++] = *(struct bthid_answer *)arg;
+		if (a->length > 0)
+			memcpy(f->ans_data[f->nanswer],
+			    (void *)(uintptr_t)a->data, MIN(a->length, 64));
+		f->ans[f->nanswer++] = *a;
 		return (0);
+	}
 	}
 	errno = ENOTTY;
 	return (-1);
@@ -229,6 +237,27 @@ fb_record(struct fb *f, uint8_t op, uint32_t seq, uint32_t value,
 	r.operation = op;
 	r.sequence = seq;
 	r.value = value;
+	r.length = (uint32_t)len;
+	memcpy(buf, &r, sizeof(r));
+	if (len > 0)
+		memcpy(buf + sizeof(r), data, len);
+	ATF_REQUIRE_EQ((ssize_t)(sizeof(r) + len),
+	    send(f->peer, buf, sizeof(r) + len, 0));
+}
+
+/* A SET or GET record from the kernel, with its report type and ID. */
+static void
+fb_ask(struct fb *f, uint8_t op, uint32_t seq, uint8_t type, uint8_t id,
+    const void *data, size_t len)
+{
+	uint8_t buf[BTHID_MAX_RECORD];
+	struct bthid_record r;
+
+	memset(&r, 0, sizeof(r));
+	r.operation = op;
+	r.report_type = type;
+	r.report_id = id;
+	r.sequence = seq;
 	r.length = (uint32_t)len;
 	memcpy(buf, &r, sizeof(r));
 	if (len > 0)
@@ -1906,6 +1935,158 @@ ATF_TC_BODY(classic_sdp, tc)
 	ATF_CHECK_EQ(0, daemon_forget(D, 30, a.id));
 	run();
 	ATF_CHECK_STREQ("", got_sdp(a.id));
+	stop();
+}
+
+/* ENGINE_DONE for an engine request, as the engine would send it. */
+static void
+done_for(uint32_t req, int error)
+{
+	struct engine_event *e = mk(ENGINE_DONE, 0);
+
+	e->req = req;
+	e->error = error;
+	fake_event(e);
+}
+
+/*
+ * Task G7b part 4b: a Classic HID device connected gets its input device
+ * from the engine's record, a descriptor past 512 octets included, with
+ * USB's vendor numbers; its reports both ways through the Classic
+ * engine; SET and GET passed on and answered; ENOTCONN once its link is
+ * down.  An LE device's SET and GET stay EOPNOTSUPP (hid_kernel).
+ */
+ATF_TC_WITHOUT_HEAD(classic_hid);
+ATF_TC_BODY(classic_hid, tc)
+{
+	static uint8_t map[600];
+	struct device_store_device a;
+	struct engine_event *e;
+	struct sdp_hid h;
+	uint8_t buf[64];
+	size_t i;
+
+	for (i = 0; i + 2 <= sizeof(map); i += 2) {
+		map[i] = 0x05;			/* Usage Page (Generic Desktop) */
+		map[i + 1] = 0x01;
+	}
+	memset(&h, 0, sizeof(h));
+	h.control_psm = 0x0011;
+	h.interrupt_psm = 0x0013;
+	h.virtual_cable = h.reconnect_initiate = h.battery_power = -1;
+	h.normally_connectable = h.boot_device = -1;
+	h.descriptor = map;
+	h.descriptor_len = sizeof(map);
+	mkrec(&a, 0xd1, true, false, "DualSense");
+	a.transport = DEVICE_STORE_CLASSIC;
+	a.addr_type = DEVICE_STORE_ADDR_PUBLIC;
+	a.addr[5] = 0x00;
+	memset(&a.ltk, 0, sizeof(a.ltk));	/* a link key in its place */
+	a.link.have = 1;
+	memset(a.link.key, 0x5a, sizeof(a.link.key));
+	preload(&a);
+	start();
+	fake.classic_sdp_len = sdp_hid_save(&h, fake.classic_sdp,
+	    sizeof(fake.classic_sdp));
+	ATF_REQUIRE(fake.classic_sdp_len > 0);
+	fake.classic_pnp = (struct engine_pnp){ true, 2, 0x054c, 0x0ce6,
+	    0x0100 };
+	ev(ENGINE_CONNECTED, 1);		/* the only device: 1 */
+	run();
+	ATF_REQUIRE_EQ(1, ncreate);
+	ATF_REQUIRE_EQ(sizeof(map), FB[0].desc_len);
+	ATF_CHECK(memcmp(FB[0].desc, map, sizeof(map)) == 0);
+	ATF_CHECK(FB[0].has_vendor);
+	ATF_CHECK_EQ(0x054c, FB[0].vendor);
+	ATF_CHECK_EQ(0x0ce6, FB[0].product);
+	ATF_CHECK_EQ(1, daemon_inputs(D, a.id));
+	fb_record(&FB[0], BTHID_OP_READY, 0, 0, NULL, 0);
+	run();
+	/* Input */
+	e = mk(ENGINE_HID_REPORT, 1);
+	e->report.index = 0;
+	e->report.len = 3;
+	memcpy(e->report.data, "\x01\x80\x7f", 3);
+	fake_event(e);
+	run();
+	ATF_REQUIRE_EQ(3, fb_report(&FB[0], buf, sizeof(buf)));
+	ATF_CHECK(memcmp(buf, "\x01\x80\x7f", 3) == 0);
+	/* Output, to the Classic engine, not LE */
+	fb_record(&FB[0], BTHID_OP_OUTPUT, 0, 0, "\x02\x01", 2);
+	run();
+	ATF_REQUIRE_EQ(1, fake.nclassic_send);
+	ATF_CHECK_EQ(1, fake.classic_send_dev);
+	ATF_REQUIRE_EQ(2, fake.classic_send_len);
+	ATF_CHECK(memcmp(fake.classic_send, "\x02\x01", 2) == 0);
+	ATF_CHECK_EQ(0, fake.nsend);
+	done_for(fake.classic_send_req, 0);
+	run();
+	/* GET: answered with its data */
+	fb_ask(&FB[0], BTHID_OP_GET, 6, 3, 5, NULL, 0);
+	run();
+	ATF_REQUIRE_EQ(1, fake.nclassic_ask);
+	ATF_CHECK(fake.classic_ask_get);
+	ATF_CHECK_EQ(1, fake.classic_ask_dev);
+	ATF_CHECK_EQ(3, fake.classic_ask_type);
+	ATF_CHECK_EQ(5, fake.classic_ask_id);
+	ATF_CHECK_EQ(0, FB[0].nanswer);
+	e = mk(ENGINE_HID_ANSWER, 1);
+	e->req = fake.classic_ask_req;
+	e->report.len = 3;
+	memcpy(e->report.data, "\x05\x01\x02", 3);
+	fake_event(e);
+	done_for(fake.classic_ask_req, 0);
+	run();
+	ATF_REQUIRE_EQ(1, FB[0].nanswer);
+	ATF_CHECK_EQ(6, FB[0].ans[0].sequence);
+	ATF_CHECK_EQ(0, FB[0].ans[0].error);
+	ATF_REQUIRE_EQ(3, FB[0].ans[0].length);
+	ATF_CHECK(memcmp(FB[0].ans_data[0], "\x05\x01\x02", 3) == 0);
+	/* SET: the engine's error answered */
+	fb_ask(&FB[0], BTHID_OP_SET, 7, 2, 0, "\x03\x09", 2);
+	run();
+	ATF_REQUIRE_EQ(2, fake.nclassic_ask);
+	ATF_CHECK(!fake.classic_ask_get);
+	ATF_CHECK_EQ(2, fake.classic_ask_type);
+	ATF_REQUIRE_EQ(2, fake.classic_ask_len);
+	ATF_CHECK(memcmp(fake.classic_ask_data, "\x03\x09", 2) == 0);
+	done_for(fake.classic_ask_req, EOPNOTSUPP);
+	run();
+	ATF_REQUIRE_EQ(2, FB[0].nanswer);
+	ATF_CHECK_EQ(7, FB[0].ans[1].sequence);
+	ATF_CHECK_EQ(EOPNOTSUPP, (int)FB[0].ans[1].error);
+	ATF_CHECK_EQ(0, FB[0].ans[1].length);
+	/* SET done: 0; GET done without data: EIO */
+	fb_ask(&FB[0], BTHID_OP_SET, 8, 2, 0, "\x03", 1);
+	run();
+	done_for(fake.classic_ask_req, 0);
+	fb_ask(&FB[0], BTHID_OP_GET, 9, 1, 0, NULL, 0);
+	run();
+	done_for(fake.classic_ask_req, 0);
+	run();
+	ATF_REQUIRE_EQ(4, FB[0].nanswer);
+	ATF_CHECK(FB[0].ans[2].sequence == 8 && FB[0].ans[2].error == 0);
+	ATF_CHECK(FB[0].ans[3].sequence == 9 &&
+	    FB[0].ans[3].error == EIO);
+	/* Refused by the engine at once: answered at once */
+	fake.classic_ask_error = EINVAL;
+	fb_ask(&FB[0], BTHID_OP_GET, 10, 0, 0, NULL, 0);
+	run();
+	ATF_REQUIRE_EQ(5, FB[0].nanswer);
+	ATF_CHECK(FB[0].ans[4].sequence == 10 &&
+	    FB[0].ans[4].error == EINVAL);
+	fake.classic_ask_error = 0;
+	/* The link down: the kernel told; questions ENOTCONN at once */
+	ev(ENGINE_DISCONNECTED, 1);
+	run();
+	ATF_REQUIRE(FB[0].nlink > 0);
+	ATF_CHECK_EQ(0, FB[0].link[FB[0].nlink - 1]);
+	fb_ask(&FB[0], BTHID_OP_GET, 11, 1, 0, NULL, 0);
+	run();
+	ATF_REQUIRE_EQ(6, FB[0].nanswer);
+	ATF_CHECK(FB[0].ans[5].sequence == 11 &&
+	    FB[0].ans[5].error == ENOTCONN);
+	ATF_CHECK_EQ(5, fake.nclassic_ask);
 	stop();
 }
 
@@ -4338,6 +4519,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, pair_kind);
 	ATF_TP_ADD_TC(tp, gatt_cache);
 	ATF_TP_ADD_TC(tp, classic_sdp);
+	ATF_TP_ADD_TC(tp, classic_hid);
 	ATF_TP_ADD_TC(tp, irk_passed);
 	ATF_TP_ADD_TC(tp, ready_time);
 	ATF_TP_ADD_TC(tp, adapter_waits);

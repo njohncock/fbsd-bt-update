@@ -378,17 +378,62 @@ reconnect(struct daemon *d)
 	explicit_bzero(list, sizeof(list));
 }
 
+/* A device whose input comes from the Classic engine (G7b). */
+static bool
+classic_dev(struct daemon *d, uint32_t dev)
+{
+	struct dev *v = by_num(d, dev);
+
+	return (v != NULL && v->rec.transport == DEVICE_STORE_CLASSIC);
+}
+
 static void
 hid_send(void *arg, uint32_t dev, int index, const uint8_t *report,
     size_t len)
 {
 	struct daemon *d = arg;
 	struct ereq *r;
+	int error;
 
-	if (d->le == NULL || (r = ereq_new(d, E_SEND)) == NULL)
-		return;
-	if (le_hid_send(d->le, r->num, dev, index, report, len) != 0)
+	if (classic_dev(d, dev)) {
+		if (d->classic == NULL || (r = ereq_new(d, E_SEND)) == NULL)
+			return;
+		error = classic_hid_send(d->classic, r->num, dev, report,
+		    len);
+	} else {
+		if (d->le == NULL || (r = ereq_new(d, E_SEND)) == NULL)
+			return;
+		error = le_hid_send(d->le, r->num, dev, index, report, len);
+	}
+	if (error != 0)
 		r->used = false;
+}
+
+/* SET and GET from the kernel: Classic devices only (G7b part 4b). */
+static int
+hid_ask(void *arg, uint32_t dev, int index, uint32_t sequence, bool get,
+    uint8_t type, uint8_t id, const uint8_t *data, size_t len)
+{
+	struct daemon *d = arg;
+	struct ereq *r;
+	int error;
+
+	if (!classic_dev(d, dev))
+		return (EOPNOTSUPP);
+	if (d->classic == NULL)
+		return (ENOTCONN);
+	if ((r = ereq_new(d, E_HID_ASK)) == NULL)
+		return (ENOMEM);
+	r->dev = dev;
+	r->index = index;
+	r->sequence = sequence;
+	r->on = get;
+	r->answered = false;
+	error = get ? classic_hid_get(d->classic, r->num, dev, type, id) :
+	    classic_hid_set(d->classic, r->num, dev, type, data, len);
+	if (error != 0)
+		r->used = false;
+	return (error);
 }
 
 /*
@@ -477,6 +522,12 @@ done(struct daemon *d, const struct engine_event *ev)
 		break;
 	case E_SEND:
 		break;
+	case E_HID_ASK:
+		if (!copy.answered)
+			hid_answer(d->hid, copy.dev, copy.index, copy.sequence,
+			    ev->error != 0 ? ev->error : copy.on ? EIO : 0,
+			    NULL, 0);
+		break;
 	case E_DISCONNECT:
 		if (ev->error != 0 && ev->error != ENOTCONN)
 			log_msg(LOG_WARNING, "link not let go: %s",
@@ -519,9 +570,22 @@ handle(struct daemon *d, const struct engine_event *ev)
 		v->linked_ms = NOW_MS();
 		v->secured_ms = 0;
 		services_free(v);
+		if (v->rec.transport == DEVICE_STORE_CLASSIC)
+			classic_hid_up(d, v);
 		if (v->known)
 			tell_device(d, v, false, DAEMON_W_NONE);
 		break;
+	case ENGINE_HID_ANSWER: {
+		struct ereq *r = ereq_find(d, ev->req);
+
+		if (r != NULL && r->kind == E_HID_ASK && !r->answered &&
+		    ev->report.len <= sizeof(ev->report.data)) {
+			r->answered = true;
+			hid_answer(d->hid, r->dev, r->index, r->sequence, 0,
+			    ev->report.data, ev->report.len);
+		}
+		break;
+	}
 	case ENGINE_SECURED:
 		v->connected = v->secured = true;
 		if (v->secured_ms == 0)
@@ -655,6 +719,7 @@ daemon_new(const char *adapter, int storefd, const char *name,
 		goto fail;
 	if ((d->hid = hid_new(d->kq, hid_send, d)) == NULL)
 		goto fail;
+	hid_set_ask(d->hid, hid_ask);
 	EV_SET(&k[0], KQ_CHECK, EVFILT_TIMER, EV_ADD, 0, CHECK_MS, NULL);
 	EV_SET(&k[1], KQ_WAKE, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
 	if (kevent(d->kq, k, 2, NULL, 0, NULL) != 0)

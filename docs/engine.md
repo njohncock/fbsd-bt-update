@@ -34,11 +34,17 @@ commands in one queue and sends them as the adapter has room
 SDP_SERVICE_SEARCH_ATTR_REQ and its continuations, does no I/O itself and
 has its own timeout, so a slow device delays nobody, and reads HID and PnP
 Information records from the answer, inside the sandbox. `classic_conn.c`
-makes the Classic engine's connections to devices (G7b): it opens the `sdp`
-channel through the Casper service, which makes the kernel page the device,
-reads the two records with `sdp.c` and closes the channel; the daemon is told
-with `ENGINE_SDP` and fetches the record with `classic_sdp_get()`, as it
-fetches a GATT cache. What `classic.c` and `classic_conn.c` share is in
+makes the Classic engine's connections to HID devices (G7b): it opens the
+`sdp` channel through the Casper service, which makes the kernel page the
+device; unless it holds the device's record it reads the HID and PnP records
+with `sdp.c`, and the daemon is told with `ENGINE_SDP` and fetches the record
+with `classic_sdp_get()`, as it fetches a GATT cache; once `classic.c` has the
+link encrypted, it opens HID Control, then HID Interrupt, closes the `sdp`
+channel and says `ENGINE_CONNECTED`. The daemon then makes the input device
+from the record. Input reports come as `ENGINE_HID_REPORT`; output reports,
+`SET` and `GET` go back with `classic_hid_send()`, `classic_hid_set()` and
+`classic_hid_get()`. `classic.c` keeps a table of the ACL links it has seen,
+and whether each is encrypted, for this. What `classic.c` and `classic_conn.c` share is in
 `classic_impl.h`, as `le_impl.h` is for the LE engine.
 
 **The daemon decides, an engine does.** Whether to pair, reconnect or refuse

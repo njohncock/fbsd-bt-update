@@ -794,6 +794,51 @@ pair_go(struct classic *c)
 		pair_end(c, error);
 }
 
+/* --- The links the engine has seen (G7b part 4b) --- */
+
+static struct clink *
+link_by_handle(struct classic *c, uint16_t handle)
+{
+	size_t i;
+
+	for (i = 0; i < LINKS_MAX; i++)
+		if (c->links[i].used && c->links[i].handle == handle)
+			return (&c->links[i]);
+	return (NULL);
+}
+
+const struct clink *
+classic_link(const struct classic *c, const uint8_t addr[6])
+{
+	size_t i;
+
+	for (i = 0; i < LINKS_MAX; i++)
+		if (c->links[i].used && memcmp(c->links[i].addr, addr, 6) == 0)
+			return (&c->links[i]);
+	return (NULL);
+}
+
+static void
+link_up(struct classic *c, uint16_t handle, const uint8_t *addr,
+    bool encrypted)
+{
+	struct clink *l;
+	size_t i;
+
+	if ((l = link_by_handle(c, handle)) == NULL)
+		for (i = 0; i < LINKS_MAX && l == NULL; i++)
+			if (!c->links[i].used)
+				l = &c->links[i];
+	if (l == NULL) {
+		log_msg(LOG_WARNING, "classic: too many links to follow");
+		return;
+	}
+	l->used = true;
+	l->handle = handle;
+	memcpy(l->addr, addr, 6);
+	l->encrypted = encrypted;
+}
+
 /* Connection Complete (7.7.3): Status, handle, BD_ADDR, type, enc. */
 static void
 on_conn(struct classic *c, const uint8_t *p, size_t len)
@@ -802,6 +847,8 @@ on_conn(struct classic *c, const uint8_t *p, size_t len)
 
 	if (len != 11 || p[9] != 0x01)		/* ACL only */
 		return;
+	if (p[0] == 0)
+		link_up(c, le16dec(p + 1) & 0x0fff, p + 3, p[10] != 0);
 	if (c->stray && memcmp(c->stray_addr, p + 3, 6) == 0) {
 		/* Cancelled while connecting: not left open. */
 		c->stray = false;
@@ -836,10 +883,19 @@ static void
 on_disconnected(void *arg, uint16_t handle, uint8_t status, uint8_t reason)
 {
 	struct classic *c = arg;
+	struct clink *l;
 
 	(void)reason;
 	if (!c->freeing && status == 0)
 		sec_drop(c, handle);
+	if (!c->freeing && status == 0 &&
+	    (l = link_by_handle(c, handle)) != NULL) {
+		uint8_t addr[6];
+
+		memcpy(addr, l->addr, 6);
+		l->used = false;
+		cconn_link_down(c, addr);
+	}
 	if (c->freeing || status != 0 || handle != c->handle ||
 	    (c->ps != P_AUTH && c->ps != P_CLOSE))
 		return;
@@ -926,7 +982,12 @@ on_encryption(void *arg, uint16_t handle, uint8_t status, bool on)
 {
 	struct classic *c = arg;
 	struct secure *s;
+	struct clink *l;
 
+	if (!c->freeing && (l = link_by_handle(c, handle)) != NULL) {
+		l->encrypted = status == 0 && on;
+		cconn_link_secured(c, l->addr, l->encrypted);
+	}
 	if (c->freeing || (s = sec_find(c, handle, SEC_ENCRYPT)) == NULL)
 		return;
 	if (status == 0 && on)
@@ -975,6 +1036,13 @@ on_auth(struct classic *c, const uint8_t *p, size_t len)
 }
 
 /* A device whose link key was given by classic_keys(). */
+bool
+classic_known(const struct classic *c, const uint8_t addr[6])
+{
+
+	return (known(c, addr));
+}
+
 static bool
 known(const struct classic *c, const uint8_t *addr)
 {

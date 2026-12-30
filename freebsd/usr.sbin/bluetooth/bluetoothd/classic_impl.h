@@ -57,24 +57,37 @@
 #define	NAMES_MAX		16
 #define	SECURE_MAX	4	/* links being secured at once */
 #define	KEYS_MAX		64
-#define	CONNS_MAX		4	/* connections being made at once */
+#define	CONNS_MAX		8	/* connections, made or being made */
+#define	LINKS_MAX		16	/* ACL links the engine has seen */
 #define	RECORDS_MAX		8	/* SDP records held for the daemon */
 #define	KQ_WAKE			1
 #define	KQ_TIMER		2
 
 /*
- * A connection being made (G7b part 4a): the sdp channel opening
- * (K_OPENING), the HID record asked (K_HID), then the PnP Information
- * record (K_PNP).  The link itself is the kernel's, made by the channel.
+ * A connection to a HID device (G7b parts 4a and 4b): the sdp channel
+ * opening, which makes the kernel make the link (K_OPENING); unless a
+ * record is held, the HID record asked (K_HID), then the PnP Information
+ * record (K_PNP); the link awaited until encrypted (K_SECURE); the HID
+ * Control channel opening (K_CONTROL), then Interrupt (K_INTERRUPT);
+ * then up (K_UP), the sdp channel closed.
  */
-enum kstate { K_FREE, K_OPENING, K_HID, K_PNP };
+enum kstate { K_FREE, K_OPENING, K_HID, K_PNP, K_SECURE, K_CONTROL,
+    K_INTERRUPT, K_UP };
 
 struct cconn {
 	enum kstate		 state;
 	uint32_t		 req, dev;
 	uint8_t			 addr[6];
 	int			 sdp;		/* the channel, or -1 */
-	uint64_t		 deadline;	/* while K_OPENING */
+	int			 ctl, intr;	/* HID Control, Interrupt, or -1 */
+	uint64_t		 deadline;	/* until K_UP, but K_HID, K_PNP */
+	bool			 reading;	/* the SDP records wanted */
+	/* One GET_REPORT or SET_REPORT at a time (HIDP 3.2.1) */
+	bool			 asking;
+	uint32_t		 ask_req;
+	uint8_t			 ask_type;	/* GET_REPORT's report type */
+	bool			 ask_get;
+	uint64_t		 ask_deadline;
 	struct sdp_query	*q;
 	bool			 qdone;		/* q has called done() */
 	int			 qerror;
@@ -83,6 +96,14 @@ struct cconn {
 	size_t			 saved_len;
 	bool			 has_pnp;
 	struct sdp_pnp		 pnp;
+};
+
+/* An ACL link, from Connection Complete to Disconnection Complete. */
+struct clink {
+	bool			 used;
+	uint16_t		 handle;
+	uint8_t			 addr[6];
+	bool			 encrypted;
 };
 
 /* A device's HID record and PnP values, until replaced or forgotten. */
@@ -183,6 +204,7 @@ struct classic {
 	bool			 have_local;
 	uint8_t			 local[6];	/* the adapter, LSB first */
 	struct cconn		 conns[CONNS_MAX];
+	struct clink		 links[LINKS_MAX];
 	struct crecord		 recs[RECORDS_MAX];
 };
 
@@ -197,5 +219,10 @@ void	cconn_input(struct classic *c, int fd);
 void	cconn_timer(struct classic *c);
 int	cconn_timeout(const struct classic *c);	/* ms, or -1: none */
 void	cconn_cancel_all(struct classic *c);
+void	cconn_link_secured(struct classic *c, const uint8_t addr[6], bool ok);
+void	cconn_link_down(struct classic *c, const uint8_t addr[6]);
+bool	classic_known(const struct classic *c, const uint8_t addr[6]);
+const struct clink *classic_link(const struct classic *c,
+	    const uint8_t addr[6]);
 
 #endif /* !_CLASSIC_IMPL_H_ */

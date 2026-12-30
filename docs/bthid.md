@@ -280,6 +280,23 @@ From HIDS, table 2.5 (K32):
 | `GET` | Read |
 | `SET`, input | Write, if the peripheral allows it; otherwise answer `EOPNOTSUPP` |
 
+### What `bluetoothd` does with each request on Classic
+
+From HIDP, sections 3.1.2 and 3.2 (K450, K461). HIDP's payloads carry the
+report ID first exactly as `bthid` does, so the data passes unchanged and
+only HIDP's header octet is added or taken away (task G7b).
+
+| Request | HIDP message |
+| --- | --- |
+| `OUTPUT` | DATA (Output) on Interrupt |
+| `SET` | SET_REPORT on Control, answered by HANDSHAKE |
+| `GET` | GET_REPORT on Control, followed by the report ID only if `report_id` is not 0; answered by DATA, or by a HANDSHAKE error |
+
+One question at a time is sent, as HIDP 3.2.1 asks; a HANDSHAKE error
+becomes `EBUSY` (NOT_READY), `EINVAL` (invalid report ID or parameter),
+`EOPNOTSUPP` (unsupported request) or `EIO`. Answers over 512 bytes are
+refused with `EMSGSIZE` for now: the engine's events carry at most that.
+
 ## 5. Questions and answers
 
 1. A driver asks. If another question is open on this instance, the driver

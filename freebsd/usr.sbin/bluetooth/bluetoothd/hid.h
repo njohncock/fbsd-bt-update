@@ -61,7 +61,20 @@ struct hid;
 typedef void	hid_send_fn(void *arg, uint32_t dev, int index,
 		    const uint8_t *report, size_t len);
 
+/*
+ * A SET or GET record from the kernel, while the link is up (G7b): 0 if
+ * taken, hid_answer() telling the result later; else the error answered
+ * at once.  data, len: SET's report, as bthid gives it.
+ */
+typedef int	hid_ask_fn(void *arg, uint32_t dev, int index,
+		    uint32_t sequence, bool get, uint8_t type, uint8_t id,
+		    const uint8_t *data, size_t len);
 struct hid	*hid_new(int kq, hid_send_fn *send, void *arg);
+/* Without it, SET and GET are answered EOPNOTSUPP. */
+void		 hid_set_ask(struct hid *h, hid_ask_fn *ask);
+void		 hid_answer(struct hid *h, uint32_t dev, int index,
+		    uint32_t sequence, int error, const uint8_t *data,
+		    size_t len);
 void		 hid_free(struct hid *h);
 
 /*
@@ -75,6 +88,13 @@ int		 hid_attach(struct hid *h, uint32_t dev, const char *device_id,
 		    const uint8_t *name, size_t name_len,
 		    const struct engine_hid_service *s);
 /* An input report from a device, written to its instance. */
+/* As hid_attach(), from a descriptor of up to BTHID_MAX_DESCRIPTOR
+   octets and vendor numbers used only if usb (G7b: Classic). */
+int		 hid_attach_map(struct hid *h, uint32_t dev,
+		    const char *device_id, const uint8_t *name,
+		    size_t name_len, int index, const uint8_t *map,
+		    size_t map_len, bool usb, uint16_t vendor,
+		    uint16_t product, uint16_t version);
 void		 hid_input(struct hid *h, uint32_t dev, int index,
 		    const uint8_t *report, size_t len);
 /* The device's link dropped. */
