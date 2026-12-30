@@ -6800,7 +6800,6 @@ the adapter may have kept its firmware (K244) and the AX201 path
 through `ubt_intel_get_img_type()` may not have been fully exercised;
 a start from power off is unchecked.
 
-
 #### K433. G6a: an Xbox controller is LE, pairs, and loses its triggers (2026-12-30, Tested on the laptop)
 On `kernel.btupdate` with K429's `ng_ubt`, as an ordinary user. A first
 `btctl scan 20` with the controller in pairing mode found nothing that
@@ -6825,6 +6824,7 @@ padding bits; a hat switch, 15 buttons, and a Consumer page field; an
 output report ID 3 on the Physical Interface page. `hgame` maps only
 Generic Desktop axes (K432), so the triggers are dropped in the kernel,
 before evdev; `bthid` and `bluetoothd` pass them through.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
