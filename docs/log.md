@@ -6871,7 +6871,7 @@ test (`-g` runs only the gamepad tests). `install-bth.sh`,
 `tools/tests/patches-test.sh`: 47 passed, 0 failed. Not yet run: the
 module loaded, and `bthid_fake -g` (testing.md stage 2, K443).
 
-#### K443. Stage 2 test: xbox_btgp with fake devices (2026-12-30, Planned)
+#### K443. Stage 2 test: xbox_btgp with fake devices (2026-12-30, Tested on the laptop)
 On `kernel.btupdate`, `hidraw` and `hgame` already loaded, each root step
 asked first: (1) `kldload obj/modules/xbox_btgp.ko`; (2) `bthid_fake -g`
 as root, which makes fake devices only (a gamepad, the Xbox controller
@@ -6880,6 +6880,19 @@ grabs their input devices; (3) `kldunload xbox_btgp`. The real
 controller keeps `hgame0` throughout: a driver loaded later does not
 take over a device already attached. If the laptop stops: restart, the
 normal boot loads nothing of this.
+
+**Result: passed.** `kldload` of `xbox_btgp.ko` (`89fff55d102dc48f`):
+no kernel message; `hgame.ko`'s references went from 1 to 2. The real
+controller kept `hgame0` on `hidbus6`. `bthid_fake -g`: 77 checks, 0
+failed. The gamepad without vendor or product still got `hgame`; the
+fake Xbox controller got `xbox_btgp0`, not `hgame`, offered the eleven
+button codes, `KEY_RECORD`, the hat, the sticks from 0 to 65535 with
+flat 2048 and the triggers from 0 to 1023; every button, Share, both
+triggers, both sticks and six hat values (1, 3, 5, 7, 2 and 0) gave the
+codes and values the map says; the same Report Map with product 0x0b12
+got `hgame1`, not `xbox_btgp`. Every fake device detached cleanly, with
+no kernel error. `kldunload xbox_btgp`: `hgame.ko` back to 1 reference;
+the real controller, mouse and keyboard still connected.
 
 ## Decisions
 
