@@ -77,7 +77,8 @@
  */
 /* K_CTL_IN: the device opened Control, its Interrupt awaited (G7c) */
 /* K_UNPLUG: VIRTUAL_CABLE_UNPLUG sent, the device's close awaited (G7d) */
-enum kstate { K_FREE, K_OPENING, K_HID, K_PNP, K_SECURE, K_CONTROL,
+/* K_WAIT: the inquiry and names stopping before we page (G7e) */
+enum kstate { K_FREE, K_WAIT, K_OPENING, K_HID, K_PNP, K_SECURE, K_CONTROL,
     K_INTERRUPT, K_CTL_IN, K_UP, K_UNPLUG };
 
 struct cconn {
@@ -92,6 +93,7 @@ struct cconn {
 	int			 sstep;		/* once up: 1 HID, 2 PnP asked */
 	bool			 incoming;	/* the device connected (G7c) */
 	bool			 cabled;	/* HIDVirtualCable TRUE, once up */
+	bool			 holding;	/* the inquiry held off (G7e) */
 	bool			 sdp_opening;	/* once up, for reading again */
 	/* One GET_REPORT or SET_REPORT at a time (HIDP 3.2.1) */
 	bool			 asking;
@@ -226,6 +228,9 @@ struct classic {
 	bool			 listen_tried;
 	int			 lctl, lintr;	/* listening, or -1 */
 	bool			 page_checked, page_busy;
+
+	/* Connections about to page or paging: no inquiry meanwhile (G7e) */
+	int			 conn_hold;
 };
 
 /* classic.c */
@@ -235,6 +240,14 @@ int	classic_sys_sockerror(int fd);
 int	classic_sys_accept(int lfd, int *fd, uint8_t addr[6]);
 bool	classic_page_wanted(const struct classic *c);
 void	classic_page_check(struct classic *c);
+/*
+ * A connection about to page holds the inquiry off, as a pairing does
+ * (G7e): a running inquiry is cancelled, and names are not asked.  hold:
+ * true if neither runs now; else cconn_go() is called once they stop.
+ * unhold: the scan goes on once no one holds it.
+ */
+bool	classic_hold(struct classic *c);
+void	classic_unhold(struct classic *c);
 
 /* classic_conn.c */
 void	cconn_ready(struct classic *c, int fd);
@@ -247,6 +260,7 @@ void	cconn_link_down(struct classic *c, const uint8_t addr[6]);
 void	cconn_listen(struct classic *c);
 void	cconn_accept(struct classic *c, int lfd);
 void	cconn_unlisten(struct classic *c);
+void	cconn_go(struct classic *c);
 bool	classic_known(const struct classic *c, const uint8_t addr[6]);
 const struct clink *classic_link(const struct classic *c,
 	    const uint8_t addr[6]);

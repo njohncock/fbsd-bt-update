@@ -524,6 +524,26 @@ scan_end(struct classic *c, int error)
 	done(c, c->scan_req, error);
 }
 
+/* No inquiry or names now: for a pairing, or connections (G7e). */
+static bool
+paused(const struct classic *c)
+{
+
+	return (c->ps != P_NONE || c->conn_hold > 0);
+}
+
+/* The inquiry and names have stopped: whoever waits for them goes on. */
+static void
+radio_free(struct classic *c)
+{
+
+	if (c->inquiring || c->naming)
+		return;
+	if (c->ps == P_WAIT)
+		pair_go(c);
+	cconn_go(c);
+}
+
 static void
 inquiry_started(void *arg, int error, uint8_t status, const uint8_t *ret,
     size_t len)
@@ -552,8 +572,11 @@ inquire(struct classic *c)
 	uint8_t p[5];
 	int error;
 
-	if (c->ps != P_NONE)
-		return;			/* paused for the pairing */
+	if (paused(c)) {		/* for a pairing or a connection */
+		if (c->scan_busy)
+			scan_end(c, 0);	/* the next one follows */
+		return;
+	}
 	p[0] = GIAC & 0xff;
 	p[1] = (GIAC >> 8) & 0xff;
 	p[2] = (GIAC >> 16) & 0xff;
@@ -582,9 +605,9 @@ cancelled(void *arg, int error, uint8_t status, const uint8_t *ret,
 	c->inquiring = false;
 	if (c->scan_busy)
 		scan_end(c, error);
-	if (c->ps == P_WAIT)
-		pair_go(c);
-	else if (c->ps == P_NONE && c->want && !c->naming)
+	if (paused(c))
+		radio_free(c);
+	else if (c->want && !c->naming)
 		inquire(c);		/* a pairing cancelled meanwhile */
 }
 
@@ -594,10 +617,9 @@ inquiry_over(struct classic *c)
 {
 
 	c->inquiring = false;
-	if (c->ps != P_NONE) {
+	if (paused(c)) {
 		c->nnames = 0;
-		if (!c->naming && c->ps == P_WAIT)
-			pair_go(c);
+		radio_free(c);
 		return;
 	}
 	if (c->nnames > 0 && !c->naming)
@@ -628,11 +650,10 @@ name_next(struct classic *c)
 	uint8_t p[10];
 	struct named *n;
 
-	if (c->ps != P_NONE) {		/* paused for the pairing */
+	if (paused(c)) {		/* for a pairing or a connection */
 		c->nnames = 0;
 		c->naming = false;
-		if (c->ps == P_WAIT && !c->inquiring)
-			pair_go(c);
+		radio_free(c);
 		return;
 	}
 	if (c->nnames == 0 || !c->want) {
@@ -982,6 +1003,30 @@ page_read(void *arg, int error, uint8_t status, const uint8_t *ret,
 	c->page_busy = true;
 	if (hci_cmd(c->hci, OP_SCAN_WRITE, p, 1, page_written, c) != 0)
 		c->page_busy = false;
+}
+
+bool
+classic_hold(struct classic *c)
+{
+
+	c->conn_hold++;
+	/* Paging and inquiry together are not asked of the adapter (K480) */
+	if (c->inquiring && hci_cmd(c->hci, OP_INQUIRY_CANCEL, NULL, 0,
+	    cancelled, c) != 0)
+		c->inquiring = false;
+	rearm(c);
+	return (!c->inquiring && !c->naming);
+}
+
+void
+classic_unhold(struct classic *c)
+{
+
+	if (c->conn_hold > 0)
+		c->conn_hold--;
+	if (!c->freeing && !paused(c) && c->want && !c->inquiring &&
+	    !c->naming)
+		inquire(c);		/* the scan goes on */
 }
 
 void

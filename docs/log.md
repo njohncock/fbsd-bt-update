@@ -7557,6 +7557,43 @@ flags are left unset), not from the device, which says TRUE. Follow-up,
 not part of G7d: pairing while a scan is running leaves a Classic HID
 device paired on our side only.
 
+#### K484. G7e: Classic connections pause the scan (2026-12-30, Tested, simulated)
+As agreed in D483. **The fault shown again first,** as an ordinary user,
+with `bluetoothd` e330349e97e9e2ae, using the paired UE BOOM 2 (switched
+off) rather than the DualSense, since the refusal comes before any page:
+`btctl connect` while a `btctl scan 25` ran: "classic: device 2: SDP:
+Device busy", `unreachable`, in 0.00 s; once the scan had ended: "SDP:
+Host is down", `unreachable`, after 5.12 s (a real page, timing out). So
+the adapter refuses to page during an inquiry (EBUSY, K482's 0x0c most
+likely). **The change:** `classic.c`'s pause for a pairing now also
+covers connections: `paused()` is a pairing or `conn_hold` > 0, checked
+where the inquiry and names stopped for a pairing (`inquire()`,
+`inquiry_over()`, `name_next()`, `cancelled()`); `radio_free()` lets a
+waiting pairing and waiting connections go once neither runs; new
+`classic_hold()` (counts, cancels a running inquiry) and
+`classic_unhold()` (the scan goes on when no one holds it).
+`inquire()` while paused also answers a scan asked meanwhile, which
+before could stay unanswered if asked during a pairing. In
+`classic_conn.c`, `classic_connect()`, when no ACL link to the device
+exists, holds the scan and either pages now (`page()`, the former body)
+or waits in the new state K_WAIT until `cconn_go()`; the 30 s step
+limit starts from the page; the hold ends when the sdp channel is open
+(the link is up), when the connection fails, or when the device's own
+Control channel replaces ours (G7c). Devices connecting to us and the
+reading again over an existing link are unchanged. client.md notes it,
+and that `virtual_oss`'s own connections are not covered. Built as an
+ordinary user, no compiler warnings; `bluetoothd` 6f680e35441e0a60. New
+`classic_test` cases: `connect_scan_paused` (cancel sent, no page until
+it completes, then the page and the scan again, the connection made),
+`connect_scan_fail` (the channel not opened: the request fails and the
+scan goes on; refused while paging with no scan: a scan asked meanwhile
+answered, started only after; freed while waiting: no page),
+`connect_names_wait` (a name being asked is waited for, not cancelled),
+`pair_then_connect_scan`. `kyua test` 406 of 407 (`sandbox_test:drop`
+skipped, root); the same with K161's flags in `obj/san`: 406 of 407, no
+ASan or UBSan report. Only compiled and unit-tested; the laptop check is
+to come.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

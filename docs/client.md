@@ -215,7 +215,12 @@ lists, then apply events.
   first sends it VIRTUAL_CABLE_UNPLUG, so that it forgets us too, and
   closes the channels once it does or after 2 seconds (task G7d). A
   device that sends VIRTUAL_CABLE_UNPLUG itself is forgotten as if
-  `forget` had been given: clients see it removed.
+  `forget` had been given: clients see it removed. A Classic scan pauses
+  while `bluetoothd` connects a device, as it does for a pairing, since
+  the adapter refuses to page during an inquiry; it goes on once the link
+  is up or the attempt has ended (task G7e). Programs that open Classic
+  channels themselves, such as `virtual_oss`, are not covered: during a
+  scan their connection may fail at once with EBUSY.
 - **`alias`** is cleaned as names are (section 4) before it is saved, and an
   empty one removes it. Devices then carry it beside their own `name`.
   `reconnect` takes effect at once, and turning it off leaves an open link

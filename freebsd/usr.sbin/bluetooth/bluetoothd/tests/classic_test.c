@@ -2714,6 +2714,153 @@ ATF_TC_BODY(unplug, tc)
 	l2_close();
 }
 
+/*
+ * G7e: a connection waits for no inquiry, which it cancels, and pages
+ * after; the scan goes on once the link is up.  K480: paging during an
+ * inquiry was refused (EBUSY).
+ */
+ATF_TC_WITHOUT_HEAD(connect_scan_paused);
+ATF_TC_BODY(connect_scan_paused, tc)
+{
+	struct classic *c = conn_start();
+
+	scan_on(c, 2);
+	ATF_CHECK_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	ATF_CHECK_EQ(cmd(OP_CANCEL, NULL), 0);
+	ATF_CHECK_EQ(l2.n, 0);			/* not yet paged */
+	no_more_events();
+	/* The fake channel opens at once: paged, the link up, the scan on */
+	complete(c, OP_CANCEL, 0);
+	ATF_REQUIRE_EQ(l2.n, 1);
+	ATF_CHECK_EQ(l2.order[0], PRIV_CHANNEL_SDP);
+	ATF_CHECK_EQ(cmd(OP_INQUIRY, NULL), 5);
+	status_ev(c, OP_INQUIRY, 0);
+	answer_records(c, 3);
+	secure_link(c, 0);
+	run2(c);
+	dev_ev(ENGINE_CONNECTED, 3, 0);
+	done_ev(7, 0);
+	no_more_events();
+	no_command();
+	classic_free(c);
+	l2_close();
+}
+
+/*
+ * G7e: the channel not opened, or not connected: the request fails as
+ * before and the scan goes on; a scan asked while paging is answered at
+ * once and starts once the paging is over; freed while waiting.
+ */
+ATF_TC_WITHOUT_HEAD(connect_scan_fail);
+ATF_TC_BODY(connect_scan_fail, tc)
+{
+	struct classic *c;
+
+	c = conn_start();
+	scan_on(c, 2);
+	l2.error = EHOSTDOWN;
+	ATF_CHECK_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	ATF_CHECK_EQ(cmd(OP_CANCEL, NULL), 0);
+	complete(c, OP_CANCEL, 0);
+	done_ev(7, EHOSTDOWN);
+	ATF_CHECK_EQ(cmd(OP_INQUIRY, NULL), 5);
+	status_ev(c, OP_INQUIRY, 0);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+
+	/* No scan: paged at once; a scan asked meanwhile waits for it */
+	c = conn_start();
+	l2.sockerror = ECONNREFUSED;
+	ATF_CHECK_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	ATF_CHECK_EQ(l2.n, 1);
+	no_command();
+	ATF_CHECK_EQ(classic_scan(c, 9, true), 0);
+	no_command();				/* not while paging */
+	run2(c);				/* not connected */
+	done_ev(9, 0);
+	sdp_ev(3, ECONNREFUSED);
+	done_ev(7, ECONNREFUSED);
+	ATF_CHECK_EQ(cmd(OP_INQUIRY, NULL), 5);
+	status_ev(c, OP_INQUIRY, 0);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+
+	/* Freed while waiting: nothing after */
+	c = conn_start();
+	scan_on(c, 2);
+	ATF_CHECK_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	ATF_CHECK_EQ(cmd(OP_CANCEL, NULL), 0);
+	classic_free(c);
+	ATF_CHECK_EQ(l2.n, 0);
+	l2_close();
+}
+
+/* G7e: a name being asked is waited for, not cancelled. */
+ATF_TC_WITHOUT_HEAD(connect_names_wait);
+ATF_TC_BODY(connect_names_wait, tc)
+{
+	struct classic *c = conn_start();
+	uint8_t p[255];
+
+	scan_on(c, 2);
+	memset(p, 0, sizeof(p));
+	p[0] = 1;			/* 7.7.33, one response */
+	memcpy(p + 1, spk, 6);
+	p[7] = 0x01;			/* PSRM; p[8] Reserved */
+	p[9] = 0x04; p[10] = 0x04; p[11] = 0x24;	/* COD_SPEAKER */
+	le16enc(p + 12, 0x0123);
+	p[14] = (uint8_t)-50;
+	event(c, EV_RSSI, p, 15);
+	(void)ev(ENGINE_FOUND);
+	event(c, EV_INQ_DONE, (const uint8_t []){ 0 }, 1);
+	ATF_REQUIRE_EQ(cmd(OP_NAME, NULL), 10);
+	status_ev(c, OP_NAME, 0);
+	ATF_CHECK_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	no_command();				/* nothing to cancel */
+	ATF_CHECK_EQ(l2.n, 0);
+	memset(p, 0, sizeof(p));
+	memcpy(p + 1, spk, 6);
+	memcpy(p + 7, "UE BOOM 2", 9);
+	event(c, EV_NAME, p, 255);
+	(void)ev(ENGINE_FOUND);
+	ATF_CHECK_EQ(l2.n, 1);			/* paged now, the link up */
+	ATF_CHECK_EQ(cmd(OP_INQUIRY, NULL), 5);
+	status_ev(c, OP_INQUIRY, 0);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+}
+
+/* G7e: a pairing during a scan, then a connection: each holds it off. */
+ATF_TC_WITHOUT_HEAD(pair_then_connect_scan);
+ATF_TC_BODY(pair_then_connect_scan, tc)
+{
+	struct classic *c = conn_start();
+
+	scan_on(c, 2);
+	ATF_CHECK_EQ(classic_pair(c, 5, PDEV, spk, true), 0);
+	ATF_CHECK_EQ(cmd(OP_CANCEL, NULL), 0);
+	complete(c, OP_CANCEL, 0);
+	ATF_REQUIRE_EQ(cmd(OP_CONNECT, NULL), 13);
+	status_ev(c, OP_CONNECT, 0);
+	conn_ev(c, 0x04, spk);			/* Page Timeout */
+	done_ev(5, ENOTCONN);
+	ATF_REQUIRE_EQ(cmd(OP_INQUIRY, NULL), 5);
+	status_ev(c, OP_INQUIRY, 0);
+	ATF_CHECK_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	ATF_CHECK_EQ(cmd(OP_CANCEL, NULL), 0);
+	ATF_CHECK_EQ(l2.n, 0);
+	complete(c, OP_CANCEL, 0);
+	ATF_CHECK_EQ(l2.n, 1);
+	ATF_CHECK_EQ(cmd(OP_INQUIRY, NULL), 5);
+	status_ev(c, OP_INQUIRY, 0);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+}
+
 /* What classic_connect() refuses, and how. */
 ATF_TC_WITHOUT_HEAD(connect_refused);
 ATF_TC_BODY(connect_refused, tc)
@@ -3581,6 +3728,10 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, hid_reports);
 	ATF_TP_ADD_TC(tp, hid_get_set);
 	ATF_TP_ADD_TC(tp, hid_down);
+	ATF_TP_ADD_TC(tp, connect_scan_paused);
+	ATF_TP_ADD_TC(tp, connect_scan_fail);
+	ATF_TP_ADD_TC(tp, connect_names_wait);
+	ATF_TP_ADD_TC(tp, pair_then_connect_scan);
 	ATF_TP_ADD_TC(tp, unplug);
 	ATF_TP_ADD_TC(tp, sdp_records);
 	ATF_TP_ADD_TC(tp, pin_ok);

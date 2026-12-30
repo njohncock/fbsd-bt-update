@@ -92,6 +92,7 @@ static const uint32_t pnp_ranges[] = {
 };
 
 static void	open_control(struct classic *, struct cconn *);
+static void	page(struct classic *, struct cconn *);
 
 static struct cconn *
 by_dev(struct classic *c, uint32_t dev)
@@ -259,12 +260,24 @@ release(struct cconn *k)
 	k->state = K_FREE;
 }
 
+/* Paging over, or never to be: the scan may go on (G7e). */
+static void
+unhold(struct classic *c, struct cconn *k)
+{
+
+	if (!k->holding)
+		return;
+	k->holding = false;
+	classic_unhold(c);
+}
+
 /* A connection not made: why, for its request. */
 static void
 fail(struct classic *c, struct cconn *k, int error)
 {
 	uint32_t req = k->req;
 
+	unhold(c, k);
 	sdp_end(c, k, error);
 	release(k);
 	if (req != 0)			/* none if the device connected */
@@ -498,7 +511,6 @@ classic_connect(struct classic *c, uint32_t req, uint32_t dev,
 {
 	struct cconn *k = NULL;
 	size_t i;
-	int error;
 
 	if (dev == 0)
 		return (EINVAL);
@@ -536,18 +548,53 @@ classic_connect(struct classic *c, uint32_t req, uint32_t dev,
 		k->reading = r == NULL;
 		k->reread = r != NULL && !r->verified;
 	}
-	if ((error = L2CAP(c->local, addr, PRIV_PEER_CLASSIC,
+	/*
+	 * Opening the sdp channel makes the kernel page the device, unless
+	 * a link is there already; the adapter refuses to page during an
+	 * inquiry (K480), so the scan is held off first (G7e).
+	 */
+	if (classic_link(c, addr) == NULL) {
+		k->holding = true;
+		if (!classic_hold(c)) {
+			k->state = K_WAIT;
+			k->deadline = NOW() + STEP_MS;
+			return (0);
+		}
+	}
+	page(c, k);
+	return (0);
+}
+
+/* The sdp channel opened, which pages if there is no link (G7e). */
+static void
+page(struct classic *c, struct cconn *k)
+{
+	int error;
+
+	if ((error = L2CAP(c->local, k->addr, PRIV_PEER_CLASSIC,
 	    PRIV_CHANNEL_SDP, false, &k->sdp)) != 0) {
 		k->sdp = -1;
 		k->reading = false;
-		classic_done(c, req, error);
-		return (0);
+		unhold(c, k);
+		k->state = K_FREE;
+		classic_done(c, k->req, error);
+		return;
 	}
 	k->state = K_OPENING;
-	k->deadline = NOW() + STEP_MS;
+	k->deadline = NOW() + STEP_MS;	/* from the page, not the wait */
 	if ((error = watch(c, k->sdp, EVFILT_WRITE, EV_ONESHOT)) != 0)
 		fail(c, k, error);
-	return (0);
+}
+
+/* The inquiry and names have stopped: connections waiting page now. */
+void
+cconn_go(struct classic *c)
+{
+	size_t i;
+
+	for (i = 0; i < CONNS_MAX; i++)
+		if (c->conns[i].state == K_WAIT)
+			page(c, &c->conns[i]);
 }
 
 /* A channel's connect has ended, one way or the other. */
@@ -583,6 +630,7 @@ cconn_ready(struct classic *c, int fd)
 	}
 	switch (k->state) {
 	case K_OPENING:
+		unhold(c, k);		/* the link is up */
 		if (!k->reading) {
 			secure_wait(c, k);
 			break;
@@ -1147,15 +1195,16 @@ take(struct classic *c, struct crecord *r, bool control, int fd)
 	}
 	if (k != NULL) {
 		/* Ours still before its Control: theirs taken instead */
-		if (k->incoming || (k->state != K_OPENING &&
-		    k->state != K_HID && k->state != K_PNP &&
-		    k->state != K_SECURE)) {
+		if (k->incoming || (k->state != K_WAIT &&
+		    k->state != K_OPENING && k->state != K_HID &&
+		    k->state != K_PNP && k->state != K_SECURE)) {
 			log_msg(LOG_NOTICE, "classic: device %u opened HID "
 			    "Control while %s: closed", r->dev,
 			    k->state >= K_UP ? "connected" : "connecting");
 			close(fd);
 			return;
 		}
+		unhold(c, k);
 		sdp_end(c, k, ECANCELED);
 		close_fd(&k->sdp);
 	} else {
