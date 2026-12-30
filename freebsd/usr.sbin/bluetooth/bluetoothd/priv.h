@@ -120,6 +120,13 @@ int	priv_adapter_id(const char *adapter, uint32_t *id);
 int	priv_l2cap_connect(const uint8_t source[PRIV_ADDR_SIZE],
 	    const uint8_t peer[PRIV_ADDR_SIZE], int peer_type, int channel,
 	    bool encrypted, int *sock);
+/*
+ * channel: PRIV_CHANNEL_HID_CONTROL or _INTERRUPT. A listening socket,
+ * non-blocking, bound to source; the kernel holds each channel until the
+ * link is encrypted. EADDRINUSE if another socket has that channel there.
+ */
+int	priv_l2cap_listen(const uint8_t source[PRIV_ADDR_SIZE], int channel,
+	    int *sock);
 int	priv_bthid_open(int *fd);
 
 #ifdef PRIV_TESTING

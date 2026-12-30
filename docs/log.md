@@ -7350,6 +7350,32 @@ fail with part 1's field put back, and with a constant renamed.
 patch one file smaller); `patches-test.sh` 62 passed, 0 failed. Only
 compiled: nothing loaded.
 
+#### K473. G7c part 2: the Casper service listens on the HID channels (2026-12-30, Tested, simulated)
+`l2cap_listen` (`priv.c`) now opens a listening socket for
+`hid-control` (PSM 0x0011) or `hid-interrupt` (0x0013), nothing else
+(`sdp`, `att`, `smp` and unknown names refused, `ENOTCAPABLE`, logged).
+Always with `SO_L2CAP_ENCRYPTED` (no argument for it), so the kernel
+holds each channel until the link is encrypted (K472). Bound to the
+given adapter address with the PSM; `bind` gives `EADDRINUSE` for
+another socket with that PSM and address (K42), not logged. Listen
+backlog 4, `SOCK_NONBLOCK`, close-on-exec. Rights: accept, read, write,
+event, get socket options, socket and peer name, which an accepted
+socket inherits (K44). Read in the kernel: a channel goes to the
+listener bound to the exact address before one bound to any
+(`ng_btsocket_l2cap_pcb_by_addr()`), so base `bthidd`, which listens
+bound to any, would not get these channels while ours listen. New
+client call `priv_l2cap_listen()`. Tests (`priv_test`): every refused
+name; with Bluetooth sockets present (skipped without
+`ng_btsocket`), directly and through the separate service process, on
+an address no adapter has: the option reads 1; bound name and PSM;
+`accept()` gives `EAGAIN` at once; rights exactly as listed, so
+`setsockopt` and `connect` give `ENOTCAPABLE`; the same channel and
+address again `EADDRINUSE`; another address, and the same one after
+closing, allowed. A first run failed one check, `fcntl(F_GETFL)`, which
+needs a right the socket rightly lacks; dropped. The suite 395 of 396
+(`sandbox_test:drop` skipped, root), the same under ASan and UBSan
+(`obj/san`), no reports. Not yet used by `bluetoothd` (part 3).
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

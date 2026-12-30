@@ -400,12 +400,13 @@ static const struct {
 	const char	*name;
 	uint16_t	 cid;		/* An LE fixed channel, or 0 */
 	uint16_t	 psm;		/* A Classic PSM, or 0 */
+	bool		 listen;	/* l2cap_listen allowed */
 } channels[] = {
-	{ "att", NG_L2CAP_ATT_CID, 0 },
-	{ "smp", NG_L2CAP_SMP_CID, 0 },
-	{ "sdp", 0, NG_L2CAP_PSM_SDP },
-	{ "hid-control", 0, 0x0011 },	/* HID_Control, K450 */
-	{ "hid-interrupt", 0, 0x0013 },	/* HID_Interrupt, K450 */
+	{ "att", NG_L2CAP_ATT_CID, 0, false },
+	{ "smp", NG_L2CAP_SMP_CID, 0, false },
+	{ "sdp", 0, NG_L2CAP_PSM_SDP, false },	/* sdpd listens */
+	{ "hid-control", 0, 0x0011, true },	/* HID_Control, K450 */
+	{ "hid-interrupt", 0, 0x0013, true },	/* HID_Interrupt, K450 */
 };
 
 static int
@@ -523,18 +524,64 @@ static const struct key listen_keys[] = {
 	{ "channel",	NV_TYPE_STRING, true },
 };
 
-/* No channel listens in version 0 (docs/casper.md, section 4). */
+/*
+ * A Classic channel's listening socket, on one adapter (docs/casper.md,
+ * section 3). Always with SO_L2CAP_ENCRYPTED: the kernel then holds each
+ * channel until the link is encrypted (G7c, K472), as HIDP 5.4.3.4.3
+ * asks, whatever bluetoothd does.
+ */
 static int
-cmd_l2cap_listen(const char *cmd, const nvlist_t *in)
+cmd_l2cap_listen(const char *cmd, const nvlist_t *in, nvlist_t *out)
 {
+	struct sockaddr_l2cap sa;
 	bdaddr_t source;
-	int error;
+	cap_rights_t rights;
+	const char *channel;
+	uint16_t enc = 1;
+	size_t c;
+	int s, error;
 
 	if ((error = check_keys(cmd, in, listen_keys,
 	    nitems(listen_keys))) != 0 ||
 	    (error = get_addr(cmd, in, "source", &source)) != 0)
 		return (error);
-	return (refuse(ENOTCAPABLE, cmd, "channel not switched on"));
+	channel = nvlist_get_string(in, "channel");
+	for (c = 0; c < nitems(channels); c++)
+		if (strcmp(channel, channels[c].name) == 0)
+			break;
+	if (c == nitems(channels) || !channels[c].listen)
+		return (refuse(ENOTCAPABLE, cmd, "channel not switched on"));
+
+	s = socket(PF_BLUETOOTH, SOCK_SEQPACKET | SOCK_CLOEXEC |
+	    SOCK_NONBLOCK, BLUETOOTH_PROTO_L2CAP);
+	if (s < 0)
+		return (errno);
+	if (setsockopt(s, SOL_L2CAP, SO_L2CAP_ENCRYPTED, &enc,
+	    sizeof(enc)) != 0)
+		goto fail;
+	/*
+	 * Bound to the adapter's address, not to any: the kernel prefers
+	 * an exact match to a socket bound to any, so a listener of base's
+	 * bthidd bound to any would not get these channels. One bound to
+	 * this address already gives EADDRINUSE (K42).
+	 */
+	memset(&sa, 0, sizeof(sa));
+	sa.l2cap_len = sizeof(sa);
+	sa.l2cap_family = AF_BLUETOOTH;
+	bdaddr_copy(&sa.l2cap_bdaddr, &source);
+	sa.l2cap_psm = htole16(channels[c].psm);
+	sa.l2cap_bdaddr_type = BDADDR_BREDR;
+	if (bind(s, (struct sockaddr *)&sa, sizeof(sa)) != 0 ||
+	    listen(s, 4) != 0)
+		goto fail;
+	/* An accepted socket inherits these (K44). */
+	cap_rights_init(&rights, CAP_ACCEPT, CAP_READ, CAP_WRITE, CAP_EVENT,
+	    CAP_GETSOCKOPT, CAP_GETSOCKNAME, CAP_GETPEERNAME);
+	return (give(s, &rights, NULL, 0, out, "socket"));
+fail:
+	error = errno;
+	close(s);
+	return (error);
 }
 
 static const cap_ioctl_t bthid_ioctls[] = {
@@ -570,7 +617,7 @@ priv_command(const char *cmd, const nvlist_t *limits __unused, nvlist_t *in,
 	if (strcmp(cmd, "l2cap_connect") == 0)
 		return (cmd_l2cap_connect(cmd, in, out));
 	if (strcmp(cmd, "l2cap_listen") == 0)
-		return (cmd_l2cap_listen(cmd, in));
+		return (cmd_l2cap_listen(cmd, in, out));
 	if (strcmp(cmd, "bthid_open") == 0)
 		return (cmd_bthid_open(cmd, in, out));
 #ifdef PRIV_TESTING
@@ -805,6 +852,33 @@ priv_l2cap_connect(const uint8_t source[PRIV_ADDR_SIZE],
 		nvlist_add_bool(in, "encrypted", encrypted);
 	}
 	if ((error = call("l2cap_connect", in, &out)) != 0)
+		return (error);
+	if (!nvlist_exists_descriptor(out, "socket")) {
+		nvlist_destroy(out);
+		return (EPROTO);
+	}
+	*sock = nvlist_take_descriptor(out, "socket");
+	nvlist_destroy(out);
+	return (0);
+}
+
+int
+priv_l2cap_listen(const uint8_t source[PRIV_ADDR_SIZE], int channel,
+    int *sock)
+{
+	static const char *names[] = { "att", "smp", "sdp", "hid-control",
+	    "hid-interrupt" };
+	nvlist_t *in, *out;
+	int error;
+
+	*sock = -1;
+	if (channel < 0 || channel >= (int)nitems(names))
+		return (EINVAL);
+	if ((in = nvlist_create(0)) != NULL) {
+		nvlist_add_binary(in, "source", source, PRIV_ADDR_SIZE);
+		nvlist_add_string(in, "channel", names[channel]);
+	}
+	if ((error = call("l2cap_listen", in, &out)) != 0)
 		return (error);
 	if (!nvlist_exists_descriptor(out, "socket")) {
 		nvlist_destroy(out);

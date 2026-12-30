@@ -211,6 +211,7 @@ ATF_TC_BODY(not_allowed, tc)
 	    "rfcomm", "SDP", "hid", "hid-control ", "hid_interrupt" };
 	static const char *classic[] = { "sdp", "hid-control",
 	    "hid-interrupt" };
+	static const char *fixed[] = { "att", "smp", "sdp" };
 	static const char *cmds[] = { "adapter_list", "bthid_open",
 	    "adapter_attach", "adapter_id", "l2cap_connect", "l2cap_listen" };
 	nvlist_t *in;
@@ -293,10 +294,19 @@ ATF_TC_BODY(not_allowed, tc)
 		nvlist_add_number(in, "mtu", 65536);
 		expect(classic[i], "l2cap_connect", in, EINVAL);
 	}
-	in = nvlist_create(0);
-	nvlist_add_binary(in, "source", addr_a, 6);
-	nvlist_add_string(in, "channel", "hid-control");
-	expect("listen", "l2cap_listen", in, ENOTCAPABLE);
+	/* Listening: only the HID channels (G7c) */
+	for (i = 0; i < nitems(off); i++) {
+		in = nvlist_create(0);
+		nvlist_add_binary(in, "source", addr_a, 6);
+		nvlist_add_string(in, "channel", off[i]);
+		expect(off[i], "l2cap_listen", in, ENOTCAPABLE);
+	}
+	for (i = 0; i < nitems(fixed); i++) {
+		in = nvlist_create(0);
+		nvlist_add_binary(in, "source", addr_a, 6);
+		nvlist_add_string(in, "channel", fixed[i]);
+		expect(fixed[i], "l2cap_listen", in, ENOTCAPABLE);
+	}
 }
 
 /* Test 3: adapter names. */
@@ -553,7 +563,7 @@ ATF_TC_BODY(service_survives, tc)
 	ATF_CHECK_EQ(through("l2cap_connect", in), ENOTCAPABLE);
 	in = nvlist_create(0);
 	nvlist_add_binary(in, "source", addr_a, 6);
-	nvlist_add_string(in, "channel", "hid-control");
+	nvlist_add_string(in, "channel", "sdp");
 	ATF_CHECK_EQ(through("l2cap_listen", in), ENOTCAPABLE);
 	ATF_CHECK_EQ(through("adapter_detach", nvlist_create(0)), EINVAL);
 	ATF_CHECK_EQ(through("", nvlist_create(0)), EINVAL);
@@ -712,6 +722,138 @@ ATF_TC_BODY(service_in_sandbox, tc)
 	    "step %d", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
 }
 
+/*
+ * l2cap_listen (G7c): a listening socket bound to the source and PSM,
+ * with SO_L2CAP_ENCRYPTED set, non-blocking, with exactly the rights of
+ * docs/casper.md. Needs Bluetooth sockets (ng_btsocket); the source is
+ * an address no adapter has, so nothing can connect to it.
+ */
+static const uint8_t addr_l[6] = { 0x4c, 0x49, 0x53, 0x54, 0x45, 0x4e };
+
+static bool
+have_l2cap(void)
+{
+	int s;
+
+	s = socket(PF_BLUETOOTH, SOCK_SEQPACKET, BLUETOOTH_PROTO_L2CAP);
+	if (s < 0)
+		return (false);
+	close(s);
+	return (true);
+}
+
+static void
+check_listener(int s, uint16_t psm, const uint8_t source[6])
+{
+	struct sockaddr_l2cap sa;
+	cap_rights_t r, allowed;
+	socklen_t len;
+	uint16_t enc = 0;
+
+	ATF_REQUIRE(s >= 0);
+	len = sizeof(enc);
+	ATF_CHECK(getsockopt(s, SOL_L2CAP, SO_L2CAP_ENCRYPTED, &enc,
+	    &len) == 0);
+	ATF_CHECK_EQ(enc, 1);
+	len = sizeof(sa);
+	memset(&sa, 0, sizeof(sa));
+	ATF_CHECK(getsockname(s, (struct sockaddr *)&sa, &len) == 0);
+	ATF_CHECK_EQ(le16toh(sa.l2cap_psm), psm);
+	ATF_CHECK(memcmp(&sa.l2cap_bdaddr, source, 6) == 0);
+	/* Non-blocking: nothing waits (F_GETFL needs a right it lacks) */
+	ATF_CHECK(accept(s, NULL, NULL) == -1 && errno == EAGAIN);
+	ATF_REQUIRE(cap_rights_get(s, &r) == 0);
+	cap_rights_init(&allowed, CAP_ACCEPT, CAP_READ, CAP_WRITE, CAP_EVENT,
+	    CAP_GETSOCKOPT, CAP_GETSOCKNAME, CAP_GETPEERNAME);
+	ATF_CHECK(cap_rights_contains(&allowed, &r));
+	ATF_CHECK(cap_rights_contains(&r, &allowed));
+	enc = 0;
+	ATF_CHECK(setsockopt(s, SOL_L2CAP, SO_L2CAP_ENCRYPTED, &enc,
+	    sizeof(enc)) == -1 && errno == ENOTCAPABLE);
+	ATF_CHECK(connect(s, (struct sockaddr *)&sa, sizeof(sa)) == -1 &&
+	    errno == ENOTCAPABLE);
+}
+
+static int
+listen_direct(const uint8_t source[6], const char *channel, int *s)
+{
+	nvlist_t *in, *out;
+	int error;
+
+	in = nvlist_create(0);
+	nvlist_add_binary(in, "source", source, 6);
+	nvlist_add_string(in, "channel", channel);
+	nvlist_add_string(in, "cmd", "l2cap_listen");
+	out = nvlist_create(0);
+	error = priv_command("l2cap_listen", NULL, in, out);
+	*s = -1;
+	if (error == 0) {
+		ATF_CHECK(nvlist_exists_descriptor(out, "socket"));
+		if (nvlist_exists_descriptor(out, "socket"))
+			*s = nvlist_take_descriptor(out, "socket");
+	} else
+		ATF_CHECK(nvlist_empty(out));
+	nvlist_destroy(out);
+	nvlist_destroy(in);
+	return (error);
+}
+
+ATF_TC_WITHOUT_HEAD(listen_socket);
+ATF_TC_BODY(listen_socket, tc)
+{
+	uint8_t other[6];
+	int c, i, i2, c2;
+
+	if (!have_l2cap())
+		atf_tc_skip("no Bluetooth sockets (ng_btsocket not loaded)");
+	priv_set_log(test_log);
+	ATF_REQUIRE_EQ(listen_direct(addr_l, "hid-control", &c), 0);
+	check_listener(c, 0x0011, addr_l);
+	ATF_REQUIRE_EQ(listen_direct(addr_l, "hid-interrupt", &i), 0);
+	check_listener(i, 0x0013, addr_l);
+	/* The same channel on the same address: taken (K42) */
+	ATF_CHECK_EQ(listen_direct(addr_l, "hid-control", &c2), EADDRINUSE);
+	ATF_CHECK_EQ(c2, -1);
+	/* Another address: free */
+	memcpy(other, addr_l, 6);
+	other[0] ^= 1;
+	ATF_REQUIRE_EQ(listen_direct(other, "hid-interrupt", &i2), 0);
+	check_listener(i2, 0x0013, other);
+	close(i2);
+	/* Closed, free again */
+	close(c);
+	ATF_REQUIRE_EQ(listen_direct(addr_l, "hid-control", &c), 0);
+	close(c);
+	close(i);
+}
+
+/* Through the service: the rights and the option survive the passing. */
+ATF_TC_WITHOUT_HEAD(service_listen);
+ATF_TC_BODY(service_listen, tc)
+{
+	uint8_t source[6];
+	int s, s2;
+
+	if (!have_l2cap())
+		atf_tc_skip("no Bluetooth sockets (ng_btsocket not loaded)");
+	memcpy(source, addr_l, 6);
+	source[1] ^= 1;
+	start_service();
+	ATF_REQUIRE_EQ(priv_l2cap_listen(source, PRIV_CHANNEL_HID_CONTROL,
+	    &s), 0);
+	check_listener(s, 0x0011, source);
+	ATF_CHECK_EQ(priv_l2cap_listen(source, PRIV_CHANNEL_HID_CONTROL,
+	    &s2), EADDRINUSE);
+	ATF_CHECK_EQ(s2, -1);
+	ATF_CHECK_EQ(priv_l2cap_listen(source, PRIV_CHANNEL_SDP, &s2),
+	    ENOTCAPABLE);
+	ATF_CHECK_EQ(priv_l2cap_listen(source, PRIV_CHANNEL_ATT, &s2),
+	    ENOTCAPABLE);
+	ATF_CHECK_EQ(priv_l2cap_listen(source, 99, &s2), EINVAL);
+	close(s);
+	ATF_CHECK(priv_alive());
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, bad_arguments);
@@ -726,5 +868,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, client_gone);
 	ATF_TP_ADD_TC(tp, no_buildup);
 	ATF_TP_ADD_TC(tp, service_in_sandbox);
+	ATF_TP_ADD_TC(tp, listen_socket);
+	ATF_TP_ADD_TC(tp, service_listen);
 	return (atf_no_error());
 }

@@ -164,7 +164,14 @@ Rights: read, write, event, get socket options, get socket and peer name.
 ### `l2cap_listen`
 
 Takes `source` and `channel`. Binds to that adapter only, listens with a
-backlog of 4, returns `socket`. Rights: accept, plus those of `l2cap_connect`.
+backlog of 4, returns `socket`, non-blocking. Rights: accept, plus those of
+`l2cap_connect`. The service always sets `SO_L2CAP_ENCRYPTED` on it, and
+`bluetoothd` cannot ask otherwise: the kernel then answers each channel
+"pending" and holds it until the link is encrypted, then "successful", or
+refuses it (G7c, K472), as HIDP 5.4.3.4.3 asks. Bound to the adapter's own
+address, so it gets the channels even if base `bthidd` listens on the same
+PSM bound to any address (the kernel prefers the exact match); one bound to
+that address already gives `EADDRINUSE`.
 *Why the extra ones: an accepted socket inherits the rights of the listening
 one (K44).* `bluetoothd` accepts by itself, which the sandbox allows.
 
@@ -191,8 +198,8 @@ and returns `hid`. Rights: read, write, event, and only the four ioctls of
 | `avdtp` | Classic, PSM 0x0019 | Yes | Undecided | Not needed: the audio handoff is dropped, `virtual_oss` opens its own (D164) |
 
 **A row is switched on in the change that first needs it.** Until then it is
-refused like any unknown name. Until G7c, therefore, `l2cap_listen` always
-refuses. A name with the wrong `peer-type` is refused too: `att` and `smp`
+refused like any unknown name. `l2cap_listen` allows only `hid-control`
+and `hid-interrupt` (G7c). A name with the wrong `peer-type` is refused too: `att` and `smp`
 are LE only, the PSM channels Classic only, and on those `encrypted` must be
 false and `mtu`, if given, sets the incoming MTU (`SO_L2CAP_IMTU`; the
 kernel's default, 672, is what HIDP asks for, K450).
