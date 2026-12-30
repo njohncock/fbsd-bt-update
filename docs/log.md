@@ -6894,6 +6894,24 @@ got `hgame1`, not `xbox_btgp`. Every fake device detached cleanly, with
 no kernel error. `kldunload xbox_btgp`: `hgame.ko` back to 1 reference;
 the real controller, mouse and keyboard still connected.
 
+#### K444. Laptop test: xbox_btgp with the real controller (2026-12-30, Planned)
+On `kernel.btupdate` (`15.1-RELEASE-p8`), each root step asked first.
+`install-bth.sh -n` shows two changes only: `xbox_btgp.ko`
+(`89fff55d102dc48f`) added to `/boot/kernel.btupdate` with `kldxref`,
+and `/usr/local/etc/rc.d/bth` (`19b8f973df54e72e`, kept in
+`/var/backups/bth`) replaced by the one that also loads `xbox_btgp`
+(`0629dcf137b320a5`). (1) `tools/install-bth.sh`; (2) `service bth
+restart`, which stops `bluetoothd` (the input devices go) and starts it
+again, loading `xbox_btgp`; the controller woken by its Xbox button if
+it does not come back by itself; (3) check that it attaches as
+`xbox_btgp`, not `hgame`, and the owner tries every control with the
+scratch reader on its input device, triggers and Share included; mouse
+and keyboard back; (4) later, asked separately, a restart of the laptop
+with the controller connecting by itself. Way back: `cp
+/var/backups/bth/bth /usr/local/etc/rc.d/`, `rm
+/boot/kernel.btupdate/xbox_btgp.ko`, `kldxref /boot/kernel.btupdate`,
+then a restart (a module in use is not unloaded).
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
