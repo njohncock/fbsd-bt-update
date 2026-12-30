@@ -7623,6 +7623,19 @@ root); with K161's flags in `obj/san` 407 of 408, no ASan or UBSan
 report. The DualSense is left paired on our side only, to be forgotten
 and paired again with the fix installed.
 
+#### K486. Laptop check of G7e (2026-12-30, Tested on the laptop)
+On `kernel.btupdate`, each root step asked: `bluetoothd` 5932445ba3631deb
+(K485) installed with `install-bth.sh -x` (only it changed), `service bth
+restart`; mouse and keyboard back. The DualSense's record from K485
+forgotten. (1) The DualSense in pairing mode, a 40 s `btctl scan`
+started, `btctl pair … -y` 10 s in, the scan still running: `paired`,
+then the connection after pairing at once: link key given, encrypted,
+`bthid2` (vendor 0x054c, product 0x0ce6), `hidbus6`, `hgame0`; no
+"Device busy"; the owner found the controls working. (2) `btctl
+connect` of the UE BOOM 2 (off) during a 25 s scan: "SDP: Host is
+down", `unreachable`, after 5.12 s, as in K485. The KM BT5.0, the K580
+and the DualSense connected at the end.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
