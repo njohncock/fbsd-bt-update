@@ -340,10 +340,24 @@ tools/install-bth.sh -n    # shows what it would do
 tools/install-bth.sh
 ```
 
-It puts `bluetoothd` in `/usr/local/sbin`, `btctl` in `/usr/local/bin`,
-the startup script `bth` in `/usr/local/etc/rc.d`, the `bthid` module in
-`/boot/kernel.btupdate`, the manual pages `btctl.1` and `bluetoothd.8`, and
-the log settings below. A file it replaces is kept in `/var/backups/bth`.
+It puts this project's kernel modules (`ng_bluetooth`, `ng_hci`,
+`ng_l2cap`, `ng_btsocket` and `bthid`) in a kernel folder of their own,
+`/boot/kernel.btupdate`, made by copying `/boot/kernel` the first time. It
+makes the user `_bluetooth` and the groups `_bluetooth` and `bluetooth` if
+they are missing. It puts `bluetoothd` in `/usr/local/sbin`, `btctl` in
+`/usr/local/bin`, the startup script `bth` in `/usr/local/etc/rc.d`, the
+manual pages `btctl.1` and `bluetoothd.8`, and the log settings below. A
+file it replaces is kept in `/var/backups/bth`.
+
+- The folder keeps the stock `ng_ubt`. `-u` puts this project's in, whose
+  one change is a fix for the Intel AX201 adapter.
+- After a FreeBSD update, run `tools/build.sh` again, then
+  `tools/install-bth.sh -r`, which makes the folder again from the new
+  `/boot/kernel`. The script refuses modules built for another kernel.
+- `KERNDIR=/boot/kernel.other` chooses another folder. `/boot/kernel`
+  itself is refused unless `-K` is given: a FreeBSD update would put the
+  stock modules back, and there would be no kernel without these to go
+  back to.
 
 `bluetoothd`'s messages go to `/var/log/bluetoothd.log`, as well as to
 `/var/log/daemon.log`, through `/usr/local/etc/syslog.d/bluetoothd.conf`.

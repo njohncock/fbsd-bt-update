@@ -103,7 +103,10 @@ Done on 2026-12-23, and it worked (K64).
    refresh it from `/boot/kernel` any more: since K174 that holds the stock
    `ng_ubt`, which does not attach the AX201; `kernel.btupdate` holds ours
    (L3, K195). After a FreeBSD update, rebuild it from `/boot/kernel` and put
-   all of this repository's modules in.
+   all of this repository's modules in: `tools/install-bth.sh -r -u`.
+   `tools/install-bth.sh` puts in every module that changed, not only
+   `bthid` (F11 part 3), so run it with `-n` first: any module not
+   "already installed" is a kernel change, and this section applies.
 4. Note the commit being tested, then restart and choose `kernel.btupdate` in
    the boot menu (section 4).
 5. Stop `hcsecd` and `bthidd` by hand for this boot. They start again by

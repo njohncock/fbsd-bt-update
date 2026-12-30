@@ -6598,6 +6598,38 @@ insertions, 96 deletions). `sys/dev/hid/bthid.c`, `bthid.h` and
 `sys/modules/netgraph/bluetooth` are the same as both. No patch file is
 in the repository.
 
+#### K413. F11 part 3: install-bth.sh (2026-12-30, Tested)
+`tools/install-bth.sh` now also makes the kernel folder (a copy of
+`/boot/kernel`, space checked), puts in `ng_bluetooth`, `ng_hci`,
+`ng_l2cap`, `ng_btsocket` and `bthid` (and `ng_ubt` with `-u`), makes
+`_bluetooth` (27:27) and `bluetooth` (28) with `pw` if missing, and
+refuses modules built for another kernel: `build-modules.sh` now writes
+`obj/modules/KERNEL`, the `uname -v` it built for, which must be found in
+the folder's `kernel` file. `-r` makes the folder again from
+`/boot/kernel`; `/boot/kernel` is refused without `-K`, and
+`/boot/kernel.old` always. `pw -R` works as an ordinary user on a scratch
+root once `pwd_mkdb -i -p -d` has made its databases.
+`tools/tests/install-test.sh`, as an ordinary user, each run into a
+scratch root with a stand-in `kernel` holding the running kernel's
+version and the stock modules from `/boot/kernel`: 66 passed, 0 failed.
+Cases: `-n` changes nothing; the first install (every module, user,
+group and file checked; `ng_ubt` and `ubtbcmfw` stock; nothing backed
+up); a second changes nothing and runs no `install`; `-u`, with the
+stock `ng_ubt` backed up; a changed file replaced and kept; a changed
+`/boot/kernel` noted, then remade with `-r` (with the note that `ng_ubt`
+goes back to stock) and with `-r -u`; modules for another kernel refused
+with and without `-r`, changing nothing; `/boot/kernel` without `-K`,
+`kernel.old`, a folder deeper in or outside `/boot`, `-K -r` and a
+folder with no kernel refused; `-K` into `/boot/kernel`, with the stock
+modules backed up; another folder name; uid 27 or gid 28 taken by
+another name refused, changing nothing; `bluetooth` under another number
+used, noted; refused as an ordinary user without `ROOT` or `-n`. On the
+laptop, after `build-modules.sh` (each module identical to the
+installed one), `install-bth.sh -n` as an ordinary user found every
+module, user, group and file already installed and `ng_ubt` this
+project's. Not tested: the not-enough-space stop. With `-r -n`, the
+lines for modules compare with the old folder, not the copy to come.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

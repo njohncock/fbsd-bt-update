@@ -44,8 +44,9 @@
 # freebsd/.  Method adapted from fbsd-ble's tools/local-install.sh
 # (PROVENANCE S2).
 #
-# Output: obj/modules/*.ko and the test programs in obj/tests/, with one
-# log per run in obj/build.log.
+# Output: obj/modules/*.ko, obj/modules/KERNEL (the uname -v of the kernel
+# they are for) and the test programs in obj/tests/, with one log per run
+# in obj/build.log.
 #
 
 set -eu
@@ -145,6 +146,9 @@ build() {
 	done
 	mkdir -p "$OBJ/modules"
 	find "$OBJ/build" -name '*.ko' -exec cp {} "$OBJ/modules/" \;
+	# The kernel they were built for, which install-bth.sh looks for in
+	# the kernel folder it puts them in
+	uname -v > "$OBJ/modules/KERNEL"
 }
 
 # Test programs: one C file each, built with the headers from the tree,
@@ -179,5 +183,5 @@ make_tree
 build
 build_tests
 check_clean
-echo "built:" $(cd "$OBJ/modules" && ls) $(cd "$OBJ/tests" && ls)
+echo "built:" $(cd "$OBJ/modules" && ls *.ko) $(cd "$OBJ/tests" && ls)
 echo "compiler warnings: $(grep -c 'warning:' "$LOG" || true) (see $LOG)"
