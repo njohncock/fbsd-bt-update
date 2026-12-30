@@ -1910,6 +1910,57 @@ each connection, found on the first `gatt-list` (F6b1), and does not
 watch Service Changed, so today a non-HID device's layout and watches stay
 in use after a change.
 
+#### K477. HIDP: unplug, suspend, link loss and refreshing encryption (2026-12-30, Read)
+S24 (HIDP v1.1.2). 3.1.2.2, Table 3.3: HID_CONTROL is message type 1
+(bits 7..4); operation 3 SUSPEND, 4 EXIT_SUSPEND, 5
+VIRTUAL_CABLE_UNPLUG; an unsupported operation is ignored by the
+device. 3.1.2.2.2: SUSPEND tells the device it may power down logic not
+needed to wake the host, and it may disconnect; "If the Bluetooth HID
+Host exits suspend mode, then it shall send an EXIT_SUSPEND Control
+Operation request to any connected Bluetooth HID devices". 3.1.2.2.3:
+either side may send VIRTUAL_CABLE_UNPLUG; the sender and the recipient
+"shall destroy or invalidate all Bluetooth bonding and Virtual Cable
+information" stored for the other; the recipient "shall not send a
+HANDSHAKE message but shall acknowledge this command by sending back an
+L2CAP Disconnect Request signal for the Interrupt channel", then for
+Control, then "should" disconnect the ACL link if no other profile uses
+it, and "should discard any control transfers which are pending"; it is
+the only HID_CONTROL a device may send, and a host "shall ignore all
+other HID_CONTROL messages sent by Bluetooth HID devices". 3.2.1.3:
+HID_CONTROL has no HANDSHAKE response. 4.5: a device with a Virtual
+Cable declares HIDVirtualCable TRUE; 4.5.1: the cable is established
+once both channels are open; 4.5.2: an unplug destroys the bond on both
+sides, and "L2CAP or ACL disconnections shall NOT be interpreted as a
+Virtual Cable Unplug event". 5.2.2: the channels close Interrupt first,
+then Control; a baseband disconnection without closing them means both
+"shall be treated as having been closed simultaneously". 5.3.4.11
+(HIDRemoteWake, 0x020A): the host "may" send SUSPEND to a device able to
+wake it. 5.4.3.4.3, headed Backwards Compatibility, applies to devices
+"compliant to Bluetooth Core Specification versions prior to
+v2.1+EDR"; its bullets include encryption before the Control channel
+(K469) and stopping and restarting encryption at least once per clock
+rollover period (about 23.3 hours). This corrects K469, which gave those
+bullets without their heading; D468's reading of the encryption rule is
+also in Core (K470, Vol 3 Part C 5.2.2.2) and stands. S3 (Core v7.0),
+Vol 0, Part D, Table 4.2: Encryption Pause and Resume came in 2.1 + EDR,
+a type 1 feature (a Controller feature the Host cannot configure,
+Table 4.1). Vol 2, Part H, 1.3: if both devices support it, "the
+encryption keys shall be refreshed by the Link Manager at least once
+every 2^28 ticks of the Bluetooth clock (about 23.3 hours) when E0
+encryption is used"; 1.2: without encryption pause, stopping and
+restarting encryption "can cause user data to be sent in the clear or a
+disconnection to occur". Vol 2, Part C, 4.2.5.8: the Link Manager
+refreshes by pausing and resuming at once; if not refreshed before the
+rollover "the link shall be terminated immediately"; 3.3 (feature
+definitions): the pause sequences are used only when both sides set the
+Pause Encryption bit. S1a (FreeBSD 15.1): `ng_l2cap` disconnects an ACL
+link `discon_timo` seconds after its last channel closes, 5 by default
+(`ng_l2cap_main.c:121`, `ng_l2cap_misc.c:196-217`). `hgame` maps Generic
+Desktop X, Y, Z, Rx, Ry, Rz to ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY,
+ABS_RZ (`sys/dev/hid/hgame.c:65-70`); S1 (`main`): `ps5dsense` maps them
+the same way (`sys/dev/hid/ps5dsense.c:229-234`) and matches only
+BUS_USB, vendor Sony, product 0x0ce6 (line 257).
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
