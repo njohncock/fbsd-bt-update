@@ -312,6 +312,15 @@ Only one Bluetooth stack runs at a time: this one, or the base system's
 `/etc/rc.d/bluetooth`, which `devd(8)` runs when the adapter appears. It
 has no switch of its own in `rc.conf`.
 
+**What it needs:** FreeBSD 15.1 with its standard `GENERIC` kernel, the
+only one it is tested on. Nothing in the kernel is rebuilt: only the
+Bluetooth modules are, and they go beside an unchanged copy of the kernel
+you have. A kernel of your own works if it leaves the Bluetooth parts as
+modules: one with `options NETGRAPH_BLUETOOTH` or the other Bluetooth
+Netgraph options built in has its own copies, and these modules then do
+not load. It also needs `device hid` and `device hidbus` built in, as
+`GENERIC` has them, or their modules. Neither is checked yet.
+
 **To build it,** as an ordinary user, in this repository:
 
 ```sh
@@ -379,9 +388,14 @@ service bth start
   says which.
 - It loads `ng_hci` and the `bthid` module itself. They must be this
   project's, in `/boot/kernel.btupdate`: choose that kernel in the boot
-  menu, under the kernel option, at each start. On the normal kernel `bth`
-  does not start, and says that the `ng_hci` it found, such as
-  `/boot/kernel/ng_hci.ko`, is the base system's.
+  menu, under the kernel option, at each start, or start it every time
+  with the line `kernel="kernel.btupdate"` in `/boot/loader.conf`. On the
+  normal kernel `bth` does not start, and says that the `ng_hci` it found,
+  such as `/boot/kernel/ng_hci.ko`, is the base system's.
+- On 15.1, a laptop that suspends needs one line in `/etc/rc.resume`:
+  `/bin/pkill -CONT -x bluetoothd`. 15.1's kernel stops `bluetoothd`'s
+  periodic timers when they fall due during a suspend, and without it
+  devices do not come back after a resume (D138). `CURRENT` has the fix.
 - If `bluetoothd` and `btctl` are not in `/usr/local`, give their paths:
   `sysrc bth_bluetoothd=/path/to/bluetoothd bth_btctl=/path/to/btctl`.
 
@@ -395,6 +409,7 @@ service bthidd start
 ```
 
 A restart into the normal kernel then leaves nothing of this stack running.
+If `loader.conf` has `kernel="kernel.btupdate"`, take that line out first.
 
 **To remove it,** after going back, as root:
 

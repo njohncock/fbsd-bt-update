@@ -21,6 +21,27 @@ beside the base system's stack and can be switched back
 mice and game controllers, and the hardening and compatibility checks
 ([ROADMAP.md](ROADMAP.md), section 4).
 
+## Trying it
+
+On FreeBSD 15.1 with the standard `GENERIC` kernel. Nothing in the kernel
+is rebuilt: the Bluetooth modules are built from the running kernel's own
+source, and installed beside an unchanged copy of it in
+`/boot/kernel.btupdate`, so the normal kernel stays as it was.
+
+```sh
+tools/build.sh              # as yourself: finds or fetches the source, builds
+tools/install-bth.sh -n     # as root: shows what it would install
+tools/install-bth.sh        # as root: installs
+```
+
+Then restart, choose `kernel.btupdate` in the boot menu, and switch
+stacks with `sysrc` and `service bth start`. Going back is one switch and
+a restart into the normal kernel. `tools/remove-bth.sh` takes it all out
+again. Each step, and what it changes, is in
+[docs/settings.md](docs/settings.md), "Starting at boot".
+
+## Documents
+
 - [ROADMAP.md](ROADMAP.md): the design, the decisions behind it, and the
   order of work.
 - [docs/client.md](docs/client.md): how `btctl`, or a GUI, talks to
