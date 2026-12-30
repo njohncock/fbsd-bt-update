@@ -1961,6 +1961,13 @@ ABS_RZ (`sys/dev/hid/hgame.c:65-70`); S1 (`main`): `ps5dsense` maps them
 the same way (`sys/dev/hid/ps5dsense.c:229-234`) and matches only
 BUS_USB, vendor Sony, product 0x0ce6 (line 257).
 
+#### K482. What EBUSY means on a Classic L2CAP connect (2026-12-30, Read)
+S1a (FreeBSD 15.1): `ng_btsocket_l2cap_result2errno()` in
+`sys/netgraph/bluetooth/socket/ng_btsocket_l2cap.c` (line 2865) turns an
+HCI status of 0x0c, "Command disallowed", into EBUSY (lines 2909-2910);
+this project's copy keeps the mapping (line 3124). Used by task G7e's
+draft for K480's "SDP: Device busy".
+
 ### Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
