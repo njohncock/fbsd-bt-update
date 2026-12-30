@@ -6681,6 +6681,34 @@ project's, left as it is", ran no `install` or `kldxref`, and exited 0;
 as an ordinary user stopped, exit 1, "bth is still enabled", as it
 should while `bth_enable` is YES.
 
+#### K418. F12 part 1: make-patches.sh (2026-12-30, Tested)
+`tools/make-patches.sh`, as an ordinary user, writes
+`obj/patches/bt-update-main.patch` (against S1, read with `git archive`
+from `../freebsd-src`: 24 files, 3,885 lines) and
+`bt-update-15.1.patch` (against `../freebsd-src-15.1` from `obj/source`:
+31 files, 4,231 lines; 16 of the files differ between S1 and 15.1). No
+time stamps; new files start from `--- /dev/null`. Faults found on the
+way: `git archive` refuses its whole list when one path is missing (the
+new `bthid` files), so only paths S1 has are asked for; `awk -v` cannot
+take a value with newlines. FreeBSD's `patch` keeps a `.orig` copy of
+each file it changes by default (patch(1), `-b`: "currently the
+default"); `--posix` stops that but then does not make new files;
+`-V none` does both, a backup type not in the manual's list but in
+`usr.bin/patch/backupfile.c`, S1 and S1a, line 220. `make` finds a
+source tree's own `share/mk` by looking upward, and that sets `SRCTOP`,
+by which `bthid`'s Makefile finds `bthid.c`; given another tree's
+`share/mk` with `-m`, it builds from that tree instead. `make obj` must
+run on its own before `make`. `tools/tests/patches-test.sh`, no network:
+34 passed, 0 failed: two runs give the same patches; each patch applied
+to a clean copy of its base with `patch -p1 -V none` (dry run, then for
+real, no `.orig` or `.rej`) and with `git apply` (check, then for real,
+a second time refused), the result identical to `freebsd/`; the 15.1
+patch applied to a copy of the whole of `sys/` with `share/mk` and the
+manual pages, then `make obj` and `make` in the two module folders, the
+objects' `machine` link in that copy, and all seven modules identical to
+`build-modules.sh`'s. Not run: the fetch of S1's files when `MAIN` lacks
+the commit.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
