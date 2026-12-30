@@ -7467,10 +7467,11 @@ known "held keys will not be released: Report Map not understood"
 message about a held channel, nor any other from L2CAP. The owner found
 the controls working, the right stick on Z and Rz and the triggers on
 Rx and Ry: the controller's own Report descriptor names them so (K452),
-`hgame` passes usages through unchanged (`sys/dev/hid/hgame.c:65-70`),
-and `ps5dsense` in `main` maps them the same way
-(`sys/dev/hid/ps5dsense.c:229-234`); the layout K464 recorded, not a
-fault. (5) Not done: the Xbox controller was not at hand; to be done
+`hgame` passes usages through unchanged (`sys/dev/hid/hgame.c:65-70`);
+the layout K464 recorded, not a fault. FreeBSD's own drivers give the
+standard layout instead (right stick ABS_RX and ABS_RY, triggers ABS_Z
+and ABS_RZ): `ps5dsense` in `main` by replacing the descriptor, over USB
+only (K477). (5) Not done: the Xbox controller was not at hand; to be done
 when it is, with K444's step 4.
 
 #### K479. G7d: virtual cable unplug both ways (2026-12-30, Tested, simulated)

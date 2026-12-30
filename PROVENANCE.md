@@ -1957,9 +1957,17 @@ Pause Encryption bit. S1a (FreeBSD 15.1): `ng_l2cap` disconnects an ACL
 link `discon_timo` seconds after its last channel closes, 5 by default
 (`ng_l2cap_main.c:121`, `ng_l2cap_misc.c:196-217`). `hgame` maps Generic
 Desktop X, Y, Z, Rx, Ry, Rz to ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY,
-ABS_RZ (`sys/dev/hid/hgame.c:65-70`); S1 (`main`): `ps5dsense` maps them
-the same way (`sys/dev/hid/ps5dsense.c:229-234`) and matches only
-BUS_USB, vendor Sony, product 0x0ce6 (line 257).
+ABS_RZ (`sys/dev/hid/hgame.c:65-70`). S1 (`main`): `ps5dsense` matches
+only BUS_USB, vendor Sony, product 0x0ce6 (line 257); it replaces the
+controller's report descriptor with its own (`ps5ds_rdesc`, lines 73 on,
+set by `hid_set_report_descr()` at 369-370), which names the right stick
+Rx and Ry and the L2 and R2 triggers Z and Rz (lines 78-88), and then
+maps those usages unchanged (229-234). `ps4dshock` does the same
+(`ps4dshock_rdesc`, line 69, set at 1125-1126). `xb360gp` maps X, Y, Rx,
+Ry, Z, Rz unchanged (`xb360gp.c:87-92`). So FreeBSD's gamepad drivers
+give programs the right stick on ABS_RX and ABS_RY and the triggers on
+ABS_Z and ABS_RZ; `hgame`, for other controllers, keeps the device's own
+names.
 
 #### K482. What EBUSY means on a Classic L2CAP connect (2026-12-30, Read)
 S1a (FreeBSD 15.1): `ng_btsocket_l2cap_result2errno()` in
