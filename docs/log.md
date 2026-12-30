@@ -7674,6 +7674,29 @@ owner found the controls working, the right stick and triggers now
 right. Mouse and keyboard back after the restart. Not yet checked:
 `kld_list` loading it from `/boot/modules` at boot.
 
+#### K494. A second headset: the JBL TUNE750BTNC plays (2026-12-31, Tested on the laptop)
+`bluetoothd` 5932445ba3631deb (K485). The headset was found by
+`btctl scan` only once in proper pairing mode: in four earlier scans,
+with its blue light flashing twice and pausing, it did not answer
+(the adapter's counters rose by 4 commands and 13 events in a 10 s
+scan, so the inquiry ran). Found as `headset - (classic)`, no name yet;
+`btctl pair … -y`: `paired`, listed as "JBL TUNE750BTNC". Each root step
+asked: a line with its address and the name `jbltune750` added to
+`/etc/bluetooth/hosts`; `virtual_oss` started as in settings.md with
+`-P /dev/bluetooth/jbltune750`: link key given, link encrypted,
+`/dev/dsp.bt` made. A tone written from the scratch folder without
+setting a format (8-bit, 8 kHz, mono) was heard as a short beep, also
+with the device held open to the end; a small program setting 16-bit,
+2 channels, 48 kHz with `SNDCTL_DSP_SETFMT`, `SNDCTL_DSP_CHANNELS`,
+`SNDCTL_DSP_SPEED` (`sys/soundcard.h`) played 5 s in 4.98 s, and the
+owner heard the full tone. So a program playing to `/dev/dsp.bt` should
+set its format, as players do. Also seen: once a name is in
+`/etc/bluetooth/hosts`, `hccontrol read_connection_list` shows it in
+place of the address. Two kernel messages about the headset's link,
+"role_change: … ACL connection does not exist" and "unexpected
+LP_DisconnectInd … con_handle=256", came around the connection; not
+looked into.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
