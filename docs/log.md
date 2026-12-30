@@ -7419,7 +7419,7 @@ with its connection, which the engine rightly sends. The suite 400 of
 401 (`sandbox_test:drop` skipped, root), the same under ASan and UBSan,
 no reports. `client.md` updated. Not run on the laptop yet (part 4).
 
-#### K475. Laptop test: the DualSense connecting to us (2026-12-30, Planned)
+#### K475. Laptop test: the DualSense connecting to us (2026-12-30, Tested on the laptop, steps 1 to 4)
 A stage 3 test (`docs/testing.md`, section 6): `ng_l2cap.ko` and
 `ng_btsocket.ko` change (K471, K472). Commit under test: the one that
 records this plan. Built: `build-modules.sh` and `build.sh`, no
@@ -7445,6 +7445,33 @@ copies kept in `/var/backups/bth`; nothing else changes.
 Way back: restart and choose nothing, which starts `/boot/kernel`; or
 copy the two modules and `bluetoothd` back from `/var/backups/bth` and
 restart.
+
+Results. (1) and (2) done by the owner; afterwards `install-bth.sh -n
+-x` found everything already installed. (3) `kern.bootfile`
+`/boot/kernel.btupdate/kernel`; `kldstat -v`: `ng_l2cap.ko`,
+`ng_btsocket.ko`, `bthid.ko`, `xbox_btgp.ko` and the rest loaded from
+`/boot/kernel.btupdate`, the files' hashes as planned (`ng_l2cap`
+931b90e408976c8f, `ng_btsocket` 828161787bc6a7f0), `bluetoothd`
+cd5ed4f838233db8. `xbox_btgp` loaded at boot by `kld_list`, the first
+half of K444's step 4. `bluetoothd`'s log: "Secure Simple Pairing turned
+on", "classic: listening for HID devices", nothing about page scan, no
+errors. No kernel message from L2CAP or the sockets. The KM BT5.0 back
+24 s after `bluetoothd` started; the K580 not woken during the test.
+(4) The DualSense switched off, then PS pressed, the laptop not touched:
+it connected by itself. Log, in order: "a paired device asked for its
+link key: given", "a link to a paired device encrypted" (22:38:50),
+"device 4 connected to us" (22:38:51), `bthid` created, and once the
+known "held keys will not be released: Report Map not understood"
+(K464). `btctl devices`: `paired, connected … (classic) [gamepad]`;
+`bthid1` (vendor 0x054c, product 0x0ce6), `hidbus5`, `hgame0`. No kernel
+message about a held channel, nor any other from L2CAP. The owner found
+the controls working, the right stick on Z and Rz and the triggers on
+Rx and Ry: the controller's own Report descriptor names them so (K452),
+`hgame` passes usages through unchanged (`sys/dev/hid/hgame.c:65-70`),
+and `ps5dsense` in `main` maps them the same way
+(`sys/dev/hid/ps5dsense.c:229-234`); the layout K464 recorded, not a
+fault. (5) Not done: the Xbox controller was not at hand; to be done
+when it is, with K444's step 4.
 
 ## Decisions
 
