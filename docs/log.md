@@ -6945,6 +6945,29 @@ device of kind `gamepad` named "DualSense Wireless Controller", and no
 LE device that could be it. No address recorded, nothing paired. So
 it needs Classic HID, which is not built (roadmap Phase 3, step 1).
 
+#### K452. G7a: the DualSense's HID record (2026-12-30, Tested on the laptop)
+As an ordinary user, the controller in pairing mode and not paired: a
+15 s `btctl scan` found it; `bthidcontrol -a <address> query` (S1, base)
+read its HID and PnP Information records without pairing; the address
+is not recorded. Name "DualSense Wireless Controller"; vendor 0x054c,
+product 0x0ce6, version 0x0100 (the same product number as `ps5dsense`'s
+one USB entry, K447); Control PSM 0x11, Interrupt PSM 0x13 (K450);
+HIDReconnectInitiate TRUE, HIDBatteryPower TRUE, HIDNormallyConnectable
+FALSE: the controller pages the host to reconnect, and the host must be
+page scanning and accept it (K450, Table 5.7). `sdpcontrol search HID`
+gave the service class 0x1124 and profile version 1.0 only. Report
+descriptor, 320 octets (SHA-256 `4973a0e7c7f2cce7…`, kept outside the
+repository), decoded: one Game Pad collection. Input report 1: X, Y, Z,
+Rz as 8 bits each (0 to 255); a hat switch from 0 to 7 with a null
+state; buttons 1 to 14; Rx and Ry as 8 bits each, all on Generic
+Desktop, so all within what `hgame` maps (K432), and its hat starts at
+0 as `hgame` expects (K437). On a vendor page 0xFF00: input report 0x31
+of 77 octets with output report 0x31, and output reports 0x32 to 0x39;
+on 0xFF80, 17 feature reports (IDs 0x05, 0x08, 0x09, 0x0B, 0x20, 0x22,
+0x80 to 0x83, 0xF0 to 0xF2, 0xF4 to 0xF7). What the vendor reports hold,
+and which report the controller sends by default, is not known: no
+report has been received.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
