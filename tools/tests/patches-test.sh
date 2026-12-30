@@ -1,0 +1,159 @@
+#!/bin/sh
+#-
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Copyright (c) 2026 fbsd-bt-update contributors
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions
+# are met:
+# 1. Redistributions of source code must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+# 2. Redistributions in binary form must reproduce the above copyright
+#    notice, this list of conditions and the following disclaimer in the
+#    documentation and/or other materials provided with the distribution.
+#
+# THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+# ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+# ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+# FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+# DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+# OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+# HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+# LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+# OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+# SUCH DAMAGE.
+#
+# Tests for tools/make-patches.sh, as an ordinary user, with no network:
+# each patch is applied to a clean copy of its base, with patch(1) and
+# with git apply, and the result compared with freebsd/; then the
+# release patch is applied to a copy of the whole kernel source and the
+# modules built there with plain make, as README.md's "Patching by hand"
+# says, and compared with tools/build-modules.sh's (run first).
+#
+# usage: tools/tests/patches-test.sh
+#
+
+set -u
+
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+MP=$REPO/tools/make-patches.sh
+OUT=$REPO/obj/patches
+MAIN=${MAIN:-$(cd "$REPO/.." && pwd)/freebsd-src}
+S1=eda7715f4ff00735ca7371708a17d95d54c406dd
+PATHS="sys/netgraph/bluetooth sys/dev/hid/bthid.c sys/dev/hid/bthid.h
+    sys/modules/netgraph/bluetooth sys/modules/hid/bthid
+    share/man/man4/ng_hci.4 share/man/man4/ng_btsocket.4"
+T=$(mktemp -d)
+pass=0 fail=0
+trap 'chmod -R u+w "$T" 2> /dev/null; rm -rf "$T"' EXIT
+
+. "$REPO/tools/source.sh"
+src_chosen "$REPO/obj/source" progs || { echo "$SRC_WHY"; exit 1; }
+release=$(uname -r | sed 's/-.*//')
+RELP=$OUT/bt-update-$release.patch
+
+ok() { pass=$((pass + 1)); echo "ok   $*"; }
+no() { fail=$((fail + 1)); echo "FAIL $*"; }
+check() {
+	_n=$1
+	shift
+	if "$@" > "$T/out" 2>&1; then
+		ok "$_n"
+	else
+		no "$_n:"
+		sed 's/^/     /' "$T/out" | head -20
+	fi
+}
+
+# same_as_ours dir: every path in dir as in freebsd/, nothing more
+same_as_ours() {
+	for p in $PATHS; do
+		[ -e "$1/$p" ] || continue
+		diff -r "$REPO/freebsd/$p" "$1/$p" || return 1
+	done
+}
+
+echo "== writing"
+check "first run" "$MP"
+cp "$OUT/bt-update-main.patch" "$RELP" "$T/"
+check "second run" "$MP"
+check "main patch the same" cmp "$T/bt-update-main.patch" \
+    "$OUT/bt-update-main.patch"
+check "release patch the same" cmp "$T/$(basename "$RELP")" "$RELP"
+check "no time stamps" sh -c "! grep -E '^(---|\+\+\+) .*	' '$RELP' \
+    '$OUT/bt-update-main.patch'"
+
+# base name dir: a clean copy of the patch's base files in dir
+base() {
+	mkdir -p "$2"
+	if [ "$1" = main ]; then
+		have=
+		for p in $PATHS; do
+			[ -n "$(git -C "$MAIN" ls-tree --name-only "$S1" -- "$p")" ] &&
+			    have="$have $p"
+		done
+		git -C "$MAIN" archive "$S1" $have | tar -x -C "$2"
+	else
+		for p in $PATHS; do
+			[ -e "$BASE/$p" ] || continue
+			(cd "$BASE" && tar -cf - "$p") | tar -xf - -C "$2"
+		done
+	fi
+}
+
+for which in main "$release"; do
+	f=$OUT/bt-update-$which.patch
+	echo "== $which, with patch(1)"
+	base "$which" "$T/p-$which"
+	check "patch -p1 --dry-run" sh -c "cd '$T/p-$which' && patch -p1 -V none -s --dry-run < '$f'"
+	check "patch -p1" sh -c "cd '$T/p-$which' && patch -p1 -V none -s < '$f'"
+	check "no .orig or .rej left" sh -c \
+	    "[ -z \"\$(find '$T/p-$which' -name '*.orig' -o -name '*.rej')\" ]"
+	check "the same as freebsd/" same_as_ours "$T/p-$which"
+	echo "== $which, with git apply"
+	base "$which" "$T/g-$which"
+	check "git apply --check" sh -c "cd '$T/g-$which' && git apply --check '$f'"
+	check "git apply" sh -c "cd '$T/g-$which' && git apply '$f'"
+	check "the same as freebsd/" same_as_ours "$T/g-$which"
+	check "applied twice: refused" sh -c \
+	    "cd '$T/g-$which' && ! git apply --check '$f' 2> /dev/null"
+done
+
+echo "== building from a patched copy of the $release source"
+mkdir -p "$T/src"
+(cd "$BASE" && tar -cf - sys) | tar -xf - -C "$T/src"
+# share/mk and the manual pages too, as a whole source tree has them:
+# make finds share/mk by looking upward from where it runs, and it sets
+# SRCTOP, by which bthid's Makefile finds bthid.c
+mkdir -p "$T/src/share"
+cp -Rp "$PMK" "$T/src/share/mk"
+for p in share/man/man4/ng_hci.4 share/man/man4/ng_btsocket.4; do
+	if [ -f "$BASE/$p" ]; then
+		(cd "$BASE" && tar -cf - "$p") | tar -xf - -C "$T/src"
+	else
+		(cd "$T/p-$release" && tar -cf - "$p") | tar -xf - -C "$T/src"
+	fi
+done
+check "patch -p1 on the whole tree" sh -c \
+    "cd '$T/src' && patch -p1 -V none -s -N < '$RELP' && \
+    [ -z \"\$(find . -name '*.orig' -o -name '*.rej')\" ]"
+for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid; do
+	# No -m: make finds the tree's own share/mk, as it would in /usr/src
+	check "make obj in $m" env MAKEOBJDIRPREFIX="$T/obj" \
+	    make -C "$T/src/$m" obj
+	check "make in $m" env MAKEOBJDIRPREFIX="$T/obj" \
+	    make -C "$T/src/$m" -j "$(sysctl -n hw.ncpu)"
+done
+check "built from the patched tree" sh -c \
+    "readlink \$(find '$T/obj' -name machine -type l | head -1) | \
+    grep -q '^$T/src/sys/'"
+for k in ng_bluetooth ng_hci ng_l2cap ng_btsocket ng_ubt ubtbcmfw bthid; do
+	ko=$(find "$T/obj" -name "$k.ko" | head -1)
+	check "$k.ko the same as build-modules.sh's" cmp "$ko" \
+	    "$REPO/obj/modules/$k.ko"
+done
+
+echo "$pass passed, $fail failed"
+[ "$fail" -eq 0 ]
