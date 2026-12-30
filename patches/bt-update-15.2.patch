@@ -1,6 +1,6 @@
 fbsd-bt-update: its kernel changes, for patch -p1 or git apply
 Against:  FreeBSD releng/15.2 at 188a89823921121b43c933fdee8060a1775d8dab (2026-12-11)
-Files:    31
+Files:    33
 This project's files are FreeBSD main's at
 b90ebb89476c, so this patch also carries main's changes
 to them since 15.2: 14 of these files differ between
@@ -16,7 +16,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  .\" $Id: ng_btsocket.4,v 1.7 2003/05/21 19:37:35 max Exp $
  .\"
 -.Dd September 13, 2026
-+.Dd December 21, 2026
++.Dd December 30, 2026
  .Dt NG_BTSOCKET 4
  .Os
  .Sh NAME
@@ -66,6 +66,29 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  L2CAP sockets support number of options defined at
  .Dv SOL_L2CAP
  level which can be set with
+@@ -262,6 +283,22 @@
+ .Bf -emphasis
+ Not implemented.
+ .Ef
++.It Dv SO_L2CAP_ENCRYPTED
++Get (set) whether the channel needs an encrypted link.
++On a socket connecting to an LE fixed channel, the socket connects only
++once the link is encrypted.
++On a socket listening on a BR/EDR PSM, a channel requested on a link not
++yet encrypted is answered
++.Dq pending, authentication pending
++and kept from
++.Xr accept 2
++until the link is encrypted; it is then answered
++.Dq successful ,
++or
++.Dq refused, security block
++if encryption fails or does not come within 30 seconds.
++Encrypting the link is left to the program that manages it, as
++Security Mode 4 of the Bluetooth Generic Access Profile describes.
+ .El
+ .Sh Dv BLUETOOTH_PROTO_RFCOMM protocol
+ The Bluetooth RFCOMM socket address is defined as follows:
 --- a/share/man/man4/ng_hci.4
 +++ b/share/man/man4/ng_hci.4
 @@ -24,7 +24,7 @@
@@ -3354,6 +3377,24 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  int  ng_btsocket_l2cap_raw_sockaddr   (struct socket *, struct sockaddr *);
  
  #endif /* _KERNEL */
+@@ -140,6 +137,9 @@
+ 	u_int16_t			 flags;      /* socket flags */
+ #define NG_BTSOCKET_L2CAP_CLIENT	(1 << 0)     /* socket is client */
+ #define NG_BTSOCKET_L2CAP_TIMO		(1 << 1)     /* timeout pending */
++#define NG_BTSOCKET_L2CAP_HELD		(1 << 2)     /* answered pending (G7c) */
++#define NG_BTSOCKET_L2CAP_PEND_SENT	(1 << 3)     /* its report awaited */
++#define NG_BTSOCKET_L2CAP_HELD_TIMO	30	     /* s, a held channel waits */
+ 
+ 	u_int8_t			 state;      /* socket state */
+ #define NG_BTSOCKET_L2CAP_CLOSED	0            /* socket closed */
+@@ -174,6 +174,7 @@
+ 
+ 	struct mtx			 pcb_mtx;    /* pcb mutex */
+ 	uint16_t			 need_encrypt; /*encryption needed*/
++	u_int8_t			 ident;	     /* request's, while held */
+ 
+ 	LIST_ENTRY(ng_btsocket_l2cap_pcb) next;      /* link to next PCB */
+ };
 --- a/sys/netgraph/bluetooth/include/ng_hci.h
 +++ b/sys/netgraph/bluetooth/include/ng_hci.h
 @@ -265,29 +265,34 @@
@@ -3626,6 +3667,16 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  	u_int16_t	supervision_timeout;
  	u_int8_t	master_clock_accuracy;
  
+--- a/sys/netgraph/bluetooth/include/ng_l2cap.h
++++ b/sys/netgraph/bluetooth/include/ng_l2cap.h
+@@ -387,6 +387,7 @@
+ 	u_int16_t	psm;    /* Procotol/Service Multiplexor */
+ 	u_int8_t	ident;  /* identifier */
+ 	u_int8_t	linktype; /* link type*/
++	u_int8_t	encryption; /* the link is encrypted (G7c) */
+ } ng_l2cap_l2ca_con_ind_ip;
+ /* No output parameters */
+ 
 --- a/sys/netgraph/bluetooth/l2cap/ng_l2cap_evnt.c
 +++ b/sys/netgraph/bluetooth/l2cap/ng_l2cap_evnt.c
 @@ -357,12 +357,60 @@
@@ -3863,6 +3914,16 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  		return (NULL);
  
  	return (m);
+--- a/sys/netgraph/bluetooth/l2cap/ng_l2cap_ulpi.c
++++ b/sys/netgraph/bluetooth/l2cap/ng_l2cap_ulpi.c
+@@ -456,6 +456,7 @@
+ 		ip->psm = ch->psm;
+ 		ip->ident = ch->ident;
+ 		ip->linktype = ch->con->linktype;
++		ip->encryption = ch->con->encryption != 0;
+ 
+ 		NG_SEND_MSG_HOOK(error, l2cap->node, msg, l2cap->l2c, 0);
+ 	}
 --- a/sys/netgraph/bluetooth/l2cap/ng_l2cap_var.h
 +++ b/sys/netgraph/bluetooth/l2cap/ng_l2cap_var.h
 @@ -51,9 +51,7 @@
@@ -3995,7 +4056,19 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  /* Debug */
  #define NG_BTSOCKET_L2CAP_INFO \
  	if (ng_btsocket_l2cap_debug_level >= NG_BTSOCKET_INFO_LEVEL && \
-@@ -212,6 +225,8 @@
+@@ -186,7 +199,10 @@
+ static int  ng_btsocket_l2cap_send_l2ca_con_req
+ 	(ng_btsocket_l2cap_pcb_p);
+ static int  ng_btsocket_l2cap_send_l2ca_con_rsp_req
+-	(u_int32_t, ng_btsocket_l2cap_rtentry_p, bdaddr_p, int, int, int, int);
++	(u_int32_t, ng_btsocket_l2cap_rtentry_p, bdaddr_p, int, int, int, int,
++	 int);
++static int  ng_btsocket_l2cap_held_send(ng_btsocket_l2cap_pcb_p, int);
++static void ng_btsocket_l2cap_held_answer(ng_btsocket_l2cap_pcb_p, int);
+ static int  ng_btsocket_l2cap_send_l2ca_cfg_req
+ 	(ng_btsocket_l2cap_pcb_p);
+ static int  ng_btsocket_l2cap_send_l2ca_cfg_rsp
+@@ -212,6 +228,8 @@
  static ng_btsocket_l2cap_pcb_p     ng_btsocket_l2cap_pcb_by_addr(bdaddr_p, int);
  static ng_btsocket_l2cap_pcb_p     ng_btsocket_l2cap_pcb_by_token(u_int32_t);
  static ng_btsocket_l2cap_pcb_p     ng_btsocket_l2cap_pcb_by_cid (bdaddr_p, int,int);
@@ -4004,7 +4077,135 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  static int                         ng_btsocket_l2cap_result2errno(int);
  
  static int ng_btsock_l2cap_addrtype_to_linktype(int addrtype);
-@@ -1431,11 +1446,8 @@
+@@ -550,6 +568,29 @@
+ 		pcb->dst.b[2], pcb->dst.b[1], pcb->dst.b[0],
+ 		pcb->psm, pcb->cid, op->result, pcb->state);
+ 
++	/*
++	 * The report on our "pending" answer (G7c). ng_l2cap reports each
++	 * answer in the order sent, so this one comes first even if the
++	 * final answer has gone since.
++	 */
++	if (pcb->flags & NG_BTSOCKET_L2CAP_PEND_SENT) {
++		pcb->flags &= ~NG_BTSOCKET_L2CAP_PEND_SENT;
++		if (op->result != NG_L2CAP_SUCCESS &&
++		    pcb->state != NG_BTSOCKET_L2CAP_CLOSED) {
++			if (pcb->flags & NG_BTSOCKET_L2CAP_TIMO)
++				ng_btsocket_l2cap_untimeout(pcb);
++			pcb->flags &= ~NG_BTSOCKET_L2CAP_HELD;
++			pcb->so->so_error =
++			    ng_btsocket_l2cap_result2errno(op->result);
++			pcb->state = NG_BTSOCKET_L2CAP_CLOSED;
++			soisdisconnected(pcb->so);
++		}
++		mtx_unlock(&pcb->pcb_mtx);
++		mtx_unlock(&ng_btsocket_l2cap_sockets_mtx);
++
++		return (0);
++	}
++
+ 	if (pcb->state != NG_BTSOCKET_L2CAP_CONNECTING) {
+ 		mtx_unlock(&pcb->pcb_mtx);
+ 		mtx_unlock(&ng_btsocket_l2cap_sockets_mtx);
+@@ -592,7 +633,7 @@
+ 	ng_btsocket_l2cap_pcb_t		*pcb = NULL, *pcb1 = NULL;
+ 	int				 error = 0;
+ 	u_int32_t			 token = 0;
+-	u_int16_t			 result = 0;
++	u_int16_t			 result = 0, status = 0;
+ 
+ 	if (msg->header.arglen != sizeof(*ip))
+ 		return (EMSGSIZE);
+@@ -654,6 +695,26 @@
+ 		pcb1->imtu = pcb->imtu;
+ 		bcopy(&pcb->oflow, &pcb1->oflow, sizeof(pcb1->oflow));
+ 		pcb1->flush_timo = pcb->flush_timo;
++		pcb1->encryption = ip->encryption;
++
++		/*
++		 * A listener that asked for encryption gets no Classic channel
++		 * before the link is encrypted (task G7c; HIDP 5.4.3.4.3, and
++		 * GAP's Security Mode 4, Core Vol 3 Part C 5.2.2.2): the
++		 * request is answered "pending, authentication pending" and
++		 * held, out of accept()'s sight, until the encryption change;
++		 * then "successful", or "refused, security block" if it fails
++		 * or does not come in time (the device waits at least 60 s
++		 * after a pending answer, ERTX, Vol 3 Part A 6.2.2).
++		 */
++		if (pcb->need_encrypt && ip->linktype == NG_HCI_LINK_ACL &&
++		    !ip->encryption) {
++			result = NG_L2CAP_PENDING;
++			status = NG_L2CAP_AUTH_PENDING;
++			pcb1->ident = ip->ident;
++			pcb1->flags |= NG_BTSOCKET_L2CAP_HELD |
++			    NG_BTSOCKET_L2CAP_PEND_SENT;
++		}
+ 
+ 		token = pcb1->token;
+ 	} else
+@@ -664,14 +725,19 @@
+ 	error = ng_btsocket_l2cap_send_l2ca_con_rsp_req(token, rt,
+ 							&ip->bdaddr,
+ 							ip->ident, ip->lcid,
+-							result,ip->linktype);
++							result,ip->linktype,
++							status);
+ 	if (pcb1 != NULL) {
+ 		if (error != 0) {
++			pcb1->flags &= ~(NG_BTSOCKET_L2CAP_HELD |
++			    NG_BTSOCKET_L2CAP_PEND_SENT);
+ 			pcb1->so->so_error = error;
+ 			pcb1->state = NG_BTSOCKET_L2CAP_CLOSED;
+ 			soisdisconnected(pcb1->so);
+ 		} else {
+-			pcb1->state = NG_BTSOCKET_L2CAP_CONNECTING;
++			pcb1->state = (pcb1->flags & NG_BTSOCKET_L2CAP_HELD) ?
++			    NG_BTSOCKET_L2CAP_W4_ENC_CHANGE :
++			    NG_BTSOCKET_L2CAP_CONNECTING;
+ 			soisconnecting(pcb1->so);
+ 
+ 			ng_btsocket_l2cap_timeout(pcb1);
+@@ -710,6 +776,20 @@
+ 	mtx_lock(&pcb->pcb_mtx);
+ 	pcb->encryption = op->result;
+ 
++	/* A held Classic channel (G7c): answered now */
++	if (pcb->flags & NG_BTSOCKET_L2CAP_HELD) {
++		if (pcb->state == NG_BTSOCKET_L2CAP_W4_ENC_CHANGE) {
++			ng_btsocket_l2cap_untimeout(pcb);
++			ng_btsocket_l2cap_held_answer(pcb,
++			    pcb->encryption ? NG_L2CAP_SUCCESS :
++			    NG_L2CAP_SEQUIRY_BLOCK);
++		}
++		mtx_unlock(&pcb->pcb_mtx);
++		mtx_unlock(&ng_btsocket_l2cap_sockets_mtx);
++
++		return (0);
++	}
++
+ 	if(pcb->need_encrypt){
+ 		ng_btsocket_l2cap_untimeout(pcb);		
+ 		if(pcb->state != NG_BTSOCKET_L2CAP_W4_ENC_CHANGE){
+@@ -1255,7 +1335,8 @@
+ static int
+ ng_btsocket_l2cap_send_l2ca_con_rsp_req(u_int32_t token,
+ 		ng_btsocket_l2cap_rtentry_p rt, bdaddr_p dst, int ident, 
+-					int lcid, int result, int linktype)
++					int lcid, int result, int linktype,
++					int status)
+ {
+ 	struct ng_mesg			*msg = NULL;
+ 	ng_l2cap_l2ca_con_rsp_ip	*ip = NULL;
+@@ -1277,7 +1358,7 @@
+ 	ip->lcid = lcid;
+ 	ip->linktype = linktype;
+ 	ip->result = result;
+-	ip->status = 0;
++	ip->status = status;	/* only with NG_L2CAP_PENDING */
+ 
+ 	NG_SEND_MSG_HOOK(error, ng_btsocket_l2cap_node, msg, rt->hook, 0);
+ 
+@@ -1431,11 +1512,8 @@
  		goto drop;
  	}
  
@@ -4018,7 +4219,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  
  	/* Strip L2CAP packet header and verify packet length */
  	hdr = mtod(m, ng_l2cap_hdr_t *);
-@@ -1482,6 +1494,25 @@
+@@ -1482,6 +1560,25 @@
  
  		mtx_lock(&pcb->pcb_mtx);
  
@@ -4044,7 +4245,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  		if (pcb->state != NG_BTSOCKET_L2CAP_OPEN) {
  			NG_BTSOCKET_L2CAP_ERR(
  "%s: No connected socket found, src bdaddr=%x:%x:%x:%x:%x:%x, dcid=%d, " \
-@@ -1568,11 +1599,8 @@
+@@ -1568,11 +1665,8 @@
  			goto drop;
  		}
  
@@ -4058,7 +4259,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  
  		/* Strip connectionless header and deliver packet */
  		clt_hdr = mtod(m, ng_l2cap_clt_hdr_t *);
-@@ -1584,7 +1612,7 @@
+@@ -1584,7 +1678,7 @@
  			__func__,
  			rt->src.b[5], rt->src.b[4], rt->src.b[3],
  			rt->src.b[2], rt->src.b[1], rt->src.b[0],
@@ -4067,7 +4268,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  
  		mtx_lock(&ng_btsocket_l2cap_sockets_mtx);
  
-@@ -2189,6 +2217,9 @@
+@@ -2189,6 +2283,9 @@
  			// Not supported yet
  			return EINVAL;
  		}
@@ -4077,7 +4278,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  	}
  	if (pcb->psm != 0 && pcb->psm != le16toh(sa->l2cap_psm))
  		return (EINVAL);
-@@ -2201,6 +2232,22 @@
+@@ -2201,6 +2298,22 @@
  
  	mtx_lock(&ng_btsocket_l2cap_rt_mtx);
  	mtx_lock(&ng_btsocket_l2cap_sockets_mtx);
@@ -4100,7 +4301,35 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  	mtx_lock(&pcb->pcb_mtx);
  
  	/* Send destination address and PSM */
-@@ -2644,8 +2691,7 @@
+@@ -2411,7 +2524,10 @@
+ 	if (pcb->flags & NG_BTSOCKET_L2CAP_TIMO)
+ 		ng_btsocket_l2cap_untimeout(pcb);
+ 
+-	if (pcb->state != NG_BTSOCKET_L2CAP_CLOSED &&
++	if (pcb->flags & NG_BTSOCKET_L2CAP_HELD)
++		/* Held (G7c): refused, not disconnected */
++		(void)ng_btsocket_l2cap_held_send(pcb, NG_L2CAP_NO_RESOURCES);
++	else if (pcb->state != NG_BTSOCKET_L2CAP_CLOSED &&
+ 	    pcb->state != NG_BTSOCKET_L2CAP_DISCONNECTING)
+ 		/* Send disconnect request with "zero" token */
+ 		ng_btsocket_l2cap_send_l2ca_discon_req(0, pcb);
+@@ -2453,7 +2569,14 @@
+ 		return (EINPROGRESS);
+ 	}
+ 
+-	if (pcb->state != NG_BTSOCKET_L2CAP_CLOSED) {
++	if (pcb->flags & NG_BTSOCKET_L2CAP_HELD) {
++		/* Held (G7c): refused, not disconnected */
++		if (pcb->flags & NG_BTSOCKET_L2CAP_TIMO)
++			ng_btsocket_l2cap_untimeout(pcb);
++		(void)ng_btsocket_l2cap_held_send(pcb, NG_L2CAP_NO_RESOURCES);
++		pcb->state = NG_BTSOCKET_L2CAP_CLOSED;
++		soisdisconnected(so);
++	} else if (pcb->state != NG_BTSOCKET_L2CAP_CLOSED) {
+ 		/* XXX FIXME what to do with pending request? */
+ 		if (pcb->flags & NG_BTSOCKET_L2CAP_TIMO)
+ 			ng_btsocket_l2cap_untimeout(pcb);
+@@ -2644,8 +2767,7 @@
  	/* Create L2CA packet header */
  	M_PREPEND(m, sizeof(*hdr), M_NOWAIT);
  	if (m != NULL)
@@ -4110,7 +4339,7 @@ change is a fix for the Intel AX201 adapter, which others do not need.
  
  	if (m == NULL) {
  		NG_BTSOCKET_L2CAP_ERR(
-@@ -2775,6 +2821,40 @@
+@@ -2775,6 +2897,40 @@
  } /* ng_btsocket_l2cap_pcb_by_cid */
  
  /*
@@ -4151,6 +4380,87 @@ change is a fix for the Intel AX201 adapter, which others do not need.
   * Set timeout on socket
   */
  
+@@ -2785,7 +2941,11 @@
+ 
+ 	if (!(pcb->flags & NG_BTSOCKET_L2CAP_TIMO)) {
+ 		pcb->flags |= NG_BTSOCKET_L2CAP_TIMO;
+-		callout_reset(&pcb->timo, bluetooth_l2cap_ertx_timeout(),
++		/* A held channel: well inside the device's ERTX, 60 s */
++		callout_reset(&pcb->timo,
++		    (pcb->flags & NG_BTSOCKET_L2CAP_HELD) ?
++		    NG_BTSOCKET_L2CAP_HELD_TIMO * hz :
++		    bluetooth_l2cap_ertx_timeout(),
+ 		    ng_btsocket_l2cap_process_timeout, pcb);
+ 	} else
+ 		KASSERT(0,
+@@ -2810,6 +2970,53 @@
+ } /* ng_btsocket_l2cap_untimeout */
+ 
+ /*
++ * Sends a held channel's final answer, no longer held. Also used when its
++ * socket closes first: ng_l2cap takes no L2CA_Disconnect for a channel
++ * still waiting for our answer, so it would wait for the link to go.
++ */
++static int
++ng_btsocket_l2cap_held_send(ng_btsocket_l2cap_pcb_p pcb, int result)
++{
++
++	mtx_assert(&pcb->pcb_mtx, MA_OWNED);
++
++	pcb->flags &= ~NG_BTSOCKET_L2CAP_HELD;
++	return (ng_btsocket_l2cap_send_l2ca_con_rsp_req(pcb->token, pcb->rt,
++	    &pcb->dst, pcb->ident, pcb->cid, result, NG_HCI_LINK_ACL, 0));
++}
++
++/*
++ * The final answer to a held Classic channel (G7c): "successful", and the
++ * channel goes on as any accepted one (configuration, then accept()), or
++ * "refused, security block" (Core Vol 3 Part C 5.2.2.2), which frees
++ * ng_l2cap's channel, and the socket is closed. Caller holds pcb_mtx and
++ * has stopped the timeout.
++ */
++static void
++ng_btsocket_l2cap_held_answer(ng_btsocket_l2cap_pcb_p pcb, int result)
++{
++	int	error;
++
++	mtx_assert(&pcb->pcb_mtx, MA_OWNED);
++
++	error = ng_btsocket_l2cap_held_send(pcb, result);
++	if (error == 0 && result == NG_L2CAP_SUCCESS) {
++		pcb->state = NG_BTSOCKET_L2CAP_CONNECTING;
++		ng_btsocket_l2cap_timeout(pcb);
++		return;
++	}
++	NG_BTSOCKET_L2CAP_INFO(
++"%s: Held channel refused, dst bdaddr=%x:%x:%x:%x:%x:%x, psm=%d, " \
++"encrypted=%d, error=%d\n",	__func__,
++		pcb->dst.b[5], pcb->dst.b[4], pcb->dst.b[3],
++		pcb->dst.b[2], pcb->dst.b[1], pcb->dst.b[0],
++		pcb->psm, pcb->encryption, error);
++	pcb->so->so_error = error != 0 ? error : EPERM;
++	pcb->state = NG_BTSOCKET_L2CAP_CLOSED;
++	soisdisconnected(pcb->so);
++} /* ng_btsocket_l2cap_held_answer */
++
++/*
+  * Process timeout on socket
+  */
+ 
+@@ -2823,6 +3030,13 @@
+ 	pcb->flags &= ~NG_BTSOCKET_L2CAP_TIMO;
+ 	pcb->so->so_error = ETIMEDOUT;
+ 
++	/* A held Classic channel never encrypted (G7c): refused */
++	if ((pcb->flags & NG_BTSOCKET_L2CAP_HELD) &&
++	    pcb->state == NG_BTSOCKET_L2CAP_W4_ENC_CHANGE) {
++		ng_btsocket_l2cap_held_answer(pcb, NG_L2CAP_SEQUIRY_BLOCK);
++		return;
++	}
++
+ 	switch (pcb->state) {
+ 	case NG_BTSOCKET_L2CAP_CONNECTING:
+ 	case NG_BTSOCKET_L2CAP_CONFIGURING:
 --- a/sys/netgraph/bluetooth/socket/ng_btsocket_l2cap_raw.c
 +++ b/sys/netgraph/bluetooth/socket/ng_btsocket_l2cap_raw.c
 @@ -1228,20 +1228,6 @@

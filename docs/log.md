@@ -7270,6 +7270,43 @@ new files. `tools/tests/patches-test.sh`: each base patched, then
 `freebsd/`; the 15.1 tree patched with both and every module built the
 same as `build-modules.sh`'s.
 
+#### K471. G7c part 1: a Classic channel held until the link is encrypted (2026-12-30, Compiled)
+D468. `ng_l2cap`: L2CA_ConnectInd gains `encryption`, the link's state
+when the request came (the struct grows by one octet, so `ng_l2cap.ko`
+and `ng_btsocket.ko` go together, as `install-bth.sh` installs them).
+`ng_btsocket_l2cap.c`: a request to a socket listening with
+`SO_L2CAP_ENCRYPTED`, on a BR/EDR link not yet encrypted, is answered
+pending (0x0001, status authentication pending 0x0001) and its new
+socket held (`NG_BTSOCKET_L2CAP_HELD`, state W4_ENC_CHANGE, out of
+`accept()`'s sight until connected, as every incoming socket is); on
+the link's encryption change it is answered successful and goes on as
+before (configuration, then `accept()`), or, encryption off, refused
+security block (0x0003); after 30 s without it, also security block
+(the device waits at least 60 s, K470). A closed listener or socket
+answers a held channel refused no resources (0x0004), because
+`ng_l2cap` refuses an L2CA_Disconnect for a channel still awaiting our
+answer. The report on the pending answer is told apart by its own flag
+(`NG_BTSOCKET_L2CAP_PEND_SENT`): `ng_l2cap` reports answers in the
+order sent, and the final one may follow at once. A lost link closes a
+held socket as before (`ng_l2cap_con_fail()` sends L2CA_DisconnectInd
+for every channel). Nothing changes for a listener without the option,
+nor for LE. Not done, noted: GAP 5.2.2.2's last rule (a Secure Simple
+Pairing device asking before encryption has its link dropped) is not
+applied: the request is held instead, which also serves devices that
+ask at once while the Classic engine secures the link; the laptop test
+will show what the DualSense does. A link encrypted at its setup
+(Security Mode 3) is not known to `ng_l2cap` (its `encryption` starts
+at 0 and only an Encryption Change sets it), so its channel would be
+refused after 30 s; this project does not use that mode
+(Write_Authentication_Enable does not apply with Secure Simple Pairing,
+K469). `ng_btsocket(4)` documents `SO_L2CAP_ENCRYPTED`, before not
+there at all. `build-modules.sh`: no compiler warnings (a first run
+stopped at two missing semicolons in the new prototypes). Patches
+regenerated; `patches-test.sh` 61 passed, 0 failed (each base patched,
+the 15.1 tree's modules built the same). The userland suite 393 of 394
+(`sandbox_test:drop` skipped, root). Only compiled: nothing loaded; the
+held path needs part 2's listener and a device (part 4).
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

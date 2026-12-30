@@ -24,7 +24,7 @@
 .\"
 .\" $Id: ng_btsocket.4,v 1.7 2003/05/21 19:37:35 max Exp $
 .\"
-.Dd December 21, 2026
+.Dd December 30, 2026
 .Dt NG_BTSOCKET 4
 .Os
 .Sh NAME
@@ -283,6 +283,22 @@ Get (set) value of the flush timeout.
 .Bf -emphasis
 Not implemented.
 .Ef
+.It Dv SO_L2CAP_ENCRYPTED
+Get (set) whether the channel needs an encrypted link.
+On a socket connecting to an LE fixed channel, the socket connects only
+once the link is encrypted.
+On a socket listening on a BR/EDR PSM, a channel requested on a link not
+yet encrypted is answered
+.Dq pending, authentication pending
+and kept from
+.Xr accept 2
+until the link is encrypted; it is then answered
+.Dq successful ,
+or
+.Dq refused, security block
+if encryption fails or does not come within 30 seconds.
+Encrypting the link is left to the program that manages it, as
+Security Mode 4 of the Bluetooth Generic Access Profile describes.
 .El
 .Sh Dv BLUETOOTH_PROTO_RFCOMM protocol
 The Bluetooth RFCOMM socket address is defined as follows:

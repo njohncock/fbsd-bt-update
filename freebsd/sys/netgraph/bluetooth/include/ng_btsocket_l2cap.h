@@ -137,6 +137,9 @@ struct ng_btsocket_l2cap_pcb {
 	u_int16_t			 flags;      /* socket flags */
 #define NG_BTSOCKET_L2CAP_CLIENT	(1 << 0)     /* socket is client */
 #define NG_BTSOCKET_L2CAP_TIMO		(1 << 1)     /* timeout pending */
+#define NG_BTSOCKET_L2CAP_HELD		(1 << 2)     /* answered pending (G7c) */
+#define NG_BTSOCKET_L2CAP_PEND_SENT	(1 << 3)     /* its report awaited */
+#define NG_BTSOCKET_L2CAP_HELD_TIMO	30	     /* s, a held channel waits */
 
 	u_int8_t			 state;      /* socket state */
 #define NG_BTSOCKET_L2CAP_CLOSED	0            /* socket closed */
@@ -171,6 +174,7 @@ struct ng_btsocket_l2cap_pcb {
 
 	struct mtx			 pcb_mtx;    /* pcb mutex */
 	uint16_t			 need_encrypt; /*encryption needed*/
+	u_int8_t			 ident;	     /* request's, while held */
 
 	LIST_ENTRY(ng_btsocket_l2cap_pcb) next;      /* link to next PCB */
 };

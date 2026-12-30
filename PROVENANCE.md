@@ -2270,3 +2270,26 @@ an encryption change to every channel of the link
 (`ng_l2cap_llpi.c`, `ng_l2cap_enc_change()`). amd64 GENERIC has no
 Bluetooth or netgraph lines; `ng_btsocket_l2cap.c` is built into
 `ng_btsocket.ko`.
+
+#### K470. L2CAP's pending answer, and the responding side's security (2026-12-30, Read)
+S3 (Core v7.0), Vol 3, Part A, 4.3: an L2CAP_CONNECTION_RSP with result
+"pending" shall be followed by another; results 0x0000 successful,
+0x0001 pending, 0x0002 refused PSM not supported, 0x0003 refused
+security block, 0x0004 refused no resources (Table 4.6); status, only
+with pending, 0x0000 no further information, 0x0001 authentication
+pending, 0x0002 authorization pending (Table 4.7). 6.2.2: after a
+pending answer the requester uses ERTX, implementation-dependent, at
+least 60 and at most 300 seconds. Vol 3, Part C, 5.2.2.2: in Security
+Mode 4, with a sufficient link key and authentication not yet done, the
+responder "shall authenticate the remote device and enable encryption
+after the channel establishment request is received but before a
+channel establishment confirmation … is sent"; a pending answer goes
+out before security procedures that may prompt the user; if
+authentication or pairing fails, "the result code shall be set to
+0x0003 (connection refused - security block)". The same section ends:
+if the remote device has indicated support for Secure Simple Pairing, a
+channel request for a service other than SDP arrives, and encryption is
+not yet enabled, "the local device shall disconnect the ACL link with
+error code 0x05 - Authentication Failure" (5.2.2.1: an initiator in
+Security Mode 4 pairs and enables encryption before sending its
+request).

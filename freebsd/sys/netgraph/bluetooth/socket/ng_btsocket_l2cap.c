@@ -199,7 +199,10 @@ static int ng_btsocket_l2cap_process_l2ca_write_rsp
 static int  ng_btsocket_l2cap_send_l2ca_con_req
 	(ng_btsocket_l2cap_pcb_p);
 static int  ng_btsocket_l2cap_send_l2ca_con_rsp_req
-	(u_int32_t, ng_btsocket_l2cap_rtentry_p, bdaddr_p, int, int, int, int);
+	(u_int32_t, ng_btsocket_l2cap_rtentry_p, bdaddr_p, int, int, int, int,
+	 int);
+static int  ng_btsocket_l2cap_held_send(ng_btsocket_l2cap_pcb_p, int);
+static void ng_btsocket_l2cap_held_answer(ng_btsocket_l2cap_pcb_p, int);
 static int  ng_btsocket_l2cap_send_l2ca_cfg_req
 	(ng_btsocket_l2cap_pcb_p);
 static int  ng_btsocket_l2cap_send_l2ca_cfg_rsp
@@ -565,6 +568,29 @@ ng_btsocket_l2cap_process_l2ca_con_rsp_rsp(struct ng_mesg *msg,
 		pcb->dst.b[2], pcb->dst.b[1], pcb->dst.b[0],
 		pcb->psm, pcb->cid, op->result, pcb->state);
 
+	/*
+	 * The report on our "pending" answer (G7c). ng_l2cap reports each
+	 * answer in the order sent, so this one comes first even if the
+	 * final answer has gone since.
+	 */
+	if (pcb->flags & NG_BTSOCKET_L2CAP_PEND_SENT) {
+		pcb->flags &= ~NG_BTSOCKET_L2CAP_PEND_SENT;
+		if (op->result != NG_L2CAP_SUCCESS &&
+		    pcb->state != NG_BTSOCKET_L2CAP_CLOSED) {
+			if (pcb->flags & NG_BTSOCKET_L2CAP_TIMO)
+				ng_btsocket_l2cap_untimeout(pcb);
+			pcb->flags &= ~NG_BTSOCKET_L2CAP_HELD;
+			pcb->so->so_error =
+			    ng_btsocket_l2cap_result2errno(op->result);
+			pcb->state = NG_BTSOCKET_L2CAP_CLOSED;
+			soisdisconnected(pcb->so);
+		}
+		mtx_unlock(&pcb->pcb_mtx);
+		mtx_unlock(&ng_btsocket_l2cap_sockets_mtx);
+
+		return (0);
+	}
+
 	if (pcb->state != NG_BTSOCKET_L2CAP_CONNECTING) {
 		mtx_unlock(&pcb->pcb_mtx);
 		mtx_unlock(&ng_btsocket_l2cap_sockets_mtx);
@@ -607,7 +633,7 @@ ng_btsocket_l2cap_process_l2ca_con_ind(struct ng_mesg *msg,
 	ng_btsocket_l2cap_pcb_t		*pcb = NULL, *pcb1 = NULL;
 	int				 error = 0;
 	u_int32_t			 token = 0;
-	u_int16_t			 result = 0;
+	u_int16_t			 result = 0, status = 0;
 
 	if (msg->header.arglen != sizeof(*ip))
 		return (EMSGSIZE);
@@ -669,6 +695,26 @@ ng_btsocket_l2cap_process_l2ca_con_ind(struct ng_mesg *msg,
 		pcb1->imtu = pcb->imtu;
 		bcopy(&pcb->oflow, &pcb1->oflow, sizeof(pcb1->oflow));
 		pcb1->flush_timo = pcb->flush_timo;
+		pcb1->encryption = ip->encryption;
+
+		/*
+		 * A listener that asked for encryption gets no Classic channel
+		 * before the link is encrypted (task G7c; HIDP 5.4.3.4.3, and
+		 * GAP's Security Mode 4, Core Vol 3 Part C 5.2.2.2): the
+		 * request is answered "pending, authentication pending" and
+		 * held, out of accept()'s sight, until the encryption change;
+		 * then "successful", or "refused, security block" if it fails
+		 * or does not come in time (the device waits at least 60 s
+		 * after a pending answer, ERTX, Vol 3 Part A 6.2.2).
+		 */
+		if (pcb->need_encrypt && ip->linktype == NG_HCI_LINK_ACL &&
+		    !ip->encryption) {
+			result = NG_L2CAP_PENDING;
+			status = NG_L2CAP_AUTH_PENDING;
+			pcb1->ident = ip->ident;
+			pcb1->flags |= NG_BTSOCKET_L2CAP_HELD |
+			    NG_BTSOCKET_L2CAP_PEND_SENT;
+		}
 
 		token = pcb1->token;
 	} else
@@ -679,14 +725,19 @@ respond:
 	error = ng_btsocket_l2cap_send_l2ca_con_rsp_req(token, rt,
 							&ip->bdaddr,
 							ip->ident, ip->lcid,
-							result,ip->linktype);
+							result,ip->linktype,
+							status);
 	if (pcb1 != NULL) {
 		if (error != 0) {
+			pcb1->flags &= ~(NG_BTSOCKET_L2CAP_HELD |
+			    NG_BTSOCKET_L2CAP_PEND_SENT);
 			pcb1->so->so_error = error;
 			pcb1->state = NG_BTSOCKET_L2CAP_CLOSED;
 			soisdisconnected(pcb1->so);
 		} else {
-			pcb1->state = NG_BTSOCKET_L2CAP_CONNECTING;
+			pcb1->state = (pcb1->flags & NG_BTSOCKET_L2CAP_HELD) ?
+			    NG_BTSOCKET_L2CAP_W4_ENC_CHANGE :
+			    NG_BTSOCKET_L2CAP_CONNECTING;
 			soisconnecting(pcb1->so);
 
 			ng_btsocket_l2cap_timeout(pcb1);
@@ -724,6 +775,20 @@ static int ng_btsocket_l2cap_process_l2ca_enc_change(struct ng_mesg *msg, ng_bts
 
 	mtx_lock(&pcb->pcb_mtx);
 	pcb->encryption = op->result;
+
+	/* A held Classic channel (G7c): answered now */
+	if (pcb->flags & NG_BTSOCKET_L2CAP_HELD) {
+		if (pcb->state == NG_BTSOCKET_L2CAP_W4_ENC_CHANGE) {
+			ng_btsocket_l2cap_untimeout(pcb);
+			ng_btsocket_l2cap_held_answer(pcb,
+			    pcb->encryption ? NG_L2CAP_SUCCESS :
+			    NG_L2CAP_SEQUIRY_BLOCK);
+		}
+		mtx_unlock(&pcb->pcb_mtx);
+		mtx_unlock(&ng_btsocket_l2cap_sockets_mtx);
+
+		return (0);
+	}
 
 	if(pcb->need_encrypt){
 		ng_btsocket_l2cap_untimeout(pcb);		
@@ -1270,7 +1335,8 @@ ng_btsocket_l2cap_send_l2ca_con_req(ng_btsocket_l2cap_pcb_p pcb)
 static int
 ng_btsocket_l2cap_send_l2ca_con_rsp_req(u_int32_t token,
 		ng_btsocket_l2cap_rtentry_p rt, bdaddr_p dst, int ident, 
-					int lcid, int result, int linktype)
+					int lcid, int result, int linktype,
+					int status)
 {
 	struct ng_mesg			*msg = NULL;
 	ng_l2cap_l2ca_con_rsp_ip	*ip = NULL;
@@ -1292,7 +1358,7 @@ ng_btsocket_l2cap_send_l2ca_con_rsp_req(u_int32_t token,
 	ip->lcid = lcid;
 	ip->linktype = linktype;
 	ip->result = result;
-	ip->status = 0;
+	ip->status = status;	/* only with NG_L2CAP_PENDING */
 
 	NG_SEND_MSG_HOOK(error, ng_btsocket_l2cap_node, msg, rt->hook, 0);
 
@@ -2458,7 +2524,10 @@ ng_btsocket_l2cap_detach(struct socket *so)
 	if (pcb->flags & NG_BTSOCKET_L2CAP_TIMO)
 		ng_btsocket_l2cap_untimeout(pcb);
 
-	if (pcb->state != NG_BTSOCKET_L2CAP_CLOSED &&
+	if (pcb->flags & NG_BTSOCKET_L2CAP_HELD)
+		/* Held (G7c): refused, not disconnected */
+		(void)ng_btsocket_l2cap_held_send(pcb, NG_L2CAP_NO_RESOURCES);
+	else if (pcb->state != NG_BTSOCKET_L2CAP_CLOSED &&
 	    pcb->state != NG_BTSOCKET_L2CAP_DISCONNECTING)
 		/* Send disconnect request with "zero" token */
 		ng_btsocket_l2cap_send_l2ca_discon_req(0, pcb);
@@ -2500,7 +2569,14 @@ ng_btsocket_l2cap_disconnect(struct socket *so)
 		return (EINPROGRESS);
 	}
 
-	if (pcb->state != NG_BTSOCKET_L2CAP_CLOSED) {
+	if (pcb->flags & NG_BTSOCKET_L2CAP_HELD) {
+		/* Held (G7c): refused, not disconnected */
+		if (pcb->flags & NG_BTSOCKET_L2CAP_TIMO)
+			ng_btsocket_l2cap_untimeout(pcb);
+		(void)ng_btsocket_l2cap_held_send(pcb, NG_L2CAP_NO_RESOURCES);
+		pcb->state = NG_BTSOCKET_L2CAP_CLOSED;
+		soisdisconnected(so);
+	} else if (pcb->state != NG_BTSOCKET_L2CAP_CLOSED) {
 		/* XXX FIXME what to do with pending request? */
 		if (pcb->flags & NG_BTSOCKET_L2CAP_TIMO)
 			ng_btsocket_l2cap_untimeout(pcb);
@@ -2865,7 +2941,11 @@ ng_btsocket_l2cap_timeout(ng_btsocket_l2cap_pcb_p pcb)
 
 	if (!(pcb->flags & NG_BTSOCKET_L2CAP_TIMO)) {
 		pcb->flags |= NG_BTSOCKET_L2CAP_TIMO;
-		callout_reset(&pcb->timo, bluetooth_l2cap_ertx_timeout(),
+		/* A held channel: well inside the device's ERTX, 60 s */
+		callout_reset(&pcb->timo,
+		    (pcb->flags & NG_BTSOCKET_L2CAP_HELD) ?
+		    NG_BTSOCKET_L2CAP_HELD_TIMO * hz :
+		    bluetooth_l2cap_ertx_timeout(),
 		    ng_btsocket_l2cap_process_timeout, pcb);
 	} else
 		KASSERT(0,
@@ -2890,6 +2970,53 @@ ng_btsocket_l2cap_untimeout(ng_btsocket_l2cap_pcb_p pcb)
 } /* ng_btsocket_l2cap_untimeout */
 
 /*
+ * Sends a held channel's final answer, no longer held. Also used when its
+ * socket closes first: ng_l2cap takes no L2CA_Disconnect for a channel
+ * still waiting for our answer, so it would wait for the link to go.
+ */
+static int
+ng_btsocket_l2cap_held_send(ng_btsocket_l2cap_pcb_p pcb, int result)
+{
+
+	mtx_assert(&pcb->pcb_mtx, MA_OWNED);
+
+	pcb->flags &= ~NG_BTSOCKET_L2CAP_HELD;
+	return (ng_btsocket_l2cap_send_l2ca_con_rsp_req(pcb->token, pcb->rt,
+	    &pcb->dst, pcb->ident, pcb->cid, result, NG_HCI_LINK_ACL, 0));
+}
+
+/*
+ * The final answer to a held Classic channel (G7c): "successful", and the
+ * channel goes on as any accepted one (configuration, then accept()), or
+ * "refused, security block" (Core Vol 3 Part C 5.2.2.2), which frees
+ * ng_l2cap's channel, and the socket is closed. Caller holds pcb_mtx and
+ * has stopped the timeout.
+ */
+static void
+ng_btsocket_l2cap_held_answer(ng_btsocket_l2cap_pcb_p pcb, int result)
+{
+	int	error;
+
+	mtx_assert(&pcb->pcb_mtx, MA_OWNED);
+
+	error = ng_btsocket_l2cap_held_send(pcb, result);
+	if (error == 0 && result == NG_L2CAP_SUCCESS) {
+		pcb->state = NG_BTSOCKET_L2CAP_CONNECTING;
+		ng_btsocket_l2cap_timeout(pcb);
+		return;
+	}
+	NG_BTSOCKET_L2CAP_INFO(
+"%s: Held channel refused, dst bdaddr=%x:%x:%x:%x:%x:%x, psm=%d, " \
+"encrypted=%d, error=%d\n",	__func__,
+		pcb->dst.b[5], pcb->dst.b[4], pcb->dst.b[3],
+		pcb->dst.b[2], pcb->dst.b[1], pcb->dst.b[0],
+		pcb->psm, pcb->encryption, error);
+	pcb->so->so_error = error != 0 ? error : EPERM;
+	pcb->state = NG_BTSOCKET_L2CAP_CLOSED;
+	soisdisconnected(pcb->so);
+} /* ng_btsocket_l2cap_held_answer */
+
+/*
  * Process timeout on socket
  */
 
@@ -2902,6 +3029,13 @@ ng_btsocket_l2cap_process_timeout(void *xpcb)
 
 	pcb->flags &= ~NG_BTSOCKET_L2CAP_TIMO;
 	pcb->so->so_error = ETIMEDOUT;
+
+	/* A held Classic channel never encrypted (G7c): refused */
+	if ((pcb->flags & NG_BTSOCKET_L2CAP_HELD) &&
+	    pcb->state == NG_BTSOCKET_L2CAP_W4_ENC_CHANGE) {
+		ng_btsocket_l2cap_held_answer(pcb, NG_L2CAP_SEQUIRY_BLOCK);
+		return;
+	}
 
 	switch (pcb->state) {
 	case NG_BTSOCKET_L2CAP_CONNECTING:
