@@ -40,8 +40,8 @@
 #   -U	Remove the user _bluetooth and the groups _bluetooth and
 #	bluetooth too.
 #   -K	For KERNDIR=/boot/kernel, where install-bth.sh -K put the modules:
-#	the stock ones are put back from /var/backups/bth and bthid.ko is
-#	removed.
+#	the stock ones are put back from /var/backups/bth, and bthid.ko and
+#	xbox_btgp.ko are removed.
 #
 # Removed: bluetoothd, btctl, the startup script bth, the two manual
 # pages and the two log settings files under PREFIX (/usr/local unless
@@ -170,10 +170,12 @@ if [ "$kname" = kernel ]; then
 			echo "$KERNDIR/$m.ko: no copy in $BACKUP, left as it is"
 		fi
 	done
-	if [ -e "$KERNDIR/bthid.ko" ]; then
-		run rm -f "$KERNDIR/bthid.ko"
-		changed=true
-	fi
+	for m in bthid xbox_btgp; do
+		if [ -e "$KERNDIR/$m.ko" ]; then
+			run rm -f "$KERNDIR/$m.ko"
+			changed=true
+		fi
+	done
 	if $changed; then
 		run kldxref "$KERNDIR"
 	fi

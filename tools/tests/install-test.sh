@@ -110,7 +110,7 @@ expect "-n says what it would do" 0 "made from /boot/kernel" ib -n
 check "-n changes nothing" same_as empty
 expect "install" 0 "Done" ib
 check "kernel folder made" cmp "$kd/kernel" "$R/boot/kernel/kernel"
-for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid; do
+for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid xbox_btgp; do
 	check "$m is this project's" cmp "$kd/$m.ko" "$MODS/$m.ko"
 done
 check "ng_ubt is the stock one" cmp "$kd/ng_ubt.ko" /boot/kernel/ng_ubt.ko
@@ -275,6 +275,7 @@ for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket ng_ubt; do
 	check "$m stock" cmp "$R/boot/kernel/$m.ko" /boot/kernel/$m.ko
 done
 check "bthid gone" test ! -e "$R/boot/kernel/bthid.ko"
+check "xbox_btgp gone" test ! -e "$R/boot/kernel/xbox_btgp.ko"
 
 echo "== root"
 expect "install refused without ROOT, -n or root" 1 "run as root" "$IB"

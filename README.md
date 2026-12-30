@@ -64,11 +64,13 @@ folder of their own, made first with `cp -Rp /boot/kernel
 
 ```sh
 export MAKEOBJDIRPREFIX=$HOME/obj
-for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid; do
+for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid \
+    sys/modules/hid/xbox_btgp; do
     make -C $m obj && make -C $m
 done
 # as root, with the same MAKEOBJDIRPREFIX:
-for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid; do
+for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid \
+    sys/modules/hid/xbox_btgp; do
     make -C $m install KMODDIR=/boot/kernel.btupdate
 done
 ```

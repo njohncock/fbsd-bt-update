@@ -76,7 +76,9 @@ SEARCH=${SEARCH:-"$UP/freebsd-src $UP/freebsd-src-15.1 $UP/freebsd-src-15.2"}
 GIT_URL=${GIT_URL:-https://git.FreeBSD.org/src.git}
 FETCH_DL="about 17 MiB"
 PATHS="sys/netgraph/bluetooth sys/dev/hid/bthid.c sys/dev/hid/bthid.h
+    sys/dev/hid/xbox_btgp.c
     sys/modules/netgraph/bluetooth sys/modules/hid/bthid
+    sys/modules/hid/xbox_btgp
     share/man/man4/ng_hci.4 share/man/man4/ng_btsocket.4"
 # name commit date branch; the first is main, whose files ours are as of
 # that commit plus this project's changes: when main changes them, bring

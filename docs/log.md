@@ -6855,6 +6855,32 @@ Left trigger: Brake (0xC5), 0 at rest rising smoothly to 1023; right
 trigger: Accelerator (0xC4), the same. Share: the Consumer field, usage
 0xB2 Record (K439), 1 while pressed.
 
+#### K442. G6b: xbox_btgp built; the scripts and patches carry it (2026-12-30, Compiled, scripts tested)
+`build-modules.sh` builds `xbox_btgp.ko` (`89fff55d102dc48f`) with no
+warnings, after `opt_kbd.h` was added to its `SRCS` (the first build
+stopped there); the other modules identical to those in
+`/boot/kernel.btupdate`, apart from `ubtbcmfw.ko`, which this project
+does not install. `kldxref -d` on a scratch copy: module
+`xbox_btgp_hidbus`, depending on `hid`, `hidbus`, `hidmap`, `hgame` and
+`evdev`, and one hidbus PnP entry. `bthid_fake` compiles with the new
+test (`-g` runs only the gamepad tests). `install-bth.sh`,
+`remove-bth.sh -K`, `bth`'s `required_modules`, `make-patches.sh`
+(the three patches made again: 26, 33 and 33 files), README.md's
+"Patching by hand" and settings.md's hand steps carry `xbox_btgp`.
+`tools/tests/install-test.sh`: 112 passed, 0 failed;
+`tools/tests/patches-test.sh`: 47 passed, 0 failed. Not yet run: the
+module loaded, and `bthid_fake -g` (testing.md stage 2, K443).
+
+#### K443. Stage 2 test: xbox_btgp with fake devices (2026-12-30, Planned)
+On `kernel.btupdate`, `hidraw` and `hgame` already loaded, each root step
+asked first: (1) `kldload obj/modules/xbox_btgp.ko`; (2) `bthid_fake -g`
+as root, which makes fake devices only (a gamepad, the Xbox controller
+with its vendor and product, and the same with another product) and
+grabs their input devices; (3) `kldunload xbox_btgp`. The real
+controller keeps `hgame0` throughout: a driver loaded later does not
+take over a device already attached. If the laptop stops: restart, the
+normal boot loads nothing of this.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

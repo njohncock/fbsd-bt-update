@@ -2073,3 +2073,29 @@ plain axes (`hidmap.c:225-282`), not for a callback.
 FreeBSD's usage table names page 12 "Consumer" and in it 0xB2 "Record"
 (`share/misc/usb_hid_usages:609,681`). evdev has `KEY_RECORD` (167)
 (`/usr/include/dev/evdev/input-event-codes.h:237` on 15.1).
+
+#### K441. xbox_btgp adapted from xb360gp and hgame (2026-12-30, Code)
+`freebsd/sys/dev/hid/xbox_btgp.c` is adapted from FreeBSD 15.1's
+`sys/dev/hid/xb360gp.c` (`3eb35a58c777`, BSD-2-Clause, Copyright 2020
+Vladimir Kondratyev and Val Packett), whose notice is kept verbatim with
+this project's line below it: the map macros with xb360gp's `fuzz`
+(16), the evdev codes for each button and axis, the probe, attach and
+detach on `hidmap`, `hgame_final_cb` and the module declarations.
+Changed: no identify method, quirk or LED report (the controller has
+its own Report Map, and xb360gp's LED report is for the Xbox 360 pad);
+matching by `HID_BVP(BUS_BLUETOOTH, 0x045e, 0x0b13)` with
+`HID_TLC(HUP_GENERIC_DESKTOP, HUG_GAME_PAD)` and `HIDMAP_PROBE`, as
+`ps4dshock.c` does for USB (`ps4dshock.c:773-780`, `1130-1138`); the
+button numbers, axes and Share from K438 and K440; the triggers on
+Simulation Controls (K432); `struct hidmap` as softc, as `ps4dshead`
+has. `xbox_btgp_hat_switch_cb()` is `hgame_hat_switch_cb()`
+(`hgame.c:85-105`, same licence and authors) with the logical minimum
+taken off and out-of-range values read as the centre (K437). The usage
+numbers 0xC4, 0xC5 and 0xB2 are K432 and K439. `opt_kbd.h` in the
+module's `SRCS` as `sys/modules/hid/xb360gp/Makefile` has it, since
+`evdev.h` includes `kbdreg.h`, which needs it. The `flat` of 2048 for
+the sticks is this project's (Judgement): K438 saw them rest up to about
+1,800 from the centre, more than xb360gp's 128. `xbox_desc` in
+`freebsd/tests/sys/hid/bthid_descs.h` is the controller's own Report
+Map, as it sent it (K433), not written from FreeBSD's sources as K79's
+descriptors were; it holds no address or key.

@@ -350,7 +350,8 @@ tools/install-bth.sh
 ```
 
 It puts this project's kernel modules (`ng_bluetooth`, `ng_hci`,
-`ng_l2cap`, `ng_btsocket` and `bthid`) in a kernel folder of their own,
+`ng_l2cap`, `ng_btsocket`, `bthid`, and `xbox_btgp`, the driver for the
+Xbox Wireless Controller) in a kernel folder of their own,
 `/boot/kernel.btupdate`, made by copying `/boot/kernel` the first time. It
 makes the user `_bluetooth` and the groups `_bluetooth` and `bluetooth` if
 they are missing. It puts `bluetoothd` in `/usr/local/sbin`, `btctl` in
@@ -385,7 +386,7 @@ keeps a copy of each file it replaces.
 # A kernel folder of its own, the first time
 cp -Rp /boot/kernel /boot/kernel.btupdate
 # This project's modules (add ng_ubt.ko for the Intel AX201 fix)
-for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid; do
+for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid xbox_btgp; do
     install -o root -g wheel -m 555 obj/modules/$m.ko /boot/kernel.btupdate/
 done
 kldxref /boot/kernel.btupdate
@@ -429,7 +430,7 @@ service bth start
 
 - `service bth start` refuses while `hcsecd` or `bthidd` is enabled, and
   says which.
-- It loads `ng_hci` and the `bthid` module itself. They must be this
+- It loads `ng_hci`, `bthid` and `xbox_btgp` itself. They must be this
   project's, in `/boot/kernel.btupdate`: choose that kernel in the boot
   menu, under the kernel option, at each start, or start it every time
   with the line `kernel="kernel.btupdate"` in `/boot/loader.conf`. On the

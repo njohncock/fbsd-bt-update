@@ -55,7 +55,7 @@
 #
 # What goes where (PREFIX may be set, /usr/local by default):
 #
-#   obj/modules/{ng_bluetooth,ng_hci,ng_l2cap,ng_btsocket,bthid}.ko
+#   obj/modules/{ng_bluetooth,ng_hci,ng_l2cap,ng_btsocket,bthid,xbox_btgp}.ko
 #					${KERNDIR}/	(and ng_ubt.ko with -u)
 #   obj/prog/.../bluetoothd	${PREFIX}/sbin/bluetoothd
 #   obj/prog/.../btctl		${PREFIX}/bin/btctl
@@ -209,7 +209,7 @@ check_id group _bluetooth 27 || need_g27=true
 check_id user _bluetooth 27 || need_u27=true
 check_id group bluetooth 28 || need_g28=true
 
-for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid ng_ubt; do
+for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid xbox_btgp ng_ubt; do
 	[ -f "$MODS/$m.ko" ] || die "$MODS/$m.ko is not built"
 done
 
@@ -269,7 +269,7 @@ if $make_folder; then
 		KERNDIR_SEEN=$BOOT/kernel
 	fi
 fi
-for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid; do
+for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid xbox_btgp; do
 	put "$MODS/$m.ko" "$KERNDIR/$m.ko" 555
 done
 if $ubt; then

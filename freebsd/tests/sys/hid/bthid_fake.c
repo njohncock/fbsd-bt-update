@@ -40,10 +40,13 @@
  * down with a question open and with an LED change; held buttons, keys
  * and a stick are released as docs/bthid.md, section 6, says; and
  * devices are suspended and resumed with devctl(8)'s library.  The
- * gamepad needs the hgame driver loaded.  Run as root with bthid loaded.  Prints one line per check;
- * exits 1 if any check fails.
+ * gamepad needs the hgame driver loaded.  The Xbox Wireless Controller,
+ * with its own Report Map, vendor and product, must get xbox_btgp, with
+ * xb360gp's evdev layout, and the same Report Map with another product
+ * hgame (task G6b); that needs xbox_btgp loaded too.  Run as root with
+ * bthid loaded.  Prints one line per check; exits 1 if any check fails.
  *
- *	bthid_fake [-cv] [-p path] [-w seconds]
+ *	bthid_fake [-cgv] [-p path] [-w seconds]
  *
  * The input devices are grabbed (EVIOCGRAB), so their events reach only
  * this program and nothing is typed or moved on the desktop; hkbd then
@@ -54,12 +57,14 @@
  *
  * -c also waits up to 15 seconds for Caps Lock to be pressed twice on a
  *    real keyboard, and checks that the LED changes arrive.
+ * -g runs only the gamepad and Xbox controller tests.
  * -v leaves the mouse ungrabbed and moves the pointer slowly round a
  *    small square, without clicking, so that it can be watched.
  * -w waits that long while the mouse exists, so that it can be looked
  *    at with devinfo(8) or dmesg(8).
  */
 
+#include <sys/param.h>
 #include <sys/types.h>
 #include <sys/event.h>
 #include <sys/ioctl.h>
@@ -205,10 +210,10 @@ open_bthid(void)
 	return (fd);
 }
 
-/* The nvlist of a valid device; callers change it to make bad ones. */
+/* The nvlist of a valid device with this vendor and product. */
 static nvlist_t *
-device_nvlist(const char *name, const char *device_id, const void *desc,
-    size_t desc_len)
+device_nvlist_vp(const char *name, const char *device_id, const void *desc,
+    size_t desc_len, uint16_t vendor, uint16_t product)
 {
 	nvlist_t *nvl;
 
@@ -216,8 +221,8 @@ device_nvlist(const char *name, const char *device_id, const void *desc,
 	nvlist_add_string(nvl, BTHID_KEY_NAME, name);
 	nvlist_add_string(nvl, BTHID_KEY_DEVICE_ID, device_id);
 	nvlist_add_binary(nvl, BTHID_KEY_DESCRIPTOR, desc, desc_len);
-	nvlist_add_number(nvl, BTHID_KEY_VENDOR, 0);
-	nvlist_add_number(nvl, BTHID_KEY_PRODUCT, 0);
+	nvlist_add_number(nvl, BTHID_KEY_VENDOR, vendor);
+	nvlist_add_number(nvl, BTHID_KEY_PRODUCT, product);
 	nvlist_add_number(nvl, BTHID_KEY_VERSION, 0);
 	if (nvlist_error(nvl) != 0) {
 		fprintf(stderr, "bthid_fake: nvlist: %s\n",
@@ -225,6 +230,14 @@ device_nvlist(const char *name, const char *device_id, const void *desc,
 		exit(1);
 	}
 	return (nvl);
+}
+
+/* The nvlist of a valid device; callers change it to make bad ones. */
+static nvlist_t *
+device_nvlist(const char *name, const char *device_id, const void *desc,
+    size_t desc_len)
+{
+	return (device_nvlist_vp(name, device_id, desc, desc_len, 0, 0));
 }
 
 static nvlist_t *
@@ -1537,6 +1550,222 @@ test_gamepad(void)
 	check(find_bthid(GP_NAME) == -1, "gamepad: gone");
 }
 
+/*
+ * The Xbox Wireless Controller's input report 1 (bthid_descs.h): sticks
+ * at x, y, z, rz, triggers brake and accel, hat, buttons as a bit mask
+ * (bit 0 is button 1), and Share.
+ */
+static void
+xbox_report(uint8_t *r, uint16_t x, uint16_t y, uint16_t z, uint16_t rz,
+    uint16_t brake, uint16_t accel, uint8_t hat, uint16_t buttons,
+    uint8_t share)
+{
+	memset(r, 0, XBOX_REPORT_LEN);
+	r[0] = 1;
+	r[1] = x & 0xff;	r[2] = x >> 8;
+	r[3] = y & 0xff;	r[4] = y >> 8;
+	r[5] = z & 0xff;	r[6] = z >> 8;
+	r[7] = rz & 0xff;	r[8] = rz >> 8;
+	r[9] = brake & 0xff;	r[10] = (brake >> 8) & 0x03;
+	r[11] = accel & 0xff;	r[12] = (accel >> 8) & 0x03;
+	r[13] = hat & 0x0f;
+	r[14] = buttons & 0xff;	r[15] = (buttons >> 8) & 0x7f;
+	r[16] = share & 1;
+}
+
+#define	XBOX_NAME		"bthid fake Xbox Wireless Controller"
+#define	XBOX_OTHER_NAME		"bthid fake other Xbox"
+#define	XBOX_REST		32768
+
+/* Whether bit b of an EVIOCGBIT answer is set. */
+static int
+bit_set(const uint8_t *bits, int b)
+{
+	return ((bits[b / 8] >> (b % 8)) & 1);
+}
+
+/* Checks the range and flat of one axis through EVIOCGABS. */
+static void
+check_abs(int evfd, int code, int max, int flat, const char *what)
+{
+	struct input_absinfo ai;
+	char line[128];
+	int ok;
+
+	ok = ioctl(evfd, EVIOCGABS(code), &ai) == 0 && ai.minimum == 0 &&
+	    ai.maximum == max && ai.flat == flat;
+	snprintf(line, sizeof(line), "xbox: %s, 0 to %d, flat %d", what, max,
+	    flat);
+	check(ok, line);
+}
+
+/*
+ * The Xbox Wireless Controller with its own Report Map, vendor and
+ * product: xbox_btgp, not hgame, attaches; its evdev axes and keys are
+ * those of xb360gp's layout; and each control reaches its code, the
+ * hat read from 1 (up) to 8 with 0 as the centre (K437, K438, K440).
+ */
+static void
+test_xbox(void)
+{
+	static const struct { int bit; int code; const char *what; } keys[] = {
+		{ 0, BTN_SOUTH, "A (button 1) is BTN_SOUTH" },
+		{ 1, BTN_EAST, "B (button 2) is BTN_EAST" },
+		{ 3, BTN_WEST, "X (button 4) is BTN_WEST" },
+		{ 4, BTN_NORTH, "Y (button 5) is BTN_NORTH" },
+		{ 6, BTN_TL, "left bumper (button 7) is BTN_TL" },
+		{ 7, BTN_TR, "right bumper (button 8) is BTN_TR" },
+		{ 10, BTN_SELECT, "View (button 11) is BTN_SELECT" },
+		{ 11, BTN_START, "Menu (button 12) is BTN_START" },
+		{ 12, BTN_MODE, "Xbox (button 13) is BTN_MODE" },
+		{ 13, BTN_THUMBL, "left stick (button 14) is BTN_THUMBL" },
+		{ 14, BTN_THUMBR, "right stick (button 15) is BTN_THUMBR" },
+	};
+	static const struct { uint8_t hat; int x; int y; } hats[] = {
+		{ 1, 0, -1 }, { 3, 1, 0 }, { 5, 0, 1 }, { 7, -1, 0 },
+		{ 2, 1, -1 }, { 0, 0, 0 },
+	};
+	uint8_t r[XBOX_REPORT_LEN], keybits[KEY_MAX / 8 + 1];
+	uint8_t absbits[ABS_MAX / 8 + 1];
+	struct input_event ev[32];
+	struct bthid_record rec;
+	char id[64], parent[32], line[128];
+	unsigned i;
+	int fd, unit, hidbus, evunit, evfd, n, ok, px, py;
+
+	snprintf(id, sizeof(id), "bthid-fake-%d-xbox", (int)getpid());
+	fd = open_bthid();
+	check_errno(create(fd, device_nvlist_vp(XBOX_NAME, id, xbox_desc,
+	    sizeof(xbox_desc), XBOX_VENDOR, XBOX_PRODUCT)), 0,
+	    "CREATE, the Xbox controller");
+	check(read(fd, &rec, sizeof(rec)) == (ssize_t)sizeof(rec) &&
+	    rec.operation == BTHID_OP_READY && rec.value == 0,
+	    "xbox: READY with 0");
+	unit = find_bthid(XBOX_NAME);
+	snprintf(parent, sizeof(parent), "bthid%d", unit);
+	hidbus = unit == -1 ? -1 : find_child("hidbus", parent);
+	snprintf(parent, sizeof(parent), "hidbus%d", hidbus);
+	n = hidbus == -1 ? -1 : find_child("xbox_btgp", parent);
+	snprintf(line, sizeof(line),
+	    "xbox: xbox_btgp under %s (needs xbox_btgp.ko)", parent);
+	check(n != -1, line);
+	check(hidbus != -1 && find_child("hgame", parent) == -1,
+	    "xbox: hgame not attached");
+	evunit = find_evdev_prefix(XBOX_NAME);
+	evfd = evunit == -1 ? -1 : open_evdev(evunit, 1);
+	if (evfd == -1) {
+		close(fd);
+		return;
+	}
+
+	memset(keybits, 0, sizeof(keybits));
+	memset(absbits, 0, sizeof(absbits));
+	ok = ioctl(evfd, EVIOCGBIT(EV_KEY, sizeof(keybits)), keybits) >= 0 &&
+	    ioctl(evfd, EVIOCGBIT(EV_ABS, sizeof(absbits)), absbits) >= 0;
+	check(ok, "xbox: EVIOCGBIT for keys and axes");
+	for (i = 0; i < nitems(keys); i++) {
+		snprintf(line, sizeof(line), "xbox: offers %s", keys[i].what);
+		check(bit_set(keybits, keys[i].code), line);
+	}
+	check(bit_set(keybits, KEY_RECORD), "xbox: offers KEY_RECORD (Share)");
+	check(!bit_set(keybits, BTN_TRIGGER) && !bit_set(keybits, BTN_C) &&
+	    !bit_set(keybits, BTN_Z),
+	    "xbox: no BTN_TRIGGER, BTN_C or BTN_Z (buttons 3 and 6 unmapped)");
+	check(bit_set(absbits, ABS_HAT0X) && bit_set(absbits, ABS_HAT0Y),
+	    "xbox: offers the hat");
+	check_abs(evfd, ABS_X, 65535, 2048, "left stick ABS_X");
+	check_abs(evfd, ABS_Y, 65535, 2048, "left stick ABS_Y");
+	check_abs(evfd, ABS_RX, 65535, 2048, "right stick ABS_RX");
+	check_abs(evfd, ABS_RY, 65535, 2048, "right stick ABS_RY");
+	check_abs(evfd, ABS_Z, 1023, 0, "left trigger ABS_Z");
+	check_abs(evfd, ABS_RZ, 1023, 0, "right trigger ABS_RZ");
+
+	/* At rest first, so that later frames hold only what changed. */
+	xbox_report(r, XBOX_REST, XBOX_REST, XBOX_REST, XBOX_REST, 0, 0, 0,
+	    0, 0);
+	(void)write_frame(fd, evfd, r, sizeof(r), ev, 32);
+
+	for (i = 0; i < nitems(keys); i++) {
+		xbox_report(r, XBOX_REST, XBOX_REST, XBOX_REST, XBOX_REST, 0,
+		    0, 0, 1 << keys[i].bit, 0);
+		n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
+		snprintf(line, sizeof(line), "xbox: %s, pressed", keys[i].what);
+		check(n > 0 && has_event(ev, n, EV_KEY, keys[i].code, 1), line);
+		xbox_report(r, XBOX_REST, XBOX_REST, XBOX_REST, XBOX_REST, 0,
+		    0, 0, 0, 0);
+		n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
+		check(n > 0 && has_event(ev, n, EV_KEY, keys[i].code, 0),
+		    "xbox: and released");
+	}
+
+	xbox_report(r, XBOX_REST, XBOX_REST, XBOX_REST, XBOX_REST, 0, 0, 0,
+	    0, 1);
+	n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
+	check(n > 0 && has_event(ev, n, EV_KEY, KEY_RECORD, 1),
+	    "xbox: Share is KEY_RECORD");
+
+	xbox_report(r, XBOX_REST, XBOX_REST, XBOX_REST, XBOX_REST, 1023, 0,
+	    0, 0, 0);
+	n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
+	check(n > 0 && has_event(ev, n, EV_ABS, ABS_Z, 1023) &&
+	    !has_code(ev, n, EV_ABS, ABS_RZ),
+	    "xbox: left trigger (Brake) full is ABS_Z 1023");
+	xbox_report(r, XBOX_REST, XBOX_REST, XBOX_REST, XBOX_REST, 0, 512,
+	    0, 0, 0);
+	n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
+	check(n > 0 && has_event(ev, n, EV_ABS, ABS_RZ, 512) &&
+	    has_event(ev, n, EV_ABS, ABS_Z, 0),
+	    "xbox: right trigger (Accelerator) half is ABS_RZ 512");
+
+	xbox_report(r, 65535, 0, 60000, 1000, 0, 0, 0, 0, 0);
+	n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
+	check(n > 0 && has_event(ev, n, EV_ABS, ABS_X, 65535) &&
+	    has_event(ev, n, EV_ABS, ABS_Y, 0),
+	    "xbox: left stick right and up is ABS_X 65535, ABS_Y 0");
+	check(n > 0 && has_event(ev, n, EV_ABS, ABS_RX, 60000) &&
+	    has_event(ev, n, EV_ABS, ABS_RY, 1000),
+	    "xbox: right stick (Z, Rz) is ABS_RX, ABS_RY, not turned round");
+
+	px = py = 0;
+	for (i = 0; i < nitems(hats); i++) {
+		xbox_report(r, 65535, 0, 60000, 1000, 0, 0, hats[i].hat, 0, 0);
+		n = write_frame(fd, evfd, r, sizeof(r), ev, 32);
+		/* evdev sends an axis only when it changes. */
+		ok = n >= 0 &&
+		    (hats[i].x == px ? !has_code(ev, n, EV_ABS, ABS_HAT0X) :
+		    has_event(ev, n, EV_ABS, ABS_HAT0X, hats[i].x)) &&
+		    (hats[i].y == py ? !has_code(ev, n, EV_ABS, ABS_HAT0Y) :
+		    has_event(ev, n, EV_ABS, ABS_HAT0Y, hats[i].y));
+		px = hats[i].x;
+		py = hats[i].y;
+		snprintf(line, sizeof(line), "xbox: hat %u is (%d, %d)",
+		    hats[i].hat, hats[i].x, hats[i].y);
+		check(ok, line);
+	}
+	close(evfd);
+	close(fd);
+	check(find_bthid(XBOX_NAME) == -1, "xbox: gone");
+
+	/* The same Report Map with another product: hgame's, as before. */
+	snprintf(id, sizeof(id), "bthid-fake-%d-xbox-other", (int)getpid());
+	fd = open_bthid();
+	check_errno(create(fd, device_nvlist_vp(XBOX_OTHER_NAME, id, xbox_desc,
+	    sizeof(xbox_desc), XBOX_VENDOR, XBOX_PRODUCT - 1)), 0,
+	    "CREATE, the same Report Map with another product");
+	check(read(fd, &rec, sizeof(rec)) == (ssize_t)sizeof(rec) &&
+	    rec.operation == BTHID_OP_READY && rec.value == 0,
+	    "xbox, other product: READY with 0");
+	unit = find_bthid(XBOX_OTHER_NAME);
+	snprintf(parent, sizeof(parent), "bthid%d", unit);
+	hidbus = unit == -1 ? -1 : find_child("hidbus", parent);
+	snprintf(parent, sizeof(parent), "hidbus%d", hidbus);
+	check(hidbus != -1 && find_child("hgame", parent) != -1 &&
+	    find_child("xbox_btgp", parent) == -1,
+	    "xbox, other product: hgame attaches, not xbox_btgp");
+	close(fd);
+	check(find_bthid(XBOX_OTHER_NAME) == -1, "xbox, other product: gone");
+}
+
 static void
 test_touchpad(void)
 {
@@ -1565,15 +1794,19 @@ int
 main(int argc, char **argv)
 {
 	char id[64];
-	int ch, visible, wait_caps, wait_s;
+	int ch, gamepads, visible, wait_caps, wait_s;
 
+	gamepads = 0;
 	visible = 0;
 	wait_caps = 0;
 	wait_s = 0;
-	while ((ch = getopt(argc, argv, "cp:vw:")) != -1) {
+	while ((ch = getopt(argc, argv, "cgp:vw:")) != -1) {
 		switch (ch) {
 		case 'c':
 			wait_caps = 1;
+			break;
+		case 'g':
+			gamepads = 1;
 			break;
 		case 'p':
 			path = optarg;
@@ -1586,13 +1819,19 @@ main(int argc, char **argv)
 			break;
 		default:
 			fprintf(stderr,
-			    "usage: bthid_fake [-cv] [-p path] [-w seconds]\n");
+			    "usage: bthid_fake [-cgv] [-p path] [-w seconds]\n");
 			return (2);
 		}
 	}
 
 	check(find_bthid(MOUSE_NAME) == -1 && find_bthid(KBD_NAME) == -1,
 	    "no fake device exists before the test");
+
+	if (gamepads) {
+		test_gamepad();
+		test_xbox();
+		goto done;
+	}
 
 	check_create_errors();
 
@@ -1608,6 +1847,9 @@ main(int argc, char **argv)
 
 	test_names();
 
+	test_xbox();
+
+done:
 	printf("%s: %d check%s failed\n", failures == 0 ? "PASS" : "FAIL",
 	    failures, failures == 1 ? "" : "s");
 	return (failures == 0 ? 0 : 1);

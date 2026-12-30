@@ -43,7 +43,9 @@ REPO=$(cd "$(dirname "$0")/../.." && pwd)
 MP=$REPO/tools/make-patches.sh
 PATCHES=$REPO/patches
 PATHS="sys/netgraph/bluetooth sys/dev/hid/bthid.c sys/dev/hid/bthid.h
+    sys/dev/hid/xbox_btgp.c
     sys/modules/netgraph/bluetooth sys/modules/hid/bthid
+    sys/modules/hid/xbox_btgp
     share/man/man4/ng_hci.4 share/man/man4/ng_btsocket.4"
 T=$(mktemp -d)
 pass=0 fail=0
@@ -142,7 +144,8 @@ done
 check "patch -p1 on the whole tree" sh -c \
     "cd '$T/src' && patch -p1 -V none -s -N < '$RELP' && \
     [ -z \"\$(find . -name '*.orig' -o -name '*.rej')\" ]"
-for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid; do
+for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid \
+    sys/modules/hid/xbox_btgp; do
 	# No -m: make finds the tree's own share/mk, as it would in /usr/src
 	check "make obj in $m" env MAKEOBJDIRPREFIX="$T/obj" \
 	    make -C "$T/src/$m" obj
@@ -152,7 +155,8 @@ done
 check "built from the patched tree" sh -c \
     "readlink \$(find '$T/obj' -name machine -type l | head -1) | \
     grep -q '^$T/src/sys/'"
-for k in ng_bluetooth ng_hci ng_l2cap ng_btsocket ng_ubt ubtbcmfw bthid; do
+for k in ng_bluetooth ng_hci ng_l2cap ng_btsocket ng_ubt ubtbcmfw bthid \
+    xbox_btgp; do
 	ko=$(find "$T/obj" -name "$k.ko" | head -1)
 	check "$k.ko the same as build-modules.sh's" cmp "$ko" \
 	    "$REPO/obj/modules/$k.ko"
