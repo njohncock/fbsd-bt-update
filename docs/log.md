@@ -7196,6 +7196,29 @@ connected. `kyua test` 393 of 394 (`sandbox_test:drop` skipped, root);
 the same under ASan and UBSan, no report. Only compiled and
 unit-tested.
 
+#### K464. Laptop test: the DualSense over Classic HID (2026-12-30, Planned)
+G7b part 5. On `kernel.btupdate` (`15.1-RELEASE-p8`), each root step
+asked first; userland only. `tools/build.sh -y`: `bluetoothd`
+`421b2c0b385bc549`, `btctl` `7a90726ef47684db`, no compiler warnings.
+`install-bth.sh -n` shows one change: `/usr/local/sbin/bluetoothd`
+replaced (was `c4b696b61b660fbd`, kept in `/var/backups/bth`); the
+modules, `btctl` and `rc.d/bth` are already the same. (1)
+`tools/install-bth.sh`; (2) `service bth restart` (the mouse, keyboard
+and Xbox controller drop for a few seconds and come back by themselves;
+the Xbox controller woken by its button if not); (3) the DualSense put in
+pairing mode, `btctl scan`, then `btctl pair <id> -y`; `bluetoothd`
+connects it once by itself after pairing (Class of Device major 0x05);
+(4) check: `btctl devices` shows it connected; `dmesg` shows `bthid` and
+`hgame` attaching (`ps5dsense` matches USB only); the `.sdp` file and
+`hid` line written; the owner tries the sticks, triggers, d-pad and
+buttons with the scratch reader on its input device; the mouse,
+keyboard and Xbox controller unaffected; (5) `btctl disconnect`: the
+input device's link goes down; (6) noted only: pressing PS later is not
+expected to reconnect it (it is not normally connectable, and incoming
+connections are G7c). Addresses kept out of the log. Way back: `cp
+/var/backups/bth/bluetoothd /usr/local/sbin/`, then `service bth
+restart`; `btctl forget` removes the DualSense.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
