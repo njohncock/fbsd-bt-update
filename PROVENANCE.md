@@ -2237,3 +2237,36 @@ transfers (3.2.2) are where K450 says. These are the same rules as
 bthid's for report IDs in data (docs/bthid.md, 4), so `classic_conn.c`
 passes data through and adds or takes only the header octet.
 
+
+#### K469. Security for a HID device connecting to us (2026-12-30, Read)
+S24 (HIDP v1.1.2), 5.4.2: with HIDReconnectInitiate TRUE and
+HIDNormallyConnectable FALSE the device restores the connection and the
+host "shall enter page scan mode if it has created a Virtual Cable with
+the device, the device is disconnected and the Bluetooth HID Host is
+powered on"; the device pages the host, may switch roles, re-opens the
+Control and Interrupt channels, and may authenticate the host (Table
+5.7). 5.4.3.4.2: hosts "shall use Security Mode 4" with devices compliant
+to the Core specification. 5.4.3.4.3: for a bonded device the host
+"shall enable encryption … before sending an L2CAP Connect Request to
+open the HID L2CAP Control channel and before sending an L2CAP Connect
+Response with a result code of 'Connection Successful' (0x0000) after an
+L2CAP Connect Request is received"; on a wrong or missing link key it
+"shall not automatically initiate pairing, and shall disconnect the
+link"; encryption is stopped and restarted at least once per clock
+rollover (about 23.3 hours). S3 (Core v7.0), Vol 4, Part E, 6.16 and
+7.3.24: Authentication_Enable (0x00 not required, 0x01 for all
+connections) authenticates at connection setup, but "shall only apply
+… when the remote device's Host or BR/EDR Controller does not support
+Secure Simple Pairing or when the local Host does not support Secure
+Simple Pairing"; Core v7.0 has no HCI command for an encryption mode
+(Encryption_Mode appears only in LMP, LMP_ENCRYPTION_MODE_REQ). S1a
+(FreeBSD 15.1): `rc.d/bluetooth` sets those two through `hccontrol
+write_authentication_enable` and `write_encryption_mode` (lines
+173-198), both off by default (264, 268); `bthidd`'s source has no
+encryption check. This project's kernel: `ng_l2cap` sends an
+L2CA_ConnectRsp of NG_L2CAP_PENDING and keeps the channel waiting for a
+later one (`ng_l2cap_ulpi.c`, `ng_l2cap_l2ca_con_rsp_req()`), and gives
+an encryption change to every channel of the link
+(`ng_l2cap_llpi.c`, `ng_l2cap_enc_change()`). amd64 GENERIC has no
+Bluetooth or netgraph lines; `ng_btsocket_l2cap.c` is built into
+`ng_btsocket.ko`.
