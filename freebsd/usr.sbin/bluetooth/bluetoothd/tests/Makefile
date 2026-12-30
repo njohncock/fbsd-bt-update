@@ -12,6 +12,9 @@ SRCS.gatt_test=	gatt_test.c simdev.c gatt.c att.c clock.c
 ATF_TESTS_C+=	hogp_test
 SRCS.hogp_test=	hogp_test.c simdev.c simmouse.c hogp.c gatt.c att.c \
 		clock.c
+ATF_TESTS_C+=	sdp_test
+SRCS.sdp_test=	sdp_test.c sdp.c clock.c
+CFLAGS.sdp_test.c+=	-DCLOCK_TESTING
 ATF_TESTS_C+=	evq_test
 SRCS.evq_test=	evq_test.c evq.c
 ATF_TESTS_C+=	clock_test

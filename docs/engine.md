@@ -20,7 +20,7 @@ time. Marks such as **K54** refer to
                       engine.h: section 3 and 4
                         /                 \
                LE engine: does        Classic engine: does
-          le.c le_conn.c le_pair.c         classic.c
+          le.c le_conn.c le_pair.c      classic.c sdp.c
             le_hid.c le_browse.c
                         \                 /
                  hci.c: a raw HCI socket for each engine
@@ -30,7 +30,10 @@ Each engine has its own socket on the adapter (D153); the kernel queues their
 commands in one queue and sends them as the adapter has room
 (`ng_hci_main.c:1080-1096`, K277). The adapter has one event mask, which
 `le.c` sets for both. The daemon and each engine queue their events with
-`evq.c`.
+`evq.c`. `sdp.c` is the Classic engine's SDP client (D455): it sends one
+SDP_SERVICE_SEARCH_ATTR_REQ and its continuations, does no I/O itself and
+has its own timeout, so a slow device delays nobody, and reads HID and PnP
+Information records from the answer, inside the sandbox.
 
 **The daemon decides, an engine does.** Whether to pair, reconnect or refuse
 is decided once, in the daemon, for every kind of device. An engine knows how

@@ -2177,3 +2177,44 @@ the link is encrypted, against HIDP 5.4.3.4.3 for bonded devices: to be
 settled in the plan. `classic.c` has pairing, link keys and securing a
 link to a paired device (G2b), but no L2CAP listener and no handling of
 a device that connects to us.
+
+#### K457. SDP, the client side (2026-12-30, Read)
+S3 (Core v7.0), Vol 3, Part B. **Byte order** big-endian (4.1). **PDU**
+(4.2): PDU ID (1 octet), TransactionID (2), ParameterLength (2), then
+the parameters. IDs: 0x01 SDP_ERROR_RSP, 0x02/0x03 SERVICE_SEARCH
+REQ/RSP, 0x04/0x05 SERVICE_ATTR REQ/RSP, 0x06/0x07
+SERVICE_SEARCH_ATTR REQ/RSP. A response carries its request's
+TransactionID; one request outstanding per connection (4). **Errors**
+(4.4.1): SDP_ERROR_RSP with a 2-octet ErrorCode, 0x0001 to 0x0006
+(version, record handle, syntax, PDU size, continuation state,
+resources). **Continuation** (4.3): an InfoLength octet, at most 16,
+then that many opaque octets; the client repeats the request with a new
+TransactionID and the state; a response may be split anywhere, so a
+partial response is only a slice of the whole. **SERVICE_SEARCH_ATTR_REQ**
+(4.7.1): ServiceSearchPattern (a sequence of 1 to 12 UUIDs),
+MaximumAttributeByteCount (2 octets, 0x0007 to 0xFFFF), AttributeIDList
+(a sequence of 16-bit IDs or 32-bit ranges, high 16 bits first, in
+ascending order), ContinuationState. **RSP** (4.7.2):
+AttributeListsByteCount (2 octets, 0x0002 to 0xFFFF, never more than
+the maximum asked), AttributeLists (when whole: a sequence of one
+sequence per matching record, each of attribute ID and value pairs in
+ascending ID order, only attributes with values), ContinuationState
+(0 when complete). **Data elements** (3.2, 3.3): header octet, type in
+the high 5 bits (0 nil, 1 unsigned, 2 signed, 3 UUID, 4 text, 5
+boolean, 6 sequence, 7 alternative, 8 URL), size index in the low 3
+(0 to 4: 1, 2, 4, 8, 16 octets, nil 0; 5, 6, 7: an 8, 16 or 32-bit
+length follows); allowed sizes per type in Table 3.1 (UUID 2, 4 or 16;
+text, sequence, alternative and URL only 5 to 7; boolean and nil size 0
+index); a boolean other than 0 is true. **UUIDs** (2.5.1): 16 and
+32-bit values are aliases within the Base UUID
+00000000-0000-1000-8000-00805F9B34FB and are widened before comparing.
+**Attributes** (5.1): ServiceRecordHandle is a 32-bit unsigned;
+ProtocolDescriptorList a sequence of protocol descriptors, each a
+sequence of a protocol UUID and parameters such as the L2CAP PSM as a
+uint16 (or an alternative of such stacks); AdditionalProtocolDescriptor
+Lists a sequence of ProtocolDescriptorLists (5.1.6). S6 (Assigned
+Numbers): attribute IDs 0x0000 ServiceRecordHandle, 0x0001
+ServiceClassIDList, 0x0004 ProtocolDescriptorList, 0x0009
+BluetoothProfileDescriptorList, 0x000D AdditionalProtocolDescriptorLists;
+protocol UUIDs 0x0100 L2CAP, 0x0011 HID Protocol; service class 0x1124
+HID (with K450 for the HID attributes and 0x1200 PnPInformation).

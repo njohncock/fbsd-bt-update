@@ -6988,6 +6988,44 @@ service too; near-miss names (`SDP`, `hid`, `hid-control `,
 tested: it would page a real device, and comes with the laptop test of
 G7b. Only compiled and unit-tested; nothing installed.
 
+#### K458. G7b part 2: the SDP client (2026-12-30, Tested, simulated)
+New `sdp.c` and `sdp.h` in `bluetoothd`, written from Core v7.0 Vol 3
+Part B (K457), HIDP (K450) and DI; nothing adapted from `libsdp`. A
+state machine like `att.c`: the caller sends what it is given on the
+`sdp` channel (K456) and feeds back each packet; one
+SDP_SERVICE_SEARCH_ATTR_REQ for one service class and up to 8 attribute
+ranges, continued with a new TransactionID and the state given until the
+answer is whole. MaximumAttributeByteCount is the incoming MTU less 24
+(header, count, 17 octets of state), so each response fits; an MTU under
+48, L2CAP's least, is refused. Our own limits, none from the
+specification: the answer at most 8192 octets (a HID descriptor is at
+most 4096 in `bthid`), 64 requests, 10 s per response. Refused, ending
+the query: a short or wrong-length PDU, another TransactionID, an
+unexpected PDU ID, a count over the maximum or past the end, state over
+16 octets or not filling the PDU, anything unasked (EPROTO);
+SDP_ERROR_RSP (EIO, its code kept). The reader takes data elements with
+the sizes Table 3.1 allows and lengths that fit; 16-bit UUIDs in all
+three sizes against the Base UUID; walks a whole AttributeLists, any
+framing error EPROTO; unknown attribute values are never descended into.
+A HID record is used only with Control 0x11, Interrupt 0x13 and a Report
+descriptor of 1 to 4096 octets; optional attributes of the wrong type
+are ignored. A PnP record needs its four values; the primary one wins.
+Not connected to `classic.c` yet (part 4). Built as an ordinary user, no
+compiler warnings (`-Werror`). New `sdp_test`, 18 cases: the request
+octet by octet; the DualSense's own descriptor (K452) in a record, whole
+and in 37-octet pieces cut through elements; 15 damaged responses; the
+server's error; unasked packets; a device that never answers (not
+before 10 s, then ETIMEDOUT); send failures; too much data and too many
+requests; every type with every size index; lengths one short and
+4 GiB; UUIDs and booleans; unusable HID records and one usable after
+them; an alternative of stacks; PnP choice; every octet of the
+DualSense answer changed to 9 values, every truncation, and 20,000
+random answers. The first run failed two cases, both in the code: an
+MTU of 47 was taken, and a query ended by an unasked packet could still
+be started; both fixed. `kyua test` 371 of 372 (`sandbox_test:drop`
+skipped, root); the same under ASan and UBSan with K161's flags (102
+compiles with them), no report. Only compiled and unit-tested.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
