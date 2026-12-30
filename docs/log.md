@@ -6894,7 +6894,7 @@ got `hgame1`, not `xbox_btgp`. Every fake device detached cleanly, with
 no kernel error. `kldunload xbox_btgp`: `hgame.ko` back to 1 reference;
 the real controller, mouse and keyboard still connected.
 
-#### K444. Laptop test: xbox_btgp with the real controller (2026-12-30, Planned)
+#### K444. Laptop test: xbox_btgp with the real controller (2026-12-30, Tested on the laptop, steps 1 to 3)
 On `kernel.btupdate` (`15.1-RELEASE-p8`), each root step asked first.
 `install-bth.sh -n` shows two changes only: `xbox_btgp.ko`
 (`89fff55d102dc48f`) added to `/boot/kernel.btupdate` with `kldxref`,
@@ -6911,6 +6911,29 @@ with the controller connecting by itself. Way back: `cp
 /var/backups/bth/bth /usr/local/etc/rc.d/`, `rm
 /boot/kernel.btupdate/xbox_btgp.ko`, `kldxref /boot/kernel.btupdate`,
 then a restart (a module in use is not unloaded).
+
+**Result of steps 1 to 3: passed.** (1) `install-bth.sh`, asked: only
+the two planned changes, the old `bth` kept in `/var/backups/bth`. (2)
+`service bth restart`, asked: within 12 s `xbox_btgp.ko` was loaded
+(`hgame.ko` 2 references) and all three devices back by themselves; the
+controller became `bthid0` (vendor `0x045e`, product `0x0b13`) with
+`xbox_btgp0` "Xbox Wireless Controller Gamepad" on `hidbus4`, not
+`hgame`; `/dev/input/event10`, `root:games` 0660, offering `ABS_X`,
+`ABS_Y`, `ABS_RX`, `ABS_RY` (0 to 65535), `ABS_Z`, `ABS_RZ` (0 to 1023),
+the hat and 12 keys. Until the controller's first report after
+connecting, every axis reads 0. (3) The scratch reader, as an ordinary
+user, while the owner pressed each control: A `BTN_SOUTH`, B
+`BTN_EAST`, X `BTN_WEST`, Y `BTN_NORTH`, bumpers `BTN_TL` and `BTN_TR`,
+View `BTN_SELECT`, Menu `BTN_START`, stick clicks `BTN_THUMBL` and
+`BTN_THUMBR`, Share `KEY_RECORD`; left stick up `ABS_Y` 0 and right
+`ABS_X` 63,544; right stick up `ABS_RY` 5,432 and right `ABS_RX`
+65,535; the D-pad up, right, down and left each the right direction
+and centred on release; left trigger `ABS_Z` from 31 smoothly to 1023
+and back to 0, right trigger `ABS_RZ` from 34 to 1020 and back. The
+Xbox button gave nothing at the first, quick press; held about half a
+second, three times, it gave `BTN_MODE` down and up each time. Mouse
+and keyboard reconnected and in use. Step 4, a restart of the laptop,
+not yet done.
 
 ## Decisions
 
