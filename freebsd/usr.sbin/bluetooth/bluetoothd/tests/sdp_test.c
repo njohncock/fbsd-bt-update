@@ -36,6 +36,7 @@
 
 #include <sys/param.h>
 #include <sys/endian.h>
+#include <sys/fnv_hash.h>
 
 #include <errno.h>
 #include <stdbool.h>
@@ -978,8 +979,102 @@ ATF_TC_BODY(hostile, tc)
 	}
 }
 
+/* Re-seal a changed saved record, so that only the change is judged. */
+static void
+reseal(uint8_t *b, size_t len)
+{
+
+	le32enc(b + len - 4, fnv_32_buf(b, len - 4, FNV1_32_INIT));
+}
+
+/*
+ * The saved record: the DualSense's read back the same; every octet
+ * changed is refused by the checksum; each part wrong, re-sealed, is
+ * refused by its own check; unusable records are not saved.
+ */
+ATF_TC_WITHOUT_HEAD(saved);
+ATF_TC_BODY(saved, tc)
+{
+	struct sdp_hid h, r;
+	struct buf b;
+	uint8_t s[SDP_SAVED_MAX], x[SDP_SAVED_MAX];
+	size_t len, i;
+
+	ds_answer(&b);
+	ATF_REQUIRE_EQ(sdp_read_hid(b.b, b.n, &h), 0);
+	h.supervision_timeout = 0x0c80;
+	len = sdp_hid_save(&h, s, sizeof(s));
+	ATF_REQUIRE_EQ(len, SDP_SAVED_FIXED + sizeof(ds_desc) + 4);
+	ATF_CHECK(memcmp(s, "BTSD\1", 5) == 0);
+	ATF_REQUIRE_EQ(sdp_hid_restore(s, len, &r), 0);
+	ATF_CHECK(r.descriptor == s + SDP_SAVED_FIXED);
+	ATF_CHECK(memcmp(r.descriptor, ds_desc, sizeof(ds_desc)) == 0);
+	ATF_CHECK_EQ(r.descriptor_len, sizeof(ds_desc));
+	ATF_CHECK(r.control_psm == 0x11 && r.interrupt_psm == 0x13);
+	ATF_CHECK(r.parser_version == 0x0111 && r.subclass == 0x08 &&
+	    r.country == 0);
+	ATF_CHECK(r.virtual_cable == 0 && r.reconnect_initiate == 1 &&
+	    r.battery_power == 1 && r.normally_connectable == 0 &&
+	    r.boot_device == -1);
+	ATF_CHECK_EQ(r.supervision_timeout, 0x0c80);
+	/* Every octet changed: the checksum. */
+	for (i = 0; i < len; i++) {
+		memcpy(x, s, len);
+		x[i] ^= 0x01;
+		ATF_CHECK_EQ_MSG(sdp_hid_restore(x, len, &r), -1, "%zu", i);
+	}
+	/* Cut, or one more octet. */
+	for (i = 0; i < len; i++)
+		ATF_CHECK_EQ(sdp_hid_restore(s, i, &r), -1);
+	memcpy(x, s, len);
+	x[len] = 0;
+	reseal(x, len + 1);
+	ATF_CHECK_EQ(sdp_hid_restore(x, len + 1, &r), -1);
+	/* Each part wrong, re-sealed. */
+	memcpy(x, s, len); x[0] = 'X'; reseal(x, len);
+	ATF_CHECK_EQ(sdp_hid_restore(x, len, &r), -1);		/* magic */
+	memcpy(x, s, len); x[4] = 2; reseal(x, len);
+	ATF_CHECK_EQ(sdp_hid_restore(x, len, &r), -1);		/* version */
+	memcpy(x, s, len); x[5] = 0x19; reseal(x, len);
+	ATF_CHECK_EQ(sdp_hid_restore(x, len, &r), -1);		/* Control */
+	memcpy(x, s, len); x[7] = 0x15; reseal(x, len);
+	ATF_CHECK_EQ(sdp_hid_restore(x, len, &r), -1);		/* Interrupt */
+	for (i = 13; i < 18; i++) {
+		memcpy(x, s, len); x[i] = 2; reseal(x, len);
+		ATF_CHECK_EQ(sdp_hid_restore(x, len, &r), -1);	/* flags */
+	}
+	memcpy(x, s, len); x[20]++; reseal(x, len);
+	ATF_CHECK_EQ(sdp_hid_restore(x, len, &r), -1);		/* length */
+	/* Unusable or not fitting: not saved. */
+	ATF_CHECK_EQ(sdp_hid_save(&h, s, len - 1), 0);
+	r = h;
+	r.interrupt_psm = 0x15;
+	ATF_CHECK_EQ(sdp_hid_save(&r, s, sizeof(s)), 0);
+	r = h;
+	r.descriptor_len = 0;
+	ATF_CHECK_EQ(sdp_hid_save(&r, s, sizeof(s)), 0);
+	r = h;
+	r.descriptor = NULL;
+	ATF_CHECK_EQ(sdp_hid_save(&r, s, sizeof(s)), 0);
+	r = h;
+	r.battery_power = 2;
+	ATF_CHECK_EQ(sdp_hid_save(&r, s, sizeof(s)), 0);
+	/* The largest descriptor fits SDP_SAVED_MAX. */
+	{
+		static uint8_t big[4096];
+
+		r = h;
+		r.descriptor = big;
+		r.descriptor_len = sizeof(big);
+		len = sdp_hid_save(&r, s, sizeof(s));
+		ATF_CHECK_EQ(len, SDP_SAVED_MAX);
+		ATF_CHECK_EQ(sdp_hid_restore(s, len, &r), 0);
+	}
+}
+
 ATF_TP_ADD_TCS(tp)
 {
+	ATF_TP_ADD_TC(tp, saved);
 	ATF_TP_ADD_TC(tp, request);
 	ATF_TP_ADD_TC(tp, new_refuses);
 	ATF_TP_ADD_TC(tp, whole);

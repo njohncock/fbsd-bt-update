@@ -990,6 +990,77 @@ ATF_TC_BODY(cache_files, tc)
 	close(dirfd);
 }
 
+/*
+ * The SDP record (task G7b, D456): saved, read, deleted and forgotten as
+ * the cache is, beside it and apart from it, with its own limit.
+ */
+ATF_TC_WITHOUT_HEAD(sdp_files);
+ATF_TC_BODY(sdp_files, tc)
+{
+	static uint8_t big[DEVICE_STORE_SDP_MAX + 1], buf[64];
+	struct device_store_device a;
+	char na[DEVICE_STORE_NAME_SIZE], ns[DEVICE_STORE_NAME_SIZE];
+	char nc[DEVICE_STORE_NAME_SIZE], tmp[DEVICE_STORE_NAME_SIZE];
+	int dirfd;
+
+	dirfd = fresh_dir();
+	le_device(&a);
+	saved(dirfd, &a, na);
+	device_store_file(a.id, ".sdp", ns);
+	device_store_file(a.id, ".cache", nc);
+	ATF_CHECK_STREQ(ns + 2 * DEVICE_STORE_ID_SIZE, ".sdp");
+	memset(&L, 0, sizeof(L));
+	ATF_CHECK_EQ(-1, device_store_sdp_load(dirfd, getuid(), a.id, buf,
+	    sizeof(buf), on_log, NULL));
+	ATF_CHECK_EQ(ENOENT, errno);
+	ATF_CHECK_EQ(0, device_store_sdp_save(dirfd, a.id,
+	    (const uint8_t *)"BTSD\1sdp", 8));
+	ATF_CHECK_EQ(0, device_store_cache_save(dirfd, a.id,
+	    (const uint8_t *)"cache", 5));
+	ATF_CHECK_EQ(8, device_store_sdp_load(dirfd, getuid(), a.id, buf,
+	    sizeof(buf), on_log, NULL));
+	ATF_CHECK(memcmp(buf, "BTSD\1sdp", 8) == 0);
+	ATF_CHECK_EQ(5, device_store_cache_load(dirfd, getuid(), a.id, buf,
+	    sizeof(buf), on_log, NULL));
+	/* Longer than the buffer: damaged, deleted, the cache left */
+	ATF_CHECK_EQ(-1, device_store_sdp_load(dirfd, getuid(), a.id, buf,
+	    4, on_log, NULL));
+	ATF_CHECK_EQ(EFBIG, errno);
+	ATF_CHECK(!exists(dirfd, ns));
+	ATF_CHECK(logged(ns));
+	ATF_CHECK(exists(dirfd, nc));
+	/* Open to others: not used, left alone */
+	put_file(dirfd, ns, "abc", 3, 0644);
+	ATF_CHECK_EQ(-1, device_store_sdp_load(dirfd, getuid(), a.id, buf,
+	    sizeof(buf), on_log, NULL));
+	ATF_CHECK_EQ(EPERM, errno);
+	ATF_CHECK(exists(dirfd, ns));
+	/* Delete: this one only, and also when there is none */
+	ATF_CHECK_EQ(0, device_store_sdp_delete(dirfd, a.id));
+	ATF_CHECK(!exists(dirfd, ns) && exists(dirfd, nc));
+	ATF_CHECK_EQ(0, device_store_sdp_delete(dirfd, a.id));
+	/* What cannot be saved */
+	ATF_CHECK_EQ(-1, device_store_sdp_save(dirfd, a.id, big, 0));
+	ATF_CHECK_EQ(-1, device_store_sdp_save(dirfd, a.id, big,
+	    sizeof(big)));
+	ATF_CHECK_EQ(EINVAL, errno);
+	ATF_CHECK_EQ(0, device_store_sdp_save(dirfd, a.id, big,
+	    sizeof(big) - 1));
+	/* Unfinished: deleted by a load, which the record does not disturb */
+	device_store_file(a.id, ".sdp.tmp", tmp);
+	put_file(dirfd, tmp, "x", 1, 0600);
+	ATF_CHECK_EQ(1, load(dirfd, getuid()));
+	ATF_CHECK(!exists(dirfd, tmp));
+	ATF_CHECK(logged(tmp));
+	ATF_CHECK(exists(dirfd, ns));
+	/* Forget: the record, an unfinished one, the cache, the device */
+	put_file(dirfd, tmp, "x", 1, 0600);
+	ATF_CHECK_EQ(0, device_store_forget(dirfd, a.id));
+	ATF_CHECK(!exists(dirfd, ns) && !exists(dirfd, tmp) &&
+	    !exists(dirfd, nc) && !exists(dirfd, na));
+	close(dirfd);
+}
+
 /* Row 2: a damaged file is renamed to .damaged, the rest goes on */
 ATF_TC_WITHOUT_HEAD(load_damaged);
 ATF_TC_BODY(load_damaged, tc)
@@ -1162,6 +1233,8 @@ ATF_TC_BODY(load_limit_and_others, tc)
 		"000f1e2d3c4b5a69788796a5b4c3d2e.device",	/* 31 digits */
 		"000f1e2d3c4b5a69788796a5b4c3d2e1.devices",
 		"000f1e2d3c4b5a69788796a5b4c3d2e1.cache",
+		"000f1e2d3c4b5a69788796a5b4c3d2e1.sdp",
+		"000f1e2d3c4b5a69788796a5b4c3d2e1.sdp.damaged",
 	};
 	size_t i;
 	int dirfd;
@@ -1592,6 +1665,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, load_good_and_empty);
 	ATF_TP_ADD_TC(tp, load_temporary);
 	ATF_TP_ADD_TC(tp, cache_files);
+	ATF_TP_ADD_TC(tp, sdp_files);
 	ATF_TP_ADD_TC(tp, load_damaged);
 	ATF_TP_ADD_TC(tp, load_newer);
 	ATF_TP_ADD_TC(tp, load_owner_and_mode);

@@ -15,6 +15,7 @@ from `hcsecd` (section 6) is not built. Marks such as
     adapter                  the adapter's own settings
     5f0c...e1.device         one known device: name, settings, keys
     5f0c...e1.cache          its GATT layout; may be deleted at any time
+    5f0c...e1.sdp            its Classic HID record; may be deleted at any time
 ```
 
 - **The file name is the device's ID,** 128 random bits. The same ID is given
@@ -24,7 +25,9 @@ from `hcsecd` (section 6) is not built. Marks such as
   that user, so files that belong to root would be closed to it.
 - **One file for each device,** so damage to one never costs the others.
 - **The cache is separate** because it is rewritten more often and is worth
-  little. A fault in writing it can never touch a key.
+  little. A fault in writing it can never touch a key. The SDP record is
+  separate for the same reason, and apart from the cache so that a device
+  with both transports keeps both engines' layouts (D456).
 - **Settings that a person edits** stay in `/etc/bluetooth`. What is here is
   written by `bluetoothd`. Where both name an adapter, a name set with
   `btctl` wins.
@@ -154,9 +157,24 @@ start of `bluetoothd`, and each time the adapter comes back, it reads the
 descriptor and report list again after the device is usable. If they differ,
 the device's layout is read again and its input device made again.
 
+**The SDP record** (task G7b, D456) is the Classic engine's counterpart:
+`<id>.sdp`, a device's HID record as read over SDP (the Control and
+Interrupt PSMs, the Report descriptor, the reconnect, battery and
+supervision values). The engine's format starts with `BTSD` and a version
+(1) and ends with a checksum (`sdp.h`); the daemon stores the bytes, with a
+limit of 8192, and a damaged one is deleted as a damaged cache is. The
+vendor and product from the PnP Information record are not in it: they go
+in the device file's `hid` line, issued by USB only, as for LE. It is
+read over SDP when the device is first connected after pairing; later
+connections start from it, and once after each start of `bluetoothd`, and
+each time the adapter comes back, SDP is read again after connecting: a
+different descriptor is saved and the input device made again (HIDP has
+no Database Hash). It is deleted with the device, and when the device is
+paired again.
+
 ## 6. Changes
 
-- **`forget`** deletes both files, then removes the device from the adapter's
+- **`forget`** deletes all its files, then removes the device from the adapter's
   list, closes its input device and lets go of its link, if it has one
   (K148). It succeeds even if the device is absent.
 - **Pairing again** keeps the ID and settings and replaces the keys.
@@ -182,4 +200,4 @@ None needs an adapter.
 | First working mouse | Device files, safe writing, `forget` |
 | Phase 2a | Damage handling, all tests, adapter settings |
 | Phase 2b | The cache |
-| Phase 3 | Classic keys, import |
+| Phase 3 | Classic keys, the SDP record (G7b), import |

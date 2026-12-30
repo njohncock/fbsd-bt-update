@@ -7026,6 +7026,32 @@ be started; both fixed. `kyua test` 371 of 372 (`sandbox_test:drop`
 skipped, root); the same under ASan and UBSan with K161's flags (102
 compiles with them), no report. Only compiled and unit-tested.
 
+#### K459. G7b part 3: the saved SDP record (2026-12-30, Tested, simulated)
+As D456: `device_store.c` keeps `<id>.sdp` beside `<id>.cache`, saved,
+read and deleted by the same code (now `blob_save()`, `blob_delete()`,
+`blob_load()`, with the cache's functions calling them unchanged), with
+its own limit of 8192 octets; `forget` deletes `.sdp` and `.sdp.tmp`
+before the device file, and a load deletes an unfinished `.sdp.tmp`.
+The device file's format and version are unchanged. `sdp.c` gains
+`sdp_hid_save()` and `sdp_hid_restore()`: "BTSD", version 1, the PSMs,
+parser version, subclass, country, five booleans as 0, 1 or 0xff, the
+supervision timeout, the descriptor's length and bytes, then FNV-1 of
+all before it, little-endian as `hogp.c`'s cache (same `fnv_hash.h`,
+public domain); a record is saved and restored only if usable (PSMs
+0x11 and 0x13, a descriptor of 1 to 4096 octets) and every part holds.
+At most 4122 octets. Nothing calls these yet (part 4). Built as an
+ordinary user, no compiler warnings. New cases: `sdp_test:saved` (the
+DualSense's record read back the same; each of its octets changed
+refused by the checksum; every cut and one octet more; magic, version,
+each PSM, each flag and the length wrong and re-sealed, each refused;
+unusable records and a buffer one short not saved; a 4096-octet
+descriptor fits exactly), `device_store_test:sdp_files` (saved and read
+beside the cache; too long deleted and logged, the cache left; open to
+others refused; delete; limits; an unfinished one deleted by a load;
+forget removes all), and `.sdp` names left alone by a load. `kyua test`
+373 of 374 (`sandbox_test:drop` skipped, root); the same under ASan and
+UBSan, no report. Only compiled and unit-tested.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -7279,3 +7305,4 @@ for, and are proposals until the owner or a test changes them.
 | D453 | G7a done, by the owner (2026-12-30): the reading (K450, K451) and the DualSense's HID record (K452) recorded, and the plan agreed: G7b (the first connection, made by us, kept as one task), G7c (the device connecting to us), G7d (disconnects, unplug, suspend), written in docs/tasks.md as drafts, each to be agreed before its code; Classic keyboards and mice, and the DualSense's vendor reports, later | Phase 3 | D448, D449, K450 to K452 |
 | D454 | Task G7b agreed by the owner as written (2026-12-30) | Phase 3 | D453 |
 | D455 | G7b reads SDP with a small client of its own inside `bluetoothd`, chosen by the owner (2026-12-30). Not chosen: `libsdp` behind a wrapper (its `sdp_search()` blocks, so it would need a thread and its private session structure), and a helper program running `libsdp` unchanged (it would parse radio data outside the sandbox, against ROADMAP 3.6, rule 1). The client is permanent, not a one-off: Classic HID, the PnP Information record and AVRCP (G4b) all use it; it only asks (ServiceSearchAttribute), and `sdpd`, `sdpcontrol` and `libsdp` stay as they are. An outgoing SDP query already works beside a running `sdpd` (`bthidcontrol query`, K452); `sdpd` restarted while a query is open is unchecked (K42) | Phase 3 | D454, K35, K42, K451 |
+| D456 | G7b keeps a Classic device's HID record in its own file, `<id>.sdp`, beside `<id>.cache`, chosen by the owner (2026-12-30): saved and read as the cache, so that a device with both transports keeps both engines' layouts; the vendor and product go in the existing `hid` line, so the device file's format does not change. Read over SDP at the first connection after pairing; later connections start from it; read again once after each start of `bluetoothd` and each return of the adapter, a changed descriptor saved and the input device made again, as for LE (store.md 5). Not chosen: sharing `<id>.cache`, which the two engines would overwrite for a dual-mode device | Phase 3 | D455, K459 |

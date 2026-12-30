@@ -190,4 +190,20 @@ struct sdp_pnp {
 int	sdp_read_hid(const uint8_t *lists, size_t len, struct sdp_hid *h);
 int	sdp_read_pnp(const uint8_t *lists, size_t len, struct sdp_pnp *p);
 
+/*
+ * A HID record as the Classic engine saves it, "<id>.sdp" (store.md
+ * section 5, D456): magic "BTSD", version 1; the two PSMs, parser
+ * version, subclass, country; the five booleans as 0, 1 or 0xff
+ * (absent); the supervision timeout; the descriptor's length and bytes;
+ * FNV-1 of all before it.  Multi-octet values little-endian.  save: the
+ * length, or 0 if the record is not usable (sdp_read_hid()) or does not
+ * fit.  restore: 0, or -1 unless every part holds; h->descriptor then
+ * points into buf.
+ */
+#define	SDP_SAVED_FIXED		22
+#define	SDP_SAVED_MAX		(SDP_SAVED_FIXED + 4096 + 4)
+
+size_t	sdp_hid_save(const struct sdp_hid *h, uint8_t *buf, size_t size);
+int	sdp_hid_restore(const uint8_t *buf, size_t len, struct sdp_hid *h);
+
 #endif /* !_SDP_H_ */

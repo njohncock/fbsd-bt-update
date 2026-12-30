@@ -758,15 +758,16 @@ device_store_save(int dirfd, const struct device_store_device *d)
 }
 
 /*
- * The cache goes first: a stop in between leaves a device without its
- * cache, which may be deleted at any time (store.md, section 1), never a
- * cache without its device.
+ * The cache and the SDP record go first: a stop in between leaves a
+ * device without them, which may be deleted at any time (store.md,
+ * section 1), never them without their device.
  */
 int
 device_store_forget(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE])
 {
 	static const char *const suffixes[] = {
-		".cache.tmp", ".cache", ".device.tmp", ".device"
+		".cache.tmp", ".cache", ".sdp.tmp", ".sdp", ".device.tmp",
+		".device"
 	};
 	char name[DEVICE_STORE_NAME_SIZE];
 	size_t i;
@@ -779,32 +780,69 @@ device_store_forget(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE])
 	return (fsync(dirfd));
 }
 
-/* --- The GATT cache (store.md section 5, task F4b) --- */
+/*
+ * --- The GATT cache (store.md section 5, task F4b) and the SDP record
+ * (section 5, task G7b): bytes from an engine, saved and read alike ---
+ */
+
+static int
+blob_save(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE],
+    const char *suffix, const char *tmp_suffix, const uint8_t *blob,
+    size_t len, size_t max)
+{
+	char tmp[DEVICE_STORE_NAME_SIZE], name[DEVICE_STORE_NAME_SIZE];
+
+	if (len == 0 || len > max) {
+		errno = EINVAL;
+		return (-1);
+	}
+	device_store_file(id, tmp_suffix, tmp);
+	device_store_file(id, suffix, name);
+	return (save_text(dirfd, tmp, name, (const char *)blob, (int)len));
+}
+
+static int
+blob_delete(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE],
+    const char *suffix)
+{
+	char name[DEVICE_STORE_NAME_SIZE];
+
+	device_store_file(id, suffix, name);
+	if (unlinkat(dirfd, name, 0) != 0)
+		return (errno == ENOENT ? 0 : -1);
+	return (0);
+}
 
 int
 device_store_cache_save(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE],
     const uint8_t *cache, size_t len)
 {
-	char tmp[DEVICE_STORE_NAME_SIZE], name[DEVICE_STORE_NAME_SIZE];
 
-	if (len == 0 || len > DEVICE_STORE_CACHE_MAX) {
-		errno = EINVAL;
-		return (-1);
-	}
-	device_store_file(id, ".cache.tmp", tmp);
-	device_store_file(id, ".cache", name);
-	return (save_text(dirfd, tmp, name, (const char *)cache, (int)len));
+	return (blob_save(dirfd, id, ".cache", ".cache.tmp", cache, len,
+	    DEVICE_STORE_CACHE_MAX));
 }
 
 int
 device_store_cache_delete(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE])
 {
-	char name[DEVICE_STORE_NAME_SIZE];
 
-	device_store_file(id, ".cache", name);
-	if (unlinkat(dirfd, name, 0) != 0)
-		return (errno == ENOENT ? 0 : -1);
-	return (0);
+	return (blob_delete(dirfd, id, ".cache"));
+}
+
+int
+device_store_sdp_save(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE],
+    const uint8_t *sdp, size_t len)
+{
+
+	return (blob_save(dirfd, id, ".sdp", ".sdp.tmp", sdp, len,
+	    DEVICE_STORE_SDP_MAX));
+}
+
+int
+device_store_sdp_delete(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE])
+{
+
+	return (blob_delete(dirfd, id, ".sdp"));
 }
 
 /* --- Reading a directory --- */
@@ -968,13 +1006,14 @@ device_store_load(int dirfd, uid_t uid, device_store_found_cb *found,
 	rewinddir(dir);
 	while ((e = readdir(dir)) != NULL) {
 		if (our_name(e->d_name, ".device.tmp", id) ||
-		    our_name(e->d_name, ".cache.tmp", id)) {
+		    our_name(e->d_name, ".cache.tmp", id) ||
+		    our_name(e->d_name, ".sdp.tmp", id)) {
 			/* Never finished (section 3), so never confirmed */
 			if (unlinkat(dirfd, e->d_name, 0) == 0)
 				LOG(e->d_name, "unfinished, deleted");
 			continue;
 		}
-		/* Other names, the cache and .damaged among them, stay. */
+		/* Other names, the cache, .sdp and .damaged among them, stay. */
 		if (!our_name(e->d_name, ".device", id))
 			continue;
 		if (nnames == cap) {
@@ -1186,17 +1225,17 @@ cache_log(void *arg, const char *file, const char *what)
 		c->log(c->arg, file, what);
 }
 
-ssize_t
-device_store_cache_load(int dirfd, uid_t uid,
-    const uint8_t id[DEVICE_STORE_ID_SIZE], uint8_t *buf, size_t size,
-    device_store_log_cb *log, void *arg)
+static ssize_t
+blob_load(int dirfd, uid_t uid, const uint8_t id[DEVICE_STORE_ID_SIZE],
+    const char *suffix, uint8_t *buf, size_t size, device_store_log_cb *log,
+    void *arg)
 {
 	struct cache_log c = { log, arg, 0 };
 	char name[DEVICE_STORE_NAME_SIZE];
 	struct stat st;
 	ssize_t n;
 
-	device_store_file(id, ".cache", name);
+	device_store_file(id, suffix, name);
 	if ((n = read_ours(dirfd, uid, name, (char *)buf, size, &st,
 	    cache_log, &c)) < 0) {
 		errno = c.logged ? EPERM : ENOENT;
@@ -1210,4 +1249,22 @@ device_store_cache_load(int dirfd, uid_t uid,
 		return (-1);
 	}
 	return (n);
+}
+
+ssize_t
+device_store_cache_load(int dirfd, uid_t uid,
+    const uint8_t id[DEVICE_STORE_ID_SIZE], uint8_t *buf, size_t size,
+    device_store_log_cb *log, void *arg)
+{
+
+	return (blob_load(dirfd, uid, id, ".cache", buf, size, log, arg));
+}
+
+ssize_t
+device_store_sdp_load(int dirfd, uid_t uid,
+    const uint8_t id[DEVICE_STORE_ID_SIZE], uint8_t *buf, size_t size,
+    device_store_log_cb *log, void *arg)
+{
+
+	return (blob_load(dirfd, uid, id, ".sdp", buf, size, log, arg));
 }

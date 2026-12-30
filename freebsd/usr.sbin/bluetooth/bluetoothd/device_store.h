@@ -150,8 +150,9 @@ int	device_store_valid(const struct device_store_device *d,
 
 /*
  * Files in an adapter's directory, given as a descriptor opened at start
- * (store.md, section 3): "<id>.device", "<id>.cache" and, while a device
- * is being saved, "<id>.device.tmp", the ID as 32 lower-case hex digits.
+ * (store.md, section 3): "<id>.device", "<id>.cache", "<id>.sdp" and,
+ * while one is being saved, the same with ".tmp" after it, the ID as 32
+ * lower-case hex digits.
  */
 #define	DEVICE_STORE_NAME_SIZE	(2 * DEVICE_STORE_ID_SIZE + 12)	/* .tmp */
 
@@ -183,6 +184,20 @@ int	device_store_cache_save(int dirfd,
 int	device_store_cache_delete(int dirfd,
 	    const uint8_t id[DEVICE_STORE_ID_SIZE]);
 
+/*
+ * A Classic device's SDP record, "<id>.sdp" (store.md section 5, task
+ * G7b, D456): bytes from the Classic engine, saved, deleted and read as
+ * the cache is, with its own limit.  Its own file, so that a device with
+ * both transports keeps both engines' layouts.
+ */
+#define	DEVICE_STORE_SDP_MAX	8192
+
+int	device_store_sdp_save(int dirfd,
+	    const uint8_t id[DEVICE_STORE_ID_SIZE], const uint8_t *sdp,
+	    size_t len);
+int	device_store_sdp_delete(int dirfd,
+	    const uint8_t id[DEVICE_STORE_ID_SIZE]);
+
 /* Delete a device's files; 0 if none are left, or -1 with errno. */
 int	device_store_forget(int dirfd, const uint8_t id[DEVICE_STORE_ID_SIZE]);
 
@@ -201,6 +216,9 @@ typedef void	device_store_log_cb(void *arg, const char *file,
 int	device_store_load(int dirfd, uid_t uid, device_store_found_cb *found,
 	    device_store_log_cb *log, void *arg);
 ssize_t	device_store_cache_load(int dirfd, uid_t uid,
+	    const uint8_t id[DEVICE_STORE_ID_SIZE], uint8_t *buf, size_t size,
+	    device_store_log_cb *log, void *arg);
+ssize_t	device_store_sdp_load(int dirfd, uid_t uid,
 	    const uint8_t id[DEVICE_STORE_ID_SIZE], uint8_t *buf, size_t size,
 	    device_store_log_cb *log, void *arg);
 

@@ -30,8 +30,9 @@
  * as read in K457, and to HIDP (K450) and DI for the records read.
  */
 
-#include <sys/types.h>
+#include <sys/param.h>
 #include <sys/endian.h>
+#include <sys/fnv_hash.h>	/* public domain, Peter Wemm */
 
 #include <errno.h>
 #include <stdlib.h>
@@ -717,3 +718,105 @@ sdp_read_pnp(const uint8_t *lists, size_t len, struct sdp_pnp *p)
 		return (error);
 	return (w.found ? 0 : ENOENT);
 }
+
+/* --- The saved record, "<id>.sdp" --- */
+
+#define	SAVED_MAGIC	"BTSD"
+#define	SAVED_VERSION	1
+
+static bool
+usable(const struct sdp_hid *h)
+{
+
+	return (h->control_psm == 0x0011 && h->interrupt_psm == 0x0013 &&
+	    h->descriptor != NULL && h->descriptor_len >= 1 &&
+	    h->descriptor_len <= 4096);
+}
+
+static bool
+tristate(int8_t v)
+{
+
+	return (v == -1 || v == 0 || v == 1);
+}
+
+size_t
+sdp_hid_save(const struct sdp_hid *h, uint8_t *buf, size_t size)
+{
+	const int8_t flags[5] = { h->virtual_cable, h->reconnect_initiate,
+	    h->battery_power, h->normally_connectable, h->boot_device };
+	uint8_t *p;
+	size_t len, i;
+
+	if (!usable(h))
+		return (0);
+	len = SDP_SAVED_FIXED + h->descriptor_len + 4;
+	if (len > size)
+		return (0);
+	for (i = 0; i < nitems(flags); i++)
+		if (!tristate(flags[i]))
+			return (0);
+	p = buf;
+	memcpy(p, SAVED_MAGIC, 4);
+	p += 4;
+	*p++ = SAVED_VERSION;
+	le16enc(p, h->control_psm);
+	le16enc(p + 2, h->interrupt_psm);
+	le16enc(p + 4, h->parser_version);
+	p += 6;
+	*p++ = h->subclass;
+	*p++ = h->country;
+	for (i = 0; i < nitems(flags); i++)
+		*p++ = (uint8_t)flags[i];
+	le16enc(p, h->supervision_timeout);
+	le16enc(p + 2, (uint16_t)h->descriptor_len);
+	p += 4;
+	memcpy(p, h->descriptor, h->descriptor_len);
+	p += h->descriptor_len;
+	le32enc(p, fnv_32_buf(buf, (size_t)(p - buf), FNV1_32_INIT));
+	return (len);
+}
+
+int
+sdp_hid_restore(const uint8_t *buf, size_t len, struct sdp_hid *h)
+{
+	struct sdp_hid r;
+	int8_t *flags[5];
+	const uint8_t *p;
+	size_t i, dlen;
+
+	if (len < SDP_SAVED_FIXED + 1 + 4 || len > SDP_SAVED_MAX ||
+	    le32dec(buf + len - 4) != fnv_32_buf(buf, len - 4, FNV1_32_INIT) ||
+	    memcmp(buf, SAVED_MAGIC, 4) != 0 || buf[4] != SAVED_VERSION)
+		return (-1);
+	memset(&r, 0, sizeof(r));
+	flags[0] = &r.virtual_cable;
+	flags[1] = &r.reconnect_initiate;
+	flags[2] = &r.battery_power;
+	flags[3] = &r.normally_connectable;
+	flags[4] = &r.boot_device;
+	p = buf + 5;
+	r.control_psm = le16dec(p);
+	r.interrupt_psm = le16dec(p + 2);
+	r.parser_version = le16dec(p + 4);
+	p += 6;
+	r.subclass = *p++;
+	r.country = *p++;
+	for (i = 0; i < nitems(flags); i++) {
+		*flags[i] = (int8_t)*p++;
+		if (!tristate(*flags[i]))
+			return (-1);
+	}
+	r.supervision_timeout = le16dec(p);
+	dlen = le16dec(p + 2);
+	p += 4;
+	if (SDP_SAVED_FIXED + dlen + 4 != len)
+		return (-1);
+	r.descriptor = p;
+	r.descriptor_len = dlen;
+	if (!usable(&r))
+		return (-1);
+	*h = r;
+	return (0);
+}
+
