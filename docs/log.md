@@ -6833,3 +6833,4 @@ for, and are proposals until the owner or a test changes them.
 | D405 | F11 part 1 as rewritten (D404) agreed by the owner (2026-12-30) | Phase 2b | D404 |
 | D406 | The programs' `share/mk` is found or fetched by `get-source.sh` too, the smallest way first (git 16 MiB, else the package `FreeBSD-src`, 127 MiB, keeping only `share/mk`); from packages, the same release at any patch level is accepted. Agreed by the owner (2026-12-30) | Phase 2b | D404, K409 |
 | D407 | Task F12 (patch files for patching by hand: `tools/make-patches.sh`, a patch against S1 and one against the running release, and "Patching by hand" in README.md) as written in docs/tasks.md. Proposed, to be agreed by the owner | Phase 2b | K411 |
+| D412 | F12 as written in docs/tasks.md (D407) agreed by the owner (2026-12-30), to follow F11 | Phase 2b | D407 |
