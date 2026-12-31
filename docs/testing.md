@@ -148,3 +148,33 @@ addresses left out.
 
 - Answered: `dumpon -l` names `nda0p3`, a swap partition (K63).
 - Whether a second computer can reach the laptop over SSH.
+
+## 10. Fuzzing
+
+Fuzzing needs no kernel, radio or root, so none of the rules above apply
+to it. `tools/fuzz.sh` builds and runs libFuzzer targets for the code
+that reads outside input (track H in docs/tasks.md), as an ordinary user,
+with everything under `obj/fuzz`:
+
+```sh
+tools/fuzz.sh build                      # every target, and its seeds
+tools/fuzz.sh seeds fuzz_sdp_answer      # once over the seeds alone
+tools/fuzz.sh run fuzz_sdp_answer 300    # for 300 seconds
+```
+
+The targets are in `freebsd/usr.sbin/bluetooth/bluetoothd/tests/fuzz`,
+built with base's clang under ASan and UBSan, warnings as errors. A
+target `abort()`s where `sdp.c` breaks a promise of its own (a usable
+record that does not save, a saved record that does not come back the
+same), so that counts as a finding too. A run keeps its growing corpus
+in `obj/fuzz/corpus/TARGET` for the next run, and a crash in
+`obj/fuzz/crashes/TARGET`. A finding is cut down
+(`obj/fuzz/TARGET -minimize_crash=1 FILE`), fixed, and repeated as a unit
+test with the input's bytes; docs/log.md records its size and what it
+broke, not the file. How long a run lasts is chosen with the owner just
+before it.
+
+| Target | Input | Reads |
+| --- | --- | --- |
+| `fuzz_sdp_answer` | one octet of mode, then SDP responses, each a 2-octet length and its bytes, to a HID query as the Classic engine makes it | `sdp_query_input()`, `sdp_read_hid()`, `sdp_read_pnp()`, a save and restore |
+| `fuzz_sdp_saved` | a saved `<id>.sdp` file | `sdp_hid_restore()`, then `sdp_hid_save()` |

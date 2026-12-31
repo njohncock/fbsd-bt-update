@@ -1,0 +1,300 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 fbsd-bt-update contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+/*
+ * Makes the starting inputs of the sdp.c fuzz targets (task H2a, D507)
+ * from the DualSense's HID record as sdp_test builds it (ds_desc.h):
+ *	mkseeds ANSWER_DIR SAVED_DIR
+ * ANSWER_DIR gets the answer in one response, in continuations, with a
+ * PnP record after it, and an SDP_ErrorResponse; SAVED_DIR its saved
+ * form.  No address or key is in any of them.
+ */
+
+#include <sys/param.h>
+#include <sys/endian.h>
+
+#include <err.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "sdp.h"
+
+#include "../ds_desc.h"
+
+struct buf {
+	uint8_t	b[16384];
+	size_t	n;
+};
+
+static void
+put(struct buf *b, const void *p, size_t n)
+{
+
+	if (b->n + n > sizeof(b->b))
+		errx(1, "a seed too big");
+	memcpy(b->b + b->n, p, n);
+	b->n += n;
+}
+
+static void
+put8(struct buf *b, uint8_t v)
+{
+
+	put(b, &v, 1);
+}
+
+static void
+put16(struct buf *b, uint16_t v)
+{
+	uint8_t x[2];
+
+	be16enc(x, v);
+	put(b, x, 2);
+}
+
+static void
+u8(struct buf *b, uint8_t v)
+{
+
+	put8(b, SDP_DE_UINT << 3 | 0);
+	put8(b, v);
+}
+
+static void
+u16(struct buf *b, uint16_t v)
+{
+
+	put8(b, SDP_DE_UINT << 3 | 1);
+	put16(b, v);
+}
+
+static void
+uuid(struct buf *b, uint16_t v)
+{
+
+	put8(b, SDP_DE_UUID << 3 | 1);
+	put16(b, v);
+}
+
+static void
+boolean(struct buf *b, bool v)
+{
+
+	put8(b, SDP_DE_BOOL << 3);
+	put8(b, v ? 1 : 0);
+}
+
+/* A sequence or text header with a 16-bit length, filled in by close_. */
+static size_t
+open_(struct buf *b, uint8_t type)
+{
+
+	put8(b, type << 3 | 6);
+	put16(b, 0);
+	return (b->n);
+}
+
+static void
+close_(struct buf *b, size_t at)
+{
+
+	be16enc(b->b + at - 2, (uint16_t)(b->n - at));
+}
+
+/* ((L2CAP, psm), (HIDP)) */
+static void
+stack(struct buf *b, uint16_t psm)
+{
+	size_t s, d;
+
+	s = open_(b, SDP_DE_SEQ);
+	d = open_(b, SDP_DE_SEQ);
+	uuid(b, SDP_UUID_L2CAP);
+	u16(b, psm);
+	close_(b, d);
+	d = open_(b, SDP_DE_SEQ);
+	uuid(b, SDP_UUID_HIDP);
+	close_(b, d);
+	close_(b, s);
+}
+
+static void
+hid_record(struct buf *b)
+{
+	size_t r, l, d, x;
+
+	r = open_(b, SDP_DE_SEQ);
+	u16(b, SDP_ATTR_PROTOCOLS);
+	stack(b, 0x0011);
+	u16(b, SDP_ATTR_MORE_PROTOCOLS);
+	l = open_(b, SDP_DE_SEQ);
+	stack(b, 0x0013);
+	close_(b, l);
+	u16(b, SDP_ATTR_HID_PARSER_VERSION);
+	u16(b, 0x0111);
+	u16(b, SDP_ATTR_HID_SUBCLASS);
+	u8(b, 0x08);
+	u16(b, SDP_ATTR_HID_COUNTRY);
+	u8(b, 0x00);
+	u16(b, SDP_ATTR_HID_VIRTUAL_CABLE);
+	boolean(b, true);
+	u16(b, SDP_ATTR_HID_RECONNECT);
+	boolean(b, true);
+	u16(b, SDP_ATTR_HID_DESCRIPTORS);
+	l = open_(b, SDP_DE_SEQ);
+	d = open_(b, SDP_DE_SEQ);
+	u8(b, 0x22);
+	x = open_(b, SDP_DE_TEXT);
+	put(b, ds_desc, sizeof(ds_desc));
+	close_(b, x);
+	close_(b, d);
+	close_(b, l);
+	u16(b, SDP_ATTR_HID_BATTERY);
+	boolean(b, true);
+	u16(b, SDP_ATTR_HID_SUPERVISION);
+	u16(b, 0x0c80);
+	u16(b, SDP_ATTR_HID_CONNECTABLE);
+	boolean(b, false);
+	u16(b, SDP_ATTR_HID_BOOT);
+	boolean(b, false);
+	close_(b, r);
+}
+
+/* A PnP Information record (DI 5), made up: vendor 0x1234 of the SIG. */
+static void
+pnp_record(struct buf *b)
+{
+	size_t r;
+
+	r = open_(b, SDP_DE_SEQ);
+	u16(b, SDP_ATTR_PNP_VENDOR);
+	u16(b, 0x1234);
+	u16(b, SDP_ATTR_PNP_PRODUCT);
+	u16(b, 0x5678);
+	u16(b, SDP_ATTR_PNP_VERSION);
+	u16(b, 0x0100);
+	u16(b, SDP_ATTR_PNP_PRIMARY);
+	boolean(b, true);
+	u16(b, SDP_ATTR_PNP_SOURCE);
+	u16(b, 0x0001);
+	close_(b, r);
+}
+
+/* One response PDU, its length first, as fuzz_sdp_answer reads it. */
+static void
+response(struct buf *out, const uint8_t *lists, size_t count, uint8_t cont)
+{
+	size_t plen;
+
+	plen = 2 + count + 1 + (cont != 0 ? 1 : 0);
+	put16(out, (uint16_t)(5 + plen));
+	put8(out, SDP_SERVICE_SEARCH_ATTR_RSP);
+	put16(out, 0);		/* TransactionID, set by the target */
+	put16(out, (uint16_t)plen);
+	put16(out, (uint16_t)count);
+	put(out, lists, count);
+	if (cont != 0) {
+		put8(out, 1);
+		put8(out, cont);
+	} else
+		put8(out, 0);
+}
+
+static void
+save(const char *dir, const char *name, const struct buf *b)
+{
+	char path[1024];
+	FILE *f;
+
+	if ((size_t)snprintf(path, sizeof(path), "%s/%s", dir, name) >=
+	    sizeof(path))
+		errx(1, "%s: path too long", name);
+	if ((f = fopen(path, "w")) == NULL)
+		err(1, "%s", path);
+	if (fwrite(b->b, 1, b->n, f) != b->n || fclose(f) != 0)
+		err(1, "%s", path);
+}
+
+int
+main(int argc, char **argv)
+{
+	static struct buf lists, out;
+	struct sdp_hid h;
+	size_t all, at, n;
+	uint8_t i;
+
+	if (argc != 3)
+		errx(2, "usage: mkseeds ANSWER_DIR SAVED_DIR");
+
+	lists.n = 0;
+	all = open_(&lists, SDP_DE_SEQ);
+	hid_record(&lists);
+	close_(&lists, all);
+
+	out.n = 0;
+	put8(&out, 1);
+	response(&out, lists.b, lists.n, 0);
+	save(argv[1], "one", &out);
+
+	out.n = 0;
+	put8(&out, 1);
+	for (at = 0, i = 1; at < lists.n; at += n, i++) {
+		n = MIN(lists.n - at, 200);
+		response(&out, lists.b + at, n, at + n < lists.n ? i : 0);
+	}
+	save(argv[1], "continued", &out);
+
+	if (sdp_read_hid(lists.b, lists.n, &h) != 0)
+		errx(1, "the HID record is not read");
+	out.n = sdp_hid_save(&h, out.b, sizeof(out.b));
+	if (out.n == 0)
+		errx(1, "the HID record is not saved");
+	save(argv[2], "saved", &out);
+
+	lists.n = 0;
+	all = open_(&lists, SDP_DE_SEQ);
+	hid_record(&lists);
+	pnp_record(&lists);
+	close_(&lists, all);
+	out.n = 0;
+	put8(&out, 1);
+	response(&out, lists.b, lists.n, 0);
+	save(argv[1], "with_pnp", &out);
+
+	out.n = 0;
+	put8(&out, 1);
+	put16(&out, 7);
+	put8(&out, SDP_ERROR_RSP);
+	put16(&out, 0);
+	put16(&out, 2);
+	put16(&out, 0x0003);	/* Invalid request syntax, 4.4.1 */
+	save(argv[1], "error", &out);
+	return (0);
+}

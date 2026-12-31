@@ -2416,3 +2416,12 @@ subsequent connection", existing connections unaffected; a controller
 without it answers Unsupported Feature or Parameter Value (0x11). Listed
 as a Core 5.3 feature, with Encryption Change [v2], in Vol 1's feature
 table.
+
+#### K509. libFuzzer, and an SDP error code (2026-12-31, Read)
+For task H2a. libFuzzer is part of base's LLVM (clang's
+`-fsanitize=fuzzer`, in `/usr/lib/clang`), under Apache 2.0 with the
+LLVM exception, as the rest of base's clang; it is linked only into the
+fuzz targets in `obj/fuzz`, which are never installed or distributed,
+and no code of it is copied. Core v7.0 Vol 3 Part B 4.4.1, the
+SDP_ErrorResponse's ErrorCode: 0x0003, Invalid request syntax, used in
+one seed of `tests/fuzz/mkseeds.c`.

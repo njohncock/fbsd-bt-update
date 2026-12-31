@@ -8025,6 +8025,33 @@ it arrive; then it falls back to git the same way. Seen while checking:
 `/boot/kernel/ng_ubt.ko` changed since the package installed it, which
 CLAUDE.md's "stock again" (K174) does not expect; not looked into.
 
+#### K508. H2a written: two fuzz targets for `sdp.c`, and `tools/fuzz.sh` (2026-12-31, Built and run)
+Agreed in D507. In `freebsd/usr.sbin/bluetooth/bluetoothd/tests/fuzz`:
+`fuzz_sdp_answer.c` (a HID query as `classic_conn.c` makes it, 672
+octets of `imtu`, its input as responses, the first octet choosing
+whether each TransactionID is set to the one last sent; a finished
+answer goes through `sdp_read_hid()` and `sdp_read_pnp()`, and a usable
+record through a save and restore that must give it back the same; a
+query not finished by the input must end on its timeout, under the test
+clock), `fuzz_sdp_saved.c` (a saved `<id>.sdp`: when restored, saving
+it must give back the same bytes) and `mkseeds.c` (the starting inputs,
+from the DualSense's record as `sdp_test` builds it with `ds_desc.h`:
+the answer in one response, in three continuations of 200 octets, with
+a made-up PnP record after it, and an SDP_ErrorResponse with 0x0003,
+Invalid request syntax (K509); its saved form, 346 octets). No address
+or key in any. `tools/fuzz.sh`: `build`, `run TARGET SECONDS`,
+`seeds TARGET`, `-n`; base clang, `-fsanitize=fuzzer` with ASan and
+UBSan, `-O1 -g`, the warnings `bsd.sys.mk` gives for WARNS=6 with
+`-Werror`, everything in `obj/fuzz`. docs/testing.md section 10
+describes it. Built without warnings. The seeds checked with a scratch
+copy of each target that printed what it reached: "one" and "continued"
+read a HID record (a 320-octet descriptor) and saved and restored it;
+"with_pnp" also read the PnP record; "error" ended with EIO; the saved
+seed restored. A 20 s trial of each, no report: 3,697,142 inputs on
+`fuzz_sdp_answer`, 8,846,033 on `fuzz_sdp_saved`. The test suite
+unchanged, 409 of 410 (the one skipped needs root); the layout test 4
+of 4. The runs of the length the owner chooses are still to come.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -8303,3 +8330,4 @@ for, and are proposals until the owner or a test changes them.
 | D504 | Task H2a drafted in docs/tasks.md at the owner's request (2026-12-31): two libFuzzer targets for `sdp.c` (an SDP answer fed as PDUs, and a saved `<id>.sdp`), seeds made at build time from the DualSense's record, `tools/fuzz.sh` to build and run them in `obj/fuzz/` | docs/tasks.md (H2a) | D500, D503 |
 | D505 | Two faults in `tools/source.sh` with snapshot and self-built kernels (K505) fixed as a small fix (D179), agreed by the owner in the session (2026-12-31): the branch read from the word ending in `-n<count>-<commit>`, and the kernel file checked against the first line of `kern.version`. The third fault, `pkg`'s `2$` checksums, left for the owner to decide; see D506 | tools/source.sh | D179, K505 |
 | D506 | K505's third fault met by a small fix (D179), agreed by the owner in the session (2026-12-31): the package route refused, with the reason, when pkg's checksum for the kernel is not `1$`, and git used. Checking pkg 2.10's `2$` sums left as a task to plan | tools/source.sh | D179, D505, K506 |
+| D507 | Task H2a agreed by the owner (2026-12-31), as drafted in D504 | docs/tasks.md (H2a) | D504 |
