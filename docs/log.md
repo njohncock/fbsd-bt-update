@@ -8111,6 +8111,43 @@ folder made from `/boot/kernel` (169 MiB), five modules, the
 `_bluetooth` user and the `bluetooth` group (27, 28), the programs, rc.d
 script, manual pages and log settings. The real install follows.
 
+#### K514. 16-CURRENT in a virtual machine: installs and removes cleanly; the modules do not load, `INVARIANTS` (2026-12-31, Tested in a virtual machine)
+In the virtual machine of K505, at e3d4469, with passwordless doas:
+
+- `tools/build.sh`, then `doas tools/install-bth.sh`: exit 0. It made
+  `/boot/kernel.btupdate` from `/boot/kernel`, installed the five modules,
+  the user `_bluetooth` (27) and the groups `_bluetooth` (27) and
+  `bluetooth` (28), the programs, `rc.d/bth`, the manual pages and the log
+  settings.
+- `sysrc hcsecd_enable=NO bthidd_enable=NO bth_enable=YES`,
+  `nextboot -k kernel.btupdate`, a restart: `kern.bootfile` was
+  `/boot/kernel.btupdate/kernel`, but `bth` did not start ("failed precmd
+  routine for bth"). By hand, `service bth start` gave "ng_hci is the
+  base system's ng_hci, not this project's", which is wrong: `dmesg`
+  showed "KLD ng_hci.ko: depends on netgraph - not available or version
+  mismatch". This project's `ng_hci.ko` did not load at all, so the
+  sysctl the script looks for was missing.
+- The cause, Read: 16-CURRENT's `GENERIC` has `options INVARIANTS` and
+  `WITNESS` (`kern.conftxt`), and `NG_ABI_VERSION` adds 0x20000 under
+  `INVARIANTS` (`sys/netgraph/netgraph.h:71-85` at 9c8d81a3524f), so the
+  kernel's `netgraph.ko` is 0x2000c. The modules are built from
+  `sys/modules` without the kernel's options (an empty `opt_global.h`),
+  so they ask for 12. 15.1-RELEASE's `GENERIC` has no `INVARIANTS`, which
+  is why it was not seen. Not checked: whether anything else in these
+  modules differs under `INVARIANTS` or `WITNESS`; building them with the
+  running kernel's options would be the way, a task to plan.
+- `bth_enable=NO`, a restart into `/boot/kernel/kernel`, then
+  `doas tools/remove-bth.sh -k -U`: exit 0. The kernel folder, programs,
+  `rc.d/bth`, manual pages, log settings, `bth_enable`, the user and both
+  groups were gone; `/var/log/bluetoothd.log` (empty) kept, as the script
+  says. The two `rc.conf` lines added for the start were then taken out
+  by hand, leaving `rc.conf` as before.
+
+So on 16-CURRENT the scripts install and remove cleanly, and the stack
+does not yet run: the modules need the kernel's `INVARIANTS`. Also
+seen: `bth`'s message for a module that did not load names the wrong
+cause; it could say that `ng_hci` did not load.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -8390,5 +8427,5 @@ for, and are proposals until the owner or a test changes them.
 | D505 | Two faults in `tools/source.sh` with snapshot and self-built kernels (K505) fixed as a small fix (D179), agreed by the owner in the session (2026-12-31): the branch read from the word ending in `-n<count>-<commit>`, and the kernel file checked against the first line of `kern.version`. The third fault, `pkg`'s `2$` checksums, left for the owner to decide; see D506 | tools/source.sh | D179, K505 |
 | D506 | K505's third fault met by a small fix (D179), agreed by the owner in the session (2026-12-31): the package route refused, with the reason, when pkg's checksum for the kernel is not `1$`, and git used. Checking pkg 2.10's `2$` sums left as a task to plan | tools/source.sh | D179, D505, K506 |
 | D507 | Task H2a agreed by the owner (2026-12-31), as drafted in D504 | docs/tasks.md (H2a) | D504 |
-| D513 | K513's fault met by a small fix (D179), agreed by the owner in the session (2026-12-31): the kernel the modules are for recorded as the first line of `kern.version`, as the kernel file holds it, not `uname -v`; the tests' stand-in kernels made the same way; `SRCETC` for `install-test.sh` | tools/source.sh, tools/build-modules.sh | D179, D505, K513 |
 | D512 | Task H2a done, by the owner (2026-12-31): K508 to K511. Two fuzz targets for `sdp.c` and `tools/fuzz.sh`; 3 minutes each, no finding; `fuzz_sdp_saved` made to get past its checksum (K511). Next: H2b, the HID Report Map, to be planned in full | docs/tasks.md (H2a) | D507, K508, K510, K511 |
+| D513 | K513's fault met by a small fix (D179), agreed by the owner in the session (2026-12-31): the kernel the modules are for recorded as the first line of `kern.version`, as the kernel file holds it, not `uname -v`; the tests' stand-in kernels made the same way; `SRCETC` for `install-test.sh` | tools/source.sh, tools/build-modules.sh | D179, D505, K513 |
