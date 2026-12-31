@@ -8052,6 +8052,17 @@ seed restored. A 20 s trial of each, no report: 3,697,142 inputs on
 unchanged, 409 of 410 (the one skipped needs root); the layout test 4
 of 4. The runs of the length the owner chooses are still to come.
 
+#### K510. H2a's runs: 3 minutes each, no finding (2026-12-31, Built and run)
+The length chosen by the owner. `tools/fuzz.sh run TARGET 180`, each
+from the seeds and K508's trial corpus, as the owner's user.
+`fuzz_sdp_answer`: 29,707,534 inputs in 181 s, no report, no crash
+file; 245 coverage points and 849 features, a corpus of 261 inputs
+(117 KB); at most 357 MB. `fuzz_sdp_saved`: 76,437,979 inputs, no
+report; only 29 points and 43 features, 15 inputs: the FNV-1 check at
+the end of a saved file turns away almost every changed input before
+any field is read, so this target has tried that check far more than
+what follows it.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
