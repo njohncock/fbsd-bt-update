@@ -31,7 +31,7 @@
  *	mkseeds ANSWER_DIR SAVED_DIR
  * ANSWER_DIR gets the answer in one response, in continuations, with a
  * PnP record after it, and an SDP_ErrorResponse; SAVED_DIR its saved
- * form.  No address or key is in any of them.
+ * form, after a mode octet of 1.  No address or key is in any of them.
  */
 
 #include <sys/param.h>
@@ -273,9 +273,10 @@ main(int argc, char **argv)
 
 	if (sdp_read_hid(lists.b, lists.n, &h) != 0)
 		errx(1, "the HID record is not read");
-	out.n = sdp_hid_save(&h, out.b, sizeof(out.b));
-	if (out.n == 0)
+	out.b[0] = 1;		/* mode: the FNV-1 made right */
+	if ((n = sdp_hid_save(&h, out.b + 1, sizeof(out.b) - 1)) == 0)
 		errx(1, "the HID record is not saved");
+	out.n = 1 + n;
 	save(argv[2], "saved", &out);
 
 	lists.n = 0;

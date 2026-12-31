@@ -27,10 +27,17 @@
 
 /*
  * A libFuzzer target for sdp.c's saved HID record, "<id>.sdp" (task
- * H2a, D507): the input as the file.  When sdp_hid_restore() takes it,
+ * H2a, D507).  Input: one octet of mode, then the file.  Mode bit 0
+ * set: the FNV-1 at the file's end is made right first, so the input gets
+ * past that check to the fields (K510); clear: left as given, so the
+ * check itself is tried.  When sdp_hid_restore() takes the file,
  * sdp_hid_save() of the result must give back the same bytes (abort()
  * otherwise: a finding).
  */
+
+#include <sys/param.h>
+#include <sys/endian.h>
+#include <sys/fnv_hash.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -44,14 +51,21 @@ int	LLVMFuzzerTestOneInput(const uint8_t *, size_t);
 int
 LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
-	static uint8_t again[SDP_SAVED_MAX];
+	static uint8_t file[SDP_SAVED_MAX + 1], again[SDP_SAVED_MAX];
 	struct sdp_hid h;
 	size_t n;
 
-	if (sdp_hid_restore(data, size, &h) != 0)
+	if (size < 1 || size - 1 > sizeof(file))
 		return (0);
-	n = sdp_hid_save(&h, again, sizeof(again));
-	if (n != size || memcmp(again, data, size) != 0)
+	/* A copy: restore keeps pointers into it, and it may be changed. */
+	n = size - 1;
+	memcpy(file, data + 1, n);
+	if ((data[0] & 1) != 0 && n >= 4)
+		le32enc(file + n - 4, fnv_32_buf(file, n - 4, FNV1_32_INIT));
+	if (sdp_hid_restore(file, n, &h) != 0)
+		return (0);
+	if (sdp_hid_save(&h, again, sizeof(again)) != n ||
+	    memcmp(again, file, n) != 0)
 		abort();
 	return (0);
 }

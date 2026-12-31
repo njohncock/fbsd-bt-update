@@ -177,4 +177,4 @@ before it.
 | Target | Input | Reads |
 | --- | --- | --- |
 | `fuzz_sdp_answer` | one octet of mode, then SDP responses, each a 2-octet length and its bytes, to a HID query as the Classic engine makes it | `sdp_query_input()`, `sdp_read_hid()`, `sdp_read_pnp()`, a save and restore |
-| `fuzz_sdp_saved` | a saved `<id>.sdp` file | `sdp_hid_restore()`, then `sdp_hid_save()` |
+| `fuzz_sdp_saved` | one octet of mode (bit 0: make the file's FNV-1 right first), then a saved `<id>.sdp` file | `sdp_hid_restore()`, then `sdp_hid_save()` |

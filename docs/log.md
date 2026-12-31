@@ -8063,6 +8063,21 @@ the end of a saved file turns away almost every changed input before
 any field is read, so this target has tried that check far more than
 what follows it.
 
+#### K511. `fuzz_sdp_saved` past its checksum: a mode octet, and 3 minutes more (2026-12-31, Built and run)
+For K510's finding, agreed by the owner in the session. The target's
+input now begins with a mode octet; with bit 0 set the target writes the
+right FNV-1 at the file's end before `sdp_hid_restore()`, as
+`fuzz_sdp_answer` sets the TransactionID; clear, the check is tried
+as given. `mkseeds` puts 1 before the saved seed; docs/testing.md's
+table says so. Built without warnings (`sys/fnv_hash.h` needs
+`sys/param.h` before it, the first build's only error). K510's corpus,
+in the old form, removed. `tools/fuzz.sh run fuzz_sdp_saved 180`:
+72,635,814 inputs, no report, no crash file; 40 coverage points and 79
+features (K510: 29 and 43), a corpus of 36 inputs. A scratch copy that
+printed what it reached, over that corpus: 12 of 37 files restored, with
+descriptors of 1 to 269 octets and the five flags 0, 1 and absent, and
+each saved back to the same bytes. `fuzz_sdp_answer` unchanged.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
