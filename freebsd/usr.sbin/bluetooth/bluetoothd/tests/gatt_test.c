@@ -43,6 +43,20 @@
 
 #include <atf-c.h>
 
+/*
+ * Under ASan, its allocation hooks count what is not freed.  Declared
+ * here, as clang's sanitizer/allocator_interface.h gives it, since that
+ * header does not pass -Wstrict-prototypes.
+ */
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define	COUNT_ALLOCS
+int	__sanitizer_install_malloc_and_free_hooks(
+	    void (*)(const volatile void *, size_t),
+	    void (*)(const volatile void *));
+#endif
+#endif
+
 #include "gatt.h"
 #include "simdev.h"
 
@@ -1306,6 +1320,60 @@ ATF_TC_BODY(gap_server_mtu, tc)
 	gatt_free(c);
 }
 
+#ifdef COUNT_ALLOCS
+static long live_allocs;
+
+static void
+count_malloc(const volatile void *p __unused, size_t n __unused)
+{
+
+	live_allocs++;
+}
+
+static void
+count_free(const volatile void *p __unused)
+{
+
+	live_allocs--;
+}
+#endif
+
+/*
+ * A CCC write still queued when the client is freed: its own record is
+ * freed too (K530).  Counted only under ASan, through its allocation
+ * hooks; elsewhere the free is only run.
+ */
+ATF_TC_WITHOUT_HEAD(free_pending_ccc);
+ATF_TC_BODY(free_pending_ccc, tc)
+{
+	struct gatt_client *c;
+	long before;
+
+	mouse_db();
+	reset_results();
+	S.silent = 1;		/* the write is never answered */
+#ifdef COUNT_ALLOCS
+	ATF_REQUIRE(__sanitizer_install_malloc_and_free_hooks(count_malloc,
+	    count_free) != 0);
+#endif
+	before = 0;
+#ifdef COUNT_ALLOCS
+	before = live_allocs;
+#endif
+	c = client(23);
+	ATF_REQUIRE(gatt_subscribe(c, h_report, h_cccd, GATT_CCC_NOTIFY,
+	    cb_value, NULL, on_done, NULL) != NULL);
+	simdev_run(c);
+	ATF_CHECK_EQ(1, S.requests);
+	gatt_free(c);
+#ifdef COUNT_ALLOCS
+	ATF_CHECK_EQ_MSG(before, live_allocs, "%ld allocations not freed",
+	    live_allocs - before);
+#else
+	(void)before;
+#endif
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 
@@ -1336,5 +1404,6 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, queue_limit);
 	ATF_TP_ADD_TC(tp, service_changed);
 
+	ATF_TP_ADD_TC(tp, free_pending_ccc);
 	return (atf_no_error());
 }

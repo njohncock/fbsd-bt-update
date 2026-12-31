@@ -8313,6 +8313,33 @@ after the correction. No change to `bluetoothd`; the suite 410 of 411.
 docs/testing.md's table has both. The runs of the owner's length are
 still to come.
 
+#### K530. H2c's 5-minute runs, and a leak in gatt.c they showed (2026-12-31, Fuzzed; tested in simulation)
+The owner chose 5 minutes each. `fuzz_gatt`: 14,910,983 inputs, 599
+coverage points, no report, memory steady near 680 MB.
+`fuzz_hogp_cache`: 27,883,401 inputs, 230 points, no report, but its
+memory rose the whole run, from 437 MB to 1,534 MB. LeakSanitizer does
+not run on FreeBSD, so nothing reported it. Counted with ASan's
+allocation hooks over its corpus: the mouse's own cache left ten
+32-octet blocks per run, other inputs 2 to 12, `fuzz_gatt`'s corpus
+none. The cause, read in `gatt.c`: a CCC write `ccc_update()` queues
+carries its own `struct ccc_write`, which only `ccc_written()` frees;
+`gatt_free()` releases queued transactions without calling back
+(`op_release()`), so a client freed with CCC writes still queued
+leaked one each. `bluetoothd` does this in `conn_free()` when an LE
+device drops before its subscriptions are written: 32 octets a CCC.
+Fixed in `op_release()`, which frees the record when the transaction
+is a CCC write. Test `gatt_test:free_pending_ccc`: a subscription to a
+device that never answers, then `gatt_free()`; under ASan it counts
+allocations through the same hooks and requires none left. Shown to
+fail on the old code ("1 allocations not freed") and pass on the new.
+Both GATT targets now count each input's allocations the same way and
+abort on any left; on the old code the mouse's cache seed stops there,
+on the new both seeds pass. Clang's `sanitizer/allocator_interface.h`
+fails `-Wstrict-prototypes`, so the one function is declared in each
+file as that header gives it. The suite 411 of 412, plain and under
+ASan and UBSan, no reports; `bluetoothd` 53b30a88f3b19e41, built, not
+installed. The 5-minute runs are to be repeated with the count in.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

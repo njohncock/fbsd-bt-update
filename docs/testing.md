@@ -189,3 +189,7 @@ such a map first.
 | `fuzz_gatt` | one octet of mode (bit 0: a PDU starting 0xFF gets the opcode of the response to the request outstanding), then PDUs, each a 2-octet length and its bytes, as an LE device's | `att.c`, `gatt.c` (client and GAP server), `hogp.c`'s setup |
 | `fuzz_hogp_cache` | one octet of mode (bit 0: make the FNV-1 right first), then a HOGP `.cache` file | `hogp_start_cached()` |
 | `fuzz_sdp_saved` | one octet of mode (bit 0: make the file's FNV-1 right first), then a saved `<id>.sdp` file | `sdp_hid_restore()`, then `sdp_hid_save()` |
+
+LeakSanitizer does not run on FreeBSD, so a leak goes unreported. `fuzz_gatt`
+and `fuzz_hogp_cache` count each input's allocations through ASan's hooks
+instead, and stop on any left (K530).

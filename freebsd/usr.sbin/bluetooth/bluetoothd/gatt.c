@@ -147,6 +147,7 @@ static const uint8_t base_uuid[16] = {	/* Part B 2.5.1, LSO first */
 static int	op_response(struct att_bearer *b, struct att_trans *t,
 		    int error, const uint8_t *p, size_t n);
 static void	serve(void *arg, const uint8_t *p, size_t n);
+static void	ccc_written(void *arg, int error);
 
 void
 gatt_uuid16(struct gatt_uuid *uuid, uint16_t v)
@@ -296,11 +297,19 @@ op_free(struct gatt_op *op)
 	free(op);
 }
 
+/*
+ * A transaction still queued when the client is freed: no callback is
+ * called (gatt_free() tells nobody), so a CCC write's own record, which
+ * only ccc_written() frees, is freed here (K530).
+ */
 static void
 op_release(struct att_trans *t)
 {
+	struct gatt_op *op = op_of(t);
 
-	op_free(op_of(t));
+	if (op->done == ccc_written)
+		free(op->cbarg);
+	op_free(op);
 }
 
 /* Must not be called from one of this client's callbacks. */

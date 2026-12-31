@@ -55,6 +55,59 @@
 
 int	LLVMFuzzerTestOneInput(const uint8_t *, size_t);
 
+/*
+ * LeakSanitizer does not run on FreeBSD, so ASan's allocation hooks
+ * count what one input leaves allocated, which must be nothing
+ * (K530).  Declared here as clang's sanitizer/allocator_interface.h
+ * gives it, since that header does not pass -Wstrict-prototypes.
+ */
+int	__sanitizer_install_malloc_and_free_hooks(
+	    void (*)(const volatile void *, size_t),
+	    void (*)(const volatile void *));
+
+static long live;
+static bool counting;
+
+static void
+count_malloc(const volatile void *p __unused, size_t n __unused)
+{
+
+	if (counting)
+		live++;
+}
+
+static void
+count_free(const volatile void *p __unused)
+{
+
+	if (counting)
+		live--;
+}
+
+static void
+count_start(void)
+{
+	static bool installed;
+
+	if (!installed) {
+		if (__sanitizer_install_malloc_and_free_hooks(count_malloc,
+		    count_free) == 0)
+			abort();
+		installed = true;
+	}
+	live = 0;
+	counting = true;
+}
+
+static void
+count_end(void)
+{
+
+	counting = false;
+	if (live != 0)
+		abort();
+}
+
 static time_t now = 1000;
 
 static time_t
@@ -177,6 +230,7 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	size--;
 	memset(&t, 0, sizeof(t));
 	clock_s_fn = f_clock;
+	count_start();
 	/* As le_conn.c's gatt_link() and le_hid.c's hogp_begin(). */
 	if ((t.gc = gatt_new(&gops, NULL, GATT_DEFAULT_MTU, "fuzz",
 	    0x0000)) == NULL)
@@ -208,5 +262,6 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	now -= GATT_TIMEOUT;
 	hogp_free(h);
 	gatt_free(t.gc);
+	count_end();
 	return (0);
 }
