@@ -64,7 +64,7 @@ mkroot() {
 	chmod -R u+w "$R" 2> /dev/null
 	rm -rf "$R"
 	mkdir -p "$R/boot/kernel"
-	{ echo "stand-in kernel"; cat "$MODS/KERNEL"; } > "$R/boot/kernel/kernel"
+	{ echo "stand-in kernel"; sysctl -n kern.version; } > "$R/boot/kernel/kernel"
 }
 
 echo "== install"

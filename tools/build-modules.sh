@@ -44,8 +44,8 @@
 # freebsd/.  Method adapted from fbsd-ble's tools/local-install.sh
 # (PROVENANCE S2).
 #
-# Output: obj/modules/*.ko, obj/modules/KERNEL (the uname -v of the kernel
-# they are for) and the test programs in obj/tests/, with one log per run
+# Output: obj/modules/*.ko, obj/modules/KERNEL (the version string of the
+# kernel they are for, as src_kernel_version gives it) and the test programs in obj/tests/, with one log per run
 # in obj/build.log.
 #
 
@@ -151,7 +151,7 @@ build() {
 	find "$OBJ/build" -name '*.ko' -exec cp {} "$OBJ/modules/" \;
 	# The kernel they were built for, which install-bth.sh looks for in
 	# the kernel folder it puts them in
-	uname -v > "$OBJ/modules/KERNEL"
+	src_kernel_version > "$OBJ/modules/KERNEL"
 }
 
 # Test programs: one C file each, built with the headers from the tree,

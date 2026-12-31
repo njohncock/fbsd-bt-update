@@ -78,6 +78,10 @@ expect "kernel file with a newline: running" 0 "^yes\$" \
     running 'FreeBSD 16.0-CURRENT #0 main-n293284-9c8d81a3524f: Mon Dec 28 11:49:37 UTC 2026'
 expect "another kernel file: not running" 0 "^no\$" \
     running 'FreeBSD 16.0-CURRENT #0 main-n293300-0123456789ab: Tue Dec 29 11:49:37 UTC 2026'
+expect "src_kernel_version: the first line of kern.version" 0 \
+    "^FreeBSD 16.0-CURRENT #0 main-n293284-9c8d81a3524f: Mon Dec 28 11:49:37 UTC 2026\$" \
+    sh -c "sysctl() { printf '%s\n' 'FreeBSD 16.0-CURRENT #0 main-n293284-9c8d81a3524f: Mon Dec 28 11:49:37 UTC 2026' '    root@releng3:/usr/obj'; };
+    . '$REPO/tools/source.sh'; src_kernel_version"
 
 # The package route only with pkg's "1$" checksums, with pkg and sysctl
 # faked (K506).  The fakes live in a file, sourced before source.sh.

@@ -33,6 +33,9 @@
 #
 # usage: tools/tests/install-test.sh
 #
+# Environment: SRCETC, a FreeBSD source tree's etc/ with master.passwd and
+# group (/usr/src/etc).
+#
 
 set -u
 
@@ -41,12 +44,15 @@ REPO=$(cd "$(dirname "$0")/../.." && pwd)
 IB=$REPO/tools/install-bth.sh
 RB=$REPO/tools/remove-bth.sh
 MODS=$REPO/obj/modules
+SRCETC=${SRCETC:-/usr/src/etc}
 T=$(mktemp -d)
 R=$T/root
 trap 'chmod -R u+w "$T" 2> /dev/null; rm -rf "$T"' EXIT
 
 [ "$(id -u)" -ne 0 ] || { echo "run as an ordinary user"; exit 1; }
 [ -f "$MODS/KERNEL" ] || { echo "run tools/build.sh first"; exit 1; }
+[ -f "$SRCETC/master.passwd" ] && [ -f "$SRCETC/group" ] ||
+    { echo "no master.passwd and group in $SRCETC (set SRCETC)"; exit 1; }
 
 # Every path under the root, with its mode and, for files, its sum
 snap() {
@@ -64,12 +70,12 @@ mkroot() {
 	chmod -R u+w "$R" 2> /dev/null
 	rm -rf "$R"
 	mkdir -p "$R/boot/kernel" "$R/etc" "$R/var/log"
-	{ echo "stand-in kernel"; cat "$MODS/KERNEL"; } > "$R/boot/kernel/kernel"
+	{ echo "stand-in kernel"; sysctl -n kern.version; } > "$R/boot/kernel/kernel"
 	for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket ng_ubt ubtbcmfw; do
 		cp /boot/kernel/$m.ko "$R/boot/kernel/"
 	done
 	kldxref "$R/boot/kernel"
-	cp /usr/src/etc/master.passwd /usr/src/etc/group "$R/etc/"
+	cp "$SRCETC/master.passwd" "$SRCETC/group" "$R/etc/"
 	pwd_mkdb -i -p -d "$R/etc" "$R/etc/master.passwd"
 	: > "$R/etc/rc.conf"
 }

@@ -86,12 +86,19 @@ src_kernel_branch() {
 	uname -v | sed -n 's/^\(.* \)\{0,1\}\([^ ]*\)-n[0-9]*-[0-9a-f]\{12\}.*/\2/p'
 }
 
+# The running kernel's version string as it is in the kernel file: the
+# first line of kern.version, not uname -v.  A kernel built with "#0 ...:
+# <date>" has a newline and a tab in the string, which uname -v shows as
+# spaces, so the whole of it never matches the file (K505, K513).  On a
+# release, whose string is one line, the two are the same.
+src_kernel_version() {
+	sysctl -n kern.version | head -1
+}
+
 # src_boot_running file: true if file holds the running kernel's version
-# string.  The first line of kern.version is used, not uname -v: a kernel
-# built with "#0 ...: <date>" has a newline and a tab in the string, which
-# uname -v shows as spaces, so the whole of it never matches the file.
+# string.
 src_boot_running() {
-	_kv=$(sysctl -n kern.version | head -1)
+	_kv=$(src_kernel_version)
 	[ -n "$_kv" ] && grep -qaF -- "$_kv" "$1" 2> /dev/null
 }
 

@@ -8078,6 +8078,39 @@ printed what it reached, over that corpus: 12 of 37 files restored, with
 descriptors of 1 to 269 octets and the five flags 0, 1 and absent, and
 each saved back to the same bytes. `fuzz_sdp_answer` unchanged.
 
+#### K513. `install-bth.sh` on 16-CURRENT: the kernel the modules are for, read as the kernel file has it (2026-12-31, Scripts tested)
+In the 16-CURRENT virtual machine (K505), with passwordless doas there,
+`doas tools/install-bth.sh -n` refused: "the modules in obj/ were built
+for ... not the kernel in /boot/kernel". `build-modules.sh` wrote
+`uname -v` to `obj/modules/KERNEL`, and `install-bth.sh` and
+`install-gamepads.sh` look for it in the kernel file: K505's second
+fault again, as the string has a newline in the file and a space in
+`uname -v`. The install and gamepad tests did not see it, because they
+made their stand-in kernel from `KERNEL` itself.
+
+A small fix (D513): `src_kernel_version` in `tools/source.sh`, the first
+line of `kern.version`, written to `KERNEL` and used by
+`src_boot_running`. On a release the line is the same as `uname -v`
+(on the laptop: "FreeBSD 15.1-RELEASE-p8
+releng/15.1-n283714-3eb35a58c777 GENERIC"), so nothing changes there.
+The stand-in kernels of `install-test.sh` and `gamepads-test.sh` now hold
+`sysctl -n kern.version`, as a real kernel file does; `install-test.sh`
+takes `master.passwd` and `group` from `SRCETC` (by default
+`/usr/src/etc`), for a machine without `/usr/src`; one test more in
+`get-source-test.sh`, for `src_kernel_version` with a two-line
+`kern.version`.
+
+Tested, on the laptop (15.1): get-source 32, install 118, gamepads 28,
+layout 4, all passing; `patches-test.sh` not run (it was run in a
+separate worktree, which has no `make-patches.sh` bases; the change does
+not touch it). In the virtual machine, with `SRCETC` holding the two
+files from `etc/` at 9c8d81a3524f: install 118, gamepads 28, layout 4,
+all passing; with the old `KERNEL` put back, install 59 of 118 fail.
+Then `doas tools/install-bth.sh -n` gave the whole plan, exit 0: the
+folder made from `/boot/kernel` (169 MiB), five modules, the
+`_bluetooth` user and the `bluetooth` group (27, 28), the programs, rc.d
+script, manual pages and log settings. The real install follows.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -8357,4 +8390,5 @@ for, and are proposals until the owner or a test changes them.
 | D505 | Two faults in `tools/source.sh` with snapshot and self-built kernels (K505) fixed as a small fix (D179), agreed by the owner in the session (2026-12-31): the branch read from the word ending in `-n<count>-<commit>`, and the kernel file checked against the first line of `kern.version`. The third fault, `pkg`'s `2$` checksums, left for the owner to decide; see D506 | tools/source.sh | D179, K505 |
 | D506 | K505's third fault met by a small fix (D179), agreed by the owner in the session (2026-12-31): the package route refused, with the reason, when pkg's checksum for the kernel is not `1$`, and git used. Checking pkg 2.10's `2$` sums left as a task to plan | tools/source.sh | D179, D505, K506 |
 | D507 | Task H2a agreed by the owner (2026-12-31), as drafted in D504 | docs/tasks.md (H2a) | D504 |
+| D513 | K513's fault met by a small fix (D179), agreed by the owner in the session (2026-12-31): the kernel the modules are for recorded as the first line of `kern.version`, as the kernel file holds it, not `uname -v`; the tests' stand-in kernels made the same way; `SRCETC` for `install-test.sh` | tools/source.sh, tools/build-modules.sh | D179, D505, K513 |
 | D512 | Task H2a done, by the owner (2026-12-31): K508 to K511. Two fuzz targets for `sdp.c` and `tools/fuzz.sh`; 3 minutes each, no finding; `fuzz_sdp_saved` made to get past its checksum (K511). Next: H2b, the HID Report Map, to be planned in full | docs/tasks.md (H2a) | D507, K508, K510, K511 |
