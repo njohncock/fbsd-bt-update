@@ -64,18 +64,42 @@ patch -p1 -V none < ~/fbsd-bt-update/patches/bt-update-15.1.patch
 `git apply` works too. Then build only the modules, as yourself, with
 nothing in the kernel rebuilt, and install them as root in a kernel
 folder of their own, made first with `cp -Rp /boot/kernel
-/boot/kernel.btupdate`:
+/boot/kernel.btupdate`.
+
+The modules must be built with the running kernel's options, through
+`KERNBUILDDIR`, a kernel build directory. Without it they get almost none
+of them, and on a kernel with `INVARIANTS`, such as 16-CURRENT's
+`GENERIC`, they do not load. For a kernel you built yourself, use its
+build directory, such as `/usr/obj/usr/src/amd64.amd64/sys/MYKERNEL`.
+Otherwise make one from the kernel's own configuration, which `config`
+writes without compiling anything:
+
+```sh
+mkdir -p $HOME/kconf
+sysctl -n kern.conftxt > $HOME/kconf/KERNEL
+(cd sys/amd64/conf && config -d $HOME/kconf/build $HOME/kconf/KERNEL)
+export KERNBUILDDIR=$HOME/kconf/build
+```
+
+`kern.conftxt` is there when the kernel has `options
+INCLUDE_CONFIG_FILE`, as every stock kernel does. Then:
 
 ```sh
 export MAKEOBJDIRPREFIX=$HOME/obj
 for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid; do
     make -C $m obj && make -C $m
 done
-# as root, with the same MAKEOBJDIRPREFIX:
+# as root, with the same MAKEOBJDIRPREFIX and KERNBUILDDIR:
 for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid; do
     make -C $m install KMODDIR=/boot/kernel.btupdate
 done
 ```
+
+The other way is to build the whole kernel from the patched tree, which
+builds every module with that kernel's options and leaves the normal
+kernel as it is: `make buildkernel KERNCONF=GENERIC` (or your own
+configuration), then, as root, `make installkernel KERNCONF=GENERIC
+KODIR=/boot/kernel.btupdate`.
 
 Two optional gamepad drivers, separate from the rest, come as patches of
 their own, applied after the main one: `patches/xbox_btgp.patch` for the

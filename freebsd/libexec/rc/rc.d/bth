@@ -99,6 +99,10 @@ bth_prestart()
 		err 1 "${bth_bluetoothd} is not there; set bth_bluetoothd."
 	fi
 	load_kld ng_hci || return 1
+	if ! kldstat -q -m ng_hci; then
+		err 1 "ng_hci did not load: see dmesg.  Modules built for" \
+		    "another kernel, or without its options, are refused."
+	fi
 	if ! ${SYSCTL_N} net.bluetooth.hci.btupdate >/dev/null 2>&1; then
 		_on=$(kldstat -v -n ng_hci 2>/dev/null |
 		    sed -n '2s/.*(\(.*\))$/\1/p')

@@ -71,7 +71,12 @@ shift $((OPTIND - 1))
 # shellcheck disable=SC2086
 "$REPO/tools/get-source.sh" $args ${sdir:+-s "$sdir"} ||
     die "no source to build with"
-"$REPO/tools/build-modules.sh" || die "the kernel modules did not build"
+# Status 3: the modules were refused (no kernel options to build them
+# with); the programs are built all the same, for someone who builds the
+# modules by hand (task F13).
+mods=0
+"$REPO/tools/build-modules.sh" || mods=$?
+[ "$mods" -eq 0 ] || [ "$mods" -eq 3 ] || die "the kernel modules did not build"
 
 src_chosen "$OBJ/source" progs || die "$SRC_WHY"
 [ -z "$SRC_WARN" ] || echo "build: WARNING: $SRC_WARN" >&2
@@ -90,4 +95,11 @@ for p in bluetoothd/bluetoothd btctl/btctl; do
 	echo "built: ${p#*/} $(sha256 -q "$out/$p" | cut -c1-16)"
 done
 echo "compiler warnings: $(grep -c 'warning:' "$LOG" || true) (see $LOG)"
+if [ "$mods" -eq 3 ]; then
+	echo "build: the programs are built, but not the kernel modules" \
+	    "(see above).  tools/install-bth.sh installs the programs" \
+	    "only; the modules can be built and installed by hand" \
+	    "(README.md, \"Patching by hand\")." >&2
+	exit 1
+fi
 echo "Done. To install, as root: tools/install-bth.sh -n, then tools/install-bth.sh"

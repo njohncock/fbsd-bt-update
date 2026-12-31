@@ -337,6 +337,18 @@ Netgraph options built in has its own copies, and these modules then do
 not load. It also needs `device hid` and `device hidbus` built in, as
 `GENERIC` has them, or their modules. Neither is checked yet.
 
+The modules are built with the running kernel's own options (task F13),
+read from `kern.conftxt`, the configuration a kernel built with `options
+INCLUDE_CONFIG_FILE` carries, as every stock kernel does. `config(8)`
+writes the option headers into `obj/kconf`, compiling nothing. For a
+kernel of your own you can instead give its build directory, as
+`KERNBUILDDIR=/usr/obj/usr/src/amd64.amd64/sys/MYKERNEL tools/build.sh`;
+it must be the running kernel's. With neither, `tools/build.sh` builds
+the programs but not the modules, says why, and fails; `install-bth.sh`
+then installs everything but the modules and makes no kernel folder, and
+the modules can be built and installed by hand (README.md, "Patching by
+hand").
+
 **To build it,** as an ordinary user, in this repository:
 
 ```sh

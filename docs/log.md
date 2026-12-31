@@ -8191,6 +8191,92 @@ coverage points, as after K520's second 20 s, and 1,651 features, a
 corpus of 534 inputs (95 KB); at most 422 MB. `libusbhid` without the
 `shift-base` check only (D519).
 
+#### K526. F13 written: the modules built with the running kernel's options; they load on 16-CURRENT (2026-12-31, Tested in a virtual machine; scripts tested; compiled on the laptop)
+F13 as agreed (D516, D517, D522).
+
+**Code.** `build-modules.sh` chooses the option headers before building:
+a `KERNBUILDDIR` given (refused unless it is a folder holding
+`opt_global.h` whose `kernel` file holds the running kernel's version
+string, `src_kernel_version`; the draft said its `ident`, the kernel
+file is the stricter check); else `kern.conftxt`, written to
+`obj/kconf/KERNEL` and given to `config -d obj/kconf/build`, run from
+the chosen source's `sys/<arch>/conf` as `build-debug.sh` does, made
+again on every build (config takes under a second, so no checksum is
+kept); else the modules are refused, the tree and test programs still
+made, status 3 (`CONFTXT`, a file or `none`, fakes `kern.conftxt` for
+tests). Every module is built with `KERNBUILDDIR` set to the choice.
+`build.sh` builds the programs after a status 3, then says so and exits
+1. `install-bth.sh` with no `obj/modules` installs the programs, users,
+`rc.d/bth`, manual pages and log settings, makes no kernel folder, says
+the modules can be built and installed by hand, and exits 0; `-u` and
+`-r` are refused then. `rc.d/bth` says "ng_hci did not load: see
+dmesg" when it did not load, before the check for the base system's.
+README.md's "Patching by hand" gives `KERNBUILDDIR` (a kernel's own
+build directory, or one made by `config` from `kern.conftxt`) and the
+`buildkernel` way; settings.md's "What it needs" says where the options
+come from and what happens without them.
+
+**Correction to K514 and F13's draft:** without `KERNBUILDDIR` the
+module build's `opt_global.h` is not empty: `sys/conf/config.mk:9-15`
+puts `SMP` and `VIMAGE` in it. All the kernel's other options are
+missed, as said.
+
+**Read and checked:** `config` alone writes every `opt_*.h` the modules
+use (206 headers from the laptop's `kern.conftxt`, nothing compiled);
+the build log shows `-include .../obj/kconf/build/opt_global.h` on every
+compile (25 lines).
+
+**On the laptop (15.1), compiled only, nothing installed:** 0 warnings.
+`bthid`, `ng_bluetooth`, `ubtbcmfw` and both gamepad drivers are the
+same bytes as before; `ng_hci`, `ng_l2cap`, `ng_btsocket` and `ng_ubt`
+differ, each explained by its symbols: `KDTRACE_HOOKS` (`opt_global.h`)
+makes `mbuf.h`'s inline `m_get` and `m_gethdr` call `sdt_probe`, and
+`USB_DEBUG` (`opt_usb.h`, `GENERIC:329`) gives `ng_ubt` its
+`usb_debug`. The packaged modules have the same symbols (`nm` of
+`/boot/kernel`'s `ng_hci`, `ng_l2cap`, `ng_btsocket`, and the virtual
+machine's packaged `ng_ubt`), so the build now matches FreeBSD's own.
+Installing them on the laptop is a kernel test, not done, to be asked
+for (testing.md). **Also seen:** the laptop's `/boot/kernel/ng_ubt.ko`
+(dated 2026-12-25 21:45) has neither symbol and fails `pkg check -s`
+(K506): it is not the package's but one built without the kernel's
+options, likely left when `fbsd-ble` was removed, so CLAUDE.md's
+"`/boot/kernel` stock again" (K174) does not hold for it. Not changed.
+
+**In the virtual machine (16-CURRENT, `INVARIANTS` and `WITNESS`):**
+`opt_global.h` defines `INVARIANTS`, `INVARIANT_SUPPORT` and `WITNESS`;
+built with 0 warnings; installed; a one-time boot into
+`kernel.btupdate`: `bth` started at boot, `ng_hci`, `ng_bluetooth` and
+`bthid` loaded, `net.bluetooth.hci.btupdate` 1, and `bluetoothd` running.
+It logged "ubt0: Address family not supported" until `ng_btsocket` was
+loaded by hand (the base system's `rc.d/bluetooth` loads it when an
+adapter appears, and there is none), then "waiting for ubt0", staying
+up. On a second such boot `ng_hci`, `ng_btsocket`, `ng_l2cap` and
+`bthid` all loaded by `kldload`, and `dmesg` had nothing but `WITNESS`'s
+own banner: no lock-order report and no assertion, with no adapter and
+so no traffic. Then, on the normal kernel, `remove-bth.sh -k -U` left
+the system as before. With `CONFTXT=none`: the modules refused with the
+message, the programs built, `build.sh` exit 1, `install-bth.sh -n`
+planning everything but the modules. README.md's new steps, run word for
+word on a patched copy of the source: both module folders built with
+`.../kconf/build/opt_global.h`.
+
+**Tests:** a new suite, `tools/tests/build-test.sh` (19): the running
+kernel's `kern.conftxt` used and the modules built with it; `INVARIANTS`
+added to a faked one reaching `opt_global.h`, and taken out not;
+`CONFTXT=none` refused with status 3, no `obj/modules`, the test
+programs built, `build.sh` failing with the programs built; a
+`KERNBUILDDIR` that is not a folder, has no `opt_global.h`, or is another
+kernel's refused, the running kernel's used; obj/ left as a normal build
+leaves it. `install-test.sh` gains 11 (129): `-u` and `-r` refused with
+no modules, nothing changed; `-n` and the install without modules; then
+the full install. Suites on the laptop: build 19, install 129,
+get-source 32, gamepads 28, layout 4; in the virtual machine: build 19,
+install 129 (with `SRCETC`), gamepads 28, layout 4. `patches-test.sh`
+not run (this change touches no patched file).
+
+Not shown: the stack running on 16-CURRENT with an adapter, where
+`WITNESS` and `INVARIANTS` would see real traffic.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

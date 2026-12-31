@@ -270,6 +270,27 @@ done
 check "bthid gone" test ! -e "$R/boot/kernel/bthid.ko"
 check "xbox_btgp gone" test ! -e "$R/boot/kernel/xbox_btgp.ko"
 
+echo "== no modules built (task F13)"
+# As build.sh leaves obj/ when it could not build the modules: no
+# obj/modules.  Put back on exit, whatever happens.
+mv "$MODS" "$T/modules.keep"
+trap 'mv "$T/modules.keep" "$MODS" 2> /dev/null; chmod -R u+w "$T" 2> /dev/null; rm -rf "$T"' EXIT
+mkroot
+snap > "$T/nomods"
+expect "-u refused" 1 "-u: no modules are built" ib -u
+expect "-r refused" 1 "-r: no modules are built" ib -r
+check "and nothing changed" same_as nomods
+expect "-n: no kernel folder, saying so" 0 "none built, so no kernel folder" ib -n
+expect "installs the rest, says the modules are missing" 0 \
+    "Done, without the kernel modules.*by hand" ib
+check "no kernel folder" test ! -e "$kd"
+check "bluetoothd installed" test -x "$R/usr/local/sbin/bluetoothd"
+check "rc.d/bth installed" test -x "$R/usr/local/etc/rc.d/bth"
+check "user _bluetooth made" sh -c "pw -R '$R' usershow -n _bluetooth > /dev/null"
+mv "$T/modules.keep" "$MODS"
+expect "then with the modules: the full install" 0 "Done. Start bth" ib
+check "and the kernel folder made" test -f "$kd/ng_hci.ko"
+
 echo "== root"
 expect "install refused without ROOT, -n or root" 1 "run as root" "$IB"
 expect "removal refused without ROOT, -n or root" 1 "run as root" "$RB"

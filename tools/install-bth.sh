@@ -52,7 +52,11 @@
 # kernel.old.  If it is not there it is made by copying /boot/kernel,
 # with the space checked first.  The modules must have been built for
 # the kernel in it: obj/modules/KERNEL, written by build-modules.sh,
-# must be found in its kernel file.
+# must be found in its kernel file.  When build.sh built no modules (it
+# had no kernel options to build them with, task F13), there is no
+# obj/modules: the script then installs only what needs no module, makes
+# no kernel folder, and says that the modules can be built and installed
+# by hand; -u and -r are refused then.
 #
 # What goes where (PREFIX may be set, /usr/local by default):
 #
@@ -154,8 +158,15 @@ kernel)
 esac
 [ -f "$BOOT/kernel/kernel" ] || die "$BOOT/kernel/kernel is not there"
 
-[ -f "$MODS/KERNEL" ] || die "$MODS/KERNEL is not there: run tools/build.sh"
-built=$(cat "$MODS/KERNEL")
+nomods=false
+if [ ! -d "$MODS" ]; then
+	nomods=true
+	! $ubt || die "-u: no modules are built (tools/build.sh said why)"
+	! $remake || die "-r: no modules are built (tools/build.sh said why)"
+elif [ ! -f "$MODS/KERNEL" ]; then
+	die "$MODS/KERNEL is not there: run tools/build.sh"
+fi
+built=$(cat "$MODS/KERNEL" 2> /dev/null || :)
 
 # Is the kernel in folder $1 the one the modules were built for?
 built_for() {
@@ -163,7 +174,9 @@ built_for() {
 }
 
 make_folder=false
-if [ ! -d "$KERNDIR" ]; then
+if $nomods; then
+	:
+elif [ ! -d "$KERNDIR" ]; then
 	make_folder=true
 elif [ ! -f "$KERNDIR/kernel" ]; then
 	die "$KERNDIR has no kernel in it"
@@ -177,7 +190,9 @@ elif [ "$kname" != kernel ] &&
 		    "the folder again from /boot/kernel" >&2
 	fi
 fi
-if $make_folder; then
+if $nomods; then
+	:
+elif $make_folder; then
 	built_for "$BOOT/kernel" || die "the modules in obj/ were built for" \
 	    "\"$built\", not the kernel in /boot/kernel: run tools/build.sh"
 else
@@ -210,7 +225,7 @@ check_id group _bluetooth 27 || need_g27=true
 check_id user _bluetooth 27 || need_u27=true
 check_id group bluetooth 28 || need_g28=true
 
-for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid ng_ubt; do
+$nomods || for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid ng_ubt; do
 	[ -f "$MODS/$m.ko" ] || die "$MODS/$m.ko is not built"
 done
 
@@ -275,14 +290,21 @@ if $make_folder; then
 		KERNDIR_SEEN=$BOOT/kernel
 	fi
 fi
-for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid; do
+if $nomods; then
+	echo "kernel modules: none built, so no kernel folder is made"
+fi
+$nomods || for m in ng_bluetooth ng_hci ng_l2cap ng_btsocket bthid; do
 	put "$MODS/$m.ko" "$KERNDIR/$m.ko" 555
 done
-if [ -f "${KERNDIR_SEEN:-$KERNDIR}/xbox_btgp.ko" ] && ! $make_folder; then
+if $nomods; then
+	:
+elif [ -f "${KERNDIR_SEEN:-$KERNDIR}/xbox_btgp.ko" ] && ! $make_folder; then
 	echo "$KERNDIR/xbox_btgp.ko: left as it is, from an earlier -x;" \
 	    "it is found before /boot/modules (tools/install-gamepads.sh)"
 fi
-if $ubt; then
+if $nomods; then
+	:
+elif $ubt; then
 	put "$MODS/ng_ubt.ko" "$KERNDIR/ng_ubt.ko" 555
 else
 	have=${KERNDIR_SEEN:-$KERNDIR}/ng_ubt.ko
@@ -329,4 +351,11 @@ put "$SRC/bluetoothd/bluetoothd.newsyslog.conf" \
     /dev/null "$VARLOG/bluetoothd.log"
 $changed_syslog && echo "The log settings are new: service syslogd reload"
 $need_g28 && echo "To give someone Control: pw groupmod bluetooth -m <user>"
+if $nomods; then
+	echo "Done, without the kernel modules: build.sh could not build them" \
+	    "with the running kernel's options.  Build and install them by" \
+	    "hand (README.md, \"Patching by hand\"; docs/settings.md, \"To" \
+	    "install it by hand\"), then start bth on that kernel."
+	exit 0
+fi
 echo "Done. Start bth on the kernel in $KERNDIR (docs/settings.md)."

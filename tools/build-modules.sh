@@ -44,6 +44,18 @@
 # freebsd/.  Method adapted from fbsd-ble's tools/local-install.sh
 # (PROVENANCE S2).
 #
+# The modules are built with the running kernel's options (task F13): its
+# opt_*.h, from a kernel build directory given as KERNBUILDDIR, checked to
+# be the running kernel's; or else made by config(8) from kern.conftxt in
+# obj/kconf, compiling no kernel.  Without either, kmod.mk would give them
+# only SMP and VIMAGE (sys/conf/config.mk), and on a kernel with
+# INVARIANTS they do not load (docs/log.md K514).  With neither there, the
+# modules are refused: the tree and the test programs are still made, and
+# the script ends with status 3, which build.sh tells from a failure.
+#
+# Environment: KERNBUILDDIR, as above; for tests, CONFTXT, a file read in
+# place of kern.conftxt ("none": as if the kernel had none).
+#
 # Output: obj/modules/*.ko, obj/modules/KERNEL (the version string of the
 # kernel they are for, as src_kernel_version gives it) and the test programs in obj/tests/, with one log per run
 # in obj/build.log.
@@ -57,6 +69,7 @@ OBJ=$REPO/obj
 . "$REPO/tools/source.sh"
 TREE=$OBJ/ktree
 LOG=$OBJ/build.log
+KCONF=$OBJ/kconf
 
 # Directories of BASE replaced by ours, relative to the top of the tree.
 # The module Makefiles are copied, not linked: make works in a directory's
@@ -78,6 +91,68 @@ TESTS="tests/sys/hid/bthid_info.c tests/sys/hid/bthid_fake.c
 die() {
 	echo "build-modules: $*" >&2
 	exit 1
+}
+
+# refuse message...: the modules cannot be built with the kernel's
+# options.  Status 3, after the rest of the build.
+refused=
+refuse() {
+	refused="$*"
+}
+
+# kconf: sets KB, the kernel build directory whose opt_*.h the modules
+# are built with, or calls refuse.
+kconf() {
+	KB=
+	_kv=$(src_kernel_version)
+	if [ -n "${KERNBUILDDIR:-}" ]; then
+		if [ ! -d "$KERNBUILDDIR" ]; then
+			refuse "KERNBUILDDIR=$KERNBUILDDIR is not a folder"
+			return
+		fi
+		_kb=$(cd "$KERNBUILDDIR" && pwd -P)
+		if [ ! -f "$_kb/opt_global.h" ]; then
+			refuse "KERNBUILDDIR=$_kb has no opt_global.h: it is" \
+			    "not a kernel build directory"
+			return
+		fi
+		if ! grep -qaF -- "$_kv" "$_kb/kernel" 2> /dev/null; then
+			refuse "KERNBUILDDIR=$_kb is not the build directory of" \
+			    "the running kernel: its kernel file does not hold" \
+			    "\"$_kv\""
+			return
+		fi
+		KB=$_kb
+		echo "options: $KB (KERNBUILDDIR)" | tee -a "$LOG"
+		return
+	fi
+	case ${CONFTXT:-} in
+	none)	_conf= ;;
+	'')	_conf=$(sysctl -n kern.conftxt 2> /dev/null) || _conf= ;;
+	*)	_conf=$(cat "$CONFTXT") ;;
+	esac
+	if [ -z "$_conf" ]; then
+		refuse "the running kernel has no kern.conftxt (it was built" \
+		    "without options INCLUDE_CONFIG_FILE), so its options" \
+		    "are not known.  Add that option and build the kernel" \
+		    "again; or give KERNBUILDDIR, that kernel's build" \
+		    "directory; or build and install the modules by hand" \
+		    "(README.md, \"Patching by hand\")"
+		return
+	fi
+	rm -rf "$KCONF"
+	mkdir -p "$KCONF"
+	printf '%s\n' "$_conf" > "$KCONF/KERNEL"
+	# config(8) is run from the source's conf folder, where it finds
+	# ../../conf (as tools/build-debug.sh does); it writes only into the
+	# directory given with -d, and compiles nothing.
+	(cd "$BASE/sys/$(uname -m)/conf" &&
+	    config -d "$KCONF/build" "$KCONF/KERNEL") >> "$LOG" 2>&1 ||
+	    die "config of kern.conftxt failed: see $LOG"
+	[ -f "$KCONF/build/opt_global.h" ] ||
+	    die "config wrote no opt_global.h: see $LOG"
+	KB=$KCONF/build
+	echo "options: kern.conftxt, by config into $KB" | tee -a "$LOG"
 }
 
 check_base() {
@@ -143,6 +218,7 @@ build() {
 			env MAKEOBJDIRPREFIX="$OBJ/build" make -C "$TREE/$m" \
 			    -m "$MK" -j "$(sysctl -n hw.ncpu)" \
 			    SRCTOP="$TREE" SYSDIR="$TREE/sys" \
+			    KERNBUILDDIR="$KB" \
 			    __MPATH="$mpath" "$target" >> "$LOG" 2>&1 ||
 			    die "make $target in $m failed: see $LOG"
 		done
@@ -183,8 +259,15 @@ echo "base:   $BASE, $SRC_DESC; share/mk $MK" | tee -a "$LOG"
 echo "source: $SRC at $(git -C "$REPO" rev-parse --short=12 HEAD)" | tee -a "$LOG"
 touch "$OBJ/build-start"
 make_tree
-build
+kconf
+[ -n "$refused" ] || build
 build_tests
 check_clean
+if [ -n "$refused" ]; then
+	echo "built:" $(cd "$OBJ/tests" && ls)
+	echo "compiler warnings: $(grep -c 'warning:' "$LOG" || true) (see $LOG)"
+	echo "build-modules: the modules are not built: $refused" >&2
+	exit 3
+fi
 echo "built:" $(cd "$OBJ/modules" && ls *.ko) $(cd "$OBJ/tests" && ls)
 echo "compiler warnings: $(grep -c 'warning:' "$LOG" || true) (see $LOG)"
