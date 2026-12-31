@@ -55,6 +55,12 @@ struct hid_release_info {
 };
 
 /*
+ * Whether libusbhid may be given the map: no Report Count over 255 and
+ * no Report Size over 8192 bits, read unsigned (K252, K518).
+ */
+bool	hid_map_items_ok(const uint8_t *map, size_t map_len);
+
+/*
  * Checks a Report Map.  0, with info filled in; EINVAL if libusbhid
  * cannot lay it out or a field is impossible; ENOMEM.
  */

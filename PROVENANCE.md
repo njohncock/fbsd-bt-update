@@ -2425,3 +2425,25 @@ fuzz targets in `obj/fuzz`, which are never installed or distributed,
 and no code of it is copied. Core v7.0 Vol 3 Part B 4.4.1, the
 SDP_ErrorResponse's ErrorCode: 0x0003, Invalid request syntax, used in
 one seed of `tests/fuzz/mkseeds.c`.
+
+#### K518. Two faults of `libusbhid` found by fuzzing (2026-12-31, Tested and Read)
+For task H2b. S1a's `lib/libusbhid/parse.c` (identical in S1), read
+again at the lines the sanitizers named, and the kernel's parser beside
+it. (1) `parse.c:290` to 296 sign-extend a one- and two-byte item value
+into `dval`, and line 372 sets `c->_usage_page = dval << 16`: for a
+vendor Usage Page, 0xFF00 to 0xFFFF, `dval` is negative, and a left
+shift of a negative value is undefined in C. UBSan reported it on the
+seeds alone: the K580's map (page 0xFF43, -189) and the DualSense's
+(0xFF00, -256). Base's clang gives the value meant (0xFF430000), so
+`HID_PAGE()` finds the vendor's page and those fields are left alone, as
+the laptop tests showed. The kernel's copy shifts an unsigned value
+(`sys/dev/hid/hid.c:415`, `uval << 16`). (2) Lines 393 to 401 keep
+Report Size and Report Count masked to the item's width (`dval & mask`)
+in `int32_t`s, so only a four-byte one can be negative; line 251 adds
+`c->report_size * c->report_count` to the position, an `int32_t`
+product that overflows, undefined, for a four-byte size such as
+0x81018FD1 with a count of 5, the input that found it. Together with
+K252 (2). (1) is reached by every map with a vendor page, so maps are
+not refused for it (D519); (2) is kept from `libusbhid` by
+`hid_map_items_ok()`. Neither is changed in base.
+

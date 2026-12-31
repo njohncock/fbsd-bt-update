@@ -174,7 +174,16 @@ test with the input's bytes; docs/log.md records its size and what it
 broke, not the file. How long a run lasts is chosen with the owner just
 before it.
 
+`fuzz_hid_map` is built with `parse.c`, `data.c` and `descr.c` of
+`libusbhid` from the `releng/15.1` clone beside this one (`USBHID_SRC`),
+under the same sanitizers but their own warnings, and without UBSan's
+`shift-base` check, which `parse.c:372` fails on every map with a vendor
+Usage Page (K518, D519). A finding in `libusbhid` is recorded and base
+is not changed; where `bluetoothd` reaches it, its own checks refuse
+such a map first.
+
 | Target | Input | Reads |
 | --- | --- | --- |
 | `fuzz_sdp_answer` | one octet of mode, then SDP responses, each a 2-octet length and its bytes, to a HID query as the Classic engine makes it | `sdp_query_input()`, `sdp_read_hid()`, `sdp_read_pnp()`, a save and restore |
+| `fuzz_hid_map` | a 2-octet map length, a Report Map, then input reports, each a 2-octet length and its bytes | `hid_abilities()`, `hid_release_check()`, `hid_release_report()`, with `libusbhid`'s parser built in |
 | `fuzz_sdp_saved` | one octet of mode (bit 0: make the file's FNV-1 right first), then a saved `<id>.sdp` file | `sdp_hid_restore()`, then `sdp_hid_save()` |

@@ -28,9 +28,17 @@
 
 #
 # Build and run the libFuzzer targets in
-# freebsd/usr.sbin/bluetooth/bluetoothd/tests/fuzz (task H2a, D507), as
-# an ordinary user.  Everything goes under obj/fuzz; nothing is
-# installed, and no radio or root is used.
+# freebsd/usr.sbin/bluetooth/bluetoothd/tests/fuzz (tasks H2a, D507, and
+# H2b, D521), as an ordinary user.  Everything goes under obj/fuzz;
+# nothing is installed, and no radio or root is used.  fuzz_hid_map is
+# built with libusbhid's parse.c, data.c and descr.c from USBHID_SRC
+# (by default the releng/15.1 clone beside this one) under the same
+# sanitizers, so a bad read inside base's parser is seen too; those
+# files with their own warnings, not this project's as errors, and
+# without UBSan's shift-base check: parse.c:372 shifts a sign-extended
+# vendor Usage Page left, undefined in C, on every map with one, the
+# K580's and the DualSense's included (K518, D519); every other check
+# stays on there, and all of them on this project's own code.
 #
 # usage: tools/fuzz.sh [-n] build
 #        tools/fuzz.sh [-n] run TARGET SECONDS
@@ -55,7 +63,8 @@ SRC=$REPO/freebsd/usr.sbin/bluetooth/bluetoothd
 FUZZ=$SRC/tests/fuzz
 OUT=$REPO/obj/fuzz
 CC=${CC:-cc}
-TARGETS="fuzz_sdp_answer fuzz_sdp_saved"
+USBHID_SRC=${USBHID_SRC:-$REPO/../freebsd-src-15.1/lib/libusbhid}
+TARGETS="fuzz_sdp_answer fuzz_sdp_saved fuzz_hid_map"
 USAGE="usage: $0 [-n] build | run TARGET SECONDS | seeds TARGET"
 
 # The warnings bsd.sys.mk gives for WARNS=6, as the normal build uses.
@@ -87,10 +96,14 @@ run() {
 	$dry || "$@"
 }
 
-# The sdp.c sources each target is built with.
+USBHID_OBJS="$OUT/usbhid/parse.o $OUT/usbhid/data.o $OUT/usbhid/descr.o"
+
+# The sources and objects each target is built with.
 sources() {
 	case $1 in
 	fuzz_sdp_answer|fuzz_sdp_saved) echo "$SRC/sdp.c $SRC/clock.c" ;;
+	fuzz_hid_map) echo "$SRC/hid_abilities.c $SRC/hid_release.c" \
+	    "$USBHID_OBJS" ;;
 	*) die "no target $1 (targets: $TARGETS)" ;;
 	esac
 }
@@ -104,7 +117,15 @@ target() {
 }
 
 do_build() {
-	run mkdir -p "$OUT"
+	[ -f "$USBHID_SRC/parse.c" ] || die "no libusbhid in $USBHID_SRC"
+	run mkdir -p "$OUT/usbhid"
+	for f in parse data descr; do
+		# shellcheck disable=SC2086
+		run "$CC" -g -O1 -std=gnu17 -fno-omit-frame-pointer \
+		    -fsanitize=fuzzer-no-link $SAN -fno-sanitize=shift-base \
+		    -I"$USBHID_SRC" \
+		    -c -o "$OUT/usbhid/$f.o" "$USBHID_SRC/$f.c"
+	done
 	for t in $TARGETS; do
 		# shellcheck disable=SC2046,SC2086
 		run "$CC" $COMMON -fsanitize=fuzzer $SAN -o "$OUT/$t" \
@@ -112,11 +133,12 @@ do_build() {
 	done
 	# shellcheck disable=SC2086
 	run "$CC" $COMMON $SAN -o "$OUT/mkseeds" "$FUZZ/mkseeds.c" \
-	    "$SRC/sdp.c" "$SRC/clock.c"
+	    "$SRC/sdp.c" "$SRC/clock.c" "$SRC/hid_release.c" -lusbhid
 	run rm -rf "$OUT/seeds"
-	run mkdir -p "$OUT/seeds/fuzz_sdp_answer" "$OUT/seeds/fuzz_sdp_saved"
-	run "$OUT/mkseeds" "$OUT/seeds/fuzz_sdp_answer" \
-	    "$OUT/seeds/fuzz_sdp_saved"
+	for t in $TARGETS; do
+		run mkdir -p "$OUT/seeds/$t"
+	done
+	run "$OUT/mkseeds" "$OUT/seeds"
 }
 
 do_run() {

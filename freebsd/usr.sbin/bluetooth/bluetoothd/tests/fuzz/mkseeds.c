@@ -26,12 +26,15 @@
  */
 
 /*
- * Makes the starting inputs of the sdp.c fuzz targets (task H2a, D507)
- * from the DualSense's HID record as sdp_test builds it (ds_desc.h):
- *	mkseeds ANSWER_DIR SAVED_DIR
- * ANSWER_DIR gets the answer in one response, in continuations, with a
- * PnP record after it, and an SDP_ErrorResponse; SAVED_DIR its saved
- * form, after a mode octet of 1.  No address or key is in any of them.
+ * Makes the starting inputs of the fuzz targets (tasks H2a, D507, and
+ * H2b, D521), each in DIR/TARGET, the folders already made:
+ *	mkseeds DIR
+ * fuzz_sdp_answer: the DualSense's HID record as sdp_test builds it
+ * (ds_desc.h), in one response, in continuations, with a PnP record
+ * after it, and an SDP_ErrorResponse.  fuzz_sdp_saved: its saved form,
+ * after a mode octet of 1.  fuzz_hid_map: each Report Map of
+ * hid_maps.h and the DualSense's, with a report of zeros and one of
+ * ones for each of its input report IDs (none for a refused map).  No address or key is in any.
  */
 
 #include <sys/param.h>
@@ -44,9 +47,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "hid_release.h"
 #include "sdp.h"
 
 #include "../ds_desc.h"
+#include "../hid_maps.h"
 
 struct buf {
 	uint8_t	b[16384];
@@ -242,16 +247,55 @@ save(const char *dir, const char *name, const struct buf *b)
 		err(1, "%s", path);
 }
 
+#define	SEED_REPORT	64	/* octets of each report in a map's seed */
+
+/*
+ * A Report Map's seed: the map, then two reports for each input ID; only
+ * the map for one hid_release_check() refuses (the DualSense's, D141).
+ */
+static void
+map_seed(const char *dir, const char *name, const uint8_t *map,
+    size_t len)
+{
+	static struct buf out;
+	struct hid_release_info info;
+	uint8_t r[SEED_REPORT];
+	int j, k;
+
+	if (hid_release_check(map, len, &info) != 0)
+		info.ninput = 0;
+	out.n = 0;
+	put16(&out, (uint16_t)len);
+	put(&out, map, len);
+	for (j = 0; j < info.ninput; j++)
+		for (k = 0; k < 2; k++) {
+			memset(r, k == 0 ? 0x00 : 0xff, sizeof(r));
+			if (info.ids)
+				r[0] = info.input[j];
+			put16(&out, sizeof(r));
+			put(&out, r, sizeof(r));
+		}
+	save(dir, name, &out);
+}
+
 int
 main(int argc, char **argv)
 {
 	static struct buf lists, out;
+	char answer[1024], saved[1024], maps[1024];
 	struct sdp_hid h;
 	size_t all, at, n;
 	uint8_t i;
 
-	if (argc != 3)
-		errx(2, "usage: mkseeds ANSWER_DIR SAVED_DIR");
+	if (argc != 2)
+		errx(2, "usage: mkseeds DIR");
+	if ((size_t)snprintf(answer, sizeof(answer), "%s/fuzz_sdp_answer",
+	    argv[1]) >= sizeof(answer) ||
+	    (size_t)snprintf(saved, sizeof(saved), "%s/fuzz_sdp_saved",
+	    argv[1]) >= sizeof(saved) ||
+	    (size_t)snprintf(maps, sizeof(maps), "%s/fuzz_hid_map",
+	    argv[1]) >= sizeof(maps))
+		errx(1, "%s: path too long", argv[1]);
 
 	lists.n = 0;
 	all = open_(&lists, SDP_DE_SEQ);
@@ -261,7 +305,7 @@ main(int argc, char **argv)
 	out.n = 0;
 	put8(&out, 1);
 	response(&out, lists.b, lists.n, 0);
-	save(argv[1], "one", &out);
+	save(answer, "one", &out);
 
 	out.n = 0;
 	put8(&out, 1);
@@ -269,7 +313,7 @@ main(int argc, char **argv)
 		n = MIN(lists.n - at, 200);
 		response(&out, lists.b + at, n, at + n < lists.n ? i : 0);
 	}
-	save(argv[1], "continued", &out);
+	save(answer, "continued", &out);
 
 	if (sdp_read_hid(lists.b, lists.n, &h) != 0)
 		errx(1, "the HID record is not read");
@@ -277,7 +321,7 @@ main(int argc, char **argv)
 	if ((n = sdp_hid_save(&h, out.b + 1, sizeof(out.b) - 1)) == 0)
 		errx(1, "the HID record is not saved");
 	out.n = 1 + n;
-	save(argv[2], "saved", &out);
+	save(saved, "saved", &out);
 
 	lists.n = 0;
 	all = open_(&lists, SDP_DE_SEQ);
@@ -287,7 +331,7 @@ main(int argc, char **argv)
 	out.n = 0;
 	put8(&out, 1);
 	response(&out, lists.b, lists.n, 0);
-	save(argv[1], "with_pnp", &out);
+	save(answer, "with_pnp", &out);
 
 	out.n = 0;
 	put8(&out, 1);
@@ -296,6 +340,14 @@ main(int argc, char **argv)
 	put16(&out, 0);
 	put16(&out, 2);
 	put16(&out, 0x0003);	/* Invalid request syntax, 4.4.1 */
-	save(argv[1], "error", &out);
+	save(answer, "error", &out);
+
+	map_seed(maps, "mouse", MOUSE, sizeof(MOUSE));
+	map_seed(maps, "keyboard", KEYBOARD, sizeof(KEYBOARD));
+	map_seed(maps, "gamepad", GAMEPAD, sizeof(GAMEPAD));
+	map_seed(maps, "two_ids", TWO_IDS, sizeof(TWO_IDS));
+	map_seed(maps, "km_mouse", KM_MOUSE, sizeof(KM_MOUSE));
+	map_seed(maps, "k580", K580, sizeof(K580));
+	map_seed(maps, "dualsense", ds_desc, sizeof(ds_desc));
 	return (0);
 }

@@ -56,9 +56,18 @@
  * size the last two, 3 meaning 4 bytes.  A
  * Report Count, Global (type 1) tag 9 (399 to 401), above 255 refuses
  * the map, whatever kind of item it is for.
+ *
+ * libusbhid keeps Report Size, Global tag 7, and Report Count masked to
+ * the item's width (393 to 401), so only a four-byte one can be negative
+ * in its int32_t, and multiplies the two in an int32_t for each field's
+ * position (251), which overflows, undefined in C, for a four-byte size
+ * no device has (K518).  So a Report Size over ITEM_BITS_MAX, read
+ * unsigned as here, refuses the map too, before libusbhid sees it;
+ * hid_release_check() would refuse it later anyway.  hid_abilities()
+ * calls this first as well.
  */
-static bool
-counts_ok(const uint8_t *p, size_t len)
+bool
+hid_map_items_ok(const uint8_t *p, size_t len)
 {
 	size_t i, size;
 	uint32_t v;
@@ -87,6 +96,8 @@ counts_ok(const uint8_t *p, size_t len)
 		for (j = 0; j < size; j++)
 			v |= (uint32_t)p[i + j] << (8 * j);
 		if (type == 1 && tag == 9 && v > HID_RELEASE_COUNT_MAX)
+			return (false);
+		if (type == 1 && tag == 7 && v > ITEM_BITS_MAX)
 			return (false);
 		i += size;
 	}
@@ -117,7 +128,7 @@ hid_release_check(const uint8_t *map, size_t map_len,
 	int64_t bits;
 
 	memset(info, 0, sizeof(*info));
-	if (map_len == 0 || map_len > UINT_MAX || !counts_ok(map, map_len))
+	if (map_len == 0 || map_len > UINT_MAX || !hid_map_items_ok(map, map_len))
 		return (EINVAL);
 	if ((d = hid_use_report_desc(__DECONST(unsigned char *, map),
 	    (unsigned int)map_len)) == NULL)

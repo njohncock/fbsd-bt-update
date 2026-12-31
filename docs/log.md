@@ -8148,6 +8148,41 @@ does not yet run: the modules need the kernel's `INVARIANTS`. Also
 seen: `bth`'s message for a module that did not load names the wrong
 cause; it could say that `ng_hci` did not load.
 
+#### K520. H2b written: a fuzz target for the Report Map readers; `libusbhid` faults found (2026-12-31, Tested with the sanitizers; fuzzed)
+Agreed in D521. `tests/fuzz/fuzz_hid_map.c`: a map (up to 4096 octets)
+through `hid_abilities()` and its text, then `hid_release_check()`, and
+each input report `hid.c`'s `release_keep()` would keep through
+`hid_release_report()`; it aborts if the text holds an unknown word, if
+`ninput` is over 63, or over 1 without report IDs, or an input ID is 0
+with them, or if releasing a release report changes it again.
+`tools/fuzz.sh` builds `libusbhid`'s `parse.c`, `data.c` and `descr.c`
+from the `releng/15.1` clone (`USBHID_SRC`) under the sanitizers into
+it; `mkseeds` now takes one folder and also writes a seed for each map
+of the new `tests/hid_maps.h` (the six maps of `hid_release_test`,
+moved unchanged: the test is the old one less those lines, plus the
+include) and the DualSense's, with a report of zeros and one of ones
+for each input ID; the DualSense's map, refused by
+`hid_release_check()` (D141), with none. Findings: (1) on the seeds
+alone, UBSan at `parse.c:372` (K518 (1)); by the owner's choice (D519),
+recorded and `libusbhid` built without the `shift-base` check. (2) In
+the first 20 s, 18,298 inputs, signed overflow at `parse.c:251`
+(K518 (2)), from a four-byte Report Size. Fixed in `bluetoothd`:
+`counts_ok()` becomes `hid_map_items_ok()`, exported, and also refuses
+a Report Size over 8192 bits read unsigned; `hid_abilities()` calls it
+before `libusbhid` too, giving 0 for such a map. A first version also
+refused one-byte counts of 0x80 and up as negative; `parse.c` masks
+them (393 to 401), `hid_release_test:refused` caught it (its Report
+Count 255), and it was corrected. New `hid_release_test:items_bounded`:
+four-byte size 0x81018FD1 and size 8193 refused by both readers, size
+8192 and count 128 kept. The crash input then ran clean; a second 20 s:
+420,166 inputs, no report, 272 coverage points. The seeds, checked with
+a scratch copy: each of the six maps checked and its reports released
+(the K580's four IDs, the KM BT5.0's four), the DualSense's abilities
+read and its map refused. Built without warnings; 410 of 411 pass,
+plain and under ASan and UBSan, no reports; `bluetoothd`
+1ffdead5ac226ae0, not installed. The run of the owner's length is still
+to come.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -8432,3 +8467,5 @@ for, and are proposals until the owner or a test changes them.
 | D515 | Task H2b drafted in docs/tasks.md at the owner's request (2026-12-31): a fuzz target for the HID Report Map readers (`hid_abilities.c`, `hid_release.c`), with `libusbhid`'s parser compiled in under the sanitizers | docs/tasks.md (H2b) | D500, D512 |
 | D516 | Task F13 drafted in docs/tasks.md at the owner's request (2026-12-31): the modules built with the running kernel's options, from `kern.conftxt` through `config -d` and `KERNBUILDDIR`, after K514; what to do for a kernel without `kern.conftxt` left for the owner | docs/tasks.md (F13) | K513, K514 |
 | D517 | F13 changed at the owner's request (2026-12-31): with no `kern.conftxt` the modules are refused, not built with empty headers, the message naming `INCLUDE_CONFIG_FILE`, `KERNBUILDDIR` and building by hand; a user's `KERNBUILDDIR` is used first when given; only the modules are refused, `build.sh` still building the programs; README.md's "Patching by hand" to give `KERNBUILDDIR` and the `buildkernel` way. Still a draft | docs/tasks.md (F13) | D516, K514 |
+| D521 | Task H2b agreed by the owner (2026-12-31), as drafted in D515 | docs/tasks.md (H2b) | D515 |
+| D519 | `libusbhid`'s shift of a negative Usage Page (K518 (1)), by the owner: recorded, base not changed, maps with a vendor page not refused, and `libusbhid` built for fuzzing without UBSan's `shift-base` check, every other check kept; whether to report it to FreeBSD is left for later | tools/fuzz.sh, docs/testing.md | D521, K518 |

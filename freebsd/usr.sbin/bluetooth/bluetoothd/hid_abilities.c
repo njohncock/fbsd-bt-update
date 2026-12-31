@@ -40,6 +40,7 @@
 #include <usbhid.h>
 
 #include "hid_abilities.h"
+#include "hid_release.h"
 
 #define	COLLECTION_APPLICATION	1
 
@@ -91,7 +92,9 @@ hid_abilities(const uint8_t *map, size_t map_len)
 	hid_item_t h;
 	unsigned int ab;
 
-	if (map_len == 0 || map_len > UINT_MAX || (d = hid_use_report_desc(
+	/* Sizes libusbhid would overflow on are not given to it (K518). */
+	if (map_len == 0 || map_len > UINT_MAX ||
+	    !hid_map_items_ok(map, map_len) || (d = hid_use_report_desc(
 	    __DECONST(unsigned char *, map), (unsigned int)map_len)) == NULL)
 		return (0);
 	ab = 0;
