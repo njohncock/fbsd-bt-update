@@ -8508,6 +8508,21 @@ will); `fuzz_le_scan.c`; `fuzz_classic_scan.c`; their seeds in
   `fuzz_classic_scan` 172,234 inputs, 349 code points. No report, no
   failed check, no leak.
 
+#### K548. H2e's runs: 5 minutes each, no finding (2026-12-31, Tested in the fuzzer)
+The owner chose 5 minutes for each; the two ran side by side, from
+K547's corpora:
+
+| Target | Inputs | Code points | Corpus | Peak memory | Reports |
+| --- | --- | --- | --- | --- | --- |
+| `fuzz_le_scan` | 475,475 | 324 | 312 inputs | 450 MB | none |
+| `fuzz_classic_scan` | 513,517 | 351 | 367 inputs | 364 MB | none |
+
+No sanitizer report, no failed check, no leak, no crash file. Fewer
+inputs a second than in K547's trials (about 1,600 against 6,000), with
+the two sharing the machine and each input a whole engine. The LE
+target's coverage stayed at K547's 324, so it had already reached what
+the scan code can do from these inputs.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
