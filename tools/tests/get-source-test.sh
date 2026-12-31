@@ -60,7 +60,7 @@ trap cleanup EXIT
 
 # The branch and commit read from each form of uname -v, and the running
 # kernel's version found in a kernel file whose version string has a
-# newline, with uname and sysctl faked (K502).
+# newline, with uname and sysctl faked (K505).
 REL='FreeBSD 15.1-RELEASE-p8 releng/15.1-n283714-3eb35a58c777 GENERIC'
 SNAP='FreeBSD 16.0-CURRENT #0 main-n293284-9c8d81a3524f: Mon Dec 28 11:49:37 UTC 2026     root@releng3.nyi.freebsd.org:/usr/obj/usr/src/amd64.amd64/sys/GENERIC'
 parse() {
@@ -80,7 +80,7 @@ expect "another kernel file: not running" 0 "^no\$" \
     running 'FreeBSD 16.0-CURRENT #0 main-n293300-0123456789ab: Tue Dec 29 11:49:37 UTC 2026'
 
 # The package route only with pkg's "1$" checksums, with pkg and sysctl
-# faked (K503).  The fakes live in a file, sourced before source.sh.
+# faked (K506).  The fakes live in a file, sourced before source.sh.
 cat > "$T/fakepkg.sh" <<'EOF'
 sysctl() {
 	case $2 in

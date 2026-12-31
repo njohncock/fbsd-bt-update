@@ -120,7 +120,7 @@ src_kernel_pkg() {
 	    awk '$1 == "/boot/kernel/kernel" { print $2 }')
 	# Only pkg's "1$" form, the hex SHA-256, is checked here and by
 	# get-source.sh's unpack.  pkg 2.10 records other forms, such as
-	# "2$" and base32 (K503); the package route is then not used.
+	# "2$" and base32 (K506); the package route is then not used.
 	case $_want in
 	''|'1$'*) ;;
 	*)	why "package $_kp records its files' checksums in a form" \

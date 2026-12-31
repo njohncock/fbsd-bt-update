@@ -7877,53 +7877,6 @@ start" (section 6) and the "`main` branch once the first mouse works" item
 are dropped, so "Open" is section 6. CLAUDE.md's line on the first tasks
 follows. No code changed.
 
-#### K502. 16-CURRENT in a virtual machine: the patches apply and build; `get-source.sh` fixed for snapshot kernels (2026-12-31, Compiled; scripts tested)
-In a bhyve virtual machine on the laptop, without a Bluetooth adapter:
-FreeBSD 16.0-CURRENT from the 2026-12-28 snapshot, pkgbase, kernel
-`main-n293284-9c8d81a3524f` (package
-`FreeBSD-kernel-generic-16.snap20261228120712`), clang 21.1.8. This
-repository at 935236954cd5. Nothing was installed or loaded.
-
-- `patches/bt-update-16-current-b90ebb89476c.patch` applies with neither
-  offset nor fuzz (`patch --dry-run` and `git apply --check`) at its own
-  commit, b90ebb89476c, and at 9c8d81a3524f. At 9c8d81a3524f it and the
-  two gamepad patches applied, and the four module folders of README.md's
-  "Patching by hand" built: the same nine `.ko` files as below, 0
-  warnings.
-- `tools/build.sh` failed at first: `uname -v` on a snapshot kernel is
-  "FreeBSD 16.0-CURRENT #0 main-n293284-9c8d81a3524f: <date>
-  <user>@<host>:<path>", and `src_kernel_branch` took the third word on as
-  the branch, so `git fetch` was given `#0 main` (invalid refspec). With
-  a checkout made by hand and `-s`, everything built: the nine modules,
-  `bthid_fake`, `bthid_info`, `bthid_stress`, `bluetoothd` and `btctl`, 0
-  warnings.
-- A second fault, found then: `src_kernel_pkg` looked for `uname -v` in
-  the kernel file, but in a kernel with this form of version string the
-  date is followed by a newline and a tab, which `uname -v` shows as
-  spaces, so it never matched, and the package route was refused with
-  "no longer the kernel that is running". A 15.1 release's one-line
-  string matched, which is why it was not seen before.
-- Fixed in `tools/source.sh`, a small fix agreed in the session (D502):
-  the branch is the word that ends in `-n<count>-<commit>`, wherever it
-  stands; the kernel file is searched for the first line of
-  `sysctl -n kern.version` (`src_boot_running`). Four tests in
-  `get-source-test.sh`, with `uname` and `sysctl` faked: both forms of
-  `uname -v`, and a kernel file with the newline, its own and another
-  version. The two new tests for the faults fail on the old code. Suites:
-  get-source 28, gamepads 28, install 118, layout 4, patches 79, all
-  passing.
-- After the fix, `tools/build.sh -y` alone fetched `sys/` and `share/mk`
-  at 9c8d81a3524f by git (788 MiB on disk) and built all of the above, 0
-  warnings.
-- Left, a third fault: the package route is still refused, because this
-  `pkg` records a file's checksum as `2$` and a base32 hash, not `1$` and
-  the hex SHA-256 that `src_kernel_pkg` compares; `pkg check -s
-  FreeBSD-kernel-generic` passes, so the kernel file is the package's.
-  The git route is used instead; on 15.1 (`1$`) nothing changes.
-
-Not shown: any of it running, which needs an adapter in the virtual
-machine or 16-CURRENT on the laptop.
-
 #### K502. H1 written and tested: each Classic link's key size checked (2026-12-31, Tested with the simulated adapter)
 Agreed in D502. `classic.c`: after an Encryption Change with encryption
 on (or Key Refresh), and for a link encrypted at Connection Complete,
@@ -7990,6 +7943,87 @@ UE BOOM 2 connected by itself: "device 2 encrypted, key size 16"
 device here offers less than 16 octets, and none is refused. A short key
 is shown only with the simulated adapter (K502); the LE pairing log
 lines are not seen, since nothing was paired.
+
+#### K505. 16-CURRENT in a virtual machine: the patches apply and build; `get-source.sh` fixed for snapshot kernels (2026-12-31, Compiled; scripts tested)
+In a bhyve virtual machine on the laptop, without a Bluetooth adapter:
+FreeBSD 16.0-CURRENT from the 2026-12-28 snapshot, pkgbase, kernel
+`main-n293284-9c8d81a3524f` (package
+`FreeBSD-kernel-generic-16.snap20261228120712`), clang 21.1.8. This
+repository at 935236954cd5. Nothing was installed or loaded.
+
+- `patches/bt-update-16-current-b90ebb89476c.patch` applies with neither
+  offset nor fuzz (`patch --dry-run` and `git apply --check`) at its own
+  commit, b90ebb89476c, and at 9c8d81a3524f. At 9c8d81a3524f it and the
+  two gamepad patches applied, and the four module folders of README.md's
+  "Patching by hand" built: the same nine `.ko` files as below, 0
+  warnings.
+- `tools/build.sh` failed at first: `uname -v` on a snapshot kernel is
+  "FreeBSD 16.0-CURRENT #0 main-n293284-9c8d81a3524f: <date>
+  <user>@<host>:<path>", and `src_kernel_branch` took the third word on as
+  the branch, so `git fetch` was given `#0 main` (invalid refspec). With
+  a checkout made by hand and `-s`, everything built: the nine modules,
+  `bthid_fake`, `bthid_info`, `bthid_stress`, `bluetoothd` and `btctl`, 0
+  warnings.
+- A second fault, found then: `src_kernel_pkg` looked for `uname -v` in
+  the kernel file, but in a kernel with this form of version string the
+  date is followed by a newline and a tab, which `uname -v` shows as
+  spaces, so it never matched, and the package route was refused with
+  "no longer the kernel that is running". A 15.1 release's one-line
+  string matched, which is why it was not seen before.
+- Fixed in `tools/source.sh`, a small fix agreed in the session (D505):
+  the branch is the word that ends in `-n<count>-<commit>`, wherever it
+  stands; the kernel file is searched for the first line of
+  `sysctl -n kern.version` (`src_boot_running`). Four tests in
+  `get-source-test.sh`, with `uname` and `sysctl` faked: both forms of
+  `uname -v`, and a kernel file with the newline, its own and another
+  version. The two new tests for the faults fail on the old code. Suites:
+  get-source 28, gamepads 28, install 118, layout 4, patches 79, all
+  passing.
+- After the fix, `tools/build.sh -y` alone fetched `sys/` and `share/mk`
+  at 9c8d81a3524f by git (788 MiB on disk) and built all of the above, 0
+  warnings.
+- Left, a third fault: the package route is still refused, because this
+  `pkg` records a file's checksum as `2$` and a base32 hash, not `1$` and
+  the hex SHA-256 that `src_kernel_pkg` compares; `pkg check -s
+  FreeBSD-kernel-generic` passes, so the kernel file is the package's.
+  The git route is used instead; on 15.1 (`1$`) nothing changes.
+  Settled in part by K506.
+- Numbered K502 and D502 when committed (ebe0071), the same numbers
+  as H1's, written at the same time in another session; renumbered.
+
+Not shown: any of it running, which needs an adapter in the virtual
+machine or 16-CURRENT on the laptop.
+
+#### K506. `get-source.sh`: the package route only with pkg's `1$` checksums (2026-12-31, Scripts tested)
+K505's third fault, as a small fix (D506). pkg 2.10 (the virtual
+machine's) records `/boot/kernel/kernel`'s checksum as `2$` and 103
+base32 characters, not `1$` and the hex SHA-256 that pkg 2.9.2 (the
+laptop's) records. Two places compare only `1$`: `src_kernel_pkg`, and
+`get-source.sh`'s `unpack`, whose sums `src_sums_ok` checks before each
+build. Making only the first accept `2$` would let the package route
+download `FreeBSD-src-sys` and then refuse what it unpacked.
+
+`src_kernel_pkg` now refuses the package route when the kernel's
+checksum is in any form but `1$`, saying so ("records its files'
+checksums in a form this script cannot check yet (2$...)"), so git is
+used, as K505's fix already allowed. With `1$` nothing changes. Three
+tests in `get-source-test.sh`, with `pkg` and `sysctl` faked: `1$` with
+the right sum (package route), `1$` with another (refused), `2$`
+(refused, saying why); the last fails on the old code, with the old
+"is not the one package ... installed". Suites: get-source 31, gamepads
+28, install 118, layout 4, patches 79, all passing. In the virtual
+machine, `get-source.sh -n` gives the new reason and plans the git
+route. The code and tests went into 1febad9, H1's laptop commit in
+another session, which took them while they were still uncommitted
+here; this entry and the renumbering came after.
+
+Not done: checking `2$` sums. That needs pkg's checksum form looked up
+in its source and computed in both places: a task to plan. On the
+laptop the route stays as it was until pkg 2.10 and packages built with
+it arrive; then it falls back to git the same way. Seen while checking:
+`pkg check -s FreeBSD-kernel-generic` on the laptop reports
+`/boot/kernel/ng_ubt.ko` changed since the package installed it, which
+CLAUDE.md's "stock again" (K174) does not expect; not looked into.
 
 ## Decisions
 
@@ -8264,7 +8298,8 @@ for, and are proposals until the owner or a test changes them.
 | D499 | Task Q9 done, by the owner (K498): the 13 functions carry their own module's prefix, every function type ends in `_cb`, and the machine code is unchanged. The naming review's other findings stay left | docs/tasks.md (Q9) | D498, K498 |
 | D500 | Hardening review (2026-12-31), by the owner's choice: track H drafted in docs/tasks.md, H1 the Classic encryption key size checked (at least 16 octets, as LE asks; with K361 item 7's `gatt.c` check) and H2 fuzzing the parsers with libFuzzer, one part at a time. Left for later: a setting to refuse LE legacy pairing, `BIND_NOW` and `_FORTIFY_SOURCE` in the Makefiles, a kernel with extra checks or KASAN for G7c's held channel, and the robustness tests of Phase 3 step 3 | docs/tasks.md (track H) | K361, K500 |
 | D501 | H1's minimum Classic key size fixed at 16 octets, not a setting, by the owner (2026-12-31), Vol 2 Part H 3 forbidding a user to set the key size (K501); every Classic key size logged, and a key below 16 logged as a warning for later investigation; LE pairing to log its key size the same way; Set Min Encryption Key Size not used, so that short keys are still seen | docs/tasks.md (H1) | D500, K500, K501 |
-| D502 | Two faults in `tools/source.sh` with snapshot and self-built kernels (K502) fixed as a small fix (D179), agreed by the owner in the session (2026-12-31): the branch read from the word ending in `-n<count>-<commit>`, and the kernel file checked against the first line of `kern.version`. The third fault, `pkg`'s `2$` checksums, left for the owner to decide | tools/source.sh | D179, K502 |
 | D502 | Task H1 agreed by the owner (2026-12-31), as drafted with D501's minimum and logging | docs/tasks.md (H1) | D500, D501 |
 | D503 | Task H1 done, by the owner (2026-12-31): K502, K503. Every Classic device here (DualSense, UE BOOM 2, JBL TUNE750BTNC) uses a 16-octet key; a short key refused only with the simulated adapter; the LE pairing log lines not yet seen on the laptop. Next: H2a, to be planned in full | docs/tasks.md (H1) | D502, K502, K503 |
 | D504 | Task H2a drafted in docs/tasks.md at the owner's request (2026-12-31): two libFuzzer targets for `sdp.c` (an SDP answer fed as PDUs, and a saved `<id>.sdp`), seeds made at build time from the DualSense's record, `tools/fuzz.sh` to build and run them in `obj/fuzz/` | docs/tasks.md (H2a) | D500, D503 |
+| D505 | Two faults in `tools/source.sh` with snapshot and self-built kernels (K505) fixed as a small fix (D179), agreed by the owner in the session (2026-12-31): the branch read from the word ending in `-n<count>-<commit>`, and the kernel file checked against the first line of `kern.version`. The third fault, `pkg`'s `2$` checksums, left for the owner to decide; see D506 | tools/source.sh | D179, K505 |
+| D506 | K505's third fault met by a small fix (D179), agreed by the owner in the session (2026-12-31): the package route refused, with the reason, when pkg's checksum for the kernel is not `1$`, and git used. Checking pkg 2.10's `2$` sums left as a task to plan | tools/source.sh | D179, D505, K506 |
