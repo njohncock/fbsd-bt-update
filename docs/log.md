@@ -8695,3 +8695,4 @@ for, and are proposals until the owner or a test changes them.
 | D533 | Task H2c closed by the owner (2026-12-31): two targets, the gatt.c leak fixed with a test, runs clean with the leak count. Left open: F13's modules and rc.d/bth not installed | docs/tasks.md (H2c) | D527, K528, K530, K531, K532 |
 | D534 | Task H2d drafted in docs/tasks.md at the owner's request (2026-12-31): one fuzz target, LE pairing against the tests' simulated Peripheral, its PDUs altered as the input says, `bluetoothd`'s code unchanged | docs/tasks.md (H2d) | D533 |
 | D535 | Task H2d agreed by the owner (2026-12-31), as drafted in D534, with randomness left real | docs/tasks.md (H2d) | D534 |
+| D538 | Task H2d closed by the owner (2026-12-31): `fuzz_smp`, every pairing method reached against the simulated Peripheral, a 10-minute run clean; no change to `bluetoothd`. H2e, advertising data, next to plan | docs/tasks.md (H2d) | D535, K536, K537 |
