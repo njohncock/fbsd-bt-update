@@ -34,7 +34,12 @@
  * after it, and an SDP_ErrorResponse.  fuzz_sdp_saved: its saved form,
  * after a mode octet of 1.  fuzz_hid_map: each Report Map of
  * hid_maps.h and the DualSense's, with a report of zeros and one of
- * ones for each of its input report IDs (none for a refused map).  No address or key is in any.
+ * ones for each of its input report IDs (none for a refused map).
+ * fuzz_gatt (H2c, D527): what the tests' simulated mouse (simdev.c,
+ * simmouse.c) answers to HOGP's setup, then a notification, an
+ * indication and a request from it; once as sent and once with each
+ * response's opcode as 0xFF, Error Responses kept as they are.  fuzz_hogp_cache: the cache HOGP then
+ * makes, after a mode octet of 1.  No address or key is in any.
  */
 
 #include <sys/param.h>
@@ -47,8 +52,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gatt.h"
 #include "hid_release.h"
+#include "hogp.h"
 #include "sdp.h"
+
+#include "../simdev.h"
+#include "../simmouse.h"
 
 #include "../ds_desc.h"
 #include "../hid_maps.h"
@@ -254,7 +264,7 @@ save(const char *dir, const char *name, const struct buf *b)
  * the map for one hid_release_check() refuses (the DualSense's, D141).
  */
 static void
-map_seed(const char *dir, const char *name, const uint8_t *map,
+map_seed(const char *dir, const char *name, const uint8_t *rmap,
     size_t len)
 {
 	static struct buf out;
@@ -262,11 +272,11 @@ map_seed(const char *dir, const char *name, const uint8_t *map,
 	uint8_t r[SEED_REPORT];
 	int j, k;
 
-	if (hid_release_check(map, len, &info) != 0)
+	if (hid_release_check(rmap, len, &info) != 0)
 		info.ninput = 0;
 	out.n = 0;
 	put16(&out, (uint16_t)len);
-	put(&out, map, len);
+	put(&out, rmap, len);
 	for (j = 0; j < info.ninput; j++)
 		for (k = 0; k < 2; k++) {
 			memset(r, k == 0 ? 0x00 : 0xff, sizeof(r));
@@ -278,11 +288,126 @@ map_seed(const char *dir, const char *name, const uint8_t *map,
 	save(dir, name, &out);
 }
 
+/* HOGP against the simulated mouse: its PDUs to the client, in order. */
+static struct {
+	uint8_t	 q[64][ATT_MAX_PDU];	/* the client's, not yet answered */
+	size_t	 qlen[64];
+	int	 head, tail;
+	bool	 ready;
+} g;
+
+static int
+g_send(void *arg __unused, const uint8_t *pdu, size_t len)
+{
+
+	if ((g.tail + 1) % 64 == g.head || len > ATT_MAX_PDU)
+		errx(1, "the client's queue is full");
+	memcpy(g.q[g.tail], pdu, len);
+	g.qlen[g.tail] = len;
+	g.tail = (g.tail + 1) % 64;
+	return (0);
+}
+
+static void
+g_ready(void *arg __unused, int error)
+{
+
+	if (error != 0)
+		errx(1, "HOGP against the simulated mouse: error %d", error);
+	g.ready = true;
+}
+
+static void
+g_input(void *arg __unused, int index __unused,
+    const uint8_t *report __unused, size_t len __unused)
+{
+}
+
+static const struct gatt_ops g_gops = { g_send, NULL };
+static const struct hogp_ops g_hops = { g_ready, g_input, NULL };
+
+/* A response other than an Error Response, which 0xFF cannot stand for. */
+static bool
+g_is_response(uint8_t op)
+{
+
+	return (op != ATT_ERROR_RSP && op <= 0x21 && (op & 1) != 0 &&
+	    op != ATT_HANDLE_VALUE_NTF && op != ATT_HANDLE_VALUE_IND);
+}
+
+static void
+gatt_seeds(const char *gdir, const char *cdir)
+{
+	static struct buf out[2], cache;
+	struct gatt_client *gc;
+	struct hogp *h;
+	uint8_t r[ATT_MAX_PDU], extra[3][16];
+	size_t n, len, xlen[3];
+	int k;
+
+	simmouse();
+	if ((gc = gatt_new(&g_gops, NULL, GATT_DEFAULT_MTU, "seed",
+	    0x0000)) == NULL || (h = hogp_new(gc, &g_hops, NULL)) == NULL)
+		errx(1, "no GATT client");
+	out[0].n = out[1].n = 0;
+	put8(&out[0], 1);
+	put8(&out[1], 1);
+	if (hogp_start(h) != 0)
+		errx(1, "HOGP does not start");
+	while (g.head != g.tail) {
+		len = g.qlen[g.head];
+		n = simdev_answer(g.q[g.head], len, r);
+		g.head = (g.head + 1) % 64;
+		if (n == 0)
+			continue;
+		for (k = 0; k < 2; k++) {
+			put16(&out[k], (uint16_t)n);
+			put8(&out[k], k == 1 && g_is_response(r[0]) ? 0xff :
+			    r[0]);
+			put(&out[k], r + 1, n - 1);
+		}
+		gatt_input(gc, r, n);
+	}
+	if (!g.ready)
+		errx(1, "HOGP against the simulated mouse did not finish");
+	/* A notification and an indication of Report 0, a request. */
+	extra[0][0] = ATT_HANDLE_VALUE_NTF;
+	extra[1][0] = ATT_HANDLE_VALUE_IND;
+	for (k = 0; k < 2; k++) {
+		le16enc(&extra[k][1], h_report[0]);
+		memset(&extra[k][3], 0x01, 4);
+		xlen[k] = 7;
+	}
+	extra[2][0] = ATT_READ_BY_TYPE_REQ;	/* Device Name, 0x2A00 */
+	le16enc(&extra[2][1], 0x0001);
+	le16enc(&extra[2][3], 0xffff);
+	le16enc(&extra[2][5], 0x2a00);
+	xlen[2] = 7;
+	for (k = 0; k < 3; k++) {
+		put16(&out[0], (uint16_t)xlen[k]);
+		put(&out[0], extra[k], xlen[k]);
+		put16(&out[1], (uint16_t)xlen[k]);
+		put(&out[1], extra[k], xlen[k]);
+	}
+	save(gdir, "mouse", &out[0]);
+	save(gdir, "mouse_ff", &out[1]);
+
+	cache.n = 0;
+	put8(&cache, 1);	/* mode: the FNV-1 made right */
+	if (!hogp_discovered(h) ||
+	    (n = hogp_cache(h, cache.b + 1, sizeof(cache.b) - 1)) == 0)
+		errx(1, "no HOGP cache");
+	cache.n = 1 + n;
+	save(cdir, "mouse", &cache);
+	hogp_free(h);
+	gatt_free(gc);
+}
+
 int
 main(int argc, char **argv)
 {
 	static struct buf lists, out;
-	char answer[1024], saved[1024], maps[1024];
+	char answer[1024], saved[1024], maps[1024], gatt[1024], cdir[1024];
 	struct sdp_hid h;
 	size_t all, at, n;
 	uint8_t i;
@@ -294,7 +419,11 @@ main(int argc, char **argv)
 	    (size_t)snprintf(saved, sizeof(saved), "%s/fuzz_sdp_saved",
 	    argv[1]) >= sizeof(saved) ||
 	    (size_t)snprintf(maps, sizeof(maps), "%s/fuzz_hid_map",
-	    argv[1]) >= sizeof(maps))
+	    argv[1]) >= sizeof(maps) ||
+	    (size_t)snprintf(gatt, sizeof(gatt), "%s/fuzz_gatt",
+	    argv[1]) >= sizeof(gatt) ||
+	    (size_t)snprintf(cdir, sizeof(cdir), "%s/fuzz_hogp_cache",
+	    argv[1]) >= sizeof(cdir))
 		errx(1, "%s: path too long", argv[1]);
 
 	lists.n = 0;
@@ -349,5 +478,7 @@ main(int argc, char **argv)
 	map_seed(maps, "km_mouse", KM_MOUSE, sizeof(KM_MOUSE));
 	map_seed(maps, "k580", K580, sizeof(K580));
 	map_seed(maps, "dualsense", ds_desc, sizeof(ds_desc));
+
+	gatt_seeds(gatt, cdir);
 	return (0);
 }

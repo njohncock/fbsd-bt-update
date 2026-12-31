@@ -28,8 +28,8 @@
 
 #
 # Build and run the libFuzzer targets in
-# freebsd/usr.sbin/bluetooth/bluetoothd/tests/fuzz (tasks H2a, D507, and
-# H2b, D521), as an ordinary user.  Everything goes under obj/fuzz;
+# freebsd/usr.sbin/bluetooth/bluetoothd/tests/fuzz (tasks H2a, D507, H2b,
+# D521, and H2c, D527), as an ordinary user.  Everything goes under obj/fuzz;
 # nothing is installed, and no radio or root is used.  fuzz_hid_map is
 # built with libusbhid's parse.c, data.c and descr.c from USBHID_SRC
 # (by default the releng/15.1 clone beside this one) under the same
@@ -64,7 +64,7 @@ FUZZ=$SRC/tests/fuzz
 OUT=$REPO/obj/fuzz
 CC=${CC:-cc}
 USBHID_SRC=${USBHID_SRC:-$REPO/../freebsd-src-15.1/lib/libusbhid}
-TARGETS="fuzz_sdp_answer fuzz_sdp_saved fuzz_hid_map"
+TARGETS="fuzz_sdp_answer fuzz_sdp_saved fuzz_hid_map fuzz_gatt fuzz_hogp_cache"
 USAGE="usage: $0 [-n] build | run TARGET SECONDS | seeds TARGET"
 
 # The warnings bsd.sys.mk gives for WARNS=6, as the normal build uses.
@@ -104,6 +104,8 @@ sources() {
 	fuzz_sdp_answer|fuzz_sdp_saved) echo "$SRC/sdp.c $SRC/clock.c" ;;
 	fuzz_hid_map) echo "$SRC/hid_abilities.c $SRC/hid_release.c" \
 	    "$USBHID_OBJS" ;;
+	fuzz_gatt|fuzz_hogp_cache) echo "$SRC/hogp.c $SRC/gatt.c" \
+	    "$SRC/att.c $SRC/clock.c" ;;
 	*) die "no target $1 (targets: $TARGETS)" ;;
 	esac
 }
@@ -132,8 +134,10 @@ do_build() {
 		    "$FUZZ/$t.c" $(sources "$t")
 	done
 	# shellcheck disable=SC2086
-	run "$CC" $COMMON $SAN -o "$OUT/mkseeds" "$FUZZ/mkseeds.c" \
-	    "$SRC/sdp.c" "$SRC/clock.c" "$SRC/hid_release.c" -lusbhid
+	run "$CC" $COMMON $SAN -I"$SRC/tests" -o "$OUT/mkseeds" \
+	    "$FUZZ/mkseeds.c" "$SRC/sdp.c" "$SRC/clock.c" \
+	    "$SRC/hid_release.c" "$SRC/hogp.c" "$SRC/gatt.c" "$SRC/att.c" \
+	    "$SRC/tests/simdev.c" "$SRC/tests/simmouse.c" -lusbhid -lprivateatf-c
 	run rm -rf "$OUT/seeds"
 	for t in $TARGETS; do
 		run mkdir -p "$OUT/seeds/$t"

@@ -186,4 +186,6 @@ such a map first.
 | --- | --- | --- |
 | `fuzz_sdp_answer` | one octet of mode, then SDP responses, each a 2-octet length and its bytes, to a HID query as the Classic engine makes it | `sdp_query_input()`, `sdp_read_hid()`, `sdp_read_pnp()`, a save and restore |
 | `fuzz_hid_map` | a 2-octet map length, a Report Map, then input reports, each a 2-octet length and its bytes | `hid_abilities()`, `hid_release_check()`, `hid_release_report()`, with `libusbhid`'s parser built in |
+| `fuzz_gatt` | one octet of mode (bit 0: a PDU starting 0xFF gets the opcode of the response to the request outstanding), then PDUs, each a 2-octet length and its bytes, as an LE device's | `att.c`, `gatt.c` (client and GAP server), `hogp.c`'s setup |
+| `fuzz_hogp_cache` | one octet of mode (bit 0: make the FNV-1 right first), then a HOGP `.cache` file | `hogp_start_cached()` |
 | `fuzz_sdp_saved` | one octet of mode (bit 0: make the file's FNV-1 right first), then a saved `<id>.sdp` file | `sdp_hid_restore()`, then `sdp_hid_save()` |

@@ -8277,6 +8277,42 @@ not run (this change touches no patched file).
 Not shown: the stack running on 16-CURRENT with an adapter, where
 `WITNESS` and `INVARIANTS` would see real traffic.
 
+#### K528. H2c written: fuzz targets for ATT, GATT and HOGP, and HOGP's cache (2026-12-31, Built and fuzzed)
+Agreed in D527. `tests/fuzz/fuzz_gatt.c`: a `gatt_client` with
+`hogp_start()` on it, as `le_conn.c` and `le_hid.c` make them, fed PDUs;
+a PDU starting 0xFF, with mode bit 0, gets the opcode of the response
+to the request outstanding; at the end the 30 s timer runs out under the
+test clock. It aborts if a PDU sent is empty or over ATT_MTU, if a
+request is sent while one is outstanding (any response opcode ends one,
+as `att.c`'s `got_response()` does, a mismatched one as a protocol
+error), if an Input Report is over 513 octets or for an index out of
+range, or a Battery Level over 100. `tests/fuzz/fuzz_hogp_cache.c`: a
+mode octet that makes the cache's FNV-1 right (as K511), then
+`hogp_start_cached()`. Two changes from the draft, both from reading
+`hogp.c`: a start from the cache is not a discovery, so `hogp_cache()`
+writes nothing after it and no round trip can be checked; instead the
+target checks that what was taken is within its limits. And its first
+check of `nservices` against 8 was wrong: `nservices` counts every HID
+Service, kept or not (`hogp.c:288`, 307), so may be up to 255, one
+octet in the cache; in the first 20 s it aborted on a cache saying 248
+with one service kept, which `load()` rightly takes (it requires the
+kept services to be no more than the count, `hogp.c:1117`). Corrected to
+0 to 255, and no more kept than the count or 8. `mkseeds` runs `hogp`
+against the tests' simulated mouse (`simdev.c`, `simmouse.c`, linked
+with base's `libprivateatf-c` for their `ATF_REQUIRE`s) and writes the
+mouse's 13 answers, then a notification, an indication and a Read By
+Type request from it, once as sent and once with each response's
+opcode as 0xFF (Error Responses kept: a first version turned those to
+0xFF too, which the target then fixed to the wrong opcode, a protocol
+error), and the cache `hogp` made (295 octets with the mode). Checked
+with scratch copies: both GATT seeds reach `ready(0)` and two Input
+Reports; the cache seed is taken, one HID Service with its 189-octet
+map. 20 s trials: `fuzz_gatt` 1,504,093 inputs, 539 coverage points,
+no report; `fuzz_hogp_cache` 2,424,588 inputs, 229 points, no report
+after the correction. No change to `bluetoothd`; the suite 410 of 411.
+docs/testing.md's table has both. The runs of the owner's length are
+still to come.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -8566,3 +8602,4 @@ for, and are proposals until the owner or a test changes them.
 | D522 | Task F13 agreed by the owner (2026-12-31), as changed in D517, with its open point settled: with the modules refused, `install-bth.sh` installs only the programs and what needs no module, and says the modules are missing and can be built and installed by hand | docs/tasks.md (F13) | D516, D517 |
 | D524 | Task H2b done, by the owner (2026-12-31): K518, K520, K523. The Report Map readers fuzzed with `libusbhid`'s parser built in, 3 minutes, no finding at the end; `libusbhid`'s overflow at `parse.c:251` kept out by `hid_map_items_ok()`, its shift at 372 recorded (D519). The new `bluetoothd` not installed yet; reporting the two faults to FreeBSD left for later. Next: H2c, ATT and GATT, to be planned in full | docs/tasks.md (H2b) | D521, D519, K518, K520, K523 |
 | D525 | Task H2c drafted in docs/tasks.md at the owner's request (2026-12-31): two fuzz targets, the LE side's PDUs through `att.c`, `gatt.c` and `hogp.c`, and HOGP's saved cache, with seeds from the tests' simulated mouse | docs/tasks.md (H2c) | D500, D524 |
+| D527 | Task H2c agreed by the owner (2026-12-31), as drafted in D525 | docs/tasks.md (H2c) | D525 |
