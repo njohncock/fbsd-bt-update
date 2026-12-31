@@ -8457,6 +8457,26 @@ before the owner was told, and may have been missed). Not tried: plain
 `btctl pair` without `--classic` for these headphones, `--le`, `scan
 --classic` on the laptop, and the AirPods' microphone.
 
+#### K545. The AirPods: sound in the left earbud only; stereo agreed (2026-12-31, Tested on the laptop)
+After K543 the owner heard sound in one AirPod only, both being in. A
+tone on the left channel alone (440 Hz) then one on the right alone
+(660 Hz), each 2 s at a fifth of full volume, written by `ffmpeg` to
+`/dev/dsp.bt`: (1) only the left tone, in the left ear; (2) after the
+AirPods had been in the case, `virtual_oss` not restarted, both tones in
+the left ear, as AirPods play both channels when they take one earbud to
+be alone; (3) `virtual_oss` stopped, the AirPods closed in the case for
+about 15 s and put in again, `virtual_oss` started again: only the left
+tone; (4) `btctl forget`, then `btctl pair ... --classic` found and
+paired them again (the earlier `virtual_oss` had already exited by
+itself, probably when the link dropped): only the left tone; (5) as (4),
+with `virtual_oss` run without `-B` under `daemon(8)` and `stdbuf -o0`,
+its output kept: only `backend_bt: PSM=0x19`, no `No frequency and mode
+match`, so the AirPods accepted SBC stereo (K544) and the right channel
+is sent as its own. The right earbud does not play it. Not known
+whether it plays from another device; the owner may try a phone, and
+Apple's reset, which would need pairing again. No change to
+`bluetoothd` or `virtual_oss` follows from this.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
