@@ -8438,6 +8438,25 @@ gets `wrong-transport`, with `classic` it reaches the Classic engine).
 `btctl.1` passes `mandoc -Tlint` apart from three earlier style notes.
 Not yet run on the laptop.
 
+#### K543. G8 on the laptop: the AirPods paired over Classic, and play (2026-12-31, Tested on the laptop)
+At `552b451`, from K542's build, only `bluetoothd`, `btctl` and `btctl.1`
+were installed by hand with `doas install` (the earlier files copied
+aside first), not with `install-bth.sh`, which would also have put F13's
+modules in `kernel.btupdate`: the modules are unchanged. `service bth
+restart` at 22:18:57: started with no warnings, the mouse back in 254 ms,
+all six paired devices still listed. The owner put the AirPods in pairing
+mode; `btctl pair "<name>" --classic -y -t 120` found them by a Classic
+scan and printed `paired` within seconds; `btctl devices` lists them as
+`headphones paired ... (classic)`. Sound as settings.md describes, each
+root step agreed by the owner: a short name in `/etc/bluetooth/hosts`,
+then `virtual_oss` with `-P /dev/bluetooth/<name> -d dsp.bt`. The
+connection list showed an encrypted ACL link to them. A 3-second 440 Hz
+tone at a fifth of full volume (`ffmpeg ... -f oss /dev/dsp.bt`) played
+without error twice; the owner heard the second (the first was played
+before the owner was told, and may have been missed). Not tried: plain
+`btctl pair` without `--classic` for these headphones, `--le`, `scan
+--classic` on the laptop, and the AirPods' microphone.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
