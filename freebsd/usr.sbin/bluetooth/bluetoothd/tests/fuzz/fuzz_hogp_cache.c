@@ -70,8 +70,12 @@ int	__sanitizer_install_malloc_and_free_hooks(
 	    void (*)(const volatile void *, size_t),
 	    void (*)(const volatile void *));
 
-static long live;
-static bool counting;
+/*
+ * Only this thread's: libFuzzer's own threads allocate meanwhile, and
+ * the hooks see every thread.
+ */
+static _Thread_local long live;
+static _Thread_local bool counting;
 
 static void
 count_malloc(const volatile void *p __unused, size_t n __unused)

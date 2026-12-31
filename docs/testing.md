@@ -188,8 +188,10 @@ such a map first.
 | `fuzz_hid_map` | a 2-octet map length, a Report Map, then input reports, each a 2-octet length and its bytes | `hid_abilities()`, `hid_release_check()`, `hid_release_report()`, with `libusbhid`'s parser built in |
 | `fuzz_gatt` | one octet of mode (bit 0: a PDU starting 0xFF gets the opcode of the response to the request outstanding), then PDUs, each a 2-octet length and its bytes, as an LE device's | `att.c`, `gatt.c` (client and GAP server), `hogp.c`'s setup |
 | `fuzz_hogp_cache` | one octet of mode (bit 0: make the FNV-1 right first), then a HOGP `.cache` file | `hogp_start_cached()` |
+| `fuzz_smp` | five setting octets for the simulated Peripheral, then an action octet for each PDU it sends: pass, drop, cut, change an octet, replace, add, or let the timer run out | `le_pairing.c`, against `tests/smp_peer.c` |
 | `fuzz_sdp_saved` | one octet of mode (bit 0: make the file's FNV-1 right first), then a saved `<id>.sdp` file | `sdp_hid_restore()`, then `sdp_hid_save()` |
 
 LeakSanitizer does not run on FreeBSD, so a leak goes unreported. `fuzz_gatt`
-and `fuzz_hogp_cache` count each input's allocations through ASan's hooks
-instead, and stop on any left (K530).
+and `fuzz_hogp_cache`, and `fuzz_smp`, count each input's allocations
+through ASan's hooks instead, on the fuzzing thread only, and stop on any
+left (K530, K536).

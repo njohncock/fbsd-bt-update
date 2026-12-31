@@ -29,7 +29,7 @@
 #
 # Build and run the libFuzzer targets in
 # freebsd/usr.sbin/bluetooth/bluetoothd/tests/fuzz (tasks H2a, D507, H2b,
-# D521, and H2c, D527), as an ordinary user.  Everything goes under obj/fuzz;
+# D521, H2c, D527, and H2d, D535), as an ordinary user.  Everything goes under obj/fuzz;
 # nothing is installed, and no radio or root is used.  fuzz_hid_map is
 # built with libusbhid's parse.c, data.c and descr.c from USBHID_SRC
 # (by default the releng/15.1 clone beside this one) under the same
@@ -65,6 +65,7 @@ OUT=$REPO/obj/fuzz
 CC=${CC:-cc}
 USBHID_SRC=${USBHID_SRC:-$REPO/../freebsd-src-15.1/lib/libusbhid}
 TARGETS="fuzz_sdp_answer fuzz_sdp_saved fuzz_hid_map fuzz_gatt fuzz_hogp_cache"
+TARGETS="$TARGETS fuzz_smp"
 USAGE="usage: $0 [-n] build | run TARGET SECONDS | seeds TARGET"
 
 # The warnings bsd.sys.mk gives for WARNS=6, as the normal build uses.
@@ -106,6 +107,9 @@ sources() {
 	    "$USBHID_OBJS" ;;
 	fuzz_gatt|fuzz_hogp_cache) echo "$SRC/hogp.c $SRC/gatt.c" \
 	    "$SRC/att.c $SRC/clock.c" ;;
+	fuzz_smp) echo "-I$SRC/tests -DOPENSSL_API_COMPAT=0x30000000L" \
+	    "$SRC/le_pairing.c $SRC/le_crypto.c $SRC/clock.c" \
+	    "$SRC/tests/smp_peer.c -lcrypto -lprivateatf-c" ;;
 	*) die "no target $1 (targets: $TARGETS)" ;;
 	esac
 }

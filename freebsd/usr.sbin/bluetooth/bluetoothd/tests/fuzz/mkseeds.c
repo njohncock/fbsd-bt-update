@@ -38,8 +38,11 @@
  * fuzz_gatt (H2c, D527): what the tests' simulated mouse (simdev.c,
  * simmouse.c) answers to HOGP's setup, then a notification, an
  * indication and a request from it; once as sent and once with each
- * response's opcode as 0xFF, Error Responses kept as they are.  fuzz_hogp_cache: the cache HOGP then
- * makes, after a mode octet of 1.  No address or key is in any.
+ * response's opcode as 0xFF, Error Responses kept as they are.
+ * fuzz_hogp_cache: the cache HOGP then makes, after a mode octet of 1.
+ * fuzz_smp (H2d, D535): for each IO capability of the Peripheral, legacy
+ * and Secure Connections, the five setting octets with nothing altered.
+ * No address or key is in any.
  */
 
 #include <sys/param.h>
@@ -408,6 +411,9 @@ main(int argc, char **argv)
 {
 	static struct buf lists, out;
 	char answer[1024], saved[1024], maps[1024], gatt[1024], cdir[1024];
+	char smp[1024], name[32];
+	uint8_t set[5];
+	int io, sc;
 	struct sdp_hid h;
 	size_t all, at, n;
 	uint8_t i;
@@ -423,7 +429,9 @@ main(int argc, char **argv)
 	    (size_t)snprintf(gatt, sizeof(gatt), "%s/fuzz_gatt",
 	    argv[1]) >= sizeof(gatt) ||
 	    (size_t)snprintf(cdir, sizeof(cdir), "%s/fuzz_hogp_cache",
-	    argv[1]) >= sizeof(cdir))
+	    argv[1]) >= sizeof(cdir) ||
+	    (size_t)snprintf(smp, sizeof(smp), "%s/fuzz_smp",
+	    argv[1]) >= sizeof(smp))
 		errx(1, "%s: path too long", argv[1]);
 
 	lists.n = 0;
@@ -480,5 +488,17 @@ main(int argc, char **argv)
 	map_seed(maps, "dualsense", ds_desc, sizeof(ds_desc));
 
 	gatt_seeds(gatt, cdir);
+
+	for (io = 0; io < 5; io++)
+		for (sc = 0; sc < 2; sc++) {
+			memset(set, 0, sizeof(set));
+			set[0] = (uint8_t)io;
+			set[1] = (uint8_t)sc;
+			out.n = 0;
+			put(&out, set, sizeof(set));
+			(void)snprintf(name, sizeof(name), "io%d_%s", io,
+			    sc ? "sc" : "legacy");
+			save(smp, name, &out);
+		}
 	return (0);
 }

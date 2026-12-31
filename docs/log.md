@@ -8359,6 +8359,41 @@ with the running kernel's options, a kernel change not asked for. The
 with them. The mouse was usable 124 ms after its link came up, and
 logged nothing new.
 
+#### K536. H2d written: a fuzz target for LE pairing (2026-12-31, Built and fuzzed)
+Agreed in D535. `tests/fuzz/fuzz_smp.c`: `le_pairing.c` pairs against
+the tests' simulated Peripheral, `tests/smp_peer.c`, unchanged; five
+octets set its IO capability, Secure Connections, the debug key pair,
+whether the user refuses Just Works or agrees inside the callback, its
+largest key size, the keys it distributes and asks for, and the
+controller's result; then one octet per PDU it sends passes it on,
+drops it, cuts it, changes an octet, replaces it, adds one after it, or
+lets the 30 s timer run out. The simulated controller succeeds only for
+the key the Peripheral expects. `mkseeds` writes ten seeds, each IO
+capability by legacy and Secure Connections, nothing altered; checked
+with a scratch copy, all pair, by Just Works or passkey, key size 16,
+and Secure Connections passkey reports MITM. Legacy passkey reports
+none: I had expected MITM there, but Core v7.0 Vol 3 Part H Table 2.8
+marks LE legacy Passkey Entry Unauthenticated, as `le_pairing.c:744`
+says and K-entries already record. In the first 20 s trials the target
+stopped four times, each a fault of mine in it, none in `bluetoothd`:
+(1) the leak count also saw libFuzzer's own threads allocating, giving
+-1 or +1 at random; counted now on the fuzzing thread only
+(`_Thread_local`), in `fuzz_gatt` and `fuzz_hogp_cache` as well, where
+the same could have given a false finding; (2) it required a pairing
+with the debug key pair to succeed, which the engine rightly refuses
+(Section 2.3.5.6.1, `le_pairing_test:sc_debug_key_refused`); (3) it
+required one where the Peripheral asks for an LTK or IRK, which the
+engine never offers and rightly refuses (Section 3.6.1,
+`le_pairing.c:509`); (4) a tampered public key off the curve left two
+blocks, from OpenSSL's per-thread error queue (`ERR_set_debug`, 43
+octets, and one of 32); `ERR_clear_error()` after each input frees
+both, so they are OpenSSL's bounded state, not a leak, and the target
+now clears it before counting. Then a 20 s trial: 93,305 inputs, 385
+coverage points, no report. Randomness stays real (D534): each stop
+above repeated on every rerun. No change to `bluetoothd`. The GATT
+targets' seeds still pass. The runs of the owner's length are still to
+come.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -8652,3 +8687,4 @@ for, and are proposals until the owner or a test changes them.
 | D529 | Task F13 taken as done by the owner (2026-12-31): K526; on 16-CURRENT the modules load and `bluetoothd` starts without an adapter, with no `WITNESS` or `INVARIANTS` report; on 15.1 four modules differ, each explained (`KDTRACE_HOOKS`, `USB_DEBUG`), not installed on the laptop. The laptop's `/boot/kernel/ng_ubt.ko`, not the package's (K526), left as it is by the owner: the scripts use it only as the `ng_ubt` a kernel folder made without `-u` gets, which `kernel.btupdate` (made with `-u`) does not use, to word `install-bth.sh`'s note, and in a removal from `/boot/kernel` (`-K`), which the laptop does not have; a FreeBSD kernel update replaces it | docs/tasks.md (F13) | D522, K526 |
 | D533 | Task H2c closed by the owner (2026-12-31): two targets, the gatt.c leak fixed with a test, runs clean with the leak count. Left open: F13's modules and rc.d/bth not installed | docs/tasks.md (H2c) | D527, K528, K530, K531, K532 |
 | D534 | Task H2d drafted in docs/tasks.md at the owner's request (2026-12-31): one fuzz target, LE pairing against the tests' simulated Peripheral, its PDUs altered as the input says, `bluetoothd`'s code unchanged | docs/tasks.md (H2d) | D533 |
+| D535 | Task H2d agreed by the owner (2026-12-31), as drafted in D534, with randomness left real | docs/tasks.md (H2d) | D534 |
