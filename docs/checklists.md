@@ -157,10 +157,15 @@ began (D160).
 - [x] An older device pairs with a PIN.
       (K300: the UE BOOM 2, with Secure Simple Pairing set off, standing
       in for an older device; the PIN request itself was not seen.)
-- [ ] A phone or computer pairs with matching numbers.
+- [x] A phone or computer pairs with matching numbers.
+  *K366 (D211): an Android phone, over Classic; the key is authenticated
+  but not Secure Connections, which is not turned on yet.*
 - [ ] During SSP pairing, `ng_ubt`'s input error count (`ngctl msg ubt0:
       get_stat`) stays still: D3's events are accepted (D118, K211).
 - [ ] A Classic keyboard or mouse works through `/dev/bthid`.
+  *Not tried, for want of one. A Classic game controller does: the
+  DualSense, connected by us and connecting to us (K464, K475, D476),
+  with its own driver (K492, D493).*
 - [x] Classic and LE devices work at the same time.
   *K295 (D160): the speaker playing while the K580 and the mouse were used.*
 - [x] Unmodified `virtual_oss` plays music to paired headphones.

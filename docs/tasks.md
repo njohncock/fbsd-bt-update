@@ -1,9 +1,11 @@
-# First tasks, and how we work
+# Tasks, and how we work
 
-**Status: the first working mouse is done (D114).** Done: tasks 1 to 4, A1
-to A9 and B1 to B5 (D78), which covered Phase 1a and the parts of the mouse
-that need no kernel, and track C, the rest of it (section 5; C1 to C7, D80
-to D89; C8, D114). What comes after is at the end of section 5.
+**Status:** tracks A to E, with the first working mouse (D114) and
+Phase 2a (D128), are done, and so is most of what came after. Each task's
+heading says when it was agreed and done. Still open: F6c2b (only if a
+device needs it), G4b (put off), G5 (a draft), G6b's last laptop step
+(waiting for the Xbox controller), and the items in section 6. New tasks
+are added to section 5.
 
 ## 1. Who does what
 
@@ -142,17 +144,10 @@ to be paired again, because the store does not import `fbsd-ble`'s keys
 back may need pairing it again with `fbsd-ble`'s tools; that is checked
 before C8 starts.
 
-### After the mouse: tracks D and E (draft in part)
+### After the mouse: tracks D and E
 
-**Status: L1, L2 (D93), D1 (D94), E1 (D97), E2a, E2b and E3 (D100), E4a,
-E4b, E4c and L3 (D106), L4 (D109), E5 (D113), D2 to D4 (D115), the split of E6
-(D120), E6a (D121) agreed;
-D1 (D95), E1 (D98), E2a (D101), E2b and E3 (D102), E4a and L4 (D110), E4b
-(D111), E4c and L3 (D112), D4 (D116), D2 (D117), D3 (D118), E5 (D119), E6a (D122), E6b (D124),
-E7 (D126), E8 (D128) done, so Phase 2a is complete; E9 (D130) done; E10 (D132) done; track F's order and F1 (D133, D134) agreed; F1 (D136) done; F2 (D137) agreed, F2 (D139) done; F3 split, F3a (D140) agreed, F3 done: F3a (D143), F3b (D145); F4 done: F4a (D146, K265), F4b (D148); F5 done: F5a (K272), F5b (D151);
-the rest a draft** for the
-owner to review. No code is written for a task until it is agreed. Task
-names and order may all change.
+**Status: done.** Phase 2a was complete with E8 (D128); E6c was done as
+F3b (D145). The decisions for each task are in docs/log.md.
 
 Two tracks again, as before. **Track D is the rest of the kernel work**
 (checklists.md, "Phase 1b"); each task needs a kernel test, so it suits days
@@ -317,16 +312,8 @@ the Q numbers only avoid a clash with the older tracks B and C.
 | S1 | **Battery and Service Changed after ready (D198; agreed, D199; done, D200).** On every HID setup, from discovery or from the cache, `hogp.c` waits for the Service Changed CCC write, the Battery Level read and the Battery Level CCC write before calling `ready`. ATT has one request outstanding at a time (Core Vol 3 Part F 3.3.2), so each costs a round trip at 30 to 50 ms (Part C 9.3.12.2). They are still started in the same place and at the same moment (`start_notifications()`), right after the Input Reports are subscribed, so they are queued after the Input Report CCC writes and the Service Changed subscriber is still in place before any answer can arrive (nothing is received until that call returns), and they and are not counted in `pending`: `ready` comes when the Input Reports are subscribed. Their callbacks become their own, which never call `done()`: a battery value is still passed on, errors are ignored (an ATT error already was; a closed link ends the connection anyway). This matters because `rediscover()` may now run while they are outstanding, and a late `done()` would upset the next setup's count. Nothing else changes: the Input Report writes, the hash check, the cache and `hogp_verify()`. `hogp_test` changed only where it checks that order, with a test that `ready` comes before the battery's and Service Changed's answers and that a late answer after `rediscover()` leaves the new setup alone. Laptop: install, restart `bth`, a few reconnects of the mouse and K580 each, the "HID services read in" times compared with K348 (mouse 473 ms, K580 653 ms), the battery still shown, typing and the mouse working | The tests pass plain and under ASan and UBSan; the laptop times are lower and the devices work; the owner agrees |
 | S2 | **The mouse stays smooth while another device is busy (D225; agreed, D226; done, D227).** The Phase 2b box: "The mouse stays smooth while another device is slow to answer, out of range, or being read by a program." Mouse reports travel the kernel's ATT channel, `bluetoothd`'s one `kevent` loop, then `write` to `/dev/bthid`, so anything that holds up that loop holds up the pointer; the controller's own radio time, shared with scanning, connecting and Classic paging, is the other way a hitch can come. (1) Read only: `bluetoothd`'s loop and the Casper process for anything that waits: Casper requests, disk writes, HCI commands answered before going on; each with its worst case, recorded. (2) A measuring script, `tools/mouse-gaps.py`, BSD-2-Clause, run as the owner (in the `games` group, which may read `/dev/input`): it reads the mouse's `evdev` node, found by its ID in `kern.evdev.input.N.uniq`, and prints the gaps between reports (each `SYN_REPORT`): count, median, 95th and 99th percentiles, largest, and how many over 50 and 100 ms. It reads only; it does not grab the device. `struct input_event` and the event codes are taken from FreeBSD's `sys/dev/evdev/input.h` and `input-event-codes.h` (BSD-2-Clause), recorded in PROVENANCE.md. (3) On the laptop, the owner moving the mouse in steady circles for a length chosen then, the script measuring, in each case: a. nothing else (the baseline); b. read by a program: `btctl gatt list` and `gatt read` in a loop on the K580 and the phone, and `btctl devices` in a loop; c. scanning: `btctl scan`; d. slow to answer: the phone connected and its whole layout discovered, and the K580 woken by a key, so its HID set-up runs; e. out of range: the K580 switched off while connected, then `btctl connect` to it while off; f. as root, asked: `virtual_oss` started for the UE BOOM 2 while it is switched off, so the laptop pages it, then music to it with the speaker on. No root for a to e; nothing installed; no code in `bluetoothd`. (4) A hitch found is traced to the loop or to the controller before anything is changed; a fix is a task of its own, or a small fix if it is one (D179). | The owner sees no hitch in any case, and no case has a gap over 100 ms that the baseline lacks; the numbers and what was only read recorded in docs/log.md. If the controller's radio time is the cause, that is recorded and the owner decides whether the box is ticked |
 
-## 6. Suggested start
+## 6. Open
 
-Tasks 1 to 3, then **A2 to A4**. They give something to see early, a fake
-mouse moving the real pointer, with the smallest amount of code and no
-Bluetooth. Track B fills the days when the laptop is needed for other things.
-
-## 7. Open
-
-- A `main` branch: suggested once the first mouse works, so that `main` always
-  holds something that runs.
 - After a resume, the stock `rc.d/bluetooth` takes 12 s from `ubt0`
   returning to its graph being ready, most of the time before the devices
   are back (K250). Where the time goes: a possible task after F2, left

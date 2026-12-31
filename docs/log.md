@@ -7855,6 +7855,28 @@ c6728c6e1b095f3c; `kyua test` 407 of 408 (`drop` skipped, root) and
 UBSan report; no old name left in `freebsd/` but the field. Not
 installed on the laptop.
 
+#### K499. Documentation review: the documents brought up to date (2026-12-31, Read)
+A read of every document except docs/log.md and PROVENANCE.md, each claim
+checked against the code or the log; a small fix (D179), agreed by the
+owner. Out of date, now corrected: README's status (Classic game
+controllers and a headset work; what is left), its wording and line
+breaks; ROADMAP's status line, its diagram and risk 6 (`virtual_oss` given
+a socket by `bluetoothd`, dropped in D164), and two notes that `libsdp`
+needed an addition (`bluetoothd` has its own SDP client, D455); casper.md's
+`sdpd_open` (not built and not needed for Classic HID) and its note that
+the kernel ignores `encrypted` on every Classic channel (since G7c it holds
+channels a device opens until the link is encrypted, K471); engine.md's
+rule 9, and what it lacked on devices connecting to us, the unplug and the
+scan pausing for a connection (G7c to G7e); the Phase 3 checklist, a phone
+pairing by comparing numbers ticked (K366) and the Classic game
+controller noted; testing.md's latest stage 3 boot (K475, not K348);
+settings.md, the gamepad section moved out of the middle of
+`install-bth.sh`'s notes. docs/tasks.md is now "Tasks, and how we work",
+with a short status in place of the two long ones; its old "Suggested
+start" (section 6) and the "`main` branch once the first mouse works" item
+are dropped, so "Open" is section 6. CLAUDE.md's line on the first tasks
+follows. No code changed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

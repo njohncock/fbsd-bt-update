@@ -31,11 +31,11 @@ This document defines a unified architecture for an alternative FreeBSD Bluetoot
 |                    UNPRIVILEGED USERLAND CLIENTS & AUDIO                    |
 |  [ CLI Tools (btctl) ]   [ GUI Frontends ]   [ BLE Apps ]   [ virtual_oss ] |
 +------------+---------------------+----------------+----------------+--------+
-             |                     |                |                |
-             +---------------------+----------------+                |
-             | SOCK_SEQPACKET Unix Socket (/var/run/bluetoothd.sock) |
-             | libnv IPC + LOCAL_PEERCRED                            | SCM_RIGHTS
-             v                                                       v
+             |                     |                |
+             +---------------------+----------------+
+             | SOCK_SEQPACKET Unix Socket (/var/run/bluetoothd.sock)
+             | libnv IPC + LOCAL_PEERCRED
+             v
 +-----------------------------------------------------------------------------+
 |                     USERLAND COORDINATOR DAEMON (bluetoothd)                |
 |                                                                             |
@@ -67,6 +67,11 @@ This document defines a unified architecture for an alternative FreeBSD Bluetoot
 |  Capsicum Sandbox + bluetoothd.casper Service & /var/db/bluetooth Key Store |
 +-----------------------------------------------------------------------------+
 ```
+
+`virtual_oss` does not go through `bluetoothd`: it opens its own L2CAP
+sockets to a paired device, and `bluetoothd` only pairs the device and
+secures its links (3.4, D164). AVRCP in the Classic engine is not built
+yet (section 4, Phase 3 step 2).
 
 ---
 
@@ -177,7 +182,7 @@ The exact commands, arguments and errors are in [docs/casper.md](docs/casper.md)
 **What it does not protect.** A compromised `bluetoothd` can still create an input device and type as whoever is logged in, control the adapter through the raw HCI socket, and read the pairing keys. The sandbox protects the rest of the system: root, files, other network access and running programs. Per-device parsing processes could narrow this later, and the engine interface should not rule them out.
 
 **Consequences elsewhere**
-* `libsdp` opens its own connections, so it needs a small addition to use a socket that is already open.
+* `libsdp` opens its own connections, so `bluetoothd` reads a device's SDP records with its own client, `sdp.c`, over a socket the Casper service opens (D455).
 * `bluetoothd` does not start `virtual_oss`, since the sandbox cannot run programs. `virtual_oss` runs separately, unmodified, and opens its own connections (D164).
 * Saved devices are written through a directory descriptor opened at startup. Hotplug and resume use service calls.
 
@@ -382,7 +387,7 @@ While testing, the installed files go under the prefix of 3.7.
 
 ## 4. Phased Implementation Roadmap
 
-**Status:** Phases 0 and 1, the milestone and Phase 2a are done. Phase 2b is nearly done: what is left is in its section below and in [docs/checklists.md](docs/checklists.md). Phase 3 has begun with Classic pairing and sound. [docs/tasks.md](docs/tasks.md) has the details. What must work before each phase counts as finished is in [docs/checklists.md](docs/checklists.md).
+**Status:** Phases 0 and 1, the milestone and Phase 2a are done. Phase 2b is nearly done: what is left is in its section below and in [docs/checklists.md](docs/checklists.md). Phase 3 is under way: Classic pairing, sound, and Classic HID devices such as game controllers work; what is left is in its section below. [docs/tasks.md](docs/tasks.md) has the details. What must work before each phase counts as finished is in [docs/checklists.md](docs/checklists.md).
 
 ### Phase 0: Design Decisions
 1. Done: O1 to O7 (section 5).
@@ -426,7 +431,7 @@ Something that can be used day to day for LE devices.
 ### Phase 3: Classic Engine, Audio & Hardening
 Begun on 2026-12-27 with a Classic speaker, before Phase 2b's step 4 and the rest of its tasks (D152).
 
-A quick check on 2026-12-23 found nothing in the design that blocks Classic. Known points for this phase: the engine must check encryption itself (K56); devices call us, so we listen before connecting; the HID descriptor comes from SDP, which needs the small `libsdp` addition; and it is open whether headphones that call us need a listener while `virtual_oss` still makes its own connections.
+A quick check on 2026-12-23 found nothing in the design that blocks Classic. Known points for this phase: the engine must check encryption itself (K56); devices call us, so we listen before connecting; the HID descriptor comes from SDP (read in the end by `bluetoothd`'s own client, D455, not `libsdp`); and it is open whether headphones that call us need a listener while `virtual_oss` still makes its own connections.
 
 1. Implement the Classic engine: Inquiry, Link Key authentication, SSP with the pairing agent, legacy PIN pairing, Classic HID framing. First check the pending FreeBSD work on SSP noted by `fbsd-ble`. Show on hardware that the kernel accepts the SSP events (D118). Then dual-mode bonds and CTKD, which need both engines. Done: the engine beside LE, and Inquiry with names and classes in `btctl scan` (G2a, D154); Secure Simple Pairing is turned on at each attach, with page scan off around the write and put back (G2b1, D156); `btctl pair` pairs a Classic device by SSP Just Works, link keys are saved, and each link to a paired device is authenticated and encrypted, so unmodified `virtual_oss` played a tone on the UE BOOM 2 (G2b2a, D158). With Secure Simple Pairing set off (`btctl adapter ssp off`), it paired with a PIN and played too (G2b2b, D166). A phone pairs by comparing a number, saved with an authenticated key, and a Classic keyboard's code is shown, the latter on the simulated adapter only (G2b2c, D211). Classic HID devices are connected by `bluetoothd` and reconnect to it by themselves, a channel held by the kernel until the link is encrypted; the DualSense works through `hgame` (G7b, D467; G7c, D476). A virtual cable unplug works both ways, `btctl forget` telling the device and a device's own unplug forgetting it (G7d, D481); HIDP's SUSPEND is not sent, since a suspend of this laptop ends every link (K477). A Classic scan pauses while `bluetoothd` connects a device, as for a pairing, so pairing and connecting work during a scan (G7e, D487). The DualSense has an optional driver of its own, `ps5dsense_bt`, giving it the layout of FreeBSD's other gamepad drivers; it and `xbox_btgp` are installed apart from the stack, by `tools/install-gamepads.sh` (G7f, D490, D493). Not done: Secure Connections for Classic, incoming pairing, dual-mode bonds.
 2. Confirm that unmodified `virtual_oss` plays to headphones paired by `bluetoothd` (done: music on the UE BOOM 2 while LE devices are used, and back by itself after a drop-out, G3, D160). Then add minimal AVRCP Target (`PSM 0x0017`; what the UE BOOM 2 sends is known, G4a, D163; put off until a device sends PASS THROUGH). The `virtual_oss` FD handoff is dropped: `virtual_oss` is not changed (D164).
@@ -443,7 +448,7 @@ The project began with a list of six places where an earlier sketch of this desi
 | 3. One ATT request at a time; reports arriving before they are understood | A request queue that notifications skip; HID reports held until report IDs are known (3.2) | Phase 2b |
 | 4. A slow device freezing the others | Nothing waits, in the kernel queue or in the daemon (3.3, [docs/engine.md](docs/engine.md)) | A slow device beside a mouse, Phase 2b |
 | 5. Devices with both Classic and LE | One record, one connection, no key replaced by a weaker one (3.2, [docs/engine.md](docs/engine.md), section 5) | Phase 3 |
-| 6. Audio reconnecting and switching profiles | `bluetoothd` keeps the control channel and passes on the music channel (3.4). Microphones are out of scope, so switching to them does not arise yet | Phase 3 |
+| 6. Audio reconnecting and switching profiles | `virtual_oss` makes its own connections and comes back by itself after a drop-out; `bluetoothd` only pairs the device and secures its links (3.4, D164, D160). Microphones are out of scope, so switching to them does not arise yet | Phase 3 |
 
 ### Revisit Later
 * **Really powering the Bluetooth adapter down** (D124). `btctl adapter off` only leaves the adapter unused: HCI has no command to take its power away. Below HCI there are ways: turning the USB device off (`usbconfig power_off`, which may or may not cut an internal port's power), or the laptop's firmware through a vendor ACPI driver, which this Lenovo has none of in base. A later task: `bluetoothd`'s root service turns the USB device off and on, and the laptop's airplane key could ask for it. First try `usbconfig power_off` on the laptop once, to see whether the adapter goes and comes back cleanly.

@@ -1,25 +1,27 @@
 # fbsd-bt-update
 
-This is a work in progress, personal learning project. An alternative to 
-FreeBSD's Bluetooth system: one sandboxed daemon,`bluetoothd`,
-for pairing and connections over both Bluetooth Classic and
-Bluetooth LE, and a small kernel bridge, `/dev/bthid`, that lets
-Bluetooth keyboards and mice use FreeBSD's own HID drivers. It builds on
-the existing Netgraph Bluetooth stack.
+This is a work in progress, personal learning project. An alternative to
+FreeBSD's Bluetooth system: one sandboxed daemon, `bluetoothd`, for pairing
+and connections over both Bluetooth Classic and Bluetooth LE, and a small
+kernel bridge, `/dev/bthid`, that lets Bluetooth keyboards, mice and game
+controllers use FreeBSD's own HID drivers. It builds on the existing
+Netgraph Bluetooth stack.
 
 It installs alongside the base system's stack, is switched to with one
-setting, and serves as a testing ground for new Bluetooth work on FreeBSD. Whether it, or parts of it, ever join the base system is left
-for later.
+setting, and serves as a testing ground for new Bluetooth work on FreeBSD.
+Whether it, or parts of it, ever join the base system is left for later.
 
 **Status: working, in daily use on one test laptop.** On FreeBSD 15.1 with
 this project's kernel modules, `bluetoothd` pairs BLE mice and keyboards and
 keeps them working through sleep and suspend, reads and writes other BLE
-devices through `btctl`, and pairs Classic devices, playing sound to a
-Classic speaker through the base system's `virtual_oss`. It is installed
-beside the base system's stack and can be switched back
-([docs/settings.md](docs/settings.md)). Not done yet: Classic keyboards,
-mice and game controllers, and the hardening and compatibility checks
-([ROADMAP.md](ROADMAP.md), section 4).
+devices through `btctl`, and pairs Classic devices: a Classic game
+controller works and reconnects by itself, and sound plays to a Classic
+speaker and headset through the base system's `virtual_oss`. It is
+installed beside the base system's stack and can be switched back
+([docs/settings.md](docs/settings.md)). Not done yet: Secure Connections
+and incoming pairing for Classic, devices with both Classic and LE, and
+the hardening and compatibility checks ([ROADMAP.md](ROADMAP.md),
+section 4).
 
 ## Trying it
 
@@ -46,8 +48,9 @@ same steps as plain commands, "To install it by hand".
 ## Patching by hand
 
 [`patches/`](patches/) holds this project's kernel changes as patch files,
-for FreeBSD 15.1, 15.2, and 16-CURRENT at a recent commit of `main`. Each says at its top what it is against. Only 15.1's has
-been built and run; the others are only checked to apply. In a source
+for FreeBSD 15.1, 15.2, and 16-CURRENT at a recent commit of `main`.
+Each says at its top what it is against. Only 15.1's has been built and
+run; the others are only checked to apply. In a source
 tree of exactly the running kernel's version, such as `/usr/src`:
 
 ```sh
@@ -112,7 +115,7 @@ triggers.
 - [docs/settings.md](docs/settings.md): how to change a device's settings.
 - [docs/reuse.md](docs/reuse.md): what is taken from `fbsd-ble`, and what is
   not.
-- [docs/tasks.md](docs/tasks.md): the first tasks, and how the work is done.
+- [docs/tasks.md](docs/tasks.md): the tasks, and how the work is done.
 - [docs/checklists.md](docs/checklists.md): what must work before each phase
   counts as finished.
 - [docs/testing.md](docs/testing.md): how it is tested on a laptop in daily
@@ -128,11 +131,10 @@ This project builds on FreeBSD's own Netgraph Bluetooth stack and adapts code fr
 Its design was also inspired by other FreeBSD-related Bluetooth projects:
 [NextBSD](https://github.com/nextbsd/nextbsd-userland) (separate Classic and LE engines,
 and one record for each paired device),
-
 [`blued`](https://git.lysator.liu.se/kempe/blued) (a sandboxed Bluetooth daemon), and
 
 [`freebsd-bthid`](https://github.com/majintosh/freebsd-bthid) (passing Bluetooth input to
-FreeBSD's HID drivers). Details of where code or just ideas has been used is in [PROVENANCE.md](PROVENANCE.md).
+FreeBSD's HID drivers). Where code, or only ideas, came from is in [PROVENANCE.md](PROVENANCE.md).
 
 BSD-2-Clause licence. AI tools are used to write much of this project, see the
 rules in PROVENANCE.md for further info.

@@ -47,6 +47,19 @@ from the record. Input reports come as `ENGINE_HID_REPORT`; output reports,
 and whether each is encrypted, for this. What `classic.c` and `classic_conn.c` share is in
 `classic_impl.h`, as `le_impl.h` is for the LE engine.
 
+A paired HID device may also connect to us (G7c). The Classic engine
+listens on HID Control and HID Interrupt through the Casper service's
+`l2cap_listen`, and the kernel holds each channel a device opens until
+the link is encrypted ([casper.md](casper.md), `l2cap_listen`);
+`cconn_accept()` then takes it, reads the records if it has none, and
+goes on as above. `classic_unplug()` sends VIRTUAL_CABLE_UNPLUG to a
+device whose record has a Virtual Cable when the daemon forgets it, and a
+device's own unplug comes up as `ENGINE_UNPLUGGED`, after which the
+daemon forgets it (G7d). Before connecting a device, `classic_hold()`
+cancels a running inquiry and waits for name requests to end, since the
+adapter refuses to page during an inquiry; the scan goes on when the
+connection is made or fails (G7e).
+
 **The daemon decides, an engine does.** Whether to pair, reconnect or refuse
 is decided once, in the daemon, for every kind of device. An engine knows how
 that is done over the air, and nothing about clients, files or permissions.
@@ -89,10 +102,12 @@ that is done over the air, and nothing about clients, files or permissions.
    Classic also has events that come before there is a number, such as a
    request for a key or PIN; only the Classic engine listens for those
    (`hci_listen()`).
-9. **No input or audio control passes on an unencrypted Classic link.** The
-   kernel does not check this (K56), so the engine starts encryption itself and
-   ignores what arrives before it is on. An old device that cannot encrypt is
-   for Phase 3 to decide.
+9. **No input or audio control passes on an unencrypted Classic link.** On
+   channels `bluetoothd` opens, the kernel does not check this (K56), so the
+   engine starts encryption itself and opens HID Control only once it is
+   on. On channels a device opens to us, the kernel holds each one until
+   the link is encrypted (G7c). An old device that cannot encrypt is not
+   provided for.
 
 ## 3. What the daemon asks
 

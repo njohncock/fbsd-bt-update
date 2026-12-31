@@ -374,6 +374,16 @@ they are missing. It puts `bluetoothd` in `/usr/local/sbin`, `btctl` in
 manual pages `btctl.1` and `bluetoothd.8`, and the log settings below. A
 file it replaces is kept in `/var/backups/bth`.
 
+- The folder keeps the stock `ng_ubt`. `-u` puts this project's in, whose
+  one change is a fix for the Intel AX201 adapter.
+- After a FreeBSD update, run `tools/build.sh` again, then
+  `tools/install-bth.sh -r`, which makes the folder again from the new
+  `/boot/kernel`. The script refuses modules built for another kernel.
+- `KERNDIR=/boot/kernel.other` chooses another folder. `/boot/kernel`
+  itself is refused unless `-K` is given: a FreeBSD update would put the
+  stock modules back, and there would be no kernel without these to go
+  back to.
+
 **The gamepad drivers** are optional and installed apart from the rest,
 by `tools/install-gamepads.sh`, as root (D490):
 
@@ -404,19 +414,10 @@ over. Loaded by hand, it is used once the controller's input device is
 made again, by `service bth restart` or a restart: a reconnection may
 not do it, since `bluetoothd` can keep the device between connections
 (K492).
-An `xbox_btgp.ko` put in the kernel folder by an earlier
+
+An `xbox_btgp.ko` put in the kernel folder by an earlier version's
 `install-bth.sh -x` is found before the one in `/boot/modules`; the
 script says so, and it is removed by hand.
-
-- The folder keeps the stock `ng_ubt`. `-u` puts this project's in, whose
-  one change is a fix for the Intel AX201 adapter.
-- After a FreeBSD update, run `tools/build.sh` again, then
-  `tools/install-bth.sh -r`, which makes the folder again from the new
-  `/boot/kernel`. The script refuses modules built for another kernel.
-- `KERNDIR=/boot/kernel.other` chooses another folder. `/boot/kernel`
-  itself is refused unless `-K` is given: a FreeBSD update would put the
-  stock modules back, and there would be no kernel without these to go
-  back to.
 
 `bluetoothd`'s messages go to `/var/log/bluetoothd.log`, as well as to
 `/var/log/daemon.log`, through `/usr/local/etc/syslog.d/bluetoothd.conf`.

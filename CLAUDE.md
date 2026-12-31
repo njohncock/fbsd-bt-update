@@ -5,8 +5,8 @@ for. This file holds the rules for every working session.
 
 ## Where things stand
 
-- **The first tasks are done** (docs/tasks.md, D78). New tasks are planned in
-  docs/tasks.md and agreed with the owner before any code is written for
+- **The first tasks are done** (D78), and many since. New tasks are planned
+  in docs/tasks.md and agreed with the owner before any code is written for
   them. A small fix (a few lines, self-contained, no new feature or
   interface) skips docs/tasks.md: it is agreed in the session and recorded
   in docs/log.md as usual (D179). Kernel changes still follow

@@ -59,7 +59,7 @@ Requests and replies are nvlists. libcasper adds `cmd` and `error`.
 | `l2cap_listen` | Listening socket | Classic devices that call us |
 | `bthid_open` | `/dev/bthid` | One per HID Service |
 
-A seventh, `sdpd_open`, arrives with the Classic engine (section 5).
+A seventh, `sdpd_open`, is not built (section 5).
 
 ### Shared argument types
 
@@ -152,10 +152,11 @@ Rights: read, write, event, get socket options, get socket and peer name.
   forgetting it is an error and not an unprotected link. For `smp` it must be
   false, since pairing is what creates the key.
 - **`encrypted` only waits.** `bluetoothd` still has to start encryption (K4).
-- **It works for `att` and `smp` only.** On Classic channels, and on accepted
-  connections, the kernel ignores it (K56). There it must be false, so that
-  nobody relies on it, and the Classic engine checks encryption itself
-  ([engine.md](engine.md), rule 9).
+- **On a connect, it works for `att` and `smp` only.** On Classic channels
+  `bluetoothd` connects, the kernel ignores it (K56). There it must be
+  false, so that nobody relies on it, and the Classic engine checks
+  encryption itself ([engine.md](engine.md), rule 9). Classic channels a
+  device opens to us are another matter: see `l2cap_listen` below.
 - **The result comes later.** `kqueue` reports the socket writable, and
   `SO_ERROR` says whether it worked.
 - **`EHOSTUNREACH`** means that the adapter is absent, or that its address has
@@ -206,15 +207,17 @@ kernel's default, 672, is what HIDP asks for, K450).
 
 Sensors and other BLE devices need nothing new: they all use `att`.
 
-## 5. `sdpd_open`, with the Classic engine
+## 5. `sdpd_open`, not built
 
-*Not built yet: the Classic engine runs without it so far, and Classic HID,
-which reads its descriptor through SDP, will need it.*
+*Not needed so far. Classic HID reads a device's records over the `sdp`
+channel of section 4, with `bluetoothd`'s own SDP client, `sdp.c` (D455).
+`sdpd_open` would only be needed to advertise services of our own, such
+as an AVRCP target.*
 
 No arguments. Connects to `/var/run/sdp` and returns `socket`. `sdpd` lets
 only root register services, judging by who connected (K45), so the connection
-has to be made here. `libsdp` opens its own connections, so it needs a small
-addition to use this one, and the same for `sdp` in section 4.
+would have to be made here. `libsdp` opens its own connections, so it would
+need a small addition to use this one.
 
 ## 6. Errors
 
@@ -284,7 +287,7 @@ only root has Control, and the log says so at start.
 - Control every adapter through raw HCI, and take adapters down.
 - Create input devices, up to the kernel's limit, and type.
 - Read the pairing keys, which it needs for its work.
-- With `sdpd_open`: advertise false services. It cannot touch those of other
+- With `sdpd_open`, once built: advertise false services. It cannot touch those of other
   programs, because `sdpd` ties each to its connection (K45).
 
 It can also use libcasper's own commands on its channel (K164): `clone`
