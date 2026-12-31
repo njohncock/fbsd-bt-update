@@ -2447,3 +2447,18 @@ K252 (2). (1) is reached by every map with a vendor page, so maps are
 not refused for it (D519); (2) is kept from `libusbhid` by
 `hid_map_items_ok()`. Neither is changed in base.
 
+#### K544. How `voss_bt` chooses SBC stereo, and says when it falls back to mono (2026-12-31, Read)
+Read in S1a (`releng/15.1`), base's `lib/virtual_oss/bt` (BSD licence, as
+K277 checked). With two channels asked for, `bt.c:459-467` sets SBC
+`MODE_STEREO` (not joint stereo), 8 bands, loudness allocation.
+`avdtp.c:469-472`: if the sink's capabilities lack that frequency and
+mode, it prints `backend_bt: No frequency and mode match` and
+`auto_config_failed` (`avdtp.c:514-518`) retries once in `MODE_MONO`;
+`bt.c:587-594` then reports one channel. AAC is tried first only when
+built with `HAVE_LIBAV` (`avdtp.c:450-463`); the package
+`virtual_oss_bluetooth`'s `LIBAV` option is off by default, and the
+laptop's `voss_bt.so` links no libav, so it is SBC alone. `DPRINTF` is a
+plain `printf` (`bt.c:49`, `avdtp.c:46`): with `-B` it is lost, and
+written to a file it is buffered until exit, so `stdbuf -o0` is needed
+to see it at once. `bt.c:492` prints the A2DP PSM found.
+
