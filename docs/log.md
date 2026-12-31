@@ -8394,6 +8394,13 @@ above repeated on every rerun. No change to `bluetoothd`. The GATT
 targets' seeds still pass. The runs of the owner's length are still to
 come.
 
+#### K537. H2d's run: 10 minutes, no finding (2026-12-31, Fuzzed)
+The owner chose 10 minutes for `fuzz_smp`, slower than the other targets
+since every input pairs with real elliptic-curve work. 2,560,094 inputs
+in 601 s, 391 coverage points (390 by the first minutes, so most of what
+the engine can do was reached early), 183 inputs in the corpus, peak 482
+MB. No sanitizer report, no failed check, no leak, no crash file.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
