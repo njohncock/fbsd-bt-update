@@ -8340,6 +8340,15 @@ file as that header gives it. The suite 411 of 412, plain and under
 ASan and UBSan, no reports; `bluetoothd` 53b30a88f3b19e41, built, not
 installed. The 5-minute runs are to be repeated with the count in.
 
+#### K531. H2c's runs repeated with the leak count: clean (2026-12-31, Fuzzed)
+Both targets 5 minutes, side by side, each stopping on any allocation
+an input leaves (K530). `fuzz_gatt`: 8,145,230 inputs, 609 coverage
+points, no report, peak 546 MB. `fuzz_hogp_cache`: 33,676,912 inputs,
+240 points, no report, peak 393 MB, against 1,534 MB before the fix.
+No crash file from either. What growth remains is the fuzzer's own
+(its corpus and tables, and ASan's quarantine of freed memory), since
+no input was left holding any allocation.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
