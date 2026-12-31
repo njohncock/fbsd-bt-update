@@ -8477,6 +8477,37 @@ whether it plays from another device; the owner may try a phone, and
 Apple's reset, which would need pairing again. No change to
 `bluetoothd` or `virtual_oss` follows from this.
 
+#### K547. H2e: the two scan targets (2026-12-31, Tested in the fuzzer)
+Written as agreed (D546), with no change to `bluetoothd`:
+`tests/fuzz/fuzz_adapter.c` and `.h`, the fake adapter both use (and H2f
+will); `fuzz_le_scan.c`; `fuzz_classic_scan.c`; their seeds in
+`mkseeds.c`; both in `tools/fuzz.sh`.
+- **The adapter:** a datagram socket pair as `le_test.c` and
+  `classic_test.c` use, every command answered at once with success:
+  Command Complete, or Command Status for Inquiry and Remote Name
+  Request, as the target says. It also stands in for `log.c`, formatting
+  each message and dropping it, so a run writes nothing to standard
+  error or syslog, and holds the allocation count of K530 and K536.
+- **Each input** starts the engine, answers its start-up commands, turns
+  the scan on, then sends the records. The LE target can use the legacy
+  or the extended commands; reports are raw, or described and laid out by
+  the target with every count and length right.
+- **Its checks:** nothing found by a report while not scanning (Classic
+  names asked for are exempt, since one may answer after the scan stops);
+  no LE device found as Classic or with an address type over 1, no Classic
+  one otherwise; no name longer than any report's data; no more devices
+  found than reports, results and names sent; no allocation left.
+- **Seeds:** three LE (described legacy, described extended, raw legacy)
+  and two Classic (described, raw), from invented devices. A scratch
+  copy that printed each device found showed every seed reaching
+  `ad_parse()`: "Mouse" from both LE report kinds, "Speaker" from an
+  Extended Inquiry Result and from a name asked for after the inquiry,
+  and nothing from the reports sent while the scan was off.
+- **Build:** both targets without warnings, under ASan and UBSan.
+- **20-second trials:** `fuzz_le_scan` 125,752 inputs, 324 code points;
+  `fuzz_classic_scan` 172,234 inputs, 349 code points. No report, no
+  failed check, no leak.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

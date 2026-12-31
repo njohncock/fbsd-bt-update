@@ -189,9 +189,13 @@ such a map first.
 | `fuzz_gatt` | one octet of mode (bit 0: a PDU starting 0xFF gets the opcode of the response to the request outstanding), then PDUs, each a 2-octet length and its bytes, as an LE device's | `att.c`, `gatt.c` (client and GAP server), `hogp.c`'s setup |
 | `fuzz_hogp_cache` | one octet of mode (bit 0: make the FNV-1 right first), then a HOGP `.cache` file | `hogp_start_cached()` |
 | `fuzz_smp` | five setting octets for the simulated Peripheral, then an action octet for each PDU it sends: pass, drop, cut, change an octet, replace, add, or let the timer run out | `le_pairing.c`, against `tests/smp_peer.c` |
+| `fuzz_le_scan` | one octet of mode (bit 0: reports described and laid out by the target, else raw; bit 1: the extended commands), then records: an LE Advertising Report, an LE Extended Advertising Report, the scan off or on, or the clock moved on | `le.c` and `hci.c`'s report parsing, then `ad.c`, in the whole LE engine against `fuzz_adapter.c`'s fake adapter |
+| `fuzz_classic_scan` | one octet of mode (bit 0: described, else raw), then records: Inquiry Result with RSSI, Extended Inquiry Result, Remote Name Request Complete, Inquiry Complete, the scan off or on, or the clock moved on | `classic.c`'s inquiry and names, then `ad.c`, in the whole Classic engine against the same fake adapter |
 | `fuzz_sdp_saved` | one octet of mode (bit 0: make the file's FNV-1 right first), then a saved `<id>.sdp` file | `sdp_hid_restore()`, then `sdp_hid_save()` |
 
 LeakSanitizer does not run on FreeBSD, so a leak goes unreported. `fuzz_gatt`
-and `fuzz_hogp_cache`, and `fuzz_smp`, count each input's allocations
-through ASan's hooks instead, on the fuzzing thread only, and stop on any
-left (K530, K536).
+and `fuzz_hogp_cache`, `fuzz_smp`, `fuzz_le_scan` and `fuzz_classic_scan`
+count each input's allocations through ASan's hooks instead, on the
+fuzzing thread only, and stop on any left (K530, K536).  The two scan
+targets share `tests/fuzz/fuzz_adapter.c`, which answers every command
+at once and with success, and drops the engine's log messages (K547).

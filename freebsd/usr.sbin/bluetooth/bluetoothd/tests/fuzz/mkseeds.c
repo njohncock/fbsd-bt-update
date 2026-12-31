@@ -42,6 +42,9 @@
  * fuzz_hogp_cache: the cache HOGP then makes, after a mode octet of 1.
  * fuzz_smp (H2d, D535): for each IO capability of the Peripheral, legacy
  * and Secure Connections, the five setting octets with nothing altered.
+ * fuzz_le_scan and fuzz_classic_scan (H2e, D546): reports and inquiry
+ * results, described and raw, with the scan turned off and on and the
+ * clock moved on, from invented devices.
  * No address or key is in any.
  */
 
@@ -406,12 +409,115 @@ gatt_seeds(const char *gdir, const char *cdir)
 	gatt_free(gc);
 }
 
+/* A seed given as its octets. */
+static void
+raw_seed(const char *dir, const char *name, const uint8_t *p, size_t n)
+{
+	static struct buf b;
+
+	b.n = 0;
+	put(&b, p, n);
+	save(dir, name, &b);
+}
+
+/* Each target's octets: see fuzz_le_scan.c and fuzz_classic_scan.c. */
+static void
+scan_seeds(const char *le, const char *cl)
+{
+	/* Flags, Appearance (a mouse), Complete Local Name */
+	static const uint8_t ad[] = { 2, 0x01, 0x06, 3, 0x19, 0xc2, 0x03,
+	    6, 0x09, 'M', 'o', 'u', 's', 'e' };
+	static const uint8_t eir[] = { 2, 0x01, 0x1a, 8, 0x09, 'S', 'p',
+	    'e', 'a', 'k', 'e', 'r' };
+	uint8_t b[256];
+	size_t n;
+
+	/* Described legacy: a report, off, one ignored, on, the clock */
+	n = 0;
+	b[n++] = 0x01;
+	b[n++] = 0, b[n++] = 0;			/* one report */
+	b[n++] = 0x00, b[n++] = 1, b[n++] = 7, b[n++] = 0xc4;
+	b[n++] = sizeof(ad);
+	memcpy(b + n, ad, sizeof(ad)), n += sizeof(ad);
+	b[n++] = 5;
+	b[n++] = 0, b[n++] = 0;
+	b[n++] = 0x00, b[n++] = 0, b[n++] = 8, b[n++] = 0xb0, b[n++] = 0;
+	b[n++] = 5;
+	b[n++] = 6, b[n++] = 50;
+	/* Two reports: a scan response with the name, one with nothing */
+	b[n++] = 0, b[n++] = 1;
+	b[n++] = 0x04, b[n++] = 1, b[n++] = 7, b[n++] = 0xc0;
+	b[n++] = sizeof(ad);
+	memcpy(b + n, ad, sizeof(ad)), n += sizeof(ad);
+	b[n++] = 0x03, b[n++] = 0, b[n++] = 9, b[n++] = 0xa0, b[n++] = 0;
+	raw_seed(le, "legacy", b, n);
+
+	/* Described extended: one legacy ADV_IND, one extended */
+	n = 0;
+	b[n++] = 0x03;
+	b[n++] = 3, b[n++] = 1;			/* two reports */
+	b[n++] = 0x13, b[n++] = 0x00, b[n++] = 1, b[n++] = 7, b[n++] = 0xc4;
+	b[n++] = sizeof(ad);
+	memcpy(b + n, ad, sizeof(ad)), n += sizeof(ad);
+	b[n++] = 0x00, b[n++] = 0x00, b[n++] = 0, b[n++] = 8, b[n++] = 0x7f;
+	b[n++] = sizeof(ad);
+	memcpy(b + n, ad, sizeof(ad)), n += sizeof(ad);
+	b[n++] = 5, b[n++] = 5;
+	b[n++] = 6, b[n++] = 10;
+	raw_seed(le, "extended", b, n);
+
+	/* Raw legacy: Num_Reports, then each field of the one report */
+	n = 0;
+	b[n++] = 0x00;
+	b[n++] = 0, b[n++] = (uint8_t)(11 + sizeof(ad));
+	b[n++] = 1, b[n++] = 0x00, b[n++] = 0x01;
+	b[n++] = 7, b[n++] = 1, b[n++] = 2, b[n++] = 3, b[n++] = 4;
+	b[n++] = 5;
+	b[n++] = sizeof(ad);
+	memcpy(b + n, ad, sizeof(ad)), n += sizeof(ad);
+	b[n++] = 0xc4;
+	raw_seed(le, "legacy_raw", b, n);
+
+	/* Described Classic: two results, the inquiry over, two names */
+	n = 0;
+	b[n++] = 0x01;
+	b[n++] = 0, b[n++] = 1;			/* two responses */
+	b[n++] = 1, b[n++] = 1, b[n++] = 0x04, b[n++] = 0x23, b[n++] = 0xce;
+	b[n++] = 2, b[n++] = 1, b[n++] = 0x14, b[n++] = 0x56, b[n++] = 0xba;
+	b[n++] = 3, b[n++] = 0;
+	b[n++] = 2, b[n++] = 0, b[n++] = 1, b[n++] = 7;
+	memcpy(b + n, "Speaker", 7), n += 7;
+	b[n++] = 2, b[n++] = 0x04, b[n++] = 2, b[n++] = 0;
+	b[n++] = 5;
+	b[n++] = 0, b[n++] = 0;			/* while off: ignored */
+	b[n++] = 3, b[n++] = 1, b[n++] = 0x04, b[n++] = 0x00, b[n++] = 0xc0;
+	b[n++] = 5;
+	b[n++] = 1, b[n++] = 4, b[n++] = 1, b[n++] = 0xc4;
+	b[n++] = sizeof(eir);
+	memcpy(b + n, eir, sizeof(eir)), n += sizeof(eir);
+	b[n++] = 3, b[n++] = 0;
+	b[n++] = 6, b[n++] = 200;
+	raw_seed(cl, "described", b, n);
+
+	/* Raw Classic: one Inquiry Result with RSSI, Inquiry Complete */
+	n = 0;
+	b[n++] = 0x00;
+	b[n++] = 0, b[n++] = 15;
+	b[n++] = 1;
+	b[n++] = 1, b[n++] = 2, b[n++] = 3, b[n++] = 4, b[n++] = 5;
+	b[n++] = 6;
+	b[n++] = 1, b[n++] = 0, b[n++] = 0x04, b[n++] = 0x04, b[n++] = 0x24;
+	b[n++] = 0x00, b[n++] = 0x00, b[n++] = 0xc4;
+	b[n++] = 3, b[n++] = 1, b[n++] = 0;
+	raw_seed(cl, "raw", b, n);
+}
+
 int
 main(int argc, char **argv)
 {
 	static struct buf lists, out;
 	char answer[1024], saved[1024], maps[1024], gatt[1024], cdir[1024];
-	char smp[1024], name[32];
+	char smp[1024], le[1024], cl[1024], name[32];
 	uint8_t set[5];
 	int io, sc;
 	struct sdp_hid h;
@@ -431,7 +537,11 @@ main(int argc, char **argv)
 	    (size_t)snprintf(cdir, sizeof(cdir), "%s/fuzz_hogp_cache",
 	    argv[1]) >= sizeof(cdir) ||
 	    (size_t)snprintf(smp, sizeof(smp), "%s/fuzz_smp",
-	    argv[1]) >= sizeof(smp))
+	    argv[1]) >= sizeof(smp) ||
+	    (size_t)snprintf(le, sizeof(le), "%s/fuzz_le_scan",
+	    argv[1]) >= sizeof(le) ||
+	    (size_t)snprintf(cl, sizeof(cl), "%s/fuzz_classic_scan",
+	    argv[1]) >= sizeof(cl))
 		errx(1, "%s: path too long", argv[1]);
 
 	lists.n = 0;
@@ -500,5 +610,7 @@ main(int argc, char **argv)
 			    sc ? "sc" : "legacy");
 			save(smp, name, &out);
 		}
+
+	scan_seeds(le, cl);
 	return (0);
 }
