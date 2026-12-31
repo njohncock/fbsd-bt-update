@@ -8183,6 +8183,14 @@ plain and under ASan and UBSan, no reports; `bluetoothd`
 1ffdead5ac226ae0, not installed. The run of the owner's length is still
 to come.
 
+#### K523. H2b's run: 3 minutes, no finding (2026-12-31, Fuzzed)
+The length chosen by the owner. `tools/fuzz.sh build`, then
+`run fuzz_hid_map 180`, from the seeds and K520's corpus, as the
+owner's user: 3,678,640 inputs in 181 s, no report, no crash file; 272
+coverage points, as after K520's second 20 s, and 1,651 features, a
+corpus of 534 inputs (95 KB); at most 422 MB. `libusbhid` without the
+`shift-base` check only (D519).
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
