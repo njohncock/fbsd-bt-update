@@ -8300,7 +8300,7 @@ kept services to be no more than the count, `hogp.c:1117`). Corrected to
 0 to 255, and no more kept than the count or 8. `mkseeds` runs `hogp`
 against the tests' simulated mouse (`simdev.c`, `simmouse.c`, linked
 with base's `libprivateatf-c` for their `ATF_REQUIRE`s) and writes the
-mouse's 13 answers, then a notification, an indication and a Read By
+mouse's 41 answers, then a notification, an indication and a Read By
 Type request from it, once as sent and once with each response's
 opcode as 0xFF (Error Responses kept: a first version turned those to
 0xFF too, which the target then fixed to the wrong opcode, a protocol
