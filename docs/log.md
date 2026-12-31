@@ -7782,6 +7782,40 @@ step, `K_NEW`, compiled with `-Wall`, gave "enumeration value 'K_NEW'
 not handled in switch" once in each of the four. Not installed on the
 laptop.
 
+#### K497. Review of the tests; task Q8, the script tests' helpers in one file (2026-12-31, Read; Tested)
+A read-only review, asked by the owner, of the tests for duplication:
+the `bluetoothd` tests (28,158 lines), `btctl`'s, the three bthid test
+programs in `freebsd/tests/sys/hid` (2,916 lines with
+`bthid_descs.h`) and the five suites in `tools/tests`. Two checks:
+every helper whose name appears in more than one file, with its bodies
+compared, and every run of five lines repeated four or more times
+within a file.
+
+Found: most helpers shared by name differ in body (the fakes in
+`classic_test.c` and `le_test.c` fake different interfaces; only
+`fake_setsockopt` and `cmd` match), and the tests keep their own HCI
+values by design (D191). Identical between files: `fclock` and
+`preload` in `client_test.c` and `daemon_test.c` (16 lines); about five
+helpers, some differing, in `bthid_fake.c` and `bthid_stress.c`, each
+built from one file by `tools/build-modules.sh`. Within files: an engine
+teardown of five lines seven times in `classic_test.c`, the hook set-up
+four times in `le_test.c`, request blocks four times in
+`client_test.c`. In `tools/tests`: `ok` and `no` the same in all five,
+`expect` in three, `check` in two, with `patches-test.sh`'s `check`
+showing a failure's output and the others not. All left but the last:
+the owner asked for one shared file (D496).
+
+Q8: `tools/tests/lib.sh` (BSD-2, as the other scripts), sourced after
+`REPO`; the five suites lose their copies and end with `summary`
+(`layout-test.sh` and `patches-test.sh` also where they stop early).
+`check` now shows a failing command's first 20 lines in every suite.
+Results: `gamepads-test.sh` 28, `get-source-test.sh` 24,
+`install-test.sh` 118, `layout-test.sh` 4 and `patches-test.sh` 79,
+all passed, the counts as before. A scratch script sourcing `lib.sh`
+gave three passes and three failures as meant (a failing `check` with
+its output, `expect` with a wrong status, `expect_not` matching; `[+]`
+as a literal plus), and status 1.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -8049,3 +8083,4 @@ for, and are proposals until the owner or a test changes them.
 | D493 | Task G7f taken as done by the owner (2026-12-31): K489, K491, K492; built without warnings, `bthid_fake`'s DualSense test passes, and on the laptop the DualSense gets `ps5dsense_bt` with the right stick on ABS_RX and ABS_RY and the triggers on ABS_Z and ABS_RZ. Not yet seen: `kld_list` loading it from `/boot/modules` at boot. Settles D476's follow-up on a DualSense layout driver | Phase 3 | D488, D490 |
 | D494 | Task Q7 (K495's item 3, the connection steps named, not ordered) asked for by the owner ("do item 3") and so agreed; written as docs/tasks.md describes, no behaviour change | docs/tasks.md (Q7) | K495, K496 |
 | D495 | Task Q7 done, by the owner (K496): the connection steps of `classic_conn.c` are named in four switches without a default, no test uses their order, and the behaviour is unchanged. Settles K495's item 3; its item 5 (kernel cosmetics) stays left | docs/tasks.md (Q7) | D494, K495, K496 |
+| D496 | Task Q8 (the script tests' helpers in one file, `tools/tests/lib.sh`) asked for by the owner ("yes, do the lib.sh") after the test review (K497), and so agreed; the review's other findings left as they are | docs/tasks.md (Q8) | K497 |

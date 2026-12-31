@@ -21,9 +21,9 @@
 set -u
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+. "$REPO/tools/tests/lib.sh"
 INC=sys/netgraph/bluetooth/include
 T=$(mktemp -d)
-pass=0 fail=0
 trap 'rm -rf "$T"' EXIT
 
 . "$REPO/tools/source.sh"
@@ -39,9 +39,6 @@ record <ng_hci.h ng_hci_le_connection_complete_ep>	K113: Peripheral_Latency is 2
 macro NG_HCI_EVMSK_*	K20, K279: 15.1 has the SSP event mask bits one high; corrected as in main
 macro NG_HCI_LEEVMSK_*	K163: fourteen LE event mask bits four too low in base; corrected from Core 7.8.1
 '
-
-ok() { pass=$((pass + 1)); echo "ok   $*"; }
-no() { fail=$((fail + 1)); echo "FAIL $*"; }
 
 # Every public header, in an order that compiles, after what btsockstat
 # includes first
@@ -123,7 +120,7 @@ if dump stock "$BASE" && dump ours "$REPO/freebsd"; then
 else
 	no "a side does not compile:"
 	sed 's/^/     /' "$T/stock.err" "$T/ours.err" | head -20
-	echo "$pass passed, $fail failed"
+	summary
 	exit 1
 fi
 n=$(wc -l < "$T/stock.records" | tr -d ' ')
@@ -218,5 +215,4 @@ echo "     ($added records and" \
     "$(comm -13 "$T/stock.macros" "$T/ours.macros" | wc -l | tr -d ' ')" \
     "constants added)"
 
-echo "$pass passed, $fail failed"
-[ "$fail" -eq 0 ]
+summary

@@ -40,6 +40,7 @@
 set -u
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+. "$REPO/tools/tests/lib.sh"
 MP=$REPO/tools/make-patches.sh
 PATCHES=$REPO/patches
 PATHS="sys/netgraph/bluetooth sys/dev/hid/bthid.c sys/dev/hid/bthid.h
@@ -50,26 +51,12 @@ XP=$PATCHES/xbox_btgp.patch
 PPATHS="sys/dev/hid/ps5dsense_bt.c sys/modules/hid/ps5dsense_bt"
 PP=$PATCHES/ps5dsense_bt.patch
 T=$(mktemp -d)
-pass=0 fail=0
 trap 'chmod -R u+w "$T" 2> /dev/null; rm -rf "$T"' EXIT
 
 . "$REPO/tools/source.sh"
 src_chosen "$REPO/obj/source" progs || { echo "$SRC_WHY"; exit 1; }
 release=$(uname -r | sed 's/-.*//')
 RELP=$PATCHES/bt-update-$release.patch
-
-ok() { pass=$((pass + 1)); echo "ok   $*"; }
-no() { fail=$((fail + 1)); echo "FAIL $*"; }
-check() {
-	_n=$1
-	shift
-	if "$@" > "$T/out" 2>&1; then
-		ok "$_n"
-	else
-		no "$_n:"
-		sed 's/^/     /' "$T/out" | head -20
-	fi
-}
 
 # same_as_ours dir [paths]: every path in dir as in freebsd/
 same_as_ours() {
@@ -137,8 +124,7 @@ relcommit=$(awk -v r="$release" '$1 == r { print $2 }' "$T/bases")
 case $relcommit in
 "$(src_kernel_commit)"*) ;;
 *)	echo "== build skipped: the running kernel is not $release's base"
-	echo "$pass passed, $fail failed"
-	[ "$fail" -eq 0 ]
+	summary
 	exit ;;
 esac
 
@@ -185,5 +171,4 @@ echo "== base's interfaces"
 check "layout-test.sh: structures and constants as in base" \
     "$REPO/tools/tests/layout-test.sh"
 
-echo "$pass passed, $fail failed"
-[ "$fail" -eq 0 ]
+summary

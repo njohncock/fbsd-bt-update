@@ -36,40 +36,16 @@
 set -u
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+. "$REPO/tools/tests/lib.sh"
 IG=$REPO/tools/install-gamepads.sh
 MODS=$REPO/obj/modules
 T=$(mktemp -d)
 R=$T/root
 md=$R/boot/modules
-pass=0 fail=0
 trap 'chmod -R u+w "$T" 2> /dev/null; rm -rf "$T"' EXIT
 
 [ "$(id -u)" -ne 0 ] || { echo "run as an ordinary user"; exit 1; }
 [ -f "$MODS/KERNEL" ] || { echo "run tools/build.sh first"; exit 1; }
-
-ok() { pass=$((pass + 1)); echo "ok   $*"; }
-no() { fail=$((fail + 1)); echo "FAIL $*"; }
-
-# expect name status pattern command...: the exit status, and the
-# output matching an extended regular expression.
-expect() {
-	_n=$1 _st=$2 _pat=$3
-	shift 3
-	_out=$("$@" < /dev/null 2>&1)
-	_got=$?
-	if [ "$_got" -eq "$_st" ] && echo "$_out" | grep -Eq -- "$_pat"; then
-		ok "$_n"
-	else
-		no "$_n: status $_got, output:"
-		echo "$_out" | sed 's/^/     /'
-	fi
-}
-
-check() {
-	_n=$1
-	shift
-	if "$@" > /dev/null 2>&1; then ok "$_n"; else no "$_n"; fi
-}
 
 snap() {
 	(cd "$R" && find . | sort | while read -r f; do
@@ -144,5 +120,4 @@ check "ps5dsense_bt gone" test ! -e "$md/ps5dsense_bt.ko"
 echo "== root"
 expect "refused without ROOT, -n or root" 1 "run as root" "$IG"
 
-echo "$pass passed, $fail failed"
-[ "$fail" -eq 0 ]
+summary

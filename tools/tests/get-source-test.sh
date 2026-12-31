@@ -41,10 +41,10 @@
 set -u
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+. "$REPO/tools/tests/lib.sh"
 GS=$REPO/tools/get-source.sh
 FREEBSD=${FREEBSD:-$(cd "$REPO/.." && pwd)/freebsd-src}
 T=$(mktemp -d)
-pass=0 fail=0
 
 [ -f "$REPO/obj/source" ] && cp "$REPO/obj/source" "$T/source.keep"
 cleanup() {
@@ -62,35 +62,6 @@ trap cleanup EXIT
 kern=$(src_kernel_commit)
 full=$(git -C "$FREEBSD" rev-parse "$kern^{commit}") ||
     { echo "no commit $kern in $FREEBSD (set FREEBSD)"; exit 1; }
-
-ok() { pass=$((pass + 1)); echo "ok   $*"; }
-no() { fail=$((fail + 1)); echo "FAIL $*"; }
-
-# expect name status pattern command...: the exit status, and the
-# output matching an extended regular expression.
-expect() {
-	_n=$1 _st=$2 _pat=$3
-	shift 3
-	_out=$("$@" < /dev/null 2>&1)
-	_got=$?
-	if [ "$_got" -eq "$_st" ] && echo "$_out" | grep -Eq -- "$_pat"; then
-		ok "$_n"
-	else
-		no "$_n: status $_got, output:"
-		echo "$_out" | sed 's/^/     /'
-	fi
-}
-
-# expect_not name pattern command...: the output does not match.
-expect_not() {
-	_n=$1 _pat=$2
-	shift 2
-	if "$@" < /dev/null 2>&1 | grep -Eq -- "$_pat"; then
-		no "$_n"
-	else
-		ok "$_n"
-	fi
-}
 
 recorded() {
 	sed -n 's/^dir=//p' "$REPO/obj/source"
@@ -290,5 +261,4 @@ else
 	echo "== package routes skipped: set PKGFILE"
 fi
 
-echo "$pass passed, $fail failed"
-[ "$fail" -eq 0 ]
+summary
