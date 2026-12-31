@@ -31,8 +31,8 @@
  * (docs/client.md), as btctl(1) and docs/settings.md describe:
  *
  *	btctl devices
- *	btctl scan [seconds]
- *	btctl pair device [-y] [-t seconds] [--pin pin]
+ *	btctl scan [seconds] [--classic | --le]
+ *	btctl pair device [-y] [-t seconds] [--pin pin] [--classic | --le]
  *	btctl forget device
  *	btctl watch
  *	btctl connect device
@@ -86,13 +86,41 @@ static struct match_list	*found_into;	/* pair by name (D129) */
 static const char		*found_only;	/* pair by name: shown (K367) */
 static bool			 found_quiet;	/* pairing: none shown */
 static const char		*pin_given;	/* pair --pin (G2b2b) */
+static const char		*transport_given; /* --classic, --le (K540) */
+
+/* --classic or --le: true if arg is one, remembered (only one of them). */
+static bool
+transport_arg(const char *arg)
+{
+	const char *t;
+
+	if (strcmp(arg, "--classic") == 0)
+		t = CLIENT_TRANSPORT_CLASSIC;
+	else if (strcmp(arg, "--le") == 0)
+		t = CLIENT_TRANSPORT_LE;
+	else
+		return (false);
+	if (transport_given != NULL && strcmp(transport_given, t) != 0)
+		errx(2, "--classic and --le: one or the other");
+	transport_given = t;
+	return (true);
+}
+
+static void
+add_transport(nvlist_t *req)
+{
+
+	if (transport_given != NULL)
+		nvlist_add_string(req, "transport", transport_given);
+}
 
 static void
 usage(void)
 {
 	fprintf(stderr, "usage: btctl devices\n"
-	    "       btctl scan [seconds]\n"
-	    "       btctl pair device [-y] [-t seconds] [--pin pin]\n"
+	    "       btctl scan [seconds] [--classic | --le]\n"
+	    "       btctl pair device [-y] [-t seconds] [--pin pin] "
+	    "[--classic | --le]\n"
 	    "       btctl forget device\n"
 	    "       btctl watch\n"
 	    "       btctl connect device\n"
@@ -578,6 +606,7 @@ cmd_scan(int seconds)
 	time_t end;
 
 	req = request(CLIENT_OP_SCAN);
+	add_transport(req);
 	id = nvlist_get_number(req, "id");
 	put(req);
 	end = time(NULL) + seconds;
@@ -626,6 +655,7 @@ pair_id(const char *dev, bool yes)
 	nvlist_add_string(req, "device", dev);
 	nvlist_add_bool(req, "can-show", true);
 	nvlist_add_bool(req, "can-enter", true);
+	add_transport(req);
 	if (yes)
 		nvlist_add_bool(req, "agreed", true);
 	word = call(req, &r);
@@ -643,6 +673,7 @@ pair_id(const char *dev, bool yes)
 		nvlist_add_bool(req, "can-show", true);
 		nvlist_add_bool(req, "can-enter", true);
 		nvlist_add_bool(req, "agreed", true);
+		add_transport(req);
 		word = call(req, &r);
 		pair_warning(r);
 	}
@@ -672,6 +703,7 @@ pair_by_scan(const char *name, bool yes, int seconds)
 	found_only = name;
 	printf("Scanning up to %d seconds for \"%s\"...\n", seconds, name);
 	req = request(CLIENT_OP_SCAN);
+	add_transport(req);
 	id = nvlist_get_number(req, "id");
 	put(req);
 	end = now_ms() + (int64_t)seconds * 1000;
@@ -751,6 +783,11 @@ cmd_pair(const char *dev, bool yes, int seconds)
 		resolve(dev, id);
 		word = pair_id(id, yes);
 	}
+	if (strcmp(word, CLIENT_W_WRONG_TRANSPORT) == 0)
+		errx(1, "pair: wrong-transport: the device was not found or "
+		    "saved as %s;\nscan with btctl scan --%s, or pair without "
+		    "--%s", strcmp(transport_given, CLIENT_TRANSPORT_LE) == 0 ?
+		    "LE" : "Classic", transport_given, transport_given);
 	if (strcmp(word, CLIENT_W_NO_DEVICE) == 0)
 		errx(1, "pair: no-device: a scan's devices are kept a minute "
 		    "after it ends;\nscan again, or pair by name: btctl pair "
@@ -1192,7 +1229,9 @@ pair_args(int argc, char *argv[])
 			if (errstr != NULL)
 				errx(2, "-t %s: %s (1 to 600 seconds)",
 				    argv[i], errstr);
-		} else if (strcmp(argv[i], "--pin") == 0 && i + 1 < argc) {
+		} else if (transport_arg(argv[i]))
+			;
+		else if (strcmp(argv[i], "--pin") == 0 && i + 1 < argc) {
 			pin_given = argv[++i];
 			if (strlen(pin_given) < 1 || strlen(pin_given) > 16)
 				errx(2, "--pin: 1 to 16 characters");
@@ -1200,6 +1239,28 @@ pair_args(int argc, char *argv[])
 			usage();
 	}
 	cmd_pair(argv[0], yes, seconds);
+}
+
+/* scan [seconds] [--classic | --le], in either order: 10 seconds. */
+static void
+scan_args(int argc, char *argv[])
+{
+	const char *errstr;
+	int i, seconds = 10;
+	bool given = false;
+
+	for (i = 0; i < argc; i++) {
+		if (transport_arg(argv[i]))
+			continue;
+		if (given)
+			usage();
+		seconds = (int)strtonum(argv[i], 1, 3600, &errstr);
+		if (errstr != NULL)
+			errx(2, "scan %s: %s (1 to 3600 seconds)", argv[i],
+			    errstr);
+		given = true;
+	}
+	cmd_scan(seconds);
 }
 
 int
@@ -1234,8 +1295,8 @@ main(int argc, char *argv[])
 
 	if (strcmp(argv[1], "devices") == 0 && argc == 2)
 		cmd_devices();
-	else if (strcmp(argv[1], "scan") == 0 && argc <= 3)
-		cmd_scan(argc == 3 ? atoi(argv[2]) : 10);
+	else if (strcmp(argv[1], "scan") == 0 && argc <= 4)
+		scan_args(argc - 2, argv + 2);
 	else if (strcmp(argv[1], "pair") == 0 && argc >= 3)
 		pair_args(argc - 2, argv + 2);
 	else if (strcmp(argv[1], "forget") == 0 && argc == 3)

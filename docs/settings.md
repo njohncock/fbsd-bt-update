@@ -42,6 +42,19 @@ btctl scan 20
 btctl pair 0123456789abcdef0123456789abcdef -y
 ```
 
+**To choose Classic or LE** (K540), add `--classic` or `--le`. With
+`scan`, only devices found that way are shown. With `pair`, that engine
+pairs the device, and a device not found that way is refused with
+`wrong-transport`. Without either, a device found by a Classic scan pairs
+over Classic, unless it is saved as LE. Headphones such as AirPods show up
+both ways while their case is open, and take no LE connection, so they
+pair over Classic:
+
+```sh
+btctl scan 20 --classic
+btctl pair "AirPods" --classic
+```
+
 A scan's devices are kept for a minute after it ends. A device in pairing
 mode usually keeps its address for longer than that, until its pairing mode
 is started again. If `pair` answers `no-device`, scan again, or pair by name.

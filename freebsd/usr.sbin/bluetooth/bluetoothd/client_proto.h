@@ -82,9 +82,11 @@
 #define	CLIENT_W_NO_DEVICE	"no-device"
 #define	CLIENT_W_DEVICE_ERROR	"device-error"
 #define	CLIENT_W_NEEDS_PAIRING	"needs-pairing"
+#define	CLIENT_W_WRONG_TRANSPORT "wrong-transport"	/* pair --classic, --le */
 
 /* Values */
 #define	CLIENT_TRANSPORT_CLASSIC "classic"	/* a device's transport */
+#define	CLIENT_TRANSPORT_LE	"le"
 #define	CLIENT_GATT_SERVICE	"service"	/* an attribute's type */
 
 #endif /* !_CLIENT_PROTO_H_ */

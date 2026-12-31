@@ -72,6 +72,7 @@ struct req {
 	uint32_t	num;		/* the daemon's */
 	enum rkind	kind;
 	bool		active;		/* scan: the adapter scans for it */
+	int		transport;	/* scan: DAEMON_T_*, the devices sent */
 	uint8_t		dev[DAEMON_ID_SIZE];	/* gatt-list: its page */
 	size_t		from;
 	uint16_t	handle;		/* gatt-watch */
@@ -352,6 +353,8 @@ error_word(int error)
 		return ("cancelled");
 	case ENOENT:
 		return (CLIENT_W_NO_DEVICE);
+	case EPROTOTYPE:
+		return (CLIENT_W_WRONG_TRANSPORT);
 	case EAUTH:
 	case EPERM:
 		return ("rejected");
@@ -553,12 +556,14 @@ static const struct op ops[] = {
 	    .run = op_devices },
 	{ CLIENT_OP_WATCH, VIEW, { { "on", NV_TYPE_BOOL, true } },
 	    .run = op_watch },
-	{ CLIENT_OP_SCAN, CONTROL, { { "adapter", NV_TYPE_STRING, false } },
+	{ CLIENT_OP_SCAN, CONTROL, { { "adapter", NV_TYPE_STRING, false },
+	    { "transport", NV_TYPE_STRING, false } },
 	    .run = op_scan },
 	{ CLIENT_OP_PAIR, CONTROL, { { "device", NV_TYPE_STRING, true },
 	    { "can-show", NV_TYPE_BOOL, true },
 	    { "can-enter", NV_TYPE_BOOL, true },
-	    { "agreed", NV_TYPE_BOOL, false } },
+	    { "agreed", NV_TYPE_BOOL, false },
+	    { "transport", NV_TYPE_STRING, false } },
 	    .run = op_pair },
 	{ CLIENT_OP_ANSWER, CONTROL, { { "request", NV_TYPE_NUMBER, true },
 	    { "accept", NV_TYPE_BOOL, false },
@@ -762,7 +767,7 @@ op_hello(struct clients *c, struct client *cl, uint64_t id,
 	static const char *features[] = { "devices", "watch", "scan", "pair",
 	    "forget", "connect", "disconnect", "device-set", "adapters",
 	    "adapter-set", "refresh", "gatt-list", "gatt-read",
-	    "gatt-write", "gatt-watch" };
+	    "gatt-write", "gatt-watch", "transport" };
 	nvlist_t *r;
 
 	if (nvlist_get_number(nvl, "version") != CLIENT_VERSION) {
@@ -811,15 +816,32 @@ op_devices(struct clients *c, struct client *cl, uint64_t id,
 	queue(c, cl, r, false);
 }
 
+/* A request's transport: DAEMON_T_*, or -1 if not a known word. */
+static int
+transport_of(const nvlist_t *nvl)
+{
+	const char *t;
+
+	if (!nvlist_exists_string(nvl, "transport"))
+		return (DAEMON_T_ANY);
+	t = nvlist_get_string(nvl, "transport");
+	if (strcmp(t, CLIENT_TRANSPORT_CLASSIC) == 0)
+		return (DAEMON_T_CLASSIC);
+	if (strcmp(t, CLIENT_TRANSPORT_LE) == 0)
+		return (DAEMON_T_LE);
+	return (-1);
+}
+
 static void
 op_pair(struct clients *c, struct client *cl, uint64_t id,
     const nvlist_t *nvl, enum rkind kind __unused)
 {
 	uint8_t dev[DAEMON_ID_SIZE];
 	struct req *r;
-	int error;
+	int error, t;
 
-	if (id_parse(nvlist_get_string(nvl, "device"), dev) != 0) {
+	if (id_parse(nvlist_get_string(nvl, "device"), dev) != 0 ||
+	    (t = transport_of(nvl)) < 0) {
 		reply(c, cl, id, "bad-request");
 		return;
 	}
@@ -831,7 +853,7 @@ op_pair(struct clients *c, struct client *cl, uint64_t id,
 	    nvlist_get_bool(nvl, "can-show"),
 	    nvlist_get_bool(nvl, "can-enter"),
 	    nvlist_exists_bool(nvl, "agreed") &&
-	    nvlist_get_bool(nvl, "agreed"));
+	    nvlist_get_bool(nvl, "agreed"), t);
 	if (error != 0) {
 		r->used = false;
 		reply(c, cl, id, "failed");
@@ -1318,13 +1340,20 @@ op_watch(struct clients *c, struct client *cl, uint64_t id,
 
 static void
 op_scan(struct clients *c, struct client *cl, uint64_t id,
-    const nvlist_t *nvl __unused, enum rkind kind __unused)
+    const nvlist_t *nvl, enum rkind kind __unused)
 {
-	if (req_new(c, cl, id, R_SCAN) == NULL)
+	struct req *r;
+	int t;
+
+	if ((t = transport_of(nvl)) < 0)
+		reply(c, cl, id, "bad-request");
+	else if ((r = req_new(c, cl, id, R_SCAN)) == NULL)
 		reply(c, cl, id, "limit");
 	else {
+		/* Both engines still scan: only what is sent is chosen. */
+		r->transport = t;
 		if (c->scanning && c->scan_op == 0)
-			req_by_id(cl, id)->active = true;
+			r->active = true;
 		scan_sync(c);
 	}
 }
@@ -1651,6 +1680,11 @@ clients_event(void *arg, const struct daemon_event *ev)
 				if (!c->cl[i].used || !r->used ||
 				    r->kind != R_SCAN || !r->active)
 					continue;
+				if ((r->transport == DAEMON_T_CLASSIC &&
+				    !ev->device.classic) ||
+				    (r->transport == DAEMON_T_LE &&
+				    !ev->device.le))
+					break;	/* its one scan: not sent */
 				nvl = device_nvl(c, &ev->device, true);
 				nvlist_add_string(nvl, "event", CLIENT_EV_FOUND);
 				queue(c, &c->cl[i], nvl, true);

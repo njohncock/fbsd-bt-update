@@ -286,18 +286,20 @@ int
 daemon_pair(struct daemon *d, uint32_t req, const uint8_t id[DAEMON_ID_SIZE],
     bool can_show, bool agreed)
 {
-	return (daemon_pair_entering(d, req, id, can_show, can_show, agreed));
+	return (daemon_pair_entering(d, req, id, can_show, can_show, agreed,
+	    DAEMON_T_ANY));
 }
 #endif
 
 int
 daemon_pair_entering(struct daemon *d, uint32_t req,
     const uint8_t id[DAEMON_ID_SIZE], bool can_show, bool can_enter,
-    bool agreed)
+    bool agreed, int transport)
 {
 	struct engine_device e;
 	struct ereq *r;
 	struct dev *v;
+	bool classic, le;
 	int error;
 
 	if (d->le == NULL) {
@@ -316,10 +318,24 @@ daemon_pair_entering(struct daemon *d, uint32_t req,
 		daemon_reply(d, req, ENOENT);
 		return (0);
 	}
-	/* Found by inquiry, or saved as Classic only: classic.c (G2b2a). */
-	if ((v->seen_classic && !v->seen_le && !(v->known &&
+	classic = v->seen_classic || (v->known &&
+	    (v->rec.transport & DEVICE_STORE_CLASSIC) != 0);
+	le = v->seen_le || (v->known &&
+	    (v->rec.transport & DEVICE_STORE_LE) != 0);
+	if ((transport == DAEMON_T_CLASSIC && !classic) ||
+	    (transport == DAEMON_T_LE && !le)) {
+		daemon_reply(d, req, EPROTOTYPE);
+		return (0);
+	}
+	/*
+	 * Found by inquiry and not saved as LE, or saved as Classic only:
+	 * classic.c (G2b2a).  A device that also advertises, as headphones
+	 * do, may not take LE connections at all (K540).
+	 */
+	if (transport == DAEMON_T_CLASSIC || (transport == DAEMON_T_ANY &&
+	    ((v->seen_classic && !(v->known &&
 	    (v->rec.transport & DEVICE_STORE_LE) != 0)) || (v->known &&
-	    v->rec.transport == DEVICE_STORE_CLASSIC))
+	    v->rec.transport == DEVICE_STORE_CLASSIC))))
 		return (pair_classic(d, req, v, agreed, can_show, can_enter));
 	if ((r = ereq_new(d, E_PAIR)) == NULL)
 		return (ENOMEM);

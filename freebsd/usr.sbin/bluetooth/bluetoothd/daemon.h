@@ -72,6 +72,7 @@ struct daemon_device {
 	bool		has_appearance;
 	uint16_t	appearance;
 	bool		classic;		/* BR/EDR: found or saved */
+	bool		le;			/* LE: found or saved */
 	bool		has_class;		/* Class of Device, found */
 	uint32_t	class_of_device;
 	int8_t		rssi;			/* found only */
@@ -162,10 +163,17 @@ int		 daemon_scan(struct daemon *d, uint32_t req, bool on);
  * Pairs a device for request req.  can_show: the client can show a
  * code; can_enter: it can give a PIN (G2b2b).  Without can_enter a
  * device that asks for a PIN fails the pairing with EPERM, logged.
+ * transport: DAEMON_T_ANY, or DAEMON_T_CLASSIC or DAEMON_T_LE to use that
+ * engine alone; a device not found or saved that way is EPROTOTYPE.
+ * Without one, a device found by inquiry pairs over Classic unless it
+ * is saved as LE.
  */
+#define	DAEMON_T_ANY		0
+#define	DAEMON_T_CLASSIC	1
+#define	DAEMON_T_LE		2
 int		 daemon_pair_entering(struct daemon *d, uint32_t req,
 		    const uint8_t id[DAEMON_ID_SIZE], bool can_show,
-		    bool can_enter, bool agreed);
+		    bool can_enter, bool agreed, int transport);
 /*
  * The answer to an enter-pin question of pairing req: 1 to 16 octets,
  * none to refuse.  ENOENT if no such question waits, EINVAL if too long.
@@ -290,7 +298,7 @@ size_t		 daemon_devices(const struct daemon *d,
 int		 daemon_conf_name(FILE *f, char *name, size_t size);
 
 #ifdef DAEMON_TESTING
-/* daemon_pair_entering() with can_enter as can_show. */
+/* daemon_pair_entering() with can_enter as can_show, any transport. */
 int		 daemon_pair(struct daemon *d, uint32_t req,
 		    const uint8_t id[DAEMON_ID_SIZE], bool can_show,
 		    bool agreed);

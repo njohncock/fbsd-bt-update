@@ -103,6 +103,8 @@ info(const struct dev *v, struct daemon_device *o)
 	o->class_of_device = v->class_of_device;
 	o->classic = v->seen_classic || (v->known &&
 	    (v->rec.transport & DEVICE_STORE_CLASSIC) != 0);
+	o->le = v->seen_le || (v->known &&
+	    (v->rec.transport & DEVICE_STORE_LE) != 0);
 	o->rssi = v->rssi;
 	o->battery = v->connected ? v->battery : -1;
 	if (v->known) {

@@ -27,7 +27,7 @@
 .\" Task F7 (D204): docs/settings.md, followed word for word where it
 .\" says the same thing.
 .\"
-.Dd December 30, 2026
+.Dd December 31, 2026
 .Dt BTCTL 1
 .Os
 .Sh NAME
@@ -39,12 +39,14 @@
 .Nm
 .Cm scan
 .Op Ar seconds
+.Op Fl -classic | Fl -le
 .Nm
 .Cm pair
 .Ar device
 .Op Fl y
 .Op Fl t Ar seconds
 .Op Fl -pin Ar pin
+.Op Fl -classic | Fl -le
 .Nm
 .Cm forget
 .Ar device
@@ -124,12 +126,18 @@ shows.
 .Ss Pairing a device
 Put the device in pairing mode first.
 .Bl -tag -width Ds
-.It Cm scan Op Ar seconds
+.It Cm scan Oo Ar seconds Oc Op Fl -classic | Fl -le
 Scans for 10 seconds, or for
 .Ar seconds ,
 and shows each device found.
+With
+.Fl -classic
+or
+.Fl -le ,
+only devices found that way are shown; both kinds of scan still run.
 A scan's devices are kept for a minute after it ends.
-.It Cm pair Ar device Oo Fl y Oc Oo Fl t Ar seconds Oc Op Fl -pin Ar pin
+.It Cm pair Ar device Oo Fl y Oc Oo Fl t Ar seconds Oc Oo Fl -pin Ar pin Oc \
+Op Fl -classic | Fl -le
 Pairs the device with that ID, or by its name, in one command:
 .Nm
 scans for up to 30 seconds
@@ -146,6 +154,17 @@ If
 answers
 .Ql no-device ,
 scan again, or pair by name.
+.Pp
+.Fl -classic
+or
+.Fl -le
+pairs over that kind of link alone; a device not found that way is refused
+with
+.Ql wrong-transport .
+Without either, a device found by a Classic scan pairs over Classic, unless
+it is saved as LE.
+Headphones such as AirPods show up both ways while their case is open, and
+pair over Classic.
 .Pp
 A keyboard pairs with a code:
 .Nm

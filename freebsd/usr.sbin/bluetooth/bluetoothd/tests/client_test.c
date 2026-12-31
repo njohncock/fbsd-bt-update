@@ -2739,6 +2739,119 @@ ATF_TC_BODY(found_classic, tc)
 }
 
 /*
+ * The names in the found events waiting for fd, as "|a|b|"; with want,
+ * that device's ID into id.
+ */
+static void
+found_names(int fd, char *out, size_t size, const char *want, char *id,
+    size_t idsize)
+{
+	nvlist_t *m;
+
+	(void)strlcpy(out, "|", size);
+	while ((m = get(fd)) != NULL) {
+		if (nvlist_exists_string(m, "event") &&
+		    strcmp(nvlist_get_string(m, "event"), "found") == 0) {
+			(void)strlcat(out, nvlist_get_string(m, "name"), size);
+			(void)strlcat(out, "|", size);
+			if (want != NULL && strcmp(want,
+			    nvlist_get_string(m, "name")) == 0)
+				(void)strlcpy(id, nvlist_get_string(m,
+				    "device"), idsize);
+		}
+		nvlist_destroy(m);
+	}
+}
+
+/*
+ * scan and pair with a transport (K540): scans filtered, one scan for
+ * all; a pair refused for a transport the device was not found by; a
+ * word not known refused.
+ */
+ATF_TC_WITHOUT_HEAD(transport);
+ATF_TC_BODY(transport, tc)
+{
+	struct engine_event e;
+	nvlist_t *r;
+	char names[128], cid[64];
+	int a, b, c;
+
+	setup();
+	ev_done(fake.classic_start_req, 0);
+	turn();
+	a = conn(0);
+	b = conn(0);
+	c = conn(0);
+	hello(a);
+	hello(b);
+	hello(c);
+	r = req(2, "scan");
+	nvlist_add_string(r, "transport", "bluetooth");
+	put(a, r);
+	expect_done(a, 2, "bad-request");
+	r = req(2, "scan");
+	nvlist_add_string(r, "transport", "classic");
+	put(a, r);
+	r = req(2, "scan");
+	nvlist_add_string(r, "transport", "le");
+	put(b, r);
+	put(c, req(2, "scan"));
+	turn();
+	/* Both engines scan, once. */
+	ATF_CHECK_EQ(1, fake.nscan);
+	ATF_CHECK_EQ(1, fake.nclassic_scan);
+	ev_done(fake.scan_req, 0);
+	ev_done(fake.classic_scan_req, 0);
+	ev_found(0x55, "Mouse", 5, 0x03c2);
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_FOUND;
+	e.found.classic = true;
+	e.found.has_class = true;
+	e.found.class_of_device = 0x240404;
+	e.found.addr[0] = 0x77;
+	e.found.addr[5] = 0x10;
+	e.found.rssi = -60;
+	e.found.name_len = 7;
+	memcpy(e.found.name, "Speaker", 7);
+	fake_event(&e);
+	turn();
+	found_names(a, names, sizeof(names), NULL, NULL, 0);
+	ATF_CHECK_STREQ("|Speaker|", names);
+	found_names(b, names, sizeof(names), NULL, NULL, 0);
+	ATF_CHECK_STREQ("|Mouse|", names);
+	cid[0] = '\0';
+	found_names(c, names, sizeof(names), "Speaker", cid, sizeof(cid));
+	ATF_CHECK(strstr(names, "|Mouse|") != NULL);
+	ATF_CHECK(strstr(names, "|Speaker|") != NULL);
+	ATF_REQUIRE(cid[0] != '\0');
+	r = req(4, "pair");
+	nvlist_add_string(r, "device", cid);
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", true);
+	nvlist_add_string(r, "transport", "classik");
+	put(c, r);
+	expect_done(c, 4, "bad-request");
+	r = req(4, "pair");
+	nvlist_add_string(r, "device", cid);
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", true);
+	nvlist_add_string(r, "transport", "le");
+	put(c, r);
+	expect_done(c, 4, "wrong-transport");
+	ATF_CHECK_EQ(0, fake.npair);
+	ATF_CHECK_EQ(0, fake.nclassic_pair);
+	r = req(4, "pair");
+	nvlist_add_string(r, "device", cid);
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", true);
+	nvlist_add_string(r, "transport", "classic");
+	put(c, r);
+	turn();
+	ATF_CHECK_EQ(1, fake.nclassic_pair);
+	teardown();
+}
+
+/*
  * G2b2c: a Classic device's compare question, as "compare" with the
  * number as six digits; the answers yes and no, and wrong ones.  With
  * F8, test 8 for the Classic questions: compare answered yes and no,
@@ -2885,6 +2998,7 @@ ATF_TC_BODY(pair_compare, tc)
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, found_classic);
+	ATF_TP_ADD_TC(tp, transport);
 	ATF_TP_ADD_TC(tp, pair_compare);
 	ATF_TP_ADD_TC(tp, levels);
 	ATF_TP_ADD_TC(tp, devices);

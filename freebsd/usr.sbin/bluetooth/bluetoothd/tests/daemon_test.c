@@ -3989,7 +3989,11 @@ ATF_TC_BODY(classic_scan, tc)
 	ATF_CHECK_EQ(1, fake.nclassic_free);
 }
 
-/* The same address advertising too: one device, paired over LE. */
+/*
+ * The same address advertising too: one device.  Found by inquiry, it
+ * pairs over Classic, as headphones that advertise need (K540); LE when
+ * asked for; and a transport it was not found by is refused.
+ */
 ATF_TC_WITHOUT_HEAD(classic_dual);
 ATF_TC_BODY(classic_dual, tc)
 {
@@ -4015,10 +4019,69 @@ ATF_TC_BODY(classic_dual, tc)
 	f->found.addr[0] = 0x78;
 	fake_event(f);
 	run();
-	if ((e = next(DAEMON_FOUND)) != NULL)
+	if ((e = next(DAEMON_FOUND)) != NULL) {
 		ATF_CHECK(memcmp(e->device.id, id, sizeof(id)) == 0);
+		ATF_CHECK(e->device.classic);
+		ATF_CHECK(e->device.le);
+	}
 	ATF_CHECK_EQ(0, daemon_pair(D, 11, id, true, true));
+	ATF_CHECK_EQ(1, fake.nclassic_pair);
+	ATF_CHECK_EQ(0, fake.npair);
+	ev_done(fake.classic_pair_req, ENOTCONN);
+	run();
+	check_reply(11, ENOTCONN);
+	ATF_CHECK_EQ(0, daemon_pair_entering(D, 12, id, true, true, true,
+	    DAEMON_T_LE));
 	ATF_CHECK_EQ(1, fake.npair);
+	ATF_CHECK_EQ(1, fake.nclassic_pair);
+	stop();
+}
+
+/* pair with a transport the device was not found by: EPROTOTYPE. */
+ATF_TC_WITHOUT_HEAD(pair_transport);
+ATF_TC_BODY(pair_transport, tc)
+{
+	const struct daemon_event *e;
+	struct engine_event *f;
+	uint8_t cid[DAEMON_ID_SIZE], lid[DAEMON_ID_SIZE];
+
+	classic_hold = true;
+	start();
+	classic_hold = false;
+	ev_done(fake.classic_start_req, 0);
+	ATF_CHECK_EQ(0, daemon_scan(D, 10, true));
+	ev_done(fake.scan_req, 0);
+	ev_done(fake.classic_scan_req, 0);
+	fake_event(mk_classic(0x78, "Classic"));
+	run();
+	check_reply(10, 0);
+	ATF_REQUIRE((e = next(DAEMON_FOUND)) != NULL);
+	ATF_CHECK(e->device.classic);
+	ATF_CHECK(!e->device.le);
+	memcpy(cid, e->device.id, sizeof(cid));
+	f = mk(ENGINE_FOUND, 0);
+	f->found.addr_type = ENGINE_ADDR_PUBLIC;
+	f->found.addr[0] = 0x79;
+	fake_event(f);
+	run();
+	ATF_REQUIRE((e = next(DAEMON_FOUND)) != NULL);
+	ATF_CHECK(!e->device.classic);
+	ATF_CHECK(e->device.le);
+	memcpy(lid, e->device.id, sizeof(lid));
+	ATF_CHECK_EQ(0, daemon_pair_entering(D, 11, cid, true, true, true,
+	    DAEMON_T_LE));
+	run();
+	check_reply(11, EPROTOTYPE);
+	ATF_CHECK_EQ(0, daemon_pair_entering(D, 12, lid, true, true, true,
+	    DAEMON_T_CLASSIC));
+	run();
+	check_reply(12, EPROTOTYPE);
+	ATF_CHECK_EQ(0, fake.npair);
+	ATF_CHECK_EQ(0, fake.nclassic_pair);
+	/* The right one goes ahead. */
+	ATF_CHECK_EQ(0, daemon_pair_entering(D, 13, cid, true, true, true,
+	    DAEMON_T_CLASSIC));
+	ATF_CHECK_EQ(1, fake.nclassic_pair);
 	stop();
 }
 
@@ -4555,7 +4618,8 @@ ATF_TC_BODY(classic_pin, tc)
 	uint8_t id[DAEMON_ID_SIZE];
 
 	classic_found(0x78, id);
-	ATF_CHECK_EQ(0, daemon_pair_entering(D, 41, id, true, true, false));
+	ATF_CHECK_EQ(0, daemon_pair_entering(D, 41, id, true, true, false,
+	    DAEMON_T_ANY));
 	ATF_CHECK_EQ(ENOENT, daemon_pin(D, 40, "0000", 4));
 	q = mk(ENGINE_QUESTION, fake.classic_pair_dev);
 	q->req = fake.classic_pair_req;
@@ -4575,7 +4639,8 @@ ATF_TC_BODY(classic_pin, tc)
 	run();
 	check_reply(41, EPERM);
 	/* A client that cannot give one: refused at once, no question. */
-	ATF_CHECK_EQ(0, daemon_pair_entering(D, 42, id, true, false, true));
+	ATF_CHECK_EQ(0, daemon_pair_entering(D, 42, id, true, false, true,
+	    DAEMON_T_ANY));
 	q = mk(ENGINE_QUESTION, fake.classic_pair_dev);
 	q->req = fake.classic_pair_req;
 	q->question = ENGINE_Q_ENTER_PIN;
@@ -4600,7 +4665,8 @@ ATF_TC_BODY(classic_compare, tc)
 	uint8_t id[DAEMON_ID_SIZE];
 
 	classic_found(0x78, id);
-	ATF_CHECK_EQ(0, daemon_pair_entering(D, 41, id, true, false, false));
+	ATF_CHECK_EQ(0, daemon_pair_entering(D, 41, id, true, false, false,
+	    DAEMON_T_ANY));
 	ATF_CHECK(fake.classic_pair_can_show);
 	ATF_CHECK_EQ(ENOENT, daemon_compare(D, 40, true));
 	q = mk(ENGINE_QUESTION, fake.classic_pair_dev);
@@ -4626,7 +4692,8 @@ ATF_TC_BODY(classic_compare, tc)
 	check_reply(41, EPERM);
 	ATF_CHECK_EQ(ENOENT, daemon_compare(D, 41, true));	/* over */
 	/* A client that cannot show one: said to the engine. */
-	ATF_CHECK_EQ(0, daemon_pair_entering(D, 42, id, false, false, true));
+	ATF_CHECK_EQ(0, daemon_pair_entering(D, 42, id, false, false, true,
+	    DAEMON_T_ANY));
 	ATF_CHECK(!fake.classic_pair_can_show);
 	ev_done(fake.classic_pair_req, EAUTH);
 	run();
@@ -4738,6 +4805,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, reconnect_after_classic);
 	ATF_TP_ADD_TC(tp, classic_scan);
 	ATF_TP_ADD_TC(tp, classic_dual);
+	ATF_TP_ADD_TC(tp, pair_transport);
 	ATF_TP_ADD_TC(tp, classic_refused);
 	ATF_TP_ADD_TC(tp, classic_none);
 	ATF_TP_ADD_TC(tp, classic_record);

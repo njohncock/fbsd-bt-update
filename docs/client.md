@@ -172,7 +172,7 @@ lists, then apply events.
 
 | `op` | Level | Keys | Effect |
 | --- | --- | --- | --- |
-| `scan` | Control | [`adapter`] | Sends `found` events until cancelled |
+| `scan` | Control | [`adapter`, `transport`] | Sends `found` events until cancelled |
 | `connect` | Control | `device` | Replies once the link is encrypted, or with why not |
 | `disconnect` | Control | `device` | Ends the link, and keeps the device away until `connect` or a restart; replies at once |
 | `device-set` | Control | `device`, [`alias`, `reconnect`] | Changes its settings ([settings.md](settings.md)); at least one key |
@@ -180,6 +180,11 @@ lists, then apply events.
 | `cancel` | Control | `request` | Ends one of this client's own requests, which replies `cancelled` |
 
 - **Scans are shared.** The adapter scans while at least one client wants it.
+- **`transport`** in `scan`, `classic` or `le`, chooses which devices this
+  client is sent: those found or saved that way, as `transport` in a device
+  entry (section 7) and its LE counterpart. Both engines still scan, as the
+  scan is shared. A device found both ways is sent to both. Any other value
+  is `bad-request` (K540).
 - **`connect` works without pairing,** which many sensors never need. It
   makes no record (D169): a device with a private address, such as a phone,
   cannot be found again by a saved one. Records for unpaired sensors with
@@ -232,7 +237,7 @@ lists, then apply events.
 
 | `op` | Level | Keys | |
 | --- | --- | --- | --- |
-| `pair` | Control | `device`, `can-show`, `can-enter`, [`agreed`] | Section 6 |
+| `pair` | Control | `device`, `can-show`, `can-enter`, [`agreed`, `transport`] | Section 6 |
 | `pair-incoming` | Control | [`adapter`], `seconds`, `can-show`, `can-enter` | Classic |
 | `answer` | Control | `request`, and `accept` or `code` | Section 6 |
 
@@ -308,6 +313,12 @@ lists, then apply events.
 The client says what it can do for the user: `can-show` a code, `can-enter`
 one. A GUI or an interactive `btctl` sets both; a script sets neither.
 `bluetoothd` works out the method from that and from the device's abilities.
+
+**Which engine pairs** (K540): with `transport`, `classic` or `le`, that one;
+a device not found or saved that way gets `wrong-transport`. Without it, a
+device found by inquiry pairs over Classic unless it is saved as LE, and
+any other over LE. A device found both ways, such as headphones that also
+advertise, so pairs over Classic: some take no LE connection at all.
 
 **Questions** are events carrying the `id` of the `pair` request.
 
@@ -422,6 +433,7 @@ delay another, or a mouse.
 | `timed-out` | Nobody answered in time |
 | `cancelled` | By this client |
 | `needs-pairing` | The device wants a paired or stronger link |
+| `wrong-transport` | `pair` with a `transport` the device was not found or saved by |
 | `stale` | Old `generation` |
 | `device-error` | The device answered with an error; `code` has its number |
 | `failed` | Anything else; the log has details |

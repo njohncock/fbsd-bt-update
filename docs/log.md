@@ -8401,6 +8401,43 @@ in 601 s, 391 coverage points (390 by input 347,673, about the first
 tenth of the run, and 391 by input 1,352,706), 183 inputs in the corpus, peak 482
 MB. No sanitizer report, no failed check, no leak, no crash file.
 
+#### K540. Headphones found both ways paired over LE, and hung (2026-12-31, Tested on the laptop)
+The owner tried to pair their AirPods with `btctl`. (1) The first `btctl scan 60` showed only LE devices: the log has
+`classic: inquiry not started (status 0xc)`, Command Disallowed. A
+`virtual_oss` started earlier for the JBL headphones, which were off, was
+paging them every few seconds (`hccontrol read_connection_list` showed an
+ACL link in `W4_CONN_COMPLETE`, a new handle each time), and the AX201
+refused the inquiry meanwhile. I stopped that `virtual_oss` without asking
+first, which CLAUDE.md asks for. Then the inquiry ran and the AirPods
+were found, class `headphones`. (2) The AirPods leave pairing mode after
+a short while (the case light turns from flashing white to green), and a
+device not seen for a minute takes a new ID at its next scan: a loop
+looking for the first ID missed them. (3) Found and paired at once,
+`btctl pair <id> -y -t 40` timed out with nothing in the log. The
+connection list showed a link to the AirPods' address of the type
+`hccontrol` shows for LE, in `W4_CONN_COMPLETE` for the whole 40 s. The
+AirPods advertise over LE from the same public address, so `bluetoothd`
+had them as one device seen both ways, and `daemon_pair.c` sent a device
+seen by LE at all to the LE engine. They never answered the LE
+connection. Nothing could force Classic. The rule came with G2a's scan,
+before Classic pairing (G2b2a), and `classic_dual` tested it; nothing
+in docs/ gives a reason for it beyond that. Task G8 (D541).
+
+#### K542. G8 built and tested (2026-12-31, Built and unit-tested)
+In a separate worktree on the branch `pair-transport`, from `f7d7a21`.
+`bluetoothd`, `btctl` and `tests/` built as an ordinary user with
+`WARNS=6` against the 15.1 clone's `share/mk`: no warnings. `kyua test`:
+413 of 414, `sandbox_test:drop` skipped (root). New or changed:
+`daemon_test:classic_dual` (found both ways: Classic by default, LE when
+asked), `daemon_test:pair_transport` (each transport refused for a device
+not found that way, then accepted), `client_test:transport` (three clients:
+a `classic` scan gets only the Classic device, an `le` scan only the LE
+one, a plain scan both; one adapter scan for all; `bluetooth` and `classik`
+refused with `bad-request`; `pair` with `le` for a Classic-only device
+gets `wrong-transport`, with `classic` it reaches the Classic engine).
+`btctl.1` passes `mandoc -Tlint` apart from three earlier style notes.
+Not yet run on the laptop.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -8697,3 +8734,4 @@ for, and are proposals until the owner or a test changes them.
 | D535 | Task H2d agreed by the owner (2026-12-31), as drafted in D534, with randomness left real | docs/tasks.md (H2d) | D534 |
 | D538 | Task H2d closed by the owner (2026-12-31): `fuzz_smp`, every pairing method reached against the simulated Peripheral, a 10-minute run clean; no change to `bluetoothd`. H2e, advertising data, next to plan | docs/tasks.md (H2d) | D535, K536, K537 |
 | D539 | Task H2e drafted in docs/tasks.md at the owner's request (2026-12-31): two fuzz targets running the real LE and Classic engines against a fake adapter while scanning, fed advertising reports, inquiry results and names; the harness is to be reused by H2f | docs/tasks.md (H2e) | D538 |
+| D541 | Task G8 agreed by the owner (2026-12-31), from K540: `--classic` and `--le` for `btctl pair` (the engine is forced; a device not found or saved that way gets `wrong-transport`) and for `btctl scan` (a filter of what that client is sent; both engines still scan, as reworking the shared scan is a task of its own), through an optional `transport` key in `pair` and `scan`. The owner asked for both options. Also, without a transport, a device found by inquiry pairs over Classic unless saved as LE, so headphones and phones found both ways need no option. Not chosen: leaving the default as LE, which keeps plain `btctl pair` hanging on such headphones. |
