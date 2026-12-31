@@ -8374,7 +8374,7 @@ with a scratch copy, all pair, by Just Works or passkey, key size 16,
 and Secure Connections passkey reports MITM. Legacy passkey reports
 none: I had expected MITM there, but Core v7.0 Vol 3 Part H Table 2.8
 marks LE legacy Passkey Entry Unauthenticated, as `le_pairing.c:744`
-says and K-entries already record. In the first 20 s trials the target
+says and PROVENANCE.md records (K101). In the first 20 s trials the target
 stopped four times, each a fault of mine in it, none in `bluetoothd`:
 (1) the leak count also saw libFuzzer's own threads allocating, giving
 -1 or +1 at random; counted now on the fuzzing thread only
