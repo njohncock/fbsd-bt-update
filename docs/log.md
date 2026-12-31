@@ -8583,6 +8583,52 @@ event inside a call, no well-formed-command failure, the key-size rules
 held), no allocation or descriptor left, no crash file. Coverage still
 grew in both (768 to 818, 938 to 976), so longer runs may reach more.
 
+#### K558. H2g: the client target (2027-01-01, Tested in the fuzzer)
+Written as agreed (D556), with no change to `bluetoothd`:
+`tests/fuzz/fuzz_client.c`, six seeds in `mkseeds.c`, and the target in
+`tools/fuzz.sh`, which now gives every target `FUZZ_WORK`, a folder under
+`obj/fuzz/work`. `fuzz_client.c` reuses `fuzz_adapter.c`'s input helpers,
+log stubs and counting, not its adapter.
+- **What runs:** `client.c` and the daemon's files with `fake_le.c`, as
+  `client_test` builds them; a listening socket and the store in the work
+  folder, both removed after each input; up to four clients at once, as
+  root, as a member of the group `bluetooth`, or as View users (one with
+  16 groups, none of them `bluetooth`). Requests are built from the 19
+  ops of docs/client.md section 5, keys typed as `client.c`'s table has
+  them or with the wrong type; or sent raw, in two pieces, or without
+  their end. Devices and numbers seen in replies are reused, so requests
+  can name a device found.
+- **Its checks:** a View client's message changes no call count of the
+  fake engine and no file of the store; each reply answers an id its
+  client has open (an id of 0 for a message `client.c` cannot read, as
+  `request()` does); at the end every request is answered, after each one
+  still open is cancelled through `cancel` and every engine request
+  ended; at most `CLIENT_REQUESTS_MAX` open; every message unpacks and
+  fits `CLIENT_OUT_MAX`; every `name` and `alias` is valid UTF-8 by
+  libc's own C.UTF-8 decoder, without control characters, at most 248
+  bytes; no allocation or descriptor left.
+- **Faults in my target on the way, none in `bluetoothd`:** the work
+  folder's parent was not made, so the first run stopped at once; my end
+  check wanted a reply to a scan, which docs/client.md section 5 says
+  lasts "until cancelled", now cancelled first; libnv refuses an empty
+  binary value, so a `gatt-write` value of no octets is left out, as a
+  client must.
+- **Seeds**, each followed by a copy printing every message: hello and
+  the list with a preloaded device; a scan started, "Mouse" found, then
+  connected, "ok"; "Keys" found, paired with a code shown, "ok", the scan
+  "cancelled" at the end; a View client refused scan, forget and a new
+  adapter name, "not-permitted"; a member of the group setting an alias
+  with a control character, listed back as "Desk" and U+FFFD; hello in two
+  pieces, then four raw octets, "bad-request" with id 0.
+- **The checks tried:** a scratch copy of `client.c` letting View clients
+  scan stopped on the View seed at the View check; one keeping control
+  characters in names stopped on the alias seed at the name check. Both
+  seeds pass on the real `client.c`.
+- **Build:** without warnings, under ASan and UBSan.
+- **20-second trial:** 13,610 inputs, 1,092 code points; no report. It is
+  slow beside the others, since each input starts the daemon, sockets
+  and store.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

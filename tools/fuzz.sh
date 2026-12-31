@@ -29,7 +29,7 @@
 #
 # Build and run the libFuzzer targets in
 # freebsd/usr.sbin/bluetooth/bluetoothd/tests/fuzz (tasks H2a, D507, H2b,
-# D521, H2c, D527, H2d, D535, H2e, D546, and H2f, D551), as an ordinary
+# D521, H2c, D527, H2d, D535, H2e, D546, H2f, D551, and H2g, D556), as an ordinary
 # user.
 # Everything goes under obj/fuzz;
 # nothing is installed, and no radio or root is used.  fuzz_hid_map is
@@ -70,6 +70,7 @@ TARGETS="fuzz_sdp_answer fuzz_sdp_saved fuzz_hid_map fuzz_gatt fuzz_hogp_cache"
 TARGETS="$TARGETS fuzz_smp"
 TARGETS="$TARGETS fuzz_le_scan fuzz_classic_scan"
 TARGETS="$TARGETS fuzz_le_hci fuzz_classic_hci"
+TARGETS="$TARGETS fuzz_client"
 USAGE="usage: $0 [-n] build | run TARGET SECONDS | seeds TARGET"
 
 # The warnings bsd.sys.mk gives for WARNS=6, as the normal build uses.
@@ -125,6 +126,14 @@ sources() {
 	    "-DHCI_TESTING $FUZZ/fuzz_adapter.c $SRC/classic.c" \
 	    "$SRC/classic_conn.c $SRC/ad.c $SRC/hci.c $SRC/priv.c" \
 	    "$SRC/clock.c $SRC/evq.c $SRC/sdp.c -lbluetooth -lnv -lcasper" ;;
+	fuzz_client) echo "-I$REPO/freebsd/sys -I$SRC/tests -DCLIENT_TESTING" \
+	    "-DDAEMON_TESTING -DHID_TESTING $FUZZ/fuzz_adapter.c" \
+	    "$SRC/tests/fake_le.c $SRC/client.c $SRC/daemon.c" \
+	    "$SRC/daemon_adapter.c $SRC/daemon_attach.c" \
+	    "$SRC/daemon_devices.c $SRC/daemon_gatt.c $SRC/daemon_pair.c" \
+	    "$SRC/hid.c $SRC/hid_release.c $SRC/hid_abilities.c" \
+	    "$SRC/device_store.c $SRC/priv.c $SRC/sdp.c $SRC/clock.c" \
+	    "$SRC/evq.c -lbluetooth -lnv -lcasper -lusbhid" ;;
 	*) die "no target $1 (targets: $TARGETS)" ;;
 	esac
 }
@@ -170,15 +179,16 @@ do_run() {
 	''|*[!0-9]*) die "SECONDS must be a number: $secs" ;;
 	esac
 	target "$t"
-	run mkdir -p "$OUT/corpus/$t" "$OUT/crashes/$t"
-	run "$OUT/$t" -max_total_time="$secs" -print_final_stats=1 \
+	run mkdir -p "$OUT/corpus/$t" "$OUT/crashes/$t" "$OUT/work"
+	run env FUZZ_WORK="$OUT/work/$t" "$OUT/$t" -max_total_time="$secs" -print_final_stats=1 \
 	    -artifact_prefix="$OUT/crashes/$t/" \
 	    "$OUT/corpus/$t" "$OUT/seeds/$t"
 }
 
 do_seeds() {
 	target "$1"
-	run "$OUT/$1" -runs=0 "$OUT/seeds/$1"
+	run mkdir -p "$OUT/work"
+	run env FUZZ_WORK="$OUT/work/$1" "$OUT/$1" -runs=0 "$OUT/seeds/$1"
 }
 
 [ $# -ge 1 ] || { echo "$USAGE" >&2; exit 2; }

@@ -48,7 +48,12 @@
  * fuzz_classic_hci (H2f, D551): an LE reconnection to a saved device,
  * encrypted, and an LE pairing left to time out; a Classic pairing by
  * numeric comparison to its end, a Classic connection to a saved device,
- * and the same with a key of 7 octets, refused.
+ * and the same with a key of 7 octets, refused.  fuzz_client (H2g,
+ * D556): hello and the list of devices, with one preloaded; a scan
+ * finding a device, then connected; a pairing with a code shown; a View
+ * client refused a scan, a forget and a change of name; a Control
+ * member giving a device an alias with a control character in it; hello
+ * in two pieces, then four raw octets.
  * No address or key is in any.
  */
 
@@ -569,12 +574,63 @@ hci_seeds(const char *le, const char *cl)
 	raw_seed(cl, "short_key", cl_short, sizeof(cl_short));
 }
 
+#define	HELLO(id)	0x01, 0x00, 0x00, id, 0x01, 0x00, \
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+#define	DEVICES(id)	0x01, 0x00, 0x02, id, 0x00, 0x00, 0x00
+#define	SCAN(id)	0x01, 0x00, 0x06, id, 0x00, 0x00, 0x00
+
+static void
+client_seeds(const char *dir)
+{
+	static const uint8_t hello_devices[] = { 0x01, 0x00, 0x00,
+	    HELLO(1), DEVICES(2) };
+	/* The scan started; found "Mouse"; connected to it, done */
+	static const uint8_t scan_connect[] = { 0x00, 0x00, 0x00,
+	    HELLO(1), SCAN(2), 0x03, 0x01, 0x00, 0x00,
+	    0x03, 0x00, 0x00, 0x05, 'M', 'o', 'u', 's', 'e',
+	    0x01, 0x00, 0x07, 0x03, 0x01, 0x00, 0xc0, 0x00,
+	    0x03, 0x01, 0x02, 0x00 };
+	/* The scan started; found "Keys"; paired, a code shown, its */
+	/* keys, done */
+	static const uint8_t pair[] = { 0x00, 0x00, 0x00,
+	    HELLO(1), SCAN(2), 0x03, 0x01, 0x00, 0x00,
+	    0x03, 0x00, 0x40, 0x04, 'K', 'e', 'y', 's',
+	    0x01, 0x00, 0x0c, 0x03, 0x0f, 0x00, 0xc0, 0x01, 0x00, 0x01, 0x00,
+	    0x03, 0x02, 0x00, 0x00, 0x00, 0x00, 0x2a,
+	    0x03, 0x03, 0x00, 0x01,
+	    0x03, 0x01, 0x01, 0x00 };
+	/* View: the list, then scan, forget and a new name, refused */
+	static const uint8_t view[] = { 0x01, 0x00, 0x02,
+	    HELLO(1), DEVICES(2), SCAN(3),
+	    0x01, 0x00, 0x0a, 0x04, 0x01, 0x00, 0xc0, 0x00,
+	    0x01, 0x00, 0x04, 0x05, 0x04, 0x00, 0x03, 'B', 'a', 'd', 0x00 };
+	/* Control by the group: an alias "Desk" and a control character */
+	static const uint8_t alias[] = { 0x01, 0x00, 0x01,
+	    HELLO(1), DEVICES(2),
+	    0x01, 0x00, 0x09, 0x03, 0x03, 0x00, 0xc0,
+	    0x05, 'D', 'e', 's', 'k', 0x01, 0x00,
+	    DEVICES(4) };
+	/* hello in two pieces; four octets that are no nvlist */
+	static const uint8_t pieces_raw[] = { 0x00, 0x00, 0x00,
+	    0x01, 0x00, 0x00, 0x01, 0x01, 0x00,
+	    0x00, 0x00, 0x00, 0x00, 0x00, 0x02,
+	    0x02, 0x00, 0x00, 0x04, 0xde, 0xad, 0xbe, 0xef };
+
+	raw_seed(dir, "hello_devices", hello_devices, sizeof(hello_devices));
+	raw_seed(dir, "scan_connect", scan_connect, sizeof(scan_connect));
+	raw_seed(dir, "pair", pair, sizeof(pair));
+	raw_seed(dir, "view", view, sizeof(view));
+	raw_seed(dir, "alias", alias, sizeof(alias));
+	raw_seed(dir, "pieces_raw", pieces_raw, sizeof(pieces_raw));
+}
+
 int
 main(int argc, char **argv)
 {
 	static struct buf lists, out;
 	char answer[1024], saved[1024], maps[1024], gatt[1024], cdir[1024];
 	char smp[1024], le[1024], cl[1024], leh[1024], clh[1024];
+	char cli[1024];
 	char name[32];
 	uint8_t set[5];
 	int io, sc;
@@ -603,7 +659,9 @@ main(int argc, char **argv)
 	    (size_t)snprintf(leh, sizeof(leh), "%s/fuzz_le_hci",
 	    argv[1]) >= sizeof(leh) ||
 	    (size_t)snprintf(clh, sizeof(clh), "%s/fuzz_classic_hci",
-	    argv[1]) >= sizeof(clh))
+	    argv[1]) >= sizeof(clh) ||
+	    (size_t)snprintf(cli, sizeof(cli), "%s/fuzz_client",
+	    argv[1]) >= sizeof(cli))
 		errx(1, "%s: path too long", argv[1]);
 
 	lists.n = 0;
@@ -675,5 +733,6 @@ main(int argc, char **argv)
 
 	scan_seeds(le, cl);
 	hci_seeds(leh, clh);
+	client_seeds(cli);
 	return (0);
 }
