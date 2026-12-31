@@ -525,6 +525,17 @@ scan_end(struct classic *c, int error)
 	done(c, c->scan_req, error);
 }
 
+/*
+ * An inquiry or a name lookup running, or an inquiry asked for and not yet
+ * acknowledged (K485): the adapter is not to be paged meanwhile (K480).
+ */
+static bool
+radio_busy(const struct classic *c)
+{
+
+	return (c->inquiring || c->naming || c->inq_pending);
+}
+
 /* No inquiry or names now: for a pairing, or connections (G7e). */
 static bool
 paused(const struct classic *c)
@@ -538,7 +549,7 @@ static void
 radio_free(struct classic *c)
 {
 
-	if (c->inquiring || c->naming || c->inq_pending)
+	if (radio_busy(c))
 		return;
 	if (c->ps == P_WAIT)
 		pair_go(c);
@@ -764,7 +775,7 @@ pair_end(struct classic *c, int error)
 	c->keyed = false;
 	c->perror = 0;
 	done(c, req, error);
-	if (c->want && !c->inquiring && !c->naming && !c->inq_pending)
+	if (c->want && !radio_busy(c))
 		inquire(c);		/* the scan goes on */
 }
 
@@ -839,7 +850,7 @@ pair_go(struct classic *c)
 	size_t i;
 	int error;
 
-	if (c->ps != P_WAIT || c->inquiring || c->naming || c->inq_pending)
+	if (c->ps != P_WAIT || radio_busy(c))
 		return;
 	memcpy(p, c->paddr, 6);
 	le16enc(p + 6, PACKET_TYPES);
@@ -1031,7 +1042,7 @@ classic_hold(struct classic *c)
 	    cancelled, c) != 0)
 		c->inquiring = false;
 	rearm(c);
-	return (!c->inquiring && !c->naming && !c->inq_pending);
+	return (!radio_busy(c));
 }
 
 void
@@ -1040,8 +1051,7 @@ classic_unhold(struct classic *c)
 
 	if (c->conn_hold > 0)
 		c->conn_hold--;
-	if (!c->freeing && !paused(c) && c->want && !c->inquiring &&
-	    !c->naming && !c->inq_pending)
+	if (!c->freeing && !paused(c) && c->want && !radio_busy(c))
 		inquire(c);		/* the scan goes on */
 }
 
@@ -1696,7 +1706,7 @@ classic_scan(struct classic *c, uint32_t req, bool on)
 	c->scan_req = req;
 	if (on) {
 		c->nasked = 0;
-		if (c->inquiring || c->naming || c->inq_pending)
+		if (radio_busy(c))
 			scan_end(c, 0);		/* the next one follows */
 		else
 			inquire(c);

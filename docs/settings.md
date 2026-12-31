@@ -391,11 +391,12 @@ by `tools/install-gamepads.sh`, as root (D490):
 The script puts both in `/boot/modules`, which the kernel searches after
 its own folder, so they are found whichever kernel folder is booted.
 `-n` shows what it would do, a driver's name installs only that one, and
-`-r` removes them. `bth` does not load them (D465); this line in
-`/etc/rc.conf` loads them at boot, before any controller connects:
+`-r` removes them. `bth` does not load them (D465); added to `kld_list`
+in `/etc/rc.conf`, they load at boot, before any controller connects.
+`+=` keeps the modules already listed there:
 
 ```sh
-kld_list="xbox_btgp ps5dsense_bt"
+sysrc kld_list+="xbox_btgp ps5dsense_bt"
 ```
 
 A driver loaded after `hgame` has taken the controller does not take it

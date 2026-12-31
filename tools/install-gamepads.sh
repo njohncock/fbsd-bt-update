@@ -152,4 +152,5 @@ for k in "$BOOT"/kernel*; do
 		    "(rm $k/$m.ko; kldxref $k) to use this one" >&2
 	done
 done
-echo "Done. To load them at boot: kld_list=\"$drivers\" in /etc/rc.conf."
+echo "Done. To load them at boot, added to kld_list in /etc/rc.conf:"
+echo "  sysrc kld_list+=\"$drivers\""

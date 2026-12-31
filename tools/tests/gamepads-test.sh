@@ -97,7 +97,7 @@ snap > "$T/empty"
 expect "-n says what it would do" 0 "Dry run" ig -n
 check "-n changes nothing" same_as empty
 expect "an unknown driver refused" 1 "not one of" ig hgame
-expect "both by default" 0 "kld_list=\"xbox_btgp ps5dsense_bt\"" ig
+expect "both by default" 0 "sysrc kld_list[+]=\"xbox_btgp ps5dsense_bt\"" ig
 for m in xbox_btgp ps5dsense_bt; do
 	check "$m is this project's" cmp "$md/$m.ko" "$MODS/$m.ko"
 done
@@ -114,7 +114,7 @@ check "with this project's" cmp "$md/ps5dsense_bt.ko" "$MODS/ps5dsense_bt.ko"
 
 echo "== one driver, and a copy in a kernel folder"
 mkroot
-expect "only ps5dsense_bt" 0 "kld_list=\"ps5dsense_bt\"" ig ps5dsense_bt
+expect "only ps5dsense_bt" 0 "sysrc kld_list[+]=\"ps5dsense_bt\"" ig ps5dsense_bt
 check "ps5dsense_bt there" test -f "$md/ps5dsense_bt.ko"
 check "xbox_btgp not" test ! -e "$md/xbox_btgp.ko"
 mkdir -p "$R/boot/kernel.btupdate"

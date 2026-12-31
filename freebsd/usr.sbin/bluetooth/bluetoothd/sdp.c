@@ -42,6 +42,8 @@
 #include "sdp.h"
 
 #define	SDP_HEADER	5	/* PDU ID, TransactionID, ParameterLength */
+#define	PSM_CONTROL	0x0011	/* HID Control and Interrupt, sdp.h */
+#define	PSM_INTERRUPT	0x0013
 #define	SDP_MAX_CONT	16	/* InfoLength, 4.3 */
 #define	SDP_MAX_REQ	(SDP_HEADER + 5 + 2 + 2 + 5 * SDP_MAX_RANGES + \
 			    1 + SDP_MAX_CONT)
@@ -624,8 +626,9 @@ hid_end(void *arg)
 {
 	struct hid_walk *w = arg;
 
-	if (!w->found && w->cur.control_psm == 0x0011 &&
-	    w->cur.interrupt_psm == 0x0013 && w->cur.descriptor != NULL) {
+	if (!w->found && w->cur.control_psm == PSM_CONTROL &&
+	    w->cur.interrupt_psm == PSM_INTERRUPT &&
+	    w->cur.descriptor != NULL) {
 		*w->out = w->cur;
 		w->found = true;
 	}
@@ -728,7 +731,8 @@ static bool
 usable(const struct sdp_hid *h)
 {
 
-	return (h->control_psm == 0x0011 && h->interrupt_psm == 0x0013 &&
+	return (h->control_psm == PSM_CONTROL &&
+	    h->interrupt_psm == PSM_INTERRUPT &&
 	    h->descriptor != NULL && h->descriptor_len >= 1 &&
 	    h->descriptor_len <= 4096);
 }

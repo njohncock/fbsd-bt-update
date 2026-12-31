@@ -120,26 +120,35 @@ by_fd(struct classic *c, int fd)
 	return (NULL);
 }
 
-static struct crecord *
-rec_find(const struct classic *c, uint32_t dev)
+/* dev's record's index, or -1. */
+static int
+rec_index(const struct classic *c, uint32_t dev)
 {
-	size_t i;
+	int i;
 
 	for (i = 0; i < RECORDS_MAX; i++)
 		if (c->recs[i].dev == dev && dev != 0)
-			return ((struct crecord *)(uintptr_t)&c->recs[i]);
-	return (NULL);
+			return (i);
+	return (-1);
+}
+
+static struct crecord *
+rec_find(struct classic *c, uint32_t dev)
+{
+	int i = rec_index(c, dev);
+
+	return (i >= 0 ? &c->recs[i] : NULL);
 }
 
 /* dev's slot, or a free one, or the one used longest ago. */
 static struct crecord *
 rec_slot(struct classic *c, uint32_t dev)
 {
-	struct crecord *r, *old = NULL;
-	size_t i;
+	struct crecord *old = NULL;
+	int i;
 
-	if ((r = rec_find(c, dev)) != NULL)
-		return (r);
+	if ((i = rec_index(c, dev)) >= 0)
+		return (&c->recs[i]);
 	for (i = 0; i < RECORDS_MAX; i++) {
 		if (c->recs[i].dev == 0)
 			return (&c->recs[i]);
@@ -924,15 +933,17 @@ static int
 hidp_send(int fd, uint8_t header, const uint8_t *data, size_t len)
 {
 	uint8_t b[HIDP_MTU];
+	ssize_t n;
 
 	if (len >= sizeof(b))
 		return (EMSGSIZE);
 	b[0] = header;
 	if (len > 0)
 		memcpy(b + 1, data, len);
-	if (send(fd, b, len + 1, 0) != (ssize_t)(len + 1))
-		return (errno != 0 ? errno : EIO);
-	return (0);
+	n = send(fd, b, len + 1, 0);
+	if (n < 0)
+		return (errno);
+	return (n == (ssize_t)(len + 1) ? 0 : EIO);	/* short: not sent */
 }
 
 int
@@ -950,7 +961,7 @@ classic_hid_send(struct classic *c, uint32_t req, uint32_t dev,
 }
 
 static int
-start_ask(struct classic *c, struct cconn *k, uint32_t req, bool get,
+start_ask(struct cconn *k, uint32_t req, bool get,
     uint8_t type, const uint8_t *data, size_t len)
 {
 	int error;
@@ -965,7 +976,6 @@ start_ask(struct classic *c, struct cconn *k, uint32_t req, bool get,
 	k->ask_get = get;
 	k->ask_type = type;
 	k->ask_deadline = NOW() + ASK_MS;
-	(void)c;
 	return (0);
 }
 
@@ -981,7 +991,7 @@ classic_hid_get(struct classic *c, uint32_t req, uint32_t dev, uint8_t type,
 	if ((k = up(c, req, dev)) == NULL)
 		return (0);
 	/* HIDP 3.1.2.3: the ID only if the descriptor has IDs, not 0 */
-	if ((error = start_ask(c, k, req, true, type, &id,
+	if ((error = start_ask(k, req, true, type, &id,
 	    id != 0 ? 1 : 0)) != 0)
 		classic_done(c, req, error);
 	return (0);
@@ -998,7 +1008,7 @@ classic_hid_set(struct classic *c, uint32_t req, uint32_t dev, uint8_t type,
 		return (EINVAL);
 	if ((k = up(c, req, dev)) == NULL)
 		return (0);
-	if ((error = start_ask(c, k, req, false, type, data, len)) != 0)
+	if ((error = start_ask(k, req, false, type, data, len)) != 0)
 		classic_done(c, req, error);
 	return (0);
 }
@@ -1068,11 +1078,13 @@ classic_sdp_get(const struct classic *c, uint32_t dev, uint8_t *buf,
     size_t size, struct engine_pnp *pnp)
 {
 	const struct crecord *r;
+	int i;
 
-	if ((r = rec_find(c, dev)) == NULL) {
+	if ((i = rec_index(c, dev)) < 0) {
 		errno = ENOENT;
 		return (-1);
 	}
+	r = &c->recs[i];
 	if (r->saved_len > size) {
 		errno = ENOSPC;
 		return (-1);

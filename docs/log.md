@@ -7705,6 +7705,59 @@ A generated 30 s tune, its format set, played smoothly, as the owner
 heard. Sound from a website in the browser, through PulseAudio's
 `bt_headset`, played smoothly too.
 
+#### K495. Code review since K361, and items 1, 2 and 4 as small fixes (2026-12-31, Read; Tested on simulated devices)
+A read-only review, asked by the owner, of the 129 commits since K361
+(`ca7c630..c9bbc47`): mainly `classic_conn.c`, `sdp.c`, the scan holds in
+`classic.c` (G7e), the held channel in `ng_btsocket_l2cap.c` and
+`ng_l2cap_ulpi.c` (G7c), `xbox_btgp` and `ps5dsense_bt`, and the install
+scripts. Checks first, on the unchanged tree: `tools/build.sh`, 0
+warnings; `kyua test` 407 of 408 for `bluetoothd` (`drop` skipped,
+root), 7 of 7 for `btctl`; the five script suites, 253 checks, all
+passed; clang 19.1.7's `--analyze` on the changed daemon files, one
+report (item 4). `shellcheck` is not installed, so the scripts were only
+read.
+
+Found good: `sdp.c` checks each length against what is left, caps the
+sizes and checks the saved record whole on reading it back; the kernel
+change is small and each path cites its specification; the drivers only
+use hgame callbacks that do not touch hgame's softc (`hgame.c:85-112`,
+`171-183` in S1a), so `struct hidmap` as theirs is safe.
+
+Findings:
+1. `install-gamepads.sh` ended with `kld_list="..."`, which copied as
+   it stands replaces the modules already in the list.
+2. `classic.c`'s "an inquiry or a name lookup running, or asked for" was
+   written out in seven places; K485's fault was one such place without
+   `inq_pending`.
+3. `classic_conn.c`: `cconn_timer()` and `cconn_timeout()` each list the
+   states with a step limit, and `>=` tests on `enum kstate` depend on
+   its order. Not a fault now; left, a task if the owner wants it.
+4. `hidp_send()` could return a stale `errno` after a short send (the
+   analyzer's report); `rec_find()` cast `const` away; the HID PSMs were
+   bare numbers twice in `sdp.c`; `start_ask()` had an unused argument.
+5. In the kernel, a held channel's timeout replaces `ETIMEDOUT` with
+   `EPERM` in a socket never accepted, and `NG_BTSOCKET_L2CAP_HELD_TIMO`
+   sits among the flags. Left.
+
+The owner agreed items 1, 2 and 4 as small fixes (D179):
+1. The script, settings.md and README now give `sysrc kld_list+="..."`;
+   the two checks in `gamepads-test.sh` match it.
+2. `radio_busy()` in `classic.c` replaces the seven written-out tests;
+   the tests that check only part of the state are left as they are.
+3. `hidp_send()` returns `send()`'s error, or `EIO` for a short send;
+   `rec_index()` gives a record's index, used where `const` is needed
+   and in `rec_slot()` (where the analyzer otherwise reported a null
+   dereference it imagined); `PSM_CONTROL` and `PSM_INTERRUPT` in
+   `sdp.c`; `start_ask()` without `c`.
+
+Results: `tools/build.sh` 0 warnings, `bluetoothd` 43ed7225da308735;
+`kyua test` 407 of 408; with K161's flags in `obj/san`, 407 of 408 and
+no ASan or UBSan report; `--analyze` on `classic.c`, `classic_conn.c`
+and `sdp.c` silent; `gamepads-test.sh` 28 of 28 (its first run failed
+twice, the test's `+` read as a regular expression; written `[+]`);
+`patches-test.sh` 79 of 79 (the patches hold only kernel changes, so
+they are unchanged). Not installed on the laptop.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

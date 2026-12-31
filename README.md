@@ -80,8 +80,8 @@ d-pad), and `patches/ps5dsense_bt.patch` for the DualSense over Classic
 Bluetooth (the layout of FreeBSD's other gamepad drivers). Build each from
 `sys/modules/hid/xbox_btgp` or `sys/modules/hid/ps5dsense_bt` the same way,
 and install it with a plain `make install`, which puts it in
-`/boot/modules`; load them at boot with
-`kld_list="xbox_btgp ps5dsense_bt"` in `/etc/rc.conf`. Without them the
+`/boot/modules`; load them at boot by adding them to `kld_list` in
+`/etc/rc.conf` (`sysrc kld_list+="xbox_btgp ps5dsense_bt"`). Without them the
 controllers work through `hgame`, the Xbox controller without its
 triggers.
 
