@@ -78,6 +78,7 @@
 /* K_CTL_IN: the device opened Control, its Interrupt awaited (G7c) */
 /* K_UNPLUG: VIRTUAL_CABLE_UNPLUG sent, the device's close awaited (G7d) */
 /* K_WAIT: the inquiry and names stopping before we page (G7e) */
+/* Listed in classic_conn.c's step_limited() and the others like it */
 enum kstate { K_FREE, K_WAIT, K_OPENING, K_HID, K_PNP, K_SECURE, K_CONTROL,
     K_INTERRUPT, K_CTL_IN, K_UP, K_UNPLUG };
 

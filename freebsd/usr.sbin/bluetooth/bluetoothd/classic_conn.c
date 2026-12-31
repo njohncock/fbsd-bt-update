@@ -94,6 +94,113 @@ static const uint32_t pnp_ranges[] = {
 static void	open_control(struct classic *, struct cconn *);
 static void	page(struct classic *, struct cconn *);
 
+/*
+ * What each step of a connection has, enum kstate's values named one by
+ * one: switches without a default, so a new step is a compiler warning
+ * (-Wswitch) until it is placed in each.  No test depends on the steps'
+ * order (K495).
+ */
+
+/* Our own step limit, deadline: all steps but up and the SDP questions. */
+static bool
+step_limited(enum kstate s)
+{
+
+	switch (s) {
+	case K_WAIT:
+	case K_OPENING:
+	case K_SECURE:
+	case K_CONTROL:
+	case K_INTERRUPT:
+	case K_CTL_IN:
+	case K_UNPLUG:
+		return (true);
+	case K_FREE:
+	case K_HID:
+	case K_PNP:
+	case K_UP:
+		return (false);
+	}
+	return (false);
+}
+
+/* Both HID channels made: up, or ending after our unplug. */
+static bool
+made(enum kstate s)
+{
+
+	switch (s) {
+	case K_UP:
+	case K_UNPLUG:
+		return (true);
+	case K_FREE:
+	case K_WAIT:
+	case K_OPENING:
+	case K_HID:
+	case K_PNP:
+	case K_SECURE:
+	case K_CONTROL:
+	case K_INTERRUPT:
+	case K_CTL_IN:
+		return (false);
+	}
+	return (false);
+}
+
+/* Ours, before its Control: a Control the device opens is taken (G7c). */
+static bool
+before_control(enum kstate s)
+{
+
+	switch (s) {
+	case K_WAIT:
+	case K_OPENING:
+	case K_HID:
+	case K_PNP:
+	case K_SECURE:
+		return (true);
+	case K_FREE:
+	case K_CONTROL:
+	case K_INTERRUPT:
+	case K_CTL_IN:
+	case K_UP:
+	case K_UNPLUG:
+		return (false);
+	}
+	return (false);
+}
+
+/* The records read or held: the sdp channel may close, the link stays. */
+static bool
+past_records(enum kstate s)
+{
+
+	switch (s) {
+	case K_SECURE:
+	case K_CONTROL:
+	case K_INTERRUPT:
+	case K_CTL_IN:
+	case K_UP:
+	case K_UNPLUG:
+		return (true);
+	case K_FREE:
+	case K_WAIT:
+	case K_OPENING:
+	case K_HID:
+	case K_PNP:
+		return (false);
+	}
+	return (false);
+}
+
+/* An SDP question asked and not yet ended. */
+static bool
+sdp_asking(const struct cconn *k)
+{
+
+	return (k->q != NULL && !k->qdone);
+}
+
 static struct cconn *
 by_dev(struct classic *c, uint32_t dev)
 {
@@ -310,7 +417,7 @@ static void
 end(struct classic *c, struct cconn *k, int error)
 {
 
-	if (k->state == K_UP || k->state == K_UNPLUG)
+	if (made(k->state))
 		down(c, k);
 	else
 		fail(c, k, error);
@@ -772,7 +879,7 @@ cconn_input(struct classic *c, int fd)
 			reread_end(c, k, ENOTCONN);
 			return;
 		}
-		if (fd == k->sdp && k->state >= K_SECURE) {
+		if (fd == k->sdp && past_records(k->state)) {
 			/* Only the sdp channel: the link may stay. */
 			close_fd(&k->sdp);
 			return;
@@ -812,14 +919,13 @@ cconn_timer(struct classic *c)
 				ask_end(c, k, ETIMEDOUT);
 			if (k->sdp_opening && now >= k->deadline)
 				reread_end(c, k, ETIMEDOUT);
-			if (k->q != NULL && !k->qdone) {
+			if (sdp_asking(k)) {
 				sdp_query_timeout(k->q);
 				step(c, k);
 			}
-		} else if (k->state != K_HID && k->state != K_PNP &&
-		    now >= k->deadline)
+		} else if (step_limited(k->state) && now >= k->deadline)
 			fail(c, k, ETIMEDOUT);
-		else if (k->q != NULL && !k->qdone) {
+		else if (sdp_asking(k)) {
 			sdp_query_timeout(k->q);
 			step(c, k);
 		}
@@ -849,16 +955,13 @@ cconn_timeout(const struct classic *c)
 		k = &c->conns[i];
 		if (k->state == K_FREE)
 			continue;
-		/* Our own step limit, but while SDP has its own */
-		if (k->state != K_UP && k->state != K_HID &&
-		    k->state != K_PNP)
+		if (step_limited(k->state))
 			sooner(&t, now, k->deadline);
 		if (k->state == K_UP && k->asking)
 			sooner(&t, now, k->ask_deadline);
 		if (k->state == K_UP && k->sdp_opening)
 			sooner(&t, now, k->deadline);
-		if (k->q != NULL && !k->qdone &&
-		    (d = sdp_query_deadline(k->q)) != 0) {
+		if (sdp_asking(k) && (d = sdp_query_deadline(k->q)) != 0) {
 			s = clock_s();
 			sooner(&t, now, now + (d > s ?
 			    (uint64_t)(d - s) * 1000 : 0));
@@ -906,7 +1009,7 @@ cconn_cancel_all(struct classic *c)
 
 	for (i = 0; i < CONNS_MAX; i++) {
 		k = &c->conns[i];
-		if (k->state == K_UP || k->state == K_UNPLUG) {
+		if (made(k->state)) {
 			ask_end(c, k, ECANCELED);
 			sdp_end(c, k, ECANCELED);
 			release(k);
@@ -1207,12 +1310,10 @@ take(struct classic *c, struct crecord *r, bool control, int fd)
 	}
 	if (k != NULL) {
 		/* Ours still before its Control: theirs taken instead */
-		if (k->incoming || (k->state != K_WAIT &&
-		    k->state != K_OPENING && k->state != K_HID &&
-		    k->state != K_PNP && k->state != K_SECURE)) {
+		if (k->incoming || !before_control(k->state)) {
 			log_msg(LOG_NOTICE, "classic: device %u opened HID "
 			    "Control while %s: closed", r->dev,
-			    k->state >= K_UP ? "connected" : "connecting");
+			    made(k->state) ? "connected" : "connecting");
 			close(fd);
 			return;
 		}

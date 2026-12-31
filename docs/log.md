@@ -7758,6 +7758,30 @@ twice, the test's `+` read as a regular expression; written `[+]`);
 `patches-test.sh` 79 of 79 (the patches hold only kernel changes, so
 they are unchanged). Not installed on the laptop.
 
+#### K496. Task Q7: the connection steps named (2026-12-31, Tested on simulated devices)
+K495's item 3, by the owner's "do item 3" (D494). In `classic_conn.c`,
+before: `cconn_timer()` and `cconn_timeout()` each listed the steps
+without a step limit (up, and the two SDP questions), and three tests
+compared steps by order: `k->state >= K_SECURE` (the sdp channel closing
+alone), `>= K_UP` (a log line's "connected") and, written out, the five
+steps before our Control. After: `step_limited()`, `made()`,
+`before_control()` and `past_records()`, each a switch naming all eleven
+steps, no default; `sdp_asking()`; `end()`, `cconn_cancel_all()`,
+`take()`, `cconn_input()`, `cconn_timer()` and `cconn_timeout()` use
+them. Each set is the one the old test gave, step by step: `>= K_SECURE`
+was K_SECURE, K_CONTROL, K_INTERRUPT, K_CTL_IN, K_UP and K_UNPLUG, now
+`past_records()`; `>= K_UP` and "K_UP or K_UNPLUG" are `made()`; "not
+K_UP, K_HID or K_PNP" (with K_FREE skipped first) is `step_limited()`.
+`classic_impl.h` points from the enum to them.
+
+Results: `tools/build.sh` 0 warnings, `bluetoothd` d2618a867121a80f;
+`kyua test` 407 of 408 (`drop` skipped, root); with K161's flags in
+`obj/san` 407 of 408, no ASan or UBSan report; `--analyze` on
+`classic_conn.c` silent. A copy in the scratch folder with a twelfth
+step, `K_NEW`, compiled with `-Wall`, gave "enumeration value 'K_NEW'
+not handled in switch" once in each of the four. Not installed on the
+laptop.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -8023,3 +8047,4 @@ for, and are proposals until the owner or a test changes them.
 | D488 | Task G7f agreed by the owner (2026-12-31) as drafted, the driver named `ps5dsense_bt` | Phase 3 | D476, K477 |
 | D490 | The optional gamepad drivers, `xbox_btgp` and `ps5dsense_bt`, are installed apart from this stack, by `tools/install-gamepads.sh`, in `/boot/modules`, both unless named, at the owner's wish (2026-12-31): they need nothing from `kernel.btupdate` but `bthid`, and `/boot/modules` is searched after any kernel folder. `install-bth.sh -x` is withdrawn, and with it D465's "put in by `install-bth.sh` with an option"; still loaded by `kld_list`, not by `bth` | Phase 3 | D465, D488, K491 |
 | D493 | Task G7f taken as done by the owner (2026-12-31): K489, K491, K492; built without warnings, `bthid_fake`'s DualSense test passes, and on the laptop the DualSense gets `ps5dsense_bt` with the right stick on ABS_RX and ABS_RY and the triggers on ABS_Z and ABS_RZ. Not yet seen: `kld_list` loading it from `/boot/modules` at boot. Settles D476's follow-up on a DualSense layout driver | Phase 3 | D488, D490 |
+| D494 | Task Q7 (K495's item 3, the connection steps named, not ordered) asked for by the owner ("do item 3") and so agreed; written as docs/tasks.md describes, no behaviour change | docs/tasks.md (Q7) | K495, K496 |
