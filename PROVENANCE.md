@@ -2405,3 +2405,14 @@ encryption key size using the HCI_Read_Encryption_Key_Size command".
 Errata listed in Vol 1 (the security errata table): 26039, BR/EDR shall
 no longer negotiate or use a key of fewer than 7 octets; 26041,
 implementations shall not let a user set the encryption key size.
+
+#### K501. Who may set the key size; the adapter's own minimum (2026-12-31, Read)
+Core v7.0, for task H1. Vol 2 Part H 3: "A device shall not allow the end
+user to set the encryption key size." Vol 4 Part E 7.3.102,
+HCI_Set_Min_Encryption_Key_Size, OCF 0x0084: the host sets the minimum
+key size, 0x07 to 0x10 octets, default vendor-specific; the controller
+then "shall not negotiate a key size smaller than this value for any
+subsequent connection", existing connections unaffected; a controller
+without it answers Unsupported Feature or Parameter Value (0x11). Listed
+as a Core 5.3 feature, with Encryption Change [v2], in Vol 1's feature
+table.
