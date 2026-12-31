@@ -159,19 +159,22 @@ triggers.
 - [docs/log.md](docs/log.md): test results, laptop runs and the project's
   decisions.
 
-This project builds on FreeBSD's own Netgraph Bluetooth stack and adapts
+## Credits
+
+This project builds on FreeBSD's own Netgraph Bluetooth stack, and adapts
 code from my other project
 [`fbsd-ble`](https://github.com/njohncock/fbsd-ble), a proof of concept
-for BLE.
+for BLE. Its design was also inspired by three other FreeBSD-related
+Bluetooth projects:
 
-Its design was also inspired by other FreeBSD-related Bluetooth projects:
-[NextBSD](https://github.com/nextbsd/nextbsd-userland) (separate Classic
-and LE engines, and one record for each paired device),
-[`blued`](https://git.lysator.liu.se/kempe/blued) (a sandboxed Bluetooth
-daemon), and
-[`freebsd-bthid`](https://github.com/majintosh/freebsd-bthid) (passing
-Bluetooth input to FreeBSD's HID drivers). Where code, or only ideas, came
-from is in [PROVENANCE.md](PROVENANCE.md).
+- [NextBSD](https://github.com/nextbsd/nextbsd-userland): separate Classic
+  and LE engines, and one record for each paired device.
+- [`blued`](https://git.lysator.liu.se/kempe/blued): a sandboxed Bluetooth
+  daemon.
+- [`freebsd-bthid`](https://github.com/majintosh/freebsd-bthid): passing
+  Bluetooth input to FreeBSD's HID drivers.
 
-BSD-2-Clause licence. AI tools are used to write much of this project, see the
-rules in PROVENANCE.md for further info.
+Where code, or only ideas, came from, and under which licences, is in
+[PROVENANCE.md](PROVENANCE.md). This project is under the BSD-2-Clause
+licence. AI tools (large language models) are used to write much of it;
+the rules they work under are in PROVENANCE.md.
