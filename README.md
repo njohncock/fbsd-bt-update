@@ -50,7 +50,8 @@ same steps as plain commands, "To install it by hand".
 [`patches/`](patches/) holds this project's kernel changes as patch files,
 for FreeBSD 15.1, 15.2, and 16-CURRENT at a recent commit of `main`.
 Each says at its top what it is against. Only 15.1's has been built and
-run; the others are only checked to apply. In a source
+run; 16-CURRENT's has been built in a virtual machine, without a
+Bluetooth adapter, but not run; 15.2's is only checked to apply. In a source
 tree of exactly the running kernel's version, such as `/usr/src`:
 
 ```sh

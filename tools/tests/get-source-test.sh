@@ -58,6 +58,27 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The branch and commit read from each form of uname -v, and the running
+# kernel's version found in a kernel file whose version string has a
+# newline, with uname and sysctl faked (K502).
+REL='FreeBSD 15.1-RELEASE-p8 releng/15.1-n283714-3eb35a58c777 GENERIC'
+SNAP='FreeBSD 16.0-CURRENT #0 main-n293284-9c8d81a3524f: Mon Dec 28 11:49:37 UTC 2026     root@releng3.nyi.freebsd.org:/usr/obj/usr/src/amd64.amd64/sys/GENERIC'
+parse() {
+	sh -c "uname() { echo '$1'; }; . '$REPO/tools/source.sh';
+	    echo \"\$(src_kernel_branch) \$(src_kernel_commit)\""
+}
+expect "release: branch and commit" 0 "^releng/15.1 3eb35a58c777\$" parse "$REL"
+expect "snapshot (#0): branch and commit" 0 "^main 9c8d81a3524f\$" parse "$SNAP"
+printf 'junk\0FreeBSD 16.0-CURRENT #0 main-n293284-9c8d81a3524f: Mon Dec 28 11:49:37 UTC 2026\n    root@releng3.nyi.freebsd.org:/usr/obj/usr/src/amd64.amd64/sys/GENERIC\n\0junk' > "$T/kernel"
+running() {
+	sh -c "sysctl() { printf '%s\n' '$1' '    root@releng3:/usr/obj'; };
+	    . '$REPO/tools/source.sh'; src_boot_running '$T/kernel' && echo yes || echo no"
+}
+expect "kernel file with a newline: running" 0 "^yes\$" \
+    running 'FreeBSD 16.0-CURRENT #0 main-n293284-9c8d81a3524f: Mon Dec 28 11:49:37 UTC 2026'
+expect "another kernel file: not running" 0 "^no\$" \
+    running 'FreeBSD 16.0-CURRENT #0 main-n293300-0123456789ab: Tue Dec 29 11:49:37 UTC 2026'
+
 . "$REPO/tools/source.sh"
 kern=$(src_kernel_commit)
 full=$(git -C "$FREEBSD" rev-parse "$kern^{commit}") ||

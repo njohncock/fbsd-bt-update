@@ -7877,6 +7877,53 @@ start" (section 6) and the "`main` branch once the first mouse works" item
 are dropped, so "Open" is section 6. CLAUDE.md's line on the first tasks
 follows. No code changed.
 
+#### K502. 16-CURRENT in a virtual machine: the patches apply and build; `get-source.sh` fixed for snapshot kernels (2026-12-31, Compiled; scripts tested)
+In a bhyve virtual machine on the laptop, without a Bluetooth adapter:
+FreeBSD 16.0-CURRENT from the 2026-12-28 snapshot, pkgbase, kernel
+`main-n293284-9c8d81a3524f` (package
+`FreeBSD-kernel-generic-16.snap20261228120712`), clang 21.1.8. This
+repository at 935236954cd5. Nothing was installed or loaded.
+
+- `patches/bt-update-16-current-b90ebb89476c.patch` applies with neither
+  offset nor fuzz (`patch --dry-run` and `git apply --check`) at its own
+  commit, b90ebb89476c, and at 9c8d81a3524f. At 9c8d81a3524f it and the
+  two gamepad patches applied, and the four module folders of README.md's
+  "Patching by hand" built: the same nine `.ko` files as below, 0
+  warnings.
+- `tools/build.sh` failed at first: `uname -v` on a snapshot kernel is
+  "FreeBSD 16.0-CURRENT #0 main-n293284-9c8d81a3524f: <date>
+  <user>@<host>:<path>", and `src_kernel_branch` took the third word on as
+  the branch, so `git fetch` was given `#0 main` (invalid refspec). With
+  a checkout made by hand and `-s`, everything built: the nine modules,
+  `bthid_fake`, `bthid_info`, `bthid_stress`, `bluetoothd` and `btctl`, 0
+  warnings.
+- A second fault, found then: `src_kernel_pkg` looked for `uname -v` in
+  the kernel file, but in a kernel with this form of version string the
+  date is followed by a newline and a tab, which `uname -v` shows as
+  spaces, so it never matched, and the package route was refused with
+  "no longer the kernel that is running". A 15.1 release's one-line
+  string matched, which is why it was not seen before.
+- Fixed in `tools/source.sh`, a small fix agreed in the session (D502):
+  the branch is the word that ends in `-n<count>-<commit>`, wherever it
+  stands; the kernel file is searched for the first line of
+  `sysctl -n kern.version` (`src_boot_running`). Four tests in
+  `get-source-test.sh`, with `uname` and `sysctl` faked: both forms of
+  `uname -v`, and a kernel file with the newline, its own and another
+  version. The two new tests for the faults fail on the old code. Suites:
+  get-source 28, gamepads 28, install 118, layout 4, patches 79, all
+  passing.
+- After the fix, `tools/build.sh -y` alone fetched `sys/` and `share/mk`
+  at 9c8d81a3524f by git (788 MiB on disk) and built all of the above, 0
+  warnings.
+- Left, a third fault: the package route is still refused, because this
+  `pkg` records a file's checksum as `2$` and a base32 hash, not `1$` and
+  the hex SHA-256 that `src_kernel_pkg` compares; `pkg check -s
+  FreeBSD-kernel-generic` passes, so the kernel file is the package's.
+  The git route is used instead; on 15.1 (`1$`) nothing changes.
+
+Not shown: any of it running, which needs an adapter in the virtual
+machine or 16-CURRENT on the laptop.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -8150,3 +8197,4 @@ for, and are proposals until the owner or a test changes them.
 | D499 | Task Q9 done, by the owner (K498): the 13 functions carry their own module's prefix, every function type ends in `_cb`, and the machine code is unchanged. The naming review's other findings stay left | docs/tasks.md (Q9) | D498, K498 |
 | D500 | Hardening review (2026-12-31), by the owner's choice: track H drafted in docs/tasks.md, H1 the Classic encryption key size checked (at least 16 octets, as LE asks; with K361 item 7's `gatt.c` check) and H2 fuzzing the parsers with libFuzzer, one part at a time. Left for later: a setting to refuse LE legacy pairing, `BIND_NOW` and `_FORTIFY_SOURCE` in the Makefiles, a kernel with extra checks or KASAN for G7c's held channel, and the robustness tests of Phase 3 step 3 | docs/tasks.md (track H) | K361, K500 |
 | D501 | H1's minimum Classic key size fixed at 16 octets, not a setting, by the owner (2026-12-31), Vol 2 Part H 3 forbidding a user to set the key size (K501); every Classic key size logged, and a key below 16 logged as a warning for later investigation; LE pairing to log its key size the same way; Set Min Encryption Key Size not used, so that short keys are still seen | docs/tasks.md (H1) | D500, K500, K501 |
+| D502 | Two faults in `tools/source.sh` with snapshot and self-built kernels (K502) fixed as a small fix (D179), agreed by the owner in the session (2026-12-31): the branch read from the word ending in `-n<count>-<commit>`, and the kernel file checked against the first line of `kern.version`. The third fault, `pkg`'s `2$` checksums, left for the owner to decide | tools/source.sh | D179, K502 |

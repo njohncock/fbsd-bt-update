@@ -75,12 +75,24 @@ src_git() {
 }
 
 # The commit and branch uname -v names, as in
-# "FreeBSD 15.1-RELEASE-p8 releng/15.1-n283714-3eb35a58c777 GENERIC".
+# "FreeBSD 15.1-RELEASE-p8 releng/15.1-n283714-3eb35a58c777 GENERIC", or,
+# for a snapshot or a kernel built from source, "FreeBSD 16.0-CURRENT #0
+# main-n293284-9c8d81a3524f: Mon Dec 28 ...": the branch is the word that
+# ends in -n<count>-<commit>, wherever it is.
 src_kernel_commit() {
 	uname -v | sed -n 's/.*-n[0-9]*-\([0-9a-f]\{12\}\).*/\1/p'
 }
 src_kernel_branch() {
-	uname -v | sed -n 's/^[^ ]* [^ ]* \(.*\)-n[0-9]*-[0-9a-f]\{12\}.*/\1/p'
+	uname -v | sed -n 's/^\(.* \)\{0,1\}\([^ ]*\)-n[0-9]*-[0-9a-f]\{12\}.*/\2/p'
+}
+
+# src_boot_running file: true if file holds the running kernel's version
+# string.  The first line of kern.version is used, not uname -v: a kernel
+# built with "#0 ...: <date>" has a newline and a tab in the string, which
+# uname -v shows as spaces, so the whole of it never matches the file.
+src_boot_running() {
+	_kv=$(sysctl -n kern.version | head -1)
+	[ -n "$_kv" ] && grep -qaF -- "$_kv" "$1" 2> /dev/null
 }
 
 # The package that installed the running kernel: sets KPKG (its name),
@@ -99,7 +111,7 @@ src_kernel_pkg() {
 	_boot=$(sysctl -n kern.bootfile)
 	# The running kernel's version string, with its commit, is in the
 	# file it was loaded from unless that file was replaced since.
-	if ! grep -qaF "$(uname -v)" "$_boot" 2> /dev/null; then
+	if ! src_boot_running "$_boot"; then
 		why "$_boot is no longer the kernel that is running" \
 		    "(restart into it first)"
 		return 1
