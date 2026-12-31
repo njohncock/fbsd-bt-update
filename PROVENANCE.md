@@ -2387,3 +2387,21 @@ not yet enabled, "the local device shall disconnect the ACL link with
 error code 0x05 - Authentication Failure" (5.2.2.1: an initiator in
 Security Mode 4 pairs and enables encryption before sending its
 request).
+
+#### K500. The encryption key size: what Core v7.0 asks of a host (2026-12-31, Read)
+Core v7.0 (`refs/Core_v7.0.pdf`), read for task H1. Vol 4 Part E 7.5.7,
+HCI_Read_Encryption_Key_Size: OCF 0x0008 (in the Status Parameters
+group, OGF 0x05, 7.5), command parameter Connection_Handle; returns
+Status, Connection_Handle and Key_Size, "Encryption key size in octets";
+"All BR/EDR Controllers shall implement this command"; an ACL connection
+that is not encrypted gives Insufficient Security (0x2F). Vol 3 Part C
+5.2.2.8: "A device shall enforce an encryption key with at least 128-bit
+equivalent strength for all services that require Security Mode 4,
+Level 4. For all other services that require encryption, a device shall
+enforce an encryption key with at least 56-bit equivalent strength and
+should enforce an encryption key with at least 128-bit equivalent
+strength"; "After encryption has been enabled, the Host should check the
+encryption key size using the HCI_Read_Encryption_Key_Size command".
+Errata listed in Vol 1 (the security errata table): 26039, BR/EDR shall
+no longer negotiate or use a key of fewer than 7 octets; 26041,
+implementations shall not let a user set the encryption key size.
