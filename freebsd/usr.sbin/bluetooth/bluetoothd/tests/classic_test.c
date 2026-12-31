@@ -106,6 +106,8 @@
 /* Links to paired devices, secured (K293) */
 #define	OP_ENCRYPT	OP(0x01, 0x0013)	/* 7.1.16 */
 #define	EV_ENC		0x08			/* 7.7.8 */
+/* Each encrypted link's key size (H1) */
+#define	OP_KEY_SIZE	OP(0x05, 0x0008)	/* 7.5.7 */
 
 static uint64_t now_ms = 5000;
 static uint64_t fake_clock(void) { return (now_ms); }
@@ -969,7 +971,7 @@ ATF_TC_WITHOUT_HEAD(pair_ok);
 ATF_TC_BODY(pair_ok, tc)
 {
 	struct classic *c = start();
-	struct classic_key k;
+	struct classic_key k = { .dev = 0 };
 	const struct engine_event *e;
 	uint8_t p[32];
 
@@ -1494,7 +1496,7 @@ ATF_TC_WITHOUT_HEAD(pair_logged);
 ATF_TC_BODY(pair_logged, tc)
 {
 	struct classic *c = start();
-	struct classic_key k;
+	struct classic_key k = { .dev = 0 };
 	char buf[2048];
 
 	memcpy(k.addr, spk, 6);
@@ -1550,8 +1552,9 @@ static struct classic *
 start_keyed(void)
 {
 	struct classic *c = start();
-	struct classic_key k;
+	struct classic_key k = { .dev = 0 };
 
+	k.dev = 7;
 	memcpy(k.addr, spk, 6);
 	memset(k.key, 0x5a, 16);
 	classic_keys(c, &k, 1);
@@ -1568,6 +1571,24 @@ enc_ev(struct classic *c, uint8_t status, uint8_t on)
 	le16enc(p + 1, HANDLE);
 	p[3] = on;
 	event(c, EV_ENC, p, sizeof(p));
+}
+
+/*
+ * Read_Encryption_Key_Size on HANDLE (7.5.7), answered by Command
+ * Complete: Status, Connection_Handle, Key_Size.
+ */
+static void
+key_size_ev(struct classic *c, uint8_t status, uint8_t size)
+{
+	uint8_t p[8], r[7] = { 1 };
+
+	ATF_REQUIRE_EQ(cmd(OP_KEY_SIZE, p), 2);
+	ATF_CHECK_EQ(le16dec(p), HANDLE);
+	le16enc(r + 1, OP_KEY_SIZE);
+	r[3] = status;
+	le16enc(r + 4, HANDLE);
+	r[6] = size;
+	event(c, EV_COMPL, r, sizeof(r));
 }
 
 /* Authentication Requested on HANDLE, accepted. */
@@ -1602,9 +1623,11 @@ ATF_TC_BODY(secure_ok, tc)
 	status_ev(c, OP_ENCRYPT, 0);
 	enc_ev(c, 0, 1);
 	enc_ev(c, 0, 1);			/* again: not ours now */
+	key_size_ev(c, 0, 16);			/* one read for both */
 	log_end(buf, sizeof(buf));
 	ATF_CHECK(strstr(buf, "a link to a paired device encrypted") !=
 	    NULL);
+	ATF_CHECK(strstr(buf, "device 7 encrypted, key size 16") != NULL);
 	ATF_CHECK(strstr(buf, "not ") == NULL);
 	no_command();
 	no_more_events();
@@ -1626,6 +1649,7 @@ ATF_TC_BODY(secure_none, tc)
 	p[9] = 0x00;				/* SCO */
 	event(c, EV_CONN, p, sizeof(p));
 	enc_ev(c, 0, 1);
+	key_size_ev(c, 0, 16);			/* read for any link */
 	auth_ev(c, 0);
 	no_command();
 	no_more_events();
@@ -1666,6 +1690,7 @@ ATF_TC_BODY(secure_failed, tc)
 	ATF_CHECK_EQ(cmd(OP_ENCRYPT, NULL), 3);
 	status_ev(c, OP_ENCRYPT, 0x12);
 	enc_ev(c, 0, 1);
+	key_size_ev(c, 0, 16);
 	conn_ev(c, 0, spk);
 	auth_sent(c);
 	auth_ev(c, 0);
@@ -1685,6 +1710,99 @@ ATF_TC_BODY(secure_failed, tc)
 	ATF_CHECK(strstr(buf, "not encrypted (status 0x25)") != NULL);
 	ATF_CHECK(strstr(buf, "paired device encrypted") == NULL);
 	no_more_events();
+	classic_free(c);
+}
+
+/* --- Each encrypted link's key size (task H1, D501) --- */
+
+/* spk's link up, authenticated and encrypted; its key size asked for. */
+static void
+spk_encrypted(struct classic *c)
+{
+	conn_ev(c, 0, spk);
+	auth_sent(c);
+	addr_ev(c, EV_KEY_REQ, spk);
+	ATF_CHECK_EQ(cmd(OP_KEY_REPLY, NULL), 22);
+	complete(c, OP_KEY_REPLY, 0);
+	auth_ev(c, 0);
+	ATF_REQUIRE_EQ(cmd(OP_ENCRYPT, NULL), 3);
+	status_ev(c, OP_ENCRYPT, 0);
+	enc_ev(c, 0, 1);
+}
+
+/* The link dropped with Authentication Failure, and gone. */
+static void
+refused(struct classic *c)
+{
+	uint8_t q[8];
+
+	ATF_REQUIRE_EQ(cmd(OP_DISCONNECT, q), 3);
+	ATF_CHECK_EQ(le16dec(q), HANDLE);
+	ATF_CHECK_EQ(q[2], 0x05);
+	status_ev(c, OP_DISCONNECT, 0);
+	disconn_ev(c);
+}
+
+/*
+ * Keys of 15 and 7 octets, a read refused (Insufficient Security, 0x2F)
+ * and one never answered: each link dropped and logged.  A key refresh
+ * on a link kept: read again, and a short key then drops it too.
+ */
+ATF_TC_WITHOUT_HEAD(key_size_refused);
+ATF_TC_BODY(key_size_refused, tc)
+{
+	struct classic *c = start_keyed();
+	char buf[8192];
+
+	log_begin();
+	spk_encrypted(c);
+	key_size_ev(c, 0, 15);
+	refused(c);
+	spk_encrypted(c);
+	key_size_ev(c, 0, 7);
+	refused(c);
+	spk_encrypted(c);
+	key_size_ev(c, 0x2f, 0);
+	refused(c);
+	spk_encrypted(c);
+	ATF_REQUIRE_EQ(cmd(OP_KEY_SIZE, NULL), 2);	/* never answered */
+	now_ms += 10000;			/* HCI_CMD_TIMEOUT_MS */
+	classic_run(c);
+	refused(c);
+	/* Kept, then refreshed with a short key */
+	spk_encrypted(c);
+	key_size_ev(c, 0, 16);
+	no_command();
+	enc_ev(c, 0, 1);			/* Key Refresh, as 7.7.39 */
+	key_size_ev(c, 0, 8);
+	refused(c);
+	no_command();
+	/* Encrypted from its set-up (Encryption_Enabled): checked too */
+	{
+		uint8_t p[11];
+
+		p[0] = 0;
+		le16enc(p + 1, HANDLE);
+		memcpy(p + 3, tv, 6);		/* no key for it */
+		p[9] = 0x01;
+		p[10] = 0x01;
+		event(c, EV_CONN, p, sizeof(p));
+	}
+	key_size_ev(c, 0, 1);
+	refused(c);
+	no_command();
+	log_end(buf, sizeof(buf));
+	ATF_CHECK(strstr(buf, "device 7 encrypted with a key of 15 octets, "
+	    "fewer than 16: disconnected") != NULL);
+	ATF_CHECK(strstr(buf, "key of 7 octets") != NULL);
+	ATF_CHECK(strstr(buf, "key of 8 octets") != NULL);
+	ATF_CHECK(strstr(buf, "device 7: key size not read (answered, "
+	    "status 0x2f)") != NULL);
+	ATF_CHECK(strstr(buf, "key size not read (Operation timed out")
+	    != NULL);
+	ATF_CHECK(strstr(buf, "device 7 encrypted, key size 16") != NULL);
+	ATF_CHECK(strstr(buf, "a device without a key encrypted with a key "
+	    "of 1 octets") != NULL);
 	classic_free(c);
 }
 
@@ -2023,8 +2141,9 @@ l2_close(void)
 static void
 give_key(struct classic *c)
 {
-	struct classic_key k;
+	struct classic_key k = { .dev = 0 };
 
+	k.dev = 3;
 	memcpy(k.addr, ds_addr, 6);
 	memset(k.key, 0x5a, 16);
 	classic_keys(c, &k, 1);
@@ -2061,9 +2180,12 @@ page_answered(struct classic *c)
 	}
 }
 
-/* The device's link up, authenticated from its key, then encrypted. */
+/*
+ * The device's link up, authenticated from its key, then encrypted; its
+ * key size asked for, not yet answered.
+ */
 static void
-secure_link(struct classic *c, uint8_t enc_status)
+link_encrypted(struct classic *c, uint8_t enc_status)
 {
 	uint8_t p[8];
 
@@ -2078,6 +2200,16 @@ secure_link(struct classic *c, uint8_t enc_status)
 	ATF_REQUIRE_EQ(cmd(OP_ENCRYPT, p), 3);
 	status_ev(c, OP_ENCRYPT, 0);
 	enc_ev(c, enc_status, enc_status == 0 ? 1 : 0);
+}
+
+/* As link_encrypted(), and its key size answered as 16. */
+static void
+secure_link(struct classic *c, uint8_t enc_status)
+{
+
+	link_encrypted(c, enc_status);
+	if (enc_status == 0)
+		key_size_ev(c, 0, 16);
 	run2(c);
 }
 
@@ -3573,7 +3705,7 @@ ATF_TC_BODY(incoming_refused, tc)
 	int a, b, x;
 
 	give_record(c, 3, ds_addr, -1);
-	page_answered(c);
+	secure_link(c, 0);			/* its key size read */
 	give_record(c, 4, NULL, -1);
 	log_begin();
 	a = incoming(c, 0, other_addr);
@@ -3617,6 +3749,46 @@ ATF_TC_BODY(incoming_refused, tc)
 }
 
 /*
+ * A device's channels on a link whose key is too short: held while its
+ * size is read, then closed with the link, never connected.  A Control
+ * on a link this engine never saw is closed at once.
+ */
+ATF_TC_WITHOUT_HEAD(incoming_key_short);
+ATF_TC_BODY(incoming_key_short, tc)
+{
+	struct classic *c = conn_start();
+	char buf[4096];
+	uint8_t q[8];
+	int a, b;
+
+	give_record(c, 3, ds_addr, -1);
+	log_begin();
+	a = incoming(c, 0, ds_addr);		/* no link seen */
+	ATF_CHECK(ch_closed(a));
+	close(a);
+	link_encrypted(c, 0);
+	a = incoming(c, 0, ds_addr);
+	b = incoming(c, 1, ds_addr);
+	no_more_events();
+	ATF_CHECK(!ch_closed(a) && !ch_closed(b));
+	key_size_ev(c, 0, 7);
+	run2(c);
+	ATF_REQUIRE_EQ(cmd(OP_DISCONNECT, q), 3);
+	ATF_CHECK_EQ(q[2], 0x05);
+	ATF_CHECK(ch_closed(a) && ch_closed(b));
+	no_more_events();
+	log_end(buf, sizeof(buf));
+	ATF_CHECK(strstr(buf, "HID Control on a link not followed") != NULL);
+	ATF_CHECK(strstr(buf, "device 3 encrypted with a key of 7 octets")
+	    != NULL);
+	ATF_CHECK(strstr(buf, "connected to us") == NULL);
+	close(a);
+	close(b);
+	classic_free(c);
+	l2_close();
+}
+
+/*
  * Our connection and the device's at once: before our Control, theirs
  * is taken and our request ends when it is up; after, theirs is closed.
  */
@@ -3631,9 +3803,14 @@ ATF_TC_BODY(incoming_collision, tc)
 	ATF_REQUIRE_EQ(classic_connect(c, 7, 3, ds_addr), 0);
 	run2(c);				/* sdp up, link not secure */
 	ATF_CHECK_EQ(l2.n, 1);
+	/* Encrypted, its key size not yet known: the kernel lets theirs in */
+	link_encrypted(c, 0);
 	a = incoming(c, 0, ds_addr);
 	ATF_CHECK(ch_closed(FAR_SDP));		/* ours given up */
 	b = incoming(c, 1, ds_addr);
+	no_more_events();			/* up once the size is read */
+	key_size_ev(c, 0, 16);
+	run2(c);
 	dev_ev(ENGINE_CONNECTED, 3, 0);
 	done_ev(7, 0);
 	no_more_events();
@@ -3775,6 +3952,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, incoming_ok);
 	ATF_TP_ADD_TC(tp, incoming_refused);
 	ATF_TP_ADD_TC(tp, incoming_collision);
+	ATF_TP_ADD_TC(tp, incoming_key_short);
 	ATF_TP_ADD_TC(tp, listen_fails);
 	ATF_TP_ADD_TC(tp, page_scan);
 	ATF_TP_ADD_TC(tp, hid_reports);
@@ -3794,6 +3972,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, secure_none);
 	ATF_TP_ADD_TC(tp, secure_failed);
 	ATF_TP_ADD_TC(tp, secure_not_pairing);
+	ATF_TP_ADD_TC(tp, key_size_refused);
 	ATF_TP_ADD_TC(tp, pair_logged);
 	ATF_TP_ADD_TC(tp, pair_ok);
 	ATF_TP_ADD_TC(tp, pair_scan_paused);

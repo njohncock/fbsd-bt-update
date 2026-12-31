@@ -258,6 +258,7 @@ daemon_classic_keys_now(struct daemon *d)
 		if (!v->used || !v->known || !v->rec.link.have ||
 		    (v->rec.transport & DEVICE_STORE_CLASSIC) == 0)
 			continue;
+		k[n].dev = v->num;
 		memcpy(k[n].addr, v->rec.addr, sizeof(k[n].addr));
 		memcpy(k[n].key, v->rec.link.key, sizeof(k[n].key));
 		n++;

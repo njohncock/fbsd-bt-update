@@ -39,6 +39,7 @@
 #include <bluetooth.h>
 #include <errno.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
@@ -70,6 +71,7 @@ int (*classic_accept)(int, int *, uint8_t *) = classic_sys_accept;
 /* Commands and events, by ng_hci.h's names or hci_codes.h's (review C1) */
 #define	LINK(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_LINK_CONTROL, ocf)
 #define	BASEBAND(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_HC_BASEBAND, ocf)
+#define	STATUS(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_STATUS, ocf)
 #define	OP_INQUIRY		LINK(NG_HCI_OCF_INQUIRY)	/* 7.1.1 */
 #define	OP_INQUIRY_CANCEL	LINK(NG_HCI_OCF_INQUIRY_CANCEL)	/* 7.1.2 */
 #define	OP_NAME			LINK(NG_HCI_OCF_REMOTE_NAME_REQ) /* 7.1.19 */
@@ -95,6 +97,7 @@ int (*classic_accept)(int, int *, uint8_t *) = classic_sys_accept;
 #define	OP_SSP_WRITE		BASEBAND(NG_HCI_OCF_WRITE_SIMPLE_PAIRING)
 					/* 7.3.59 */
 #define	OP_SCAN_READ		BASEBAND(NG_HCI_OCF_READ_SCAN_ENABLE) /* 7.3.17 */
+#define	OP_KEY_SIZE		STATUS(HCI_OCF_READ_ENC_KEY_SIZE) /* 7.5.7 */
 #define	OP_SCAN_WRITE		BASEBAND(NG_HCI_OCF_WRITE_SCAN_ENABLE)
 					/* 7.3.18 */
 
@@ -141,6 +144,14 @@ int (*classic_accept)(int, int *, uint8_t *) = classic_sys_accept;
 
 #define	EVENTS_MAX		256
 
+/*
+ * The smallest encryption key size a link may keep, in octets: GAP (Core
+ * v7.0 Vol 3 Part C 5.2.2.8) asks at least 7 and advises 16; 16 as the
+ * LE engine asks in pairing (LE_PAIRING_MIN_KEY_SIZE).  Not a setting:
+ * Vol 2 Part H 3 (K501, D501).
+ */
+#define	KEY_SIZE_MIN		16
+
 
 
 static void	next_step(struct classic *);
@@ -150,6 +161,7 @@ static void	sec_drop(struct classic *, uint16_t);
 static void	name_next(struct classic *);
 static void	pair_go(struct classic *);
 static void	cancelled(void *, int, uint8_t, const uint8_t *, size_t);
+static void	ignored(void *, int, uint8_t, const uint8_t *, size_t);
 
 /* --- Events for the daemon, delivered from classic_run() --- */
 
@@ -893,6 +905,111 @@ classic_link(const struct classic *c, const uint8_t addr[6])
 	return (NULL);
 }
 
+/* --- Each encrypted link's key size (task H1, D501) --- */
+
+/* "device N" from the keys given, for the logs, which name no address. */
+static const char *
+link_who(const struct classic *c, const uint8_t addr[6], char *buf,
+    size_t size)
+{
+	size_t i;
+
+	for (i = 0; i < c->nkeys; i++)
+		if (memcmp(c->keys[i].addr, addr, 6) == 0) {
+			(void)snprintf(buf, size, "device %u", c->keys[i].dev);
+			return (buf);
+		}
+	return (c->ps != P_NONE && memcmp(c->paddr, addr, 6) == 0 ?
+	    "the device being paired" : "a device without a key");
+}
+
+/* Not kept: told to whoever waits, and Authentication Failure. */
+static void
+link_refuse(struct classic *c, struct clink *l)
+{
+	uint8_t q[3];
+
+	l->encrypted = false;
+	cconn_link_secured(c, l->addr, false);
+	le16enc(q, l->handle);
+	q[2] = ERR_AUTH_FAILURE;
+	(void)hci_cmd(c->hci, OP_DISCONNECT, q, sizeof(q), ignored, c);
+}
+
+/* Read_Encryption_Key_Size's end: the oldest one sent. */
+static void
+key_read(void *arg, int error, uint8_t status, const uint8_t *ret,
+    size_t len)
+{
+	struct classic *c = arg;
+	struct clink *l;
+	uint16_t handle;
+	uint32_t gen;
+	const char *who;
+	char buf[32];
+
+	if (c->ksn == 0)
+		return;
+	handle = c->ksq[0].handle;
+	gen = c->ksq[0].gen;
+	memmove(&c->ksq[0], &c->ksq[1], --c->ksn * sizeof(c->ksq[0]));
+	if (c->freeing || (l = link_by_handle(c, handle)) == NULL ||
+	    !l->checking || l->kgen != gen)
+		return;			/* gone, or a newer read follows */
+	l->checking = false;
+	who = link_who(c, l->addr, buf, sizeof(buf));
+	/* Command Complete: Status, Connection_Handle, Key_Size */
+	if (error != 0 || status != 0 || len < 4 ||
+	    (le16dec(ret + 1) & 0x0fff) != handle) {
+		log_msg(LOG_NOTICE, "classic: %s: key size not read (%s, "
+		    "status %#x): disconnected", who,
+		    error != 0 ? strerror(error) : "answered", status);
+		link_refuse(c, l);
+		return;
+	}
+	if (ret[3] < KEY_SIZE_MIN) {
+		log_msg(LOG_WARNING, "classic: %s encrypted with a key of %u "
+		    "octets, fewer than %d: disconnected", who, ret[3],
+		    KEY_SIZE_MIN);
+		link_refuse(c, l);
+		return;
+	}
+	log_msg(LOG_INFO, "classic: %s encrypted, key size %u", who, ret[3]);
+	if (!l->encrypted) {
+		l->encrypted = true;
+		cconn_link_secured(c, l->addr, true);
+	}
+}
+
+/*
+ * Encryption on: the key size read (Vol 3 Part C 5.2.2.8 asks the host to
+ * check it); the link counts as encrypted only once it is enough.
+ */
+static void
+key_check(struct classic *c, struct clink *l)
+{
+	uint8_t q[2];
+
+	if (l->checking)
+		return;
+	if (c->ksn == nitems(c->ksq)) {
+		log_msg(LOG_WARNING, "classic: too many key sizes to read");
+		link_refuse(c, l);
+		return;
+	}
+	le16enc(q, l->handle);
+	if (hci_cmd(c->hci, OP_KEY_SIZE, q, sizeof(q), key_read, c) != 0) {
+		log_msg(LOG_NOTICE, "classic: a key size not asked for");
+		link_refuse(c, l);
+		return;
+	}
+	l->checking = true;
+	l->kgen = ++c->kgen;
+	c->ksq[c->ksn].handle = l->handle;
+	c->ksq[c->ksn].gen = l->kgen;
+	c->ksn++;
+}
+
 static void
 link_up(struct classic *c, uint16_t handle, const uint8_t *addr,
     bool encrypted)
@@ -911,7 +1028,10 @@ link_up(struct classic *c, uint16_t handle, const uint8_t *addr,
 	l->used = true;
 	l->handle = handle;
 	memcpy(l->addr, addr, 6);
-	l->encrypted = encrypted;
+	l->encrypted = false;
+	l->checking = false;
+	if (encrypted)			/* at its set-up: checked the same */
+		key_check(c, l);
 }
 
 /* Connection Complete (7.7.3): Status, handle, BD_ADDR, type, enc. */
@@ -1149,8 +1269,12 @@ on_encryption(void *arg, uint16_t handle, uint8_t status, bool on)
 	struct clink *l;
 
 	if (!c->freeing && (l = link_by_handle(c, handle)) != NULL) {
-		l->encrypted = status == 0 && on;
-		cconn_link_secured(c, l->addr, l->encrypted);
+		if (status == 0 && on)
+			key_check(c, l);	/* also after a key refresh */
+		else {
+			l->encrypted = false;
+			cconn_link_secured(c, l->addr, false);
+		}
 	}
 	if (c->freeing || (s = sec_find(c, handle, SEC_ENCRYPT)) == NULL)
 		return;

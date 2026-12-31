@@ -106,7 +106,14 @@ that is done over the air, and nothing about clients, files or permissions.
    channels `bluetoothd` opens, the kernel does not check this (K56), so the
    engine starts encryption itself and opens HID Control only once it is
    on. On channels a device opens to us, the kernel holds each one until
-   the link is encrypted (G7c). An old device that cannot encrypt is not
+   the link is encrypted (G7c). Encrypted is not yet enough: after each
+   Encryption Change (and a link encrypted from its set-up) the engine
+   reads the key size with Read_Encryption_Key_Size, and the link counts as
+   encrypted only with at least 16 octets, as the LE engine asks in
+   pairing; a shorter key, a failed read or none drops the link with
+   Authentication Failure, logged with the size (H1, D501). A device's
+   channels are held until then, and a Control on a link the engine did
+   not see come up is closed. An old device that cannot encrypt is not
    provided for.
 
 ## 3. What the daemon asks

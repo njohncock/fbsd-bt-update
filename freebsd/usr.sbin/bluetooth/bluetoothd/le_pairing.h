@@ -167,6 +167,8 @@ int			 le_pairing_start(struct le_pairing_conn *c);
 int			 le_pairing_agree(struct le_pairing_conn *c);
 int			 le_pairing_reject(struct le_pairing_conn *c,
 			    uint8_t reason);
+/* The key size agreed, or offered when refused as too small; 0 before. */
+uint8_t			 le_pairing_key_size(const struct le_pairing_conn *c);
 void			 le_pairing_input(struct le_pairing_conn *c,
 			    const uint8_t *pdu, size_t len);
 void			 le_pairing_encrypted(struct le_pairing_conn *c,

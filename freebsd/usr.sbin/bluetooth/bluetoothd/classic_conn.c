@@ -93,6 +93,7 @@ static const uint32_t pnp_ranges[] = {
 
 static void	open_control(struct classic *, struct cconn *);
 static void	page(struct classic *, struct cconn *);
+static void	incoming_up(struct classic *, struct cconn *);
 
 /*
  * What each step of a connection has, enum kstate's values named one by
@@ -978,12 +979,15 @@ cconn_link_secured(struct classic *c, const uint8_t addr[6], bool ok)
 
 	for (i = 0; i < CONNS_MAX; i++) {
 		k = &c->conns[i];
-		if (k->state != K_SECURE || memcmp(k->addr, addr, 6) != 0)
+		if ((k->state != K_SECURE && k->state != K_CTL_IN) ||
+		    memcmp(k->addr, addr, 6) != 0)
 			continue;
-		if (ok)
-			open_control(c, k);
-		else
+		if (!ok)
 			fail(c, k, EACCES);
+		else if (k->state == K_SECURE)
+			open_control(c, k);
+		else if (k->intr >= 0)
+			incoming_up(c, k);	/* its key size now known */
 	}
 }
 
@@ -1283,11 +1287,21 @@ cconn_unlisten(struct classic *c)
 	close_fd(&c->lintr);
 }
 
+/* Both of a device's channels taken, and its link's key size checked. */
+static void
+incoming_up(struct classic *c, struct cconn *k)
+{
+
+	log_msg(LOG_INFO, "classic: device %u connected to us", k->dev);
+	go_up(c, k);
+}
+
 /* A channel a device opened, taken if it may be: Control, then Interrupt. */
 static void
 take(struct classic *c, struct crecord *r, bool control, int fd)
 {
 	struct cconn *k = by_dev(c, r->dev);
+	const struct clink *l;
 	size_t i;
 	int error;
 
@@ -1303,9 +1317,20 @@ take(struct classic *c, struct crecord *r, bool control, int fd)
 			fail(c, k, error);
 			return;
 		}
-		log_msg(LOG_INFO, "classic: device %u connected to us",
-		    r->dev);
-		go_up(c, k);
+		if ((l = classic_link(c, k->addr)) != NULL && l->encrypted)
+			incoming_up(c, k);
+		/* else up once its key size is read (H1) */
+		return;
+	}
+	/*
+	 * The kernel let it through once the link was encrypted (G7c); a
+	 * link this engine does not follow, as one older than this run,
+	 * has no key size to check.
+	 */
+	if (classic_link(c, r->addr) == NULL) {
+		log_msg(LOG_NOTICE, "classic: device %u opened HID Control "
+		    "on a link not followed: closed", r->dev);
+		close(fd);
 		return;
 	}
 	if (k != NULL) {

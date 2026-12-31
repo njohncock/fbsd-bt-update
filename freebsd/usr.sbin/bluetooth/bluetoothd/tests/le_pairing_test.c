@@ -496,9 +496,11 @@ ATF_TC_BODY(short_key_refused, tc)
 
 	c = setup(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
 	S.cfg.max_key = 7;
+	ATF_CHECK_EQ(0, le_pairing_key_size(c));	/* none before */
 	ATF_REQUIRE(le_pairing_start(c) == 0);
 	run(c);
 	check_failed(LE_PAIRING_FAIL_LOCAL, LE_PAIRING_ERR_ENCRYPTION_KEY_SIZE);
+	ATF_CHECK_EQ(7, le_pairing_key_size(c));	/* what it offered */
 	teardown(c);
 }
 

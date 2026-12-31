@@ -45,6 +45,9 @@
 #define	HCI_OCF_WRITE_INQUIRY_MODE	0x0045	/* 7.3.50 */
 #define	HCI_OCF_READ_SIMPLE_PAIRING	0x0055	/* 7.3.58 */
 
+/* Status Parameters commands (OGF 0x05, 7.5) */
+#define	HCI_OCF_READ_ENC_KEY_SIZE	0x0008	/* 7.5.7 */
+
 /* Events (7.7) */
 #define	HCI_EVENT_INQUIRY_RESULT_RSSI	0x22	/* 7.7.33 */
 #define	HCI_EVENT_EXT_INQUIRY_RESULT	0x2f	/* 7.7.38 */

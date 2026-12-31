@@ -780,6 +780,9 @@ op_response(struct att_bearer *b, struct att_trans *t, int error,
 		if (n < 2 || p[1] < 2 || n < 2 + (size_t)p[1] ||
 		    p[1] - 2 > GATT_MAX_VALUE)
 			return (GATT_ERR_PROTOCOL);
+		/* Its handle in the range asked for (K361 item 7) */
+		if (le16dec(&p[2]) < op->start || le16dec(&p[2]) > op->end)
+			return (GATT_ERR_PROTOCOL);
 		op->len = p[1] - 2;
 		memcpy(op->buf, &p[4], op->len);
 		return (0);

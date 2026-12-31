@@ -112,12 +112,18 @@ struct cconn {
 	struct sdp_pnp		 pnp;
 };
 
-/* An ACL link, from Connection Complete to Disconnection Complete. */
+/*
+ * An ACL link, from Connection Complete to Disconnection Complete.
+ * encrypted: encrypted, and its key size read and at least KEY_SIZE_MIN
+ * (task H1, D501); checking: that read under way, as kgen.
+ */
 struct clink {
 	bool			 used;
 	uint16_t		 handle;
 	uint8_t			 addr[6];
 	bool			 encrypted;
+	bool			 checking;
+	uint32_t		 kgen;
 };
 
 /* A device's HID record and PnP values, until replaced or forgotten. */
@@ -225,6 +231,16 @@ struct classic {
 	uint8_t			 local[6];	/* the adapter, LSB first */
 	struct cconn		 conns[CONNS_MAX];
 	struct clink		 links[LINKS_MAX];
+	/*
+	 * Read_Encryption_Key_Size commands sent, oldest first: hci.c ends
+	 * its commands in the order sent, so each answer is the oldest's.
+	 */
+	struct {
+		uint16_t	 handle;
+		uint32_t	 gen;
+	}			 ksq[2 * LINKS_MAX];
+	size_t			 ksn;
+	uint32_t		 kgen;
 	struct crecord		 recs[RECORDS_MAX];
 
 	/* Devices connecting to us (G7c) */

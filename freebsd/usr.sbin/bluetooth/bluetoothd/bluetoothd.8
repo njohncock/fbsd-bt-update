@@ -171,6 +171,11 @@ The HID Service of a device is closed to every client, root included:
 whoever could watch a keyboard's reports could read everything typed on it,
 passwords included.
 .Pp
+Every encrypted link must use an encryption key of 16 octets.
+A Classic link with a shorter key is disconnected, and an LE pairing that
+offers one is refused; the log gives the device and the size.
+Each Classic link's key size is logged when it is encrypted.
+.Pp
 The keys of paired devices are kept in
 .Pa /var/db/bluetooth ,
 owned by

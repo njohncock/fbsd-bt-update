@@ -404,6 +404,15 @@ short_length(uint8_t *pdu, size_t *len __unused)
 		pdu[1] = 1;	/* shorter than a handle */
 }
 
+static uint16_t bad_handle;
+
+static void
+other_handle(uint8_t *pdu, size_t *len __unused)
+{
+	if (pdu[0] == 0x09)
+		le16enc(&pdu[2], bad_handle);	/* the first pair's */
+}
+
 ATF_TC_WITHOUT_HEAD(read_uuid);
 ATF_TC_BODY(read_uuid, tc)
 {
@@ -452,6 +461,27 @@ ATF_TC_BODY(read_uuid, tc)
 	    NULL) == 0);
 	simdev_run(c);
 	ATF_CHECK_EQ(GATT_ERR_PROTOCOL, R.error);
+	/* A handle outside the range asked for (K361 item 7) */
+	S.corrupt = other_handle;
+	bad_handle = 0x0000;
+	reset_results();
+	ATF_REQUIRE(gatt_read_uuid(c, 0x0001, 0x00ff, 0x2b2a, on_read,
+	    NULL) == 0);
+	simdev_run(c);
+	ATF_CHECK_EQ(GATT_ERR_PROTOCOL, R.error);
+	bad_handle = 0x0100;
+	reset_results();
+	ATF_REQUIRE(gatt_read_uuid(c, 0x0001, 0x00ff, 0x2b2a, on_read,
+	    NULL) == 0);
+	simdev_run(c);
+	ATF_CHECK_EQ(GATT_ERR_PROTOCOL, R.error);
+	bad_handle = 0x00ff;			/* the last in range: kept */
+	reset_results();
+	ATF_REQUIRE(gatt_read_uuid(c, 0x0001, 0x00ff, 0x2b2a, on_read,
+	    NULL) == 0);
+	simdev_run(c);
+	ATF_CHECK_EQ(0, R.error);
+	ATF_CHECK_EQ(16, R.len);
 	S.corrupt = NULL;
 	gatt_free(c);
 }

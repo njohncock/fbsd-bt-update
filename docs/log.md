@@ -7924,6 +7924,55 @@ repository at 935236954cd5. Nothing was installed or loaded.
 Not shown: any of it running, which needs an adapter in the virtual
 machine or 16-CURRENT on the laptop.
 
+#### K502. H1 written and tested: each Classic link's key size checked (2026-12-31, Tested with the simulated adapter)
+Agreed in D502. `classic.c`: after an Encryption Change with encryption
+on (or Key Refresh), and for a link encrypted at Connection Complete,
+the engine sends Read_Encryption_Key_Size (OGF 0x05 OCF 0x0008, K500;
+`HCI_OCF_READ_ENC_KEY_SIZE` in `hci_codes.h`); the link counts as
+encrypted (`clink.encrypted`, `cconn_link_secured()`) only once the
+answer's Key_Size is at least `KEY_SIZE_MIN`, 16; a shorter key, a failed
+or unanswered read (hci.c's 10 s command limit) or a full queue
+disconnects with Authentication Failure (0x05). Answers are matched to
+links through a queue of the handles sent, oldest first, with a
+generation per read, since hci.c ends commands in the order sent and a
+handle can be reused. Logs: `info` "classic: device N encrypted, key
+size 16"; `warning` "... encrypted with a key of N octets, fewer than
+16: disconnected"; `notice` "...: key size not read (...)". The device
+is named by the number the daemon now gives with each key
+(`classic_key.dev`, filled in `daemon_attach.c`), else "the device being
+paired" or "a device without a key"; no address is logged.
+`classic_conn.c`: a device's HID Interrupt goes up only once its link's
+key size is known (`incoming_up()`, also from `cconn_link_secured()`),
+and is closed with the link otherwise; a HID Control on a link the
+engine never saw come up (one older than this run) is closed, logged.
+LE: `le_pairing_key_size()`; `le_pair.c` logs "le: device N paired, key
+size N" and, for a pairing refused for its key size, a `warning` with the
+size offered. `gatt.c`: a Read By Type reply to `gatt_read_uuid()` whose
+first handle is outside the range asked for is `GATT_ERR_PROTOCOL` (K361
+item 7). Tests: `classic_test` `key_size_refused` (15, 7, a read refused
+with 0x2F, none answered, a refresh to 8, a link encrypted from its
+set-up) and `incoming_key_short` (channels held, then closed with a
+7-octet key; a Control on an unseen link); every test that encrypts a
+link now answers the read (`key_size_ev()`), and `incoming_collision` and
+`incoming_refused` were restaged so the device's channels come on an
+encrypted link, as the kernel allows since G7c; `gatt_test:read_uuid`
+(handles 0 and 0x100 outside 1 to 0xff, 0xff kept); `le_pairing_test`
+`short_key_refused` (size 0 before, 7 after). Built without warnings;
+409 of 410 pass, plain and under ASan and UBSan (a clean `obj/san`),
+no reports; the one skipped needs root. Seven deliberate faults, each
+caught by its test: minimum 7; a device's channels not waiting; an
+unseen link's Control taken; set-up encryption trusted; a failed read
+kept; the `gatt.c` range unchecked; the LE size not kept. One real fault
+found on the way: the log named a device without a key from an unset
+buffer (`link_who()`'s result ignored), fixed. Two test-side slips:
+faults run within one second of a restore were not rebuilt by `make`
+(restore by `mv` keeps an older time; the script now waits and
+touches), and one fault's pattern matched the same line in
+`secure_wait()` first. The analyzer: silent on the changed code; one
+old note on `gatt.c`'s server (`pos = 0` never read). Not tested here:
+the LE log lines (no test reads `le_test`'s log), and the whole on the
+laptop. `bluetoothd` f212451065a62c56.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -8198,3 +8247,4 @@ for, and are proposals until the owner or a test changes them.
 | D500 | Hardening review (2026-12-31), by the owner's choice: track H drafted in docs/tasks.md, H1 the Classic encryption key size checked (at least 16 octets, as LE asks; with K361 item 7's `gatt.c` check) and H2 fuzzing the parsers with libFuzzer, one part at a time. Left for later: a setting to refuse LE legacy pairing, `BIND_NOW` and `_FORTIFY_SOURCE` in the Makefiles, a kernel with extra checks or KASAN for G7c's held channel, and the robustness tests of Phase 3 step 3 | docs/tasks.md (track H) | K361, K500 |
 | D501 | H1's minimum Classic key size fixed at 16 octets, not a setting, by the owner (2026-12-31), Vol 2 Part H 3 forbidding a user to set the key size (K501); every Classic key size logged, and a key below 16 logged as a warning for later investigation; LE pairing to log its key size the same way; Set Min Encryption Key Size not used, so that short keys are still seen | docs/tasks.md (H1) | D500, K500, K501 |
 | D502 | Two faults in `tools/source.sh` with snapshot and self-built kernels (K502) fixed as a small fix (D179), agreed by the owner in the session (2026-12-31): the branch read from the word ending in `-n<count>-<commit>`, and the kernel file checked against the first line of `kern.version`. The third fault, `pkg`'s `2$` checksums, left for the owner to decide | tools/source.sh | D179, K502 |
+| D502 | Task H1 agreed by the owner (2026-12-31), as drafted with D501's minimum and logging | docs/tasks.md (H1) | D500, D501 |

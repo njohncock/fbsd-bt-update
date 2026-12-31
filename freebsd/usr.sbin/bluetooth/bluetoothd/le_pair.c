@@ -197,6 +197,8 @@ p_paired(void *arg, const struct le_pairing_keys *k)
 	c->d.key = e.keys.key;
 	le_queue(c->l, &e);
 	explicit_bzero(&e, sizeof(e));
+	log_msg(LOG_INFO, "le: device %u paired, key size %u", c->d.dev,
+	    k->key_size);
 	secured(c->l, c);
 	le_pair_done(c->l, c, 0, 0, false);
 }
@@ -224,6 +226,11 @@ p_failed(void *arg, int how, uint8_t reason)
 		error = EIO;
 		break;
 	}
+	if (reason == LE_PAIRING_ERR_ENCRYPTION_KEY_SIZE &&
+	    how == LE_PAIRING_FAIL_LOCAL)	/* H1, D501 */
+		log_msg(LOG_WARNING, "le: device %u offered a key of %u "
+		    "octets, fewer than %d: pairing refused", c->d.dev,
+		    le_pairing_key_size(c->pc), LE_PAIRING_MIN_KEY_SIZE);
 	log_msg(LOG_INFO, "le: pairing with device %u failed: %s, reason %#x",
 	    c->d.dev, strerror(error), reason);
 	le_pair_done(c->l, c, error, reason, how == LE_PAIRING_FAIL_REMOTE);

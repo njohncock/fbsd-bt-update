@@ -263,6 +263,13 @@ le_pairing_conn_free(struct le_pairing_conn *c)
 	free(c);
 }
 
+uint8_t
+le_pairing_key_size(const struct le_pairing_conn *c)
+{
+
+	return (c->key_size);
+}
+
 /* Is a pairing in progress? */
 int
 le_pairing_busy(const struct le_pairing_conn *c)
