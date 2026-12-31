@@ -18,16 +18,22 @@ devices through `btctl`, and pairs Classic devices: a Classic game
 controller works and reconnects by itself, and sound plays to a Classic
 speaker and headset through the base system's `virtual_oss`. It is
 installed beside the base system's stack and can be switched back
-([docs/settings.md](docs/settings.md)). Not done yet: Secure Connections
-and incoming pairing for Classic, devices with both Classic and LE, and
-the hardening and compatibility checks ([ROADMAP.md](ROADMAP.md),
-section 4).
+([docs/settings.md](docs/settings.md)). A device seen over both Classic
+and LE pairs over Classic by default, and `btctl pair --classic` or
+`--le` chooses. Hardening is under way: the Classic encryption key size
+is checked, and the code that reads outside input is being fuzzed. Not
+done yet: Secure Connections and incoming pairing for Classic, one bond
+shared by a device's Classic and LE sides (dual-mode bonds), and the
+compatibility checks ([ROADMAP.md](ROADMAP.md), section 4).
 
 ## Trying it
 
-On FreeBSD 15.1 with the standard `GENERIC` kernel. Nothing in the kernel
-is rebuilt: the Bluetooth modules are built from the running kernel's own
-source, and installed beside an unchanged copy of it in
+Used on FreeBSD 15.1 on the test laptop; the same steps have also run
+on 16-CURRENT in a virtual machine, without a Bluetooth adapter. Nothing
+in the kernel is rebuilt: the Bluetooth modules are built from the
+running kernel's own source, with its own options (read from
+`kern.conftxt`, or from a kernel build directory given in
+`KERNBUILDDIR`), and installed beside an unchanged copy of it in
 `/boot/kernel.btupdate`, so the normal kernel stays as it was.
 
 ```sh
@@ -50,8 +56,11 @@ same steps as plain commands, "To install it by hand".
 [`patches/`](patches/) holds this project's kernel changes as patch files,
 for FreeBSD 15.1, 15.2, and 16-CURRENT at a recent commit of `main`.
 Each says at its top what it is against. Only 15.1's has been built and
-run; 16-CURRENT's has been built in a virtual machine, without a
-Bluetooth adapter, but not run; 15.2's is only checked to apply. In a source
+run. 16-CURRENT's applies and builds in a virtual machine, without a
+Bluetooth adapter; there, modules built the same way by `tools/build.sh`
+also load, but the patched tree's own modules have not been loaded, and
+the virtual machine's kernel is a slightly older `main` than the patch's.
+15.2's is only checked to apply. In a source
 tree of exactly the running kernel's version, such as `/usr/src`:
 
 ```sh
@@ -150,16 +159,19 @@ triggers.
 - [docs/log.md](docs/log.md): test results, laptop runs and the project's
   decisions.
 
-This project builds on FreeBSD's own Netgraph Bluetooth stack and adapts code from my other project
-[`fbsd-ble`](https://github.com/njohncock/fbsd-ble), a proof of concept for BLE.
+This project builds on FreeBSD's own Netgraph Bluetooth stack and adapts
+code from my other project
+[`fbsd-ble`](https://github.com/njohncock/fbsd-ble), a proof of concept
+for BLE.
 
 Its design was also inspired by other FreeBSD-related Bluetooth projects:
-[NextBSD](https://github.com/nextbsd/nextbsd-userland) (separate Classic and LE engines,
-and one record for each paired device),
-[`blued`](https://git.lysator.liu.se/kempe/blued) (a sandboxed Bluetooth daemon), and
-
-[`freebsd-bthid`](https://github.com/majintosh/freebsd-bthid) (passing Bluetooth input to
-FreeBSD's HID drivers). Where code, or only ideas, came from is in [PROVENANCE.md](PROVENANCE.md).
+[NextBSD](https://github.com/nextbsd/nextbsd-userland) (separate Classic
+and LE engines, and one record for each paired device),
+[`blued`](https://git.lysator.liu.se/kempe/blued) (a sandboxed Bluetooth
+daemon), and
+[`freebsd-bthid`](https://github.com/majintosh/freebsd-bthid) (passing
+Bluetooth input to FreeBSD's HID drivers). Where code, or only ideas, came
+from is in [PROVENANCE.md](PROVENANCE.md).
 
 BSD-2-Clause licence. AI tools are used to write much of this project, see the
 rules in PROVENANCE.md for further info.
