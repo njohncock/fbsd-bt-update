@@ -8569,6 +8569,20 @@ other wrong; it is
   code points; `fuzz_classic_hci` 85,860 inputs, 938. No report, no failed
   check, no leak.
 
+#### K553. H2f's runs: 5 minutes each, no finding (2026-12-31, Tested in the fuzzer)
+The owner chose 5 minutes for each; the two ran side by side, from
+K552's corpora:
+
+| Target | Inputs | Code points | Corpus | Peak memory | Reports |
+| --- | --- | --- | --- | --- | --- |
+| `fuzz_le_hci` | 689,821 | 818 | 1,153 inputs | 414 MB | none |
+| `fuzz_classic_hci` | 902,606 | 976 | 1,552 inputs | 397 MB | none |
+
+No sanitizer report, no failed check (requests each answered once, no
+event inside a call, no well-formed-command failure, the key-size rules
+held), no allocation or descriptor left, no crash file. Coverage still
+grew in both (768 to 818, 938 to 976), so longer runs may reach more.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
