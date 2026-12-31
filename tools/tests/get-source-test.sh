@@ -79,6 +79,42 @@ expect "kernel file with a newline: running" 0 "^yes\$" \
 expect "another kernel file: not running" 0 "^no\$" \
     running 'FreeBSD 16.0-CURRENT #0 main-n293300-0123456789ab: Tue Dec 29 11:49:37 UTC 2026'
 
+# The package route only with pkg's "1$" checksums, with pkg and sysctl
+# faked (K503).  The fakes live in a file, sourced before source.sh.
+cat > "$T/fakepkg.sh" <<'EOF'
+sysctl() {
+	case $2 in
+	kern.bootfile) echo "$KFILE" ;;
+	kern.version) echo 'FreeBSD 16.0-CURRENT #0 main-n293284-9c8d81a3524f: Mon Dec 28 11:49:37 UTC 2026' ;;
+	esac
+}
+pkg() {
+	case $1 in
+	-N) ;;
+	which) echo FreeBSD-kernel-generic-16 ;;
+	query)
+		case $2 in
+		'%Fp %Fs') echo "/boot/kernel/kernel $KSUM" ;;
+		%n) echo FreeBSD-kernel-generic ;;
+		%v) echo 16 ;;
+		*) echo 'repository base' ;;
+		esac ;;
+	esac
+}
+EOF
+kpkg() {
+	KFILE="$T/kernel" KSUM="$1" sh -c '. "$1"; . "$2"
+	    if src_kernel_pkg; then echo "ok $KPKG $KPKG_REPO"
+	    else echo "$SRC_WHY"; exit 1; fi' kpkg "$T/fakepkg.sh" "$REPO/tools/source.sh"
+}
+ksum=$(sha256 -q "$T/kernel")
+expect 'pkg 1$, the right sum: package route' 0 '^ok FreeBSD-kernel-generic base$' \
+    kpkg "1\$$ksum"
+expect 'pkg 1$, another sum: refused' 1 'is not the one package' \
+    kpkg '1$0000000000000000000000000000000000000000000000000000000000000000'
+expect 'pkg 2$ (pkg 2.10): refused, saying why' 1 'cannot check yet [(]2[$][.][.][.][)]' \
+    kpkg '2$knb4hw4tciusm69f7hy8hgx75ytsj6xsd6hxnoxh7zzecd5f7wpjhhaogoxhn1i4imxtwamu6ctpa43un4g4xg6opoah4k4bidiianb'
+
 . "$REPO/tools/source.sh"
 kern=$(src_kernel_commit)
 full=$(git -C "$FREEBSD" rev-parse "$kern^{commit}") ||

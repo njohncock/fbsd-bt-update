@@ -7973,6 +7973,24 @@ old note on `gatt.c`'s server (`pos = 0` never read). Not tested here:
 the LE log lines (no test reads `le_test`'s log), and the whole on the
 laptop. `bluetoothd` f212451065a62c56.
 
+#### K503. H1 on the laptop: every Classic device uses a 16-octet key (2026-12-31, Tested on the laptop)
+`kernel.btupdate`, no module changed. Root steps asked first:
+`install-bth.sh` put in `bluetoothd` f212451065a62c56 (replacing
+5932445ba3631deb), `bluetoothd.8`, and `rc.d/bth` 872b0069f223a4ce (its
+only change a comment left from G7f), the old copies in
+`/var/backups/bth`; `service bth restart` at 19:30. No warning. The
+mouse (LE) usable 302 ms after its link, as before. The DualSense,
+switched on by the owner, connected to us: "device 5 encrypted, key size
+16" then "device 5 connected to us" in the same second (19:32:37),
+`ps5dsense_bt` attached, the controls working as the owner checked. The
+UE BOOM 2 connected by itself: "device 2 encrypted, key size 16"
+(19:33:55), its link kept. The JBL TUNE750BTNC, through the running
+`virtual_oss`, as a 30 s tune began: "device 4 encrypted, key size 16"
+(19:34:37); the tune played smoothly, as the owner heard. So no Classic
+device here offers less than 16 octets, and none is refused. A short key
+is shown only with the simulated adapter (K502); the LE pairing log
+lines are not seen, since nothing was paired.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
