@@ -44,7 +44,11 @@
  * and Secure Connections, the five setting octets with nothing altered.
  * fuzz_le_scan and fuzz_classic_scan (H2e, D546): reports and inquiry
  * results, described and raw, with the scan turned off and on and the
- * clock moved on, from invented devices.
+ * clock moved on, from invented devices.  fuzz_le_hci and
+ * fuzz_classic_hci (H2f, D551): an LE reconnection to a saved device,
+ * encrypted, and an LE pairing left to time out; a Classic pairing by
+ * numeric comparison to its end, a Classic connection to a saved device,
+ * and the same with a key of 7 octets, refused.
  * No address or key is in any.
  */
 
@@ -512,12 +516,66 @@ scan_seeds(const char *le, const char *cl)
 	raw_seed(cl, "raw", b, n);
 }
 
+/* Each target's octets: see fuzz_le_hci.c and fuzz_classic_hci.c. */
+static void
+hci_seeds(const char *le, const char *cl)
+{
+	/* Connect device 1; linked; encrypted; dropped */
+	static const uint8_t le_reconnect[] = { 0x00, 0x00, 0x00,
+	    0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+	    0x02, 0x03, 0x00, 0x00, 0x00, 0x01,
+	    0x02, 0x02, 0x00, 0x00, 0x00, 0x13 };
+	/* Pair device 2; linked; the reconnect list; 51 s, past 30 s */
+	static const uint8_t le_pair[] = { 0x00, 0x81, 0x01,
+	    0x02, 0x00, 0x01, 0x00, 0x00, 0x00,
+	    0x00, 0x05, 0x0f,
+	    0x05, 0xff, 0x05, 0xff };
+	/* Pair device 4: linked, Link Key Request, IO Capability */
+	/* Request and Response (DisplayYesNo, MITM), the number, yes, */
+	/* Simple Pairing Complete, the key, authenticated, dropped */
+	static const uint8_t cl_pair[] = { 0x00, 0x80, 0x03,
+	    0x02, 0x00, 0x03, 0x00, 0x00, 0x00,
+	    0x02, 0x0a, 0x03, 0x00, 0x00, 0x00,
+	    0x02, 0x0b, 0x03, 0x00, 0x00, 0x00,
+	    0x02, 0x06, 0x03, 0x00, 0x00, 0x0d,
+	    0x02, 0x07, 0x03, 0x00, 0x00, 0x00,
+	    0x00, 0x81, 0x03,
+	    0x02, 0x09, 0x03, 0x00, 0x00, 0x00,
+	    0x02, 0x05, 0x03, 0x00, 0x00, 0x07,
+	    0x02, 0x02, 0x03, 0x00, 0x00, 0x00,
+	    0x02, 0x01, 0x03, 0x00, 0x00, 0x13 };
+	/* Connect device 1: linked, its key asked, authenticated, */
+	/* encrypted, its key size read; then disconnected */
+	static const uint8_t cl_connect[] = { 0x00, 0x04, 0x00,
+	    0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+	    0x02, 0x0a, 0x00, 0x00, 0x00, 0x00,
+	    0x02, 0x02, 0x00, 0x00, 0x00, 0x00,
+	    0x02, 0x03, 0x00, 0x00, 0x00, 0x01,
+	    0x00, 0x05, 0x00,
+	    0x02, 0x01, 0x00, 0x00, 0x00, 0x13 };
+	/* The same, the key size answered as 7 for handle 1 */
+	static const uint8_t cl_short[] = { 0x00, 0x04, 0x00,
+	    0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+	    0x02, 0x0a, 0x00, 0x00, 0x00, 0x00,
+	    0x02, 0x02, 0x00, 0x00, 0x00, 0x00,
+	    0x04, 0x05, 0x03, 0x01, 0x00, 0x07,
+	    0x02, 0x03, 0x00, 0x00, 0x00, 0x01,
+	    0x02, 0x01, 0x00, 0x00, 0x00, 0x05 };
+
+	raw_seed(le, "reconnect", le_reconnect, sizeof(le_reconnect));
+	raw_seed(le, "pair_timeout", le_pair, sizeof(le_pair));
+	raw_seed(cl, "pair", cl_pair, sizeof(cl_pair));
+	raw_seed(cl, "connect", cl_connect, sizeof(cl_connect));
+	raw_seed(cl, "short_key", cl_short, sizeof(cl_short));
+}
+
 int
 main(int argc, char **argv)
 {
 	static struct buf lists, out;
 	char answer[1024], saved[1024], maps[1024], gatt[1024], cdir[1024];
-	char smp[1024], le[1024], cl[1024], name[32];
+	char smp[1024], le[1024], cl[1024], leh[1024], clh[1024];
+	char name[32];
 	uint8_t set[5];
 	int io, sc;
 	struct sdp_hid h;
@@ -541,7 +599,11 @@ main(int argc, char **argv)
 	    (size_t)snprintf(le, sizeof(le), "%s/fuzz_le_scan",
 	    argv[1]) >= sizeof(le) ||
 	    (size_t)snprintf(cl, sizeof(cl), "%s/fuzz_classic_scan",
-	    argv[1]) >= sizeof(cl))
+	    argv[1]) >= sizeof(cl) ||
+	    (size_t)snprintf(leh, sizeof(leh), "%s/fuzz_le_hci",
+	    argv[1]) >= sizeof(leh) ||
+	    (size_t)snprintf(clh, sizeof(clh), "%s/fuzz_classic_hci",
+	    argv[1]) >= sizeof(clh))
 		errx(1, "%s: path too long", argv[1]);
 
 	lists.n = 0;
@@ -612,5 +674,6 @@ main(int argc, char **argv)
 		}
 
 	scan_seeds(le, cl);
+	hci_seeds(leh, clh);
 	return (0);
 }

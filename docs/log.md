@@ -8523,6 +8523,51 @@ the two sharing the machine and each input a whole engine. The LE
 target's coverage stayed at K547's 324, so it had already reached what
 the scan code can do from these inputs.
 
+#### K552. H2f: the two HCI targets (2026-12-31, Tested in the fuzzer)
+Written as agreed (D551), with no change to `bluetoothd`:
+`tests/fuzz/fuzz_le_hci.c` and `fuzz_classic_hci.c`, their seeds in
+`mkseeds.c`, both in `tools/fuzz.sh`, and more in `fuzz_adapter.c`.
+- **The adapter, extended:** the target's answer to each command is now a
+  reply it fills in (Command Complete or Status, any status, return
+  parameters, or none). Input records can queue up to 8 "plans" for the
+  next commands: an error status, the other kind of event, return
+  parameters cut short, too long or chosen, or no answer, the clock then
+  moved past the 10 s command timeout. A command whose length octet does
+  not match what follows now stops the run. It also gives the input
+  helpers, the clock and a count of open descriptors. K547's two scan
+  targets were moved to the new answer function; their seeds and corpora
+  still run clean.
+- **Each HCI input** starts the engine, then sends records: calls on the
+  engine, events laid out with a handle and the address of one of four
+  invented devices (with and without keys and, for Classic, a held HID
+  record), raw events, answer plans, the clock, and channels failing to
+  open or closing. A channel's far end stays silent.
+- **Its checks:** exactly one ENGINE_DONE for each request made, none for
+  one never made, checked after the engine is freed; no event inside a
+  call; LE secured only with a key size of 16; Classic connected only if
+  a link to that address had a key size of 16 or more read, as the
+  adapter's answer gave it for that handle (H1); no event naming another
+  device; no allocation or descriptor left.
+- **Faults in my harness on the way, none in `bluetoothd`:** the first
+  10-second runs stopped on allocations left by `strerror()`'s buffer,
+  made once a thread on first use. A warm-up in libFuzzer's set-up did not
+  cover it, being on another thread; the targets now run one input,
+  uncounted, on the fuzzing thread at its first input, after a call to
+  `strerror()`. Also, the mouse map I first typed into
+  `fuzz_classic_hci.c` differed from `hid_maps.h`'s in four octets; it is
+  now copied from there, checked equal, and the record's other fields are
+  `daemon_test.c`'s.
+- **Seeds:** two LE and three Classic. A copy printing every engine event
+  showed: the LE reconnection connected, secured with 16, done, then
+  disconnected; the LE pairing done with ETIMEDOUT past 30 s; the Classic
+  pairing asking to compare numbers, giving the key, done with 0; the
+  Classic connection connected after a key size of 16; and with a size of
+  7 answered, the connect done with EACCES and no "connected".
+- **Build:** both targets without warnings, under ASan and UBSan.
+- **20-second trials from the seeds:** `fuzz_le_hci` 90,191 inputs, 768
+  code points; `fuzz_classic_hci` 85,860 inputs, 938. No report, no failed
+  check, no leak.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

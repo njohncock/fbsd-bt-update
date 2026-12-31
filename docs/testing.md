@@ -191,11 +191,16 @@ such a map first.
 | `fuzz_smp` | five setting octets for the simulated Peripheral, then an action octet for each PDU it sends: pass, drop, cut, change an octet, replace, add, or let the timer run out | `le_pairing.c`, against `tests/smp_peer.c` |
 | `fuzz_le_scan` | one octet of mode (bit 0: reports described and laid out by the target, else raw; bit 1: the extended commands), then records: an LE Advertising Report, an LE Extended Advertising Report, the scan off or on, or the clock moved on | `le.c` and `hci.c`'s report parsing, then `ad.c`, in the whole LE engine against `fuzz_adapter.c`'s fake adapter |
 | `fuzz_classic_scan` | one octet of mode (bit 0: described, else raw), then records: Inquiry Result with RSSI, Extended Inquiry Result, Remote Name Request Complete, Inquiry Complete, the scan off or on, or the clock moved on | `classic.c`'s inquiry and names, then `ad.c`, in the whole Classic engine against the same fake adapter |
+| `fuzz_le_hci` | records: a call on the engine (connect, pair, answer, cancel, disconnect, the reconnect list, the scan), an event laid out with a handle and a device's address, a raw event, how the next commands are answered, the clock, or channels failing | `hci.c`'s events and answers, `le.c` and `le_conn.c`'s links and encryption, against `fuzz_adapter.c` |
+| `fuzz_classic_hci` | the same for Classic: pair, answer, PIN, cancel, connect, disconnect, unplug, the scan; fifteen Classic link and pairing events | `classic.c`'s pairing and links, `classic_conn.c`'s connections, H1's key-size check |
 | `fuzz_sdp_saved` | one octet of mode (bit 0: make the file's FNV-1 right first), then a saved `<id>.sdp` file | `sdp_hid_restore()`, then `sdp_hid_save()` |
 
 LeakSanitizer does not run on FreeBSD, so a leak goes unreported. `fuzz_gatt`
 and `fuzz_hogp_cache`, `fuzz_smp`, `fuzz_le_scan` and `fuzz_classic_scan`
 count each input's allocations through ASan's hooks instead, on the
-fuzzing thread only, and stop on any left (K530, K536).  The two scan
-targets share `tests/fuzz/fuzz_adapter.c`, which answers every command
-at once and with success, and drops the engine's log messages (K547).
+fuzzing thread only, and stop on any left (K530, K536); `fuzz_le_hci` and
+`fuzz_classic_hci` also count open descriptors.  The four engine targets
+share `tests/fuzz/fuzz_adapter.c`, which answers each command at once, as
+the target and its input say, and drops the engine's log messages (K547,
+K552).  The HCI targets run one input first, uncounted, on the fuzzing
+thread, since `strerror()` and OpenSSL make some things once a thread.

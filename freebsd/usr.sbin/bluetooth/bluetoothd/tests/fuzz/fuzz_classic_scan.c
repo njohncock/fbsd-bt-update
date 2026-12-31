@@ -128,20 +128,21 @@ no_accept(int fd __unused, int *sock __unused, uint8_t *peer __unused)
 	return (EPERM);
 }
 
-static bool
-answer(uint16_t op, uint8_t *ret, size_t *len)
+static void
+answer(uint16_t op, const uint8_t *params __unused, size_t plen __unused,
+    struct fa_reply *r)
 {
 	switch (op) {
 	case OP_INQUIRY:
 	case OP_NAME:
-		return (false);		/* Command Status */
+		r->kind = FA_STATUS;
+		break;
 	case OP_SSP_READ:
 	case OP_SCAN_READ:
-		ret[0] = 0;		/* the mode, or no scans: off */
-		*len = 1;
+		r->ret[0] = 0;		/* the mode, or no scans: off */
+		r->len = 1;
 		break;
 	}
-	return (true);
 }
 
 static void

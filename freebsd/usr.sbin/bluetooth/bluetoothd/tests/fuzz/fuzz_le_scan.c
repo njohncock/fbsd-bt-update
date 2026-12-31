@@ -152,18 +152,19 @@ no_send(int fd __unused, const void *b __unused, size_t l __unused,
 	return (-1);
 }
 
-static bool
-answer(uint16_t op, uint8_t *ret, size_t *len)
+/* Every LE command used is answered by Command Complete. */
+static void
+answer(uint16_t op, const uint8_t *params __unused, size_t plen __unused,
+    struct fa_reply *r)
 {
 	if (op == OP_LE_FEATURES) {
 		/* LE_Features: bit 12, LE Extended Advertising, if ext */
-		memset(ret, 0, 8);
-		ret[0] = 0xff;
+		memset(r->ret, 0, 8);
+		r->ret[0] = 0xff;
 		if (ext)
-			ret[1] = 0x10;
-		*len = 8;
+			r->ret[1] = 0x10;
+		r->len = 8;
 	}
-	return (true);		/* every LE command used: Command Complete */
 }
 
 static void

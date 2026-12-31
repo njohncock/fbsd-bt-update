@@ -29,7 +29,8 @@
 #
 # Build and run the libFuzzer targets in
 # freebsd/usr.sbin/bluetooth/bluetoothd/tests/fuzz (tasks H2a, D507, H2b,
-# D521, H2c, D527, H2d, D535, and H2e, D546), as an ordinary user.
+# D521, H2c, D527, H2d, D535, H2e, D546, and H2f, D551), as an ordinary
+# user.
 # Everything goes under obj/fuzz;
 # nothing is installed, and no radio or root is used.  fuzz_hid_map is
 # built with libusbhid's parse.c, data.c and descr.c from USBHID_SRC
@@ -68,6 +69,7 @@ USBHID_SRC=${USBHID_SRC:-$REPO/../freebsd-src-15.1/lib/libusbhid}
 TARGETS="fuzz_sdp_answer fuzz_sdp_saved fuzz_hid_map fuzz_gatt fuzz_hogp_cache"
 TARGETS="$TARGETS fuzz_smp"
 TARGETS="$TARGETS fuzz_le_scan fuzz_classic_scan"
+TARGETS="$TARGETS fuzz_le_hci fuzz_classic_hci"
 USAGE="usage: $0 [-n] build | run TARGET SECONDS | seeds TARGET"
 
 # The warnings bsd.sys.mk gives for WARNS=6, as the normal build uses.
@@ -112,14 +114,14 @@ sources() {
 	fuzz_smp) echo "-I$SRC/tests -DOPENSSL_API_COMPAT=0x30000000L" \
 	    "$SRC/le_pairing.c $SRC/le_crypto.c $SRC/clock.c" \
 	    "$SRC/tests/smp_peer.c -lcrypto -lprivateatf-c" ;;
-	fuzz_le_scan) echo "-I$REPO/freebsd/sys -DLE_TESTING -DHCI_TESTING" \
+	fuzz_le_scan|fuzz_le_hci) echo "-I$REPO/freebsd/sys -DLE_TESTING -DHCI_TESTING" \
 	    "-DOPENSSL_API_COMPAT=0x30000000L $FUZZ/fuzz_adapter.c" \
 	    "$SRC/le.c $SRC/le_conn.c $SRC/le_pair.c $SRC/le_hid.c" \
 	    "$SRC/le_browse.c $SRC/hci.c $SRC/priv.c $SRC/le_pairing.c" \
 	    "$SRC/le_crypto.c $SRC/hogp.c $SRC/gatt.c $SRC/att.c" \
 	    "$SRC/ad.c $SRC/clock.c $SRC/evq.c" \
 	    "-lbluetooth -lnv -lcrypto -lcasper" ;;
-	fuzz_classic_scan) echo "-I$REPO/freebsd/sys -DCLASSIC_TESTING" \
+	fuzz_classic_scan|fuzz_classic_hci) echo "-I$REPO/freebsd/sys -DCLASSIC_TESTING" \
 	    "-DHCI_TESTING $FUZZ/fuzz_adapter.c $SRC/classic.c" \
 	    "$SRC/classic_conn.c $SRC/ad.c $SRC/hci.c $SRC/priv.c" \
 	    "$SRC/clock.c $SRC/evq.c $SRC/sdp.c -lbluetooth -lnv -lcasper" ;;
