@@ -8629,6 +8629,15 @@ log stubs and counting, not its adapter.
   slow beside the others, since each input starts the daemon, sockets
   and store.
 
+#### K560. H2g's run: 3 minutes, no finding (2027-01-01, Tested in the fuzzer)
+The owner chose 3 minutes. `fuzz_client`, from K558's corpus: 114,268
+inputs, 1,242 code points (1,092 in the trial), a corpus of 622 inputs,
+peak memory 235 MB. No sanitizer report, no failed check (no View client
+changed anything, every request answered once, every message whole and
+within its limit, every name clean), no allocation or descriptor left,
+no crash file. Coverage was still growing, so a longer run may reach
+more.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
