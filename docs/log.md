@@ -8349,6 +8349,16 @@ No crash file from either. What growth remains is the fuzzer's own
 (its corpus and tables, and ASan's quarantine of freed memory), since
 no input was left holding any allocation.
 
+#### K532. bluetoothd with H2b's and H2c's fixes installed (2026-12-31, Tested on the laptop)
+At the owner's word, only `bluetoothd` (53b30a88f3b19e41) was installed,
+the old one kept in `/var/backups/bth`, and `bth` restarted. Not
+`install-bth.sh`: its dry run would also have put new `ng_hci`,
+`ng_l2cap` and `ng_btsocket` in `/boot/kernel.btupdate`, built by F13
+with the running kernel's options, a kernel change not asked for. The
+`rc.d/bth` it would install (F13's check that `ng_hci` loaded) waits
+with them. The mouse was usable 124 ms after its link came up, and
+logged nothing new.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -8640,3 +8650,4 @@ for, and are proposals until the owner or a test changes them.
 | D525 | Task H2c drafted in docs/tasks.md at the owner's request (2026-12-31): two fuzz targets, the LE side's PDUs through `att.c`, `gatt.c` and `hogp.c`, and HOGP's saved cache, with seeds from the tests' simulated mouse | docs/tasks.md (H2c) | D500, D524 |
 | D527 | Task H2c agreed by the owner (2026-12-31), as drafted in D525 | docs/tasks.md (H2c) | D525 |
 | D529 | Task F13 taken as done by the owner (2026-12-31): K526; on 16-CURRENT the modules load and `bluetoothd` starts without an adapter, with no `WITNESS` or `INVARIANTS` report; on 15.1 four modules differ, each explained (`KDTRACE_HOOKS`, `USB_DEBUG`), not installed on the laptop. The laptop's `/boot/kernel/ng_ubt.ko`, not the package's (K526), left as it is by the owner: the scripts use it only as the `ng_ubt` a kernel folder made without `-u` gets, which `kernel.btupdate` (made with `-u`) does not use, to word `install-bth.sh`'s note, and in a removal from `/boot/kernel` (`-K`), which the laptop does not have; a FreeBSD kernel update replaces it | docs/tasks.md (F13) | D522, K526 |
+| D533 | Task H2c closed by the owner (2026-12-31): two targets, the gatt.c leak fixed with a test, runs clean with the leak count. Left open: F13's modules and rc.d/bth not installed | docs/tasks.md (H2c) | D527, K528, K530, K531, K532 |
