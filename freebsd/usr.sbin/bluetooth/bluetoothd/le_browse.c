@@ -473,7 +473,7 @@ sc_watch(struct conn *c)
 
 /* The link goes: what waits on its GATT client ends with ENOTCONN. */
 void
-gatt_end(struct conn *c)
+le_gatt_end(struct conn *c)
 {
 	size_t i;
 

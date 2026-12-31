@@ -7816,6 +7816,45 @@ gave three passes and three failures as meant (a failing `check` with
 its output, `expect` with a wrong status, `expect_not` matching; `[+]`
 as a literal plus), and status 1.
 
+#### K498. Naming review; task Q9, the renames (2026-12-31, Read; Tested on simulated devices)
+A read-only review, asked by the owner, of the daemon's and `btctl`'s
+names against style(9) and roadmap 3.13 (K51), by scripted searches;
+the kernel additions and the scripts were read. Found as the rules ask:
+no camelCase in code (the hits were in comments and strings), macros and
+enum values uppercase, typedefs only of function types, `uintN_t` and
+`bool`, no function starting `bt_`, no file named `smp`, kernel files
+named after their driver, exported functions starting with their
+module's name, the kernel additions in their files' own style, and
+handlers named `on_<event>` (about 50). Not consistent: of the
+functions shared within a split module's own files, 36 of 41 in
+`daemon_impl.h` and 26 of 32 in `le_impl.h` have no prefix (Track R kept
+the names), and 13 carry another module's (`gatt_done` in
+`daemon_gatt.c`, `hid_start` in `le_hid.c` and so on); function types
+ended in `_cb` (10), `_fn` (5) or `_t` (2). style(9) says to avoid `_t`
+typedefs, though FreeBSD's kernel has `callout_func_t`
+(`sys/sys/_callout.h:49`), `driver_filter_t` (`sys/sys/bus.h:250`) and
+`hidmap_cb_t` (`sys/dev/hid/hidmap.h:60`) in S1a. Left: `le_on_*` against
+`on_le_connected`, the modules' endings `_btgp` and `_bt`, one-letter
+variable names that differ in meaning between files.
+
+Q9 (D498), as docs/tasks.md has it. The 13 functions renamed where they
+are called, declared or named in comments, and `hid_ready` only before
+`(`, as `struct conn` has a field of that name and engine.h's comment
+names the event; the seven types renamed to `_cb`. Five lines that grew
+past 80 columns wrapped (style(9)). Roadmap 3.13 has the new sentence.
+docs/log.md, PROVENANCE.md and docs/tasks.md's older rows keep the old
+names.
+
+Proof of no change: each of the 90 objects (`bluetoothd`, `btctl` and
+their tests) disassembled before and after (`llvm-objdump -d -r
+--no-show-raw-insn`), the old names then mapped to the new in the
+"before" text: all 90 the same; 57 were rebuilt, the other 33 have no
+changed input. `tools/build.sh` 0 warnings, `bluetoothd`
+c6728c6e1b095f3c; `kyua test` 407 of 408 (`drop` skipped, root) and
+`btctl` 7 of 7; with K161's flags in `obj/san` 407 of 408, no ASan or
+UBSan report; no old name left in `freebsd/` but the field. Not
+installed on the laptop.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -8085,3 +8124,4 @@ for, and are proposals until the owner or a test changes them.
 | D495 | Task Q7 done, by the owner (K496): the connection steps of `classic_conn.c` are named in four switches without a default, no test uses their order, and the behaviour is unchanged. Settles K495's item 3; its item 5 (kernel cosmetics) stays left | docs/tasks.md (Q7) | D494, K495, K496 |
 | D496 | Task Q8 (the script tests' helpers in one file, `tools/tests/lib.sh`) asked for by the owner ("yes, do the lib.sh") after the test review (K497), and so agreed; the review's other findings left as they are | docs/tasks.md (Q8) | K497 |
 | D497 | Task Q8 done, by the owner (K497): the five script suites share `tools/tests/lib.sh`, with the counts they had. The test review's other findings stay left (D496) | docs/tasks.md (Q8) | D496, K497 |
+| D498 | Task Q9 (names that point to the wrong module, and `_cb` for every function type) agreed by the owner as drafted, with `_cb` the owner's choice; roadmap 3.13 gains the sentence on functions shared within a module | docs/tasks.md (Q9), ROADMAP.md 3.13 | K498 |

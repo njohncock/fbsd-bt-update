@@ -140,7 +140,7 @@ struct hci_ops {
  * Command Status).  Otherwise error is ETIMEDOUT, ECANCELED, EBADMSG (a
  * Command Complete without return parameters) or what send(2) gave.
  */
-typedef void	hci_done_t(void *arg, int error, uint8_t status,
+typedef void	hci_done_cb(void *arg, int error, uint8_t status,
 		    const uint8_t *ret, size_t len);
 
 /*
@@ -149,7 +149,7 @@ typedef void	hci_done_t(void *arg, int error, uint8_t status,
  * ECANCELED when a newer list replaced this one, or an error from a
  * command or an ioctl.
  */
-typedef void	hci_reconnect_done_t(void *arg, int error, size_t added);
+typedef void	hci_reconnect_done_cb(void *arg, int error, size_t added);
 
 struct hci;
 
@@ -180,7 +180,7 @@ void		 hci_timer(struct hci *h);
  * Returns 0, EINVAL or ENOBUFS (HCI_QUEUE_MAX waiting).
  */
 int		 hci_cmd(struct hci *h, uint16_t opcode, const void *params,
-		    size_t len, hci_done_t *done, void *arg);
+		    size_t len, hci_done_cb *done, void *arg);
 
 /*
  * Whether a scan is running: changes to the resolving list wait for it
@@ -194,7 +194,7 @@ void		 hci_scanning(struct hci *h, bool on);
  * Returns 0 or EINVAL; the result comes through done.
  */
 int		 hci_reconnect_set(struct hci *h, const struct hci_device *devs,
-		    size_t n, hci_reconnect_done_t *done, void *arg);
+		    size_t n, hci_reconnect_done_cb *done, void *arg);
 
 /*
  * Turns the kernel's extended connections off (ng_hci.h,

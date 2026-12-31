@@ -220,6 +220,6 @@ struct engine_event {
 /* Queued and copied whole: kept small (code review, B4; docs/log.md, D187). */
 _Static_assert(sizeof(struct engine_event) < 1024, "engine_event size");
 
-typedef void	engine_event_fn(void *arg, const struct engine_event *ev);
+typedef void	engine_event_cb(void *arg, const struct engine_event *ev);
 
 #endif /* !_ENGINE_H_ */

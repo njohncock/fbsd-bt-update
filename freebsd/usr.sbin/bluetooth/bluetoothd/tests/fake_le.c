@@ -41,7 +41,7 @@
 #define	QUEUE_MAX	256
 
 struct le {
-	engine_event_fn		*fn;
+	engine_event_cb		*fn;
 	void			*arg;
 	int			 pipe[2];
 	struct engine_event	 q[QUEUE_MAX];
@@ -77,7 +77,7 @@ fake_event(const struct engine_event *ev)
 }
 
 struct le *
-le_new(const char *adapter, uint32_t req, engine_event_fn *fn, void *arg)
+le_new(const char *adapter, uint32_t req, engine_event_cb *fn, void *arg)
 {
 	struct le *l;
 
@@ -399,7 +399,7 @@ struct classic {
 };
 
 struct classic *
-classic_new(const char *adapter, uint32_t req, engine_event_fn *fn,
+classic_new(const char *adapter, uint32_t req, engine_event_cb *fn,
     void *arg)
 {
 	struct classic *c;

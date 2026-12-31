@@ -81,8 +81,8 @@ struct inst {
 
 struct hid {
 	int		 kq;
-	hid_send_fn	*send;
-	hid_ask_fn	*ask;		/* NULL: SET and GET not supported */
+	hid_send_cb	*send;
+	hid_ask_cb	*ask;		/* NULL: SET and GET not supported */
 	void		*arg;
 	struct inst	 inst[HID_INSTANCES_MAX];
 };
@@ -104,7 +104,7 @@ int	(*hid_ioctl)(int fd, unsigned long cmd, void *arg) = real_ioctl;
 #endif
 
 struct hid *
-hid_new(int kq, hid_send_fn *send, void *arg)
+hid_new(int kq, hid_send_cb *send, void *arg)
 {
 	struct hid *h;
 	int i;
@@ -484,7 +484,7 @@ answer(struct inst *in, uint32_t sequence, int error)
 }
 
 void
-hid_set_ask(struct hid *h, hid_ask_fn *ask)
+hid_set_ask(struct hid *h, hid_ask_cb *ask)
 {
 
 	h->ask = ask;

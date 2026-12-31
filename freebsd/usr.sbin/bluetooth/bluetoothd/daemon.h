@@ -131,7 +131,7 @@ struct daemon_event {
 	uint16_t		handle;		/* a value's (F6b2b) */
 };
 
-typedef void	daemon_event_fn(void *arg, const struct daemon_event *ev);
+typedef void	daemon_event_cb(void *arg, const struct daemon_event *ev);
 
 struct daemon;
 
@@ -144,7 +144,7 @@ struct daemon;
  * if it could not start.
  */
 struct daemon	*daemon_new(const char *adapter, int storefd,
-		    const char *name, daemon_event_fn *fn, void *arg);
+		    const char *name, daemon_event_cb *fn, void *arg);
 void		 daemon_free(struct daemon *d);
 /* Readable when daemon_run() has work. */
 int		 daemon_fd(const struct daemon *d);

@@ -74,7 +74,7 @@ void		 clients_attach(struct clients *c, struct daemon *d);
 void		 clients_free(struct clients *c);
 int		 clients_fd(const struct clients *c);
 void		 clients_run(struct clients *c);
-/* A daemon_event_fn: arg is the struct clients. */
+/* A daemon_event_cb: arg is the struct clients. */
 void		 clients_event(void *arg, const struct daemon_event *ev);
 
 /*

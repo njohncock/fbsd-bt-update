@@ -190,7 +190,7 @@ struct ctx {
 };
 
 struct le {
-	engine_event_fn		*fn;
+	engine_event_cb		*fn;
 	void			*arg;
 	struct hci		*hci;
 	int			 kq;
@@ -257,7 +257,7 @@ void	le_on_disconnected(void *arg, uint16_t handle, uint8_t status,
 void	channel_ready(struct le *l, int fd);
 void	conn_timers(struct le *l);
 int	conn_timeout(struct le *l);
-void	att_read(struct le *l, struct conn *c);
+void	le_att_read(struct le *l, struct conn *c);
 bool	device_ok(const struct engine_device *d);
 
 /* le_pair.c */
@@ -270,10 +270,10 @@ void	smp_input(struct le *l, struct conn *c);
 
 /* le_hid.c */
 void	cache_drop(struct lcache *k);
-void	hid_start(struct le *l, struct conn *c);
+void	le_hid_start(struct le *l, struct conn *c);
 
 /* le_browse.c */
 void	disc_start(struct le *l, struct conn *c);
-void	gatt_end(struct conn *c);
+void	le_gatt_end(struct conn *c);
 
 #endif /* !_LE_IMPL_H_ */

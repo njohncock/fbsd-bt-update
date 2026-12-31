@@ -530,10 +530,10 @@ struct key {
 	bool		 required;
 };
 
-typedef void	op_fn(struct clients *, struct client *, uint64_t,
+typedef void	op_cb(struct clients *, struct client *, uint64_t,
 		    const nvlist_t *, enum rkind);
 
-static op_fn	op_hello, op_devices, op_watch, op_scan, op_pair, op_answer,
+static op_cb	op_hello, op_devices, op_watch, op_scan, op_pair, op_answer,
 		op_device, op_cancel, op_adapters, op_adapter_set, op_refresh,
 		op_gatt, op_gatt_watch;
 
@@ -541,7 +541,7 @@ struct op {
 	const char	*name;
 	enum level	 level;		/* section 3: checked in one place */
 	struct key	 keys[5];
-	op_fn		*run;
+	op_cb		*run;
 	enum rkind	 kind;		/* for op_device() and op_gatt() */
 };
 

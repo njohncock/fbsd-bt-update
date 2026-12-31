@@ -219,7 +219,7 @@ link_down(struct daemon *d, struct dev *v)
 	v->battery = -1;		/* not saved: it would mislead */
 	services_free(v);
 	hid_link_down(d->hid, v->num);
-	gatt_watches_end(d, v, false);
+	daemon_gatt_watches_end(d, v, false);
 	if (v->known)
 		tell_device(d, v, false, DAEMON_W_NONE);
 }
@@ -270,7 +270,7 @@ abilities_seen(struct daemon *d, struct dev *v, unsigned int ab)
 }
 
 void
-hid_ready(struct daemon *d, struct dev *v, const struct engine_event *ev)
+daemon_hid_ready(struct daemon *d, struct dev *v, const struct engine_event *ev)
 {
 	char id[HID_DEVICE_ID_SIZE];
 	const struct engine_hid_service *s;
@@ -360,7 +360,7 @@ out:
  * back from "<id>.sdp"; vendor numbers if USB issued them.
  */
 void
-classic_hid_up(struct daemon *d, struct dev *v)
+daemon_classic_hid_up(struct daemon *d, struct dev *v)
 {
 	static uint8_t buf[SDP_SAVED_MAX];
 	char id[HID_DEVICE_ID_SIZE];
@@ -500,7 +500,7 @@ daemon_scan(struct daemon *d, uint32_t req, bool on)
  * req 0: by the daemon, after a pairing, with nobody to answer.
  */
 int
-classic_connect_now(struct daemon *d, uint32_t req, struct dev *v)
+daemon_classic_connect_now(struct daemon *d, uint32_t req, struct dev *v)
 {
 	struct ereq *r;
 	int error;
@@ -558,7 +558,7 @@ daemon_connect(struct daemon *d, uint32_t req,
 		return (0);
 	}
 	if (v->known && v->rec.transport == DEVICE_STORE_CLASSIC)
-		return (classic_connect_now(d, req, v));
+		return (daemon_classic_connect_now(d, req, v));
 	if ((r = ereq_new(d, E_CONNECT)) == NULL)
 		return (ENOMEM);
 	r->req = req;
@@ -665,7 +665,8 @@ forget_dev(struct daemon *d, struct dev *v, bool unplugged)
 	tell_device(d, v, true, DAEMON_W_NONE);
 	dev_free(v);
 	reconnect(d);
-	classic_keys_now(d);		/* its link key no longer answered */
+	/* its link key no longer answered */
+	daemon_classic_keys_now(d);
 	return (0);
 }
 

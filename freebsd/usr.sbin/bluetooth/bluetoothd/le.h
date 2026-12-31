@@ -70,7 +70,7 @@ struct le;
  * reads the adapter's address and sets its event masks.  req ends when the
  * masks are set.  NULL, with errno, if it could not even begin.
  */
-struct le	*le_new(const char *adapter, uint32_t req, engine_event_fn *fn,
+struct le	*le_new(const char *adapter, uint32_t req, engine_event_cb *fn,
 		    void *arg);
 /* Ends every open request with ECANCELED, then stops. */
 void		 le_free(struct le *l);

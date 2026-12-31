@@ -375,7 +375,7 @@ While testing, the installed files go under the prefix of 3.7.
 **Naming,** following FreeBSD's own habits (PROVENANCE K51):
 * **Kernel files** always carry their driver's name: `ng_hci_*`, `bthid.c`.
 * **Daemon files** have no common prefix. One is used only to group related files, such as `le_` and `classic_`.
-* **Functions** start with the name of their file, such as `gatt_read()`, except those private to one file. None start with `bt_`, which `libbluetooth` uses.
+* **Functions** start with the name of their file, such as `gatt_read()`, except those private to one file. A function shared only among a module's own files, through its `*_impl.h`, may go without a prefix, but never with another module's (Q9). None start with `bt_`, which `libbluetooth` uses.
 * **No file is named `smp`,** which in FreeBSD means multiple processors.
 
 ---

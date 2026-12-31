@@ -54,7 +54,7 @@ struct classic;
  * the adapter cannot be attached.
  */
 struct classic	*classic_new(const char *adapter, uint32_t req,
-		    engine_event_fn *fn, void *arg);
+		    engine_event_cb *fn, void *arg);
 /* Ends what is waiting with ECANCELED, its events delivered first. */
 void		 classic_free(struct classic *c);
 /*

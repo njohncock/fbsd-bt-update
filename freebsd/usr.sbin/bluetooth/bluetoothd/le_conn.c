@@ -84,7 +84,7 @@ conn_free(struct conn *c)
 	if (c->att >= 0)
 		close(c->att);
 	c->smp = c->att = -1;
-	gatt_end(c);			/* gatt_free() tells nobody */
+	le_gatt_end(c);			/* gatt_free() tells nobody */
 	hogp_free(c->hp);
 	gatt_free(c->gc);
 	le_pairing_conn_free(c->pc);
@@ -174,7 +174,7 @@ channel_ready(struct le *l, int fd)
 		if (fd == c->att) {
 			c->att_up = true;
 			if (c->state == C_SECURED)
-				hid_start(l, c);	/* it waited */
+				le_hid_start(l, c);	/* it waited */
 			if (c->nlist > 0 && !c->disc)
 				disc_start(l, c);	/* so did a list */
 		}
@@ -227,7 +227,7 @@ gatt_link(struct le *l, struct conn *c)
 
 /* The ATT channel is readable: each read is one PDU. */
 void
-att_read(struct le *l, struct conn *c)
+le_att_read(struct le *l, struct conn *c)
 {
 	uint8_t b[ATT_MAX_PDU + 1];
 	struct kevent k;
@@ -306,7 +306,7 @@ secured(struct le *l, struct conn *c)
 	c->state = C_SECURED;
 	dev_event(l, ENGINE_SECURED, c, 0);
 	if (c->att_up)
-		hid_start(l, c);	/* otherwise channel_ready() does */
+		le_hid_start(l, c);	/* otherwise channel_ready() does */
 }
 
 /* c has a link: tell, then pair it, or secure it if there is a key. */

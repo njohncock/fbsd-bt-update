@@ -157,7 +157,7 @@ struct named {
 enum pstate { P_NONE, P_WAIT, P_CONNECT, P_AUTH, P_CLOSE };
 
 struct classic {
-	engine_event_fn		*fn;
+	engine_event_cb		*fn;
 	void			*arg;
 	struct hci		*hci;
 	int			 kq;

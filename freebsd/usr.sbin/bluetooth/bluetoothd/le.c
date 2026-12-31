@@ -545,7 +545,7 @@ static const struct hci_ops hci_ops = {
 /* --- Calls --- */
 
 struct le *
-le_new(const char *adapter, uint32_t req, engine_event_fn *fn, void *arg)
+le_new(const char *adapter, uint32_t req, engine_event_cb *fn, void *arg)
 {
 	char host[MAXHOSTNAMELEN];
 	struct kevent k;
@@ -690,7 +690,7 @@ le_run(struct le *l)
 				smp_input(l, c);
 			else if (evs[i].filter == EVFILT_READ &&
 			    (c = conn_by_fd(l, fd)) != NULL && fd == c->att)
-				att_read(l, c);
+				le_att_read(l, c);
 			else if (evs[i].filter == EVFILT_WRITE)
 				channel_ready(l, fd);
 		}

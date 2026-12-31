@@ -93,12 +93,12 @@ struct cmd {
 	uint16_t	 opcode;
 	uint8_t		 len;
 	uint8_t		 params[HCI_PARAMS_MAX];
-	hci_done_t	*done;
+	hci_done_cb	*done;
 	void		*arg;
 };
 
 struct rs_end {
-	hci_reconnect_done_t	*done;
+	hci_reconnect_done_cb	*done;
 	void			*arg;
 	int			 error;
 	size_t			 added;
@@ -133,12 +133,12 @@ struct hci {
 	int			 retries;
 	bool			 retry_due;
 	uint64_t		 retry_at;
-	hci_reconnect_done_t	*rs_done;
+	hci_reconnect_done_cb	*rs_done;
 	void			*rs_arg;
 	bool			 have_next;
 	struct hci_device	 next[HCI_RECONNECT_MAX];
 	size_t			 nnext;
-	hci_reconnect_done_t	*next_done;
+	hci_reconnect_done_cb	*next_done;
 	void			*next_arg;
 
 	/* The resolving list (task F5b, D150) */
@@ -234,7 +234,7 @@ hci_damaged(const struct hci *h)
 
 int
 hci_cmd(struct hci *h, uint16_t opcode, const void *params, size_t len,
-    hci_done_t *done, void *arg)
+    hci_done_cb *done, void *arg)
 {
 	struct cmd *c;
 
@@ -289,7 +289,7 @@ finish(struct hci *h, int error, uint8_t status, const uint8_t *ret,
     size_t len)
 {
 	struct cmd *c = &h->q[h->head];
-	hci_done_t *done = c->done;
+	hci_done_cb *done = c->done;
 	void *arg = c->arg;
 
 	explicit_bzero(c->params, sizeof(c->params));
@@ -565,7 +565,7 @@ hci_input(struct hci *h)
 /* --- The auto-connect list (K111; fbsd-ble's hcsecd/le_accept.c) --- */
 
 static void
-rs_end_later(struct hci *h, hci_reconnect_done_t *done, void *arg,
+rs_end_later(struct hci *h, hci_reconnect_done_cb *done, void *arg,
     int error, size_t added)
 {
 	struct rs_end *e;
@@ -1016,7 +1016,7 @@ rs_cmd_done(void *arg, int error, uint8_t status, const uint8_t *ret __unused,
 
 int
 hci_reconnect_set(struct hci *h, const struct hci_device *devs, size_t n,
-    hci_reconnect_done_t *done, void *arg)
+    hci_reconnect_done_cb *done, void *arg)
 {
 	struct hci_device sorted[HCI_RECONNECT_MAX];
 	size_t i;

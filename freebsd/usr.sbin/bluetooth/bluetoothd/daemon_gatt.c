@@ -48,7 +48,8 @@
  * ATT error is EIO, with the error in code.
  */
 void
-gatt_done(struct daemon *d, const struct ereq *r, const struct engine_event *ev)
+daemon_gatt_done(struct daemon *d, const struct ereq *r,
+    const struct engine_event *ev)
 {
 	struct daemon_event e;
 
@@ -66,7 +67,7 @@ gatt_done(struct daemon *d, const struct ereq *r, const struct engine_event *ev)
 }
 
 void
-gatt_value(struct daemon *d, const struct engine_event *ev)
+daemon_gatt_value(struct daemon *d, const struct engine_event *ev)
 {
 	struct daemon_event e;
 	struct ereq *r;
@@ -218,7 +219,7 @@ unwatch(struct daemon *d, struct dev *v, uint16_t handle)
 }
 
 void
-gatt_watch_done(struct daemon *d, const struct ereq *r,
+daemon_gatt_watch_done(struct daemon *d, const struct ereq *r,
     const struct engine_event *ev)
 {
 	struct dev *v;
@@ -228,11 +229,12 @@ gatt_watch_done(struct daemon *d, const struct ereq *r,
 	    (v = by_num(d, r->dev)) != NULL)
 		unwatch(d, v, r->handle);
 	if (!r->cancelled)
-		gatt_done(d, r, ev);
+		daemon_gatt_done(d, r, ev);
 }
 
 void
-gatt_notify(struct daemon *d, struct dev *v, const struct engine_event *ev)
+daemon_gatt_notify(struct daemon *d, struct dev *v,
+    const struct engine_event *ev)
 {
 	struct daemon_event e;
 
@@ -255,7 +257,7 @@ gatt_notify(struct daemon *d, struct dev *v, const struct engine_event *ev)
  * its watches leave them alone.
  */
 void
-gatt_watches_end(struct daemon *d, struct dev *v, bool changed)
+daemon_gatt_watches_end(struct daemon *d, struct dev *v, bool changed)
 {
 	struct daemon_event e;
 	bool any = false;

@@ -1560,7 +1560,7 @@ static const struct hci_ops ops = { NULL, on_disconnected, on_encryption,
 /* --- Calls --- */
 
 struct classic *
-classic_new(const char *adapter, uint32_t req, engine_event_fn *fn,
+classic_new(const char *adapter, uint32_t req, engine_event_cb *fn,
     void *arg)
 {
 	static const uint8_t codes[] = {

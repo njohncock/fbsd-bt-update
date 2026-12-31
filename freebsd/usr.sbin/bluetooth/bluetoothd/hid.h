@@ -58,7 +58,7 @@
 struct hid;
 
 /* Sends an output report, [Report ID,] data, to a device's service. */
-typedef void	hid_send_fn(void *arg, uint32_t dev, int index,
+typedef void	hid_send_cb(void *arg, uint32_t dev, int index,
 		    const uint8_t *report, size_t len);
 
 /*
@@ -66,12 +66,12 @@ typedef void	hid_send_fn(void *arg, uint32_t dev, int index,
  * taken, hid_answer() telling the result later; else the error answered
  * at once.  data, len: SET's report, as bthid gives it.
  */
-typedef int	hid_ask_fn(void *arg, uint32_t dev, int index,
+typedef int	hid_ask_cb(void *arg, uint32_t dev, int index,
 		    uint32_t sequence, bool get, uint8_t type, uint8_t id,
 		    const uint8_t *data, size_t len);
-struct hid	*hid_new(int kq, hid_send_fn *send, void *arg);
+struct hid	*hid_new(int kq, hid_send_cb *send, void *arg);
 /* Without it, SET and GET are answered EOPNOTSUPP. */
-void		 hid_set_ask(struct hid *h, hid_ask_fn *ask);
+void		 hid_set_ask(struct hid *h, hid_ask_cb *ask);
 void		 hid_answer(struct hid *h, uint32_t dev, int index,
 		    uint32_t sequence, int error, const uint8_t *data,
 		    size_t len);

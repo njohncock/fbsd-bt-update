@@ -264,7 +264,7 @@ hogp_begin(struct conn *c)
 
 /* The link is secured: HID over GATT, once per link (engine.md, 5). */
 void
-hid_start(struct le *l, struct conn *c)
+le_hid_start(struct le *l, struct conn *c)
 {
 	struct engine_event e;
 

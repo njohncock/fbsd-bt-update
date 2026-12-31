@@ -487,7 +487,7 @@ done(struct daemon *d, const struct engine_event *ev)
 		d->classic_ready = ev->error == 0;
 		d->classic_starting = false;
 		if (d->classic_ready) {
-			classic_keys_now(d);
+			daemon_classic_keys_now(d);
 			give_sdp_records(d);	/* G7b part 4c */
 		}
 		if (d->reconnect_waits && ev->error != ECANCELED) {
@@ -513,10 +513,10 @@ done(struct daemon *d, const struct engine_event *ev)
 	case E_GATT_READ:
 	case E_GATT_WRITE:
 		if (!copy.answered)
-			gatt_done(d, &copy, ev);
+			daemon_gatt_done(d, &copy, ev);
 		break;
 	case E_GATT_WATCH:
-		gatt_watch_done(d, &copy, ev);
+		daemon_gatt_watch_done(d, &copy, ev);
 		break;
 	case E_PAIR:
 		if (d->p.active && d->p.ereq == copy.num)
@@ -561,7 +561,7 @@ handle(struct daemon *d, const struct engine_event *ev)
 		return;
 	}
 	if (ev->kind == ENGINE_GATT_VALUE) {
-		gatt_value(d, ev);
+		daemon_gatt_value(d, ev);
 		return;
 	}
 	if ((v = by_num(d, ev->dev)) == NULL)
@@ -573,7 +573,7 @@ handle(struct daemon *d, const struct engine_event *ev)
 		v->secured_ms = 0;
 		services_free(v);
 		if (v->rec.transport == DEVICE_STORE_CLASSIC)
-			classic_hid_up(d, v);
+			daemon_classic_hid_up(d, v);
 		if (v->known)
 			tell_device(d, v, false, DAEMON_W_NONE);
 		break;
@@ -681,7 +681,7 @@ handle(struct daemon *d, const struct engine_event *ev)
 		v->svc[v->nsvc++] = s;
 		break;
 	case ENGINE_HID_READY:
-		hid_ready(d, v, ev);
+		daemon_hid_ready(d, v, ev);
 		break;
 	case ENGINE_HID_REPORT:
 		if (ev->report.len <= sizeof(ev->report.data))
@@ -692,13 +692,13 @@ handle(struct daemon *d, const struct engine_event *ev)
 		cache_changed(d, v);
 		break;
 	case ENGINE_SDP:
-		sdp_changed(d, v, ev);
+		daemon_sdp_changed(d, v, ev);
 		break;
 	case ENGINE_GATT_NOTIFY:
-		gatt_notify(d, v, ev);
+		daemon_gatt_notify(d, v, ev);
 		break;
 	case ENGINE_GATT_CHANGED:
-		gatt_watches_end(d, v, true);
+		daemon_gatt_watches_end(d, v, true);
 		break;
 	default:
 		break;
@@ -709,7 +709,7 @@ handle(struct daemon *d, const struct engine_event *ev)
 
 struct daemon *
 daemon_new(const char *adapter, int storefd, const char *name,
-    daemon_event_fn *fn, void *arg)
+    daemon_event_cb *fn, void *arg)
 {
 	struct daemon *d;
 	struct kevent k[2];

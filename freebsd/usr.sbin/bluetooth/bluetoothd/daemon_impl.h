@@ -138,7 +138,7 @@ struct daemon {
 	uint8_t			 addr[ENGINE_ADDR_SIZE];
 	bool			 said_waiting;	/* logged once */
 	int			 attach_error;	/* last one logged */
-	daemon_event_fn		*fn;
+	daemon_event_cb		*fn;
 	void			*arg;
 	uint32_t		 next_num, next_ereq;
 	struct dev		 devs[DEVS_MAX];
@@ -180,9 +180,9 @@ void	handle(struct daemon *d, const struct engine_event *ev);
 /* daemon_attach.c */
 void	cache_changed(struct daemon *d, struct dev *v);
 void	give_sdp_records(struct daemon *d);
-void	sdp_changed(struct daemon *d, struct dev *v,
+void	daemon_sdp_changed(struct daemon *d, struct dev *v,
 	    const struct engine_event *ev);
-void	classic_keys_now(struct daemon *d);
+void	daemon_classic_keys_now(struct daemon *d);
 int	attach(struct daemon *d);
 
 /* daemon_pair.c */
@@ -195,19 +195,20 @@ void	expire_found(struct daemon *d);
 void	link_down(struct daemon *d, struct dev *v);
 int	forget_dev(struct daemon *d, struct dev *v, bool unplugged);
 void	connect_done(struct daemon *d, const struct ereq *r, int error);
-void	classic_hid_up(struct daemon *d, struct dev *v);
-int	classic_connect_now(struct daemon *d, uint32_t req, struct dev *v);
-void	hid_ready(struct daemon *d, struct dev *v,
+void	daemon_classic_hid_up(struct daemon *d, struct dev *v);
+int	daemon_classic_connect_now(struct daemon *d, uint32_t req,
+	    struct dev *v);
+void	daemon_hid_ready(struct daemon *d, struct dev *v,
 	    const struct engine_event *ev);
 
 /* daemon_gatt.c */
-void	gatt_done(struct daemon *d, const struct ereq *r,
+void	daemon_gatt_done(struct daemon *d, const struct ereq *r,
 	    const struct engine_event *ev);
-void	gatt_value(struct daemon *d, const struct engine_event *ev);
-void	gatt_watch_done(struct daemon *d, const struct ereq *r,
+void	daemon_gatt_value(struct daemon *d, const struct engine_event *ev);
+void	daemon_gatt_watch_done(struct daemon *d, const struct ereq *r,
 	    const struct engine_event *ev);
-void	gatt_notify(struct daemon *d, struct dev *v,
+void	daemon_gatt_notify(struct daemon *d, struct dev *v,
 	    const struct engine_event *ev);
-void	gatt_watches_end(struct daemon *d, struct dev *v, bool changed);
+void	daemon_gatt_watches_end(struct daemon *d, struct dev *v, bool changed);
 
 #endif /* !_DAEMON_IMPL_H_ */

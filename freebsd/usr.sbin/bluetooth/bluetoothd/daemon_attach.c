@@ -159,7 +159,8 @@ cache_changed(struct daemon *d, struct dev *v)
  * file, as for LE (bthid.md, 4).
  */
 void
-sdp_changed(struct daemon *d, struct dev *v, const struct engine_event *ev)
+daemon_sdp_changed(struct daemon *d, struct dev *v,
+    const struct engine_event *ev)
 {
 	static uint8_t buf[DEVICE_STORE_SDP_MAX];
 	struct engine_pnp pnp;
@@ -192,7 +193,7 @@ sdp_changed(struct daemon *d, struct dev *v, const struct engine_event *ev)
 	/* Read again while connected: the input device made anew if its
 	   descriptor changed (hid_attach_map() compares, D456). */
 	if (v->connected && v->rec.transport == DEVICE_STORE_CLASSIC)
-		classic_hid_up(d, v);
+		daemon_classic_hid_up(d, v);
 }
 
 /*
@@ -240,7 +241,7 @@ give_sdp_records(struct daemon *d)
 
 /* The saved link keys, for the Classic engine's Link Key Requests. */
 void
-classic_keys_now(struct daemon *d)
+daemon_classic_keys_now(struct daemon *d)
 {
 	struct classic_key *k;
 	size_t i, n = 0;
@@ -415,7 +416,7 @@ detach(struct daemon *d)
 		v->connected = v->secured = false;
 		services_free(v);
 		hid_link_down(d->hid, v->num);
-		gatt_watches_end(d, v, false);
+		daemon_gatt_watches_end(d, v, false);
 		if (v->known)
 			tell_device(d, v, false, DAEMON_W_NONE);
 	}

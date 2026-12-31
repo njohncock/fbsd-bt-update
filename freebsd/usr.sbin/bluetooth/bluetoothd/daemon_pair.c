@@ -230,7 +230,7 @@ pair_done(struct daemon *d, int error)
 		w = DAEMON_W_KEYBOARD_WITHOUT_CODE;
 	reply_warn(d, d->p.req, error, w);
 	if (error == 0 && d->p.classic)
-		classic_keys_now(d);
+		daemon_classic_keys_now(d);
 	classic = d->p.classic;
 	explicit_bzero(&d->p, sizeof(d->p));
 	if (error == 0 && v != NULL) {
@@ -243,7 +243,7 @@ pair_done(struct daemon *d, int error)
 		 */
 		if (classic && v->has_class &&
 		    ((v->class_of_device >> 8) & 0x1f) == 0x05 &&
-		    classic_connect_now(d, 0, v) != 0)
+		    daemon_classic_connect_now(d, 0, v) != 0)
 			log_msg(LOG_WARNING, "not connected after pairing");
 	}
 }
