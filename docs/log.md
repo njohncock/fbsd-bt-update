@@ -8554,7 +8554,8 @@ Written as agreed (D551), with no change to `bluetoothd`:
   cover it, being on another thread; the targets now run one input,
   uncounted, on the fuzzing thread at its first input, after a call to
   `strerror()`. Also, the mouse map I first typed into
-  `fuzz_classic_hci.c` differed from `hid_maps.h`'s in four octets; it is
+  `fuzz_classic_hci.c` lacked two of `hid_maps.h`'s octets and had one
+other wrong; it is
   now copied from there, checked equal, and the record's other fields are
   `daemon_test.c`'s.
 - **Seeds:** two LE and three Classic. A copy printing every engine event
