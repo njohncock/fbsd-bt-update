@@ -31,8 +31,9 @@
 # to a clean copy of its base, with patch(1) and with git apply, and the
 # result compared with freebsd/; then the running release's patch is
 # applied to a copy of the whole kernel source in obj/source and the
-# modules built there with plain make, as README.md's "Patching by hand"
-# says, and compared with tools/build-modules.sh's (run first).
+# modules built there with make and the running kernel's options, as
+# README.md's "Patching by hand" says, and compared with
+# tools/build-modules.sh's (run first).
 #
 # usage: tools/tests/patches-test.sh
 #
@@ -128,6 +129,15 @@ case $relcommit in
 	exit ;;
 esac
 
+# With the running kernel's options, as README.md's "Patching by hand"
+# says and build-modules.sh does (F13): its KERNBUILDDIR, or the one it
+# made with config(8)
+KB=${KERNBUILDDIR:-$REPO/obj/kconf/build}
+if [ ! -f "$KB/opt_global.h" ]; then
+	echo "$KB has no opt_global.h: run tools/build-modules.sh first"
+	summary
+	exit 1
+fi
 echo "== building from a patched copy of the $release source"
 mkdir -p "$T/src"
 (cd "$BASE" && tar -cf - sys) | tar -xf - -C "$T/src"
@@ -154,7 +164,7 @@ for m in sys/modules/netgraph/bluetooth sys/modules/hid/bthid \
 	check "make obj in $m" env MAKEOBJDIRPREFIX="$T/obj" \
 	    make -C "$T/src/$m" obj
 	check "make in $m" env MAKEOBJDIRPREFIX="$T/obj" \
-	    make -C "$T/src/$m" -j "$(sysctl -n hw.ncpu)"
+	    make -C "$T/src/$m" -j "$(sysctl -n hw.ncpu)" KERNBUILDDIR="$KB"
 done
 check "built from the patched tree" sh -c \
     "readlink \$(find '$T/obj' -name machine -type l | head -1) | \

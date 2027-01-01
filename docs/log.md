@@ -9057,6 +9057,18 @@ comparison uses only the patches, the kernel source and
 been run since before the last kernel changes (K527 and others say "not
 run"): a fault from before, not looked into here.
 
+#### K612. `patches-test.sh` builds with the kernel's options (2027-01-02, Tested, a small fix)
+K610's 4 failures: the patched copy was built with plain `make`, so with
+only the default options, while `build-modules.sh` has used the running
+kernel's since F13 (K526). The patched source itself matched `freebsd/`
+in every check. In `ng_hci.ko` the difference was a DTrace tracepoint
+section and `m_gethdr`'s probe; rebuilt by hand with
+`KERNBUILDDIR=obj/kconf/build`, `ng_bluetooth`, `ng_hci`, `ng_l2cap`,
+`ng_btsocket` and `ng_ubt` were byte for byte as in `obj/modules`. The
+test now builds with the caller's `KERNBUILDDIR`, or else
+`obj/kconf/build`, as README.md's "Patching by hand" says, stopping if it
+has no `opt_global.h`. Run again: 79 passed, 0 failed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
