@@ -8834,6 +8834,35 @@ warning's device event and absent in a listing. With the old `classic.c`,
 mark shown in a scratch harness that includes `btctl.c`; `mandoc -Tlint`
 gives only the style notes it gave before. Not installed yet.
 
+#### K579. G9b on the laptop, first run, and a fault found: `connect` still answered `unreachable` (2027-01-01, Tested on the laptop)
+`bluetoothd` 26078c622b610546 and `btctl` d6292a186d16dc5a installed with
+the owner's leave (the old ones kept in `/var/backups/bth` as
+`*.pre-G9b`), `btctl.1` with them, then `service bth restart`; the mouse
+came back by itself. **Making the DualSense refuse our key:** in pairing
+mode alone it accepted the key (20:18:32); after its pinhole reset, in
+pairing mode, it accepted it again (20:20:00), so that reset does not
+remove its pairing with the laptop. Paired with the phone again, the
+phone's Bluetooth off and the DualSense in pairing mode, as in K573, it
+refused it (20:22:37). **Seen:** the log's "not authenticated (status
+0x5): disconnected" then, new, "<ID>: refused its saved key; the key is
+kept and the device not reconnected"; `btctl watch` printed the device
+with `(key refused)` and K569's warning in words; `btctl devices` showed
+`(key refused)`. **The fault:** `btctl connect` answered `unreachable`,
+not `rejected`. Our `connect` was still opening its `sdp` channel, which
+waits for the link, when the authentication failed; `key_refused()`
+ended only connections waiting in K_SECURE or K_CTL_IN
+(`cconn_link_secured()`), so this one ended when the link went.
+`classic_test:connect_key_refused` had answered the records first, with
+the channel open, so it did not see it. **Fixed:** the new
+`cconn_key_refused()` in `classic_conn.c` ends every connection to the
+device that is not yet up (not K_FREE, K_UP or K_UNPLUG) with EACCES;
+the test gains the case with the `sdp` channel left opening
+(`l2.unconnected`): `ENGINE_KEY_REFUSED` for device 3, `ENGINE_SDP`
+with EACCES, then the connect ended with EACCES. With the old call that
+case fails 2 checks; with the fix `kyua test` gives 415 of 416
+(`sandbox_test:drop` skipped, root). Built, no warnings: `bluetoothd`
+8f00a95f272655e9. Not yet installed.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

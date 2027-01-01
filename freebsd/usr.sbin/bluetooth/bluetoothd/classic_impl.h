@@ -275,6 +275,7 @@ void	cconn_timer(struct classic *c);
 int	cconn_timeout(const struct classic *c);	/* ms, or -1: none */
 void	cconn_cancel_all(struct classic *c);
 void	cconn_link_secured(struct classic *c, const uint8_t addr[6], bool ok);
+void	cconn_key_refused(struct classic *c, const uint8_t addr[6]);
 void	cconn_link_down(struct classic *c, const uint8_t addr[6]);
 void	cconn_listen(struct classic *c);
 void	cconn_accept(struct classic *c, int lfd);

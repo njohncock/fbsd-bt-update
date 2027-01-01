@@ -991,6 +991,26 @@ cconn_link_secured(struct classic *c, const uint8_t addr[6], bool ok)
 	}
 }
 
+/*
+ * The link's saved key refused (task G9b): each connection to the device
+ * not yet up ends refused, whether it is still reading the records or
+ * waiting for the link to be secured.
+ */
+void
+cconn_key_refused(struct classic *c, const uint8_t addr[6])
+{
+	struct cconn *k;
+	size_t i;
+
+	for (i = 0; i < CONNS_MAX; i++) {
+		k = &c->conns[i];
+		if (k->state == K_FREE || k->state == K_UP ||
+		    k->state == K_UNPLUG || memcmp(k->addr, addr, 6) != 0)
+			continue;
+		fail(c, k, EACCES);
+	}
+}
+
 void
 cconn_link_down(struct classic *c, const uint8_t addr[6])
 {

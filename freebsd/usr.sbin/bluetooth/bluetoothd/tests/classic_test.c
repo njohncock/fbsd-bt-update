@@ -3316,6 +3316,23 @@ ATF_TC_BODY(connect_key_refused, tc)
 		l2_close();
 	}
 
+	/*
+	 * Refused while the sdp channel is still opening, as on the laptop
+	 * (K573): the channel waits for the link, which is secured first.
+	 */
+	c = conn_start();
+	l2.unconnected = true;
+	ATF_REQUIRE_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	run2(c);
+	auth_fails(c, 0x05);
+	if ((e = ev(ENGINE_KEY_REFUSED)) != NULL)
+		ATF_CHECK_EQ(e->dev, 3);
+	sdp_ev(3, EACCES);
+	done_ev(7, EACCES);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+
 	c = conn_start();
 	ATF_REQUIRE_EQ(classic_connect(c, 7, 3, ds_addr), 0);
 	run2(c);

@@ -1306,7 +1306,7 @@ key_refused(struct classic *c, const uint8_t addr[6])
 			classic_queue(c, &e);
 			break;
 		}
-	cconn_link_secured(c, addr, false);
+	cconn_key_refused(c, addr);
 }
 
 /* Authentication Complete (7.7.6): Status, handle. */
