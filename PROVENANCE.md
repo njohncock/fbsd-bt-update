@@ -2518,3 +2518,17 @@ the engine's socket (`priv.c:293`). FreeBSD releng/15.1's
 `libexec/rc/rc.d/bluetooth` (the clone at 3eb35a58c777) reads the address,
 features and buffer sizes, writes scanning, class, authentication,
 encryption, role switching and the name, then runs `hccontrol initialize`.
+
+#### K595. What `hcsecd` keeps, for importing its pairings (2027-01-01, Read)
+FreeBSD releng/15.1 (the clone at 3eb35a58c777), `usr.sbin/bluetooth/hcsecd`:
+`parser.y:69-140` reads `/etc/bluetooth/hcsecd.conf` as `device { bdaddr
+…; name "…"; key 0x…|nokey; pin "…"|nopin; }` blocks, a second block for
+one address ignored; `hcsecd.h:39` keeps link keys in
+`/var/db/hcsecd.keys`; `parser.y:292-350` reads it as lines of an address,
+a space and up to 32 hex digits, `#` lines skipped, and restores a key only
+for an address with a block in the configuration; `parser.y:354-395`
+writes it mode 0600, through a `.tmp` file and `rename`, a key's bytes in
+the order held, key[0] first; `hcsecd.h:41-48`: an entry holds an
+address, a name, a key and a PIN, and no key type, so whether a key was
+authenticated is not kept. On the laptop `/var/db/hcsecd.keys` is root's,
+0600, 102 bytes, of 2026-12-29.
