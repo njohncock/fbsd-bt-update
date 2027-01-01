@@ -2541,3 +2541,37 @@ at 00:00:00:00:00:00 with no key or PIN; "Dummy" at 00:01:02:03:04:05
 with PIN "0000"; and "Dummy" at 00:11:22:33:44:55 with the key
 `0x00112233445566778899aabbccddeeff`, commented "16 bytes key (hex
 string)".
+
+#### K613. Secure Connections for Classic, the reading (2027-01-02, Read; Tested, read-only)
+Read in `refs/Core_v7.0.pdf`. Vol 1 Part C 7.1 (page 364): "BR/EDR Secure
+Connections" is the first of v4.1's new features; Vol 1 section 4 (page
+220) gives it as version 4.1 (Secure Simple Pairing 2.1 + EDR, LE Secure
+Connections 4.2); Vol 1's revision history dates 4.1 2013-12-03. Vol 1
+Part A 5.1 (page 308): it "upgrades Secure Simple Pairing to use the P-256
+elliptic curve and device authentication to use FIPS-approved algorithms
+(HMAC-SHA-256 and AES-CTR)" and "adds message integrity (AES-CCM)". Vol 2
+Part C 4.2.1 (page 647): legacy authentication when at least one device
+lacks Secure Connections (Controller Support) or (Host Support), secure
+authentication when both have both; 4.2.7.2 (page 665): P-192 when at
+least one device does not support Secure Connections, P-256 when both do.
+Vol 1 Part A 5.3 (page 314): Secure Connections Only mode, for when "high
+security" matters more than "backwards compatibility", enforced by the
+Host, on BR/EDR and LE together. Vol 2 Part C Table 3.3: feature page 1,
+bit 67 (byte 0 bit 3) Secure Connections (Host Support); Table 3.4 (page
+620): page 2, bit 136 (byte 1 bit 0) Secure Connections (Controller
+Support), 137 Ping, 138 Slot Availability Mask, 139 Train nudging. Vol 4
+Part E 6.39 (page 1773): Secure_Connections_Host_Support, 0x00 disabled
+(the default), 0x01 enabled; once enabled, the Controller uses the
+enhanced Encryption_Enabled of 7.7.8 and Key_Type of 7.7.24; 7.3.92 Write
+Secure Connections Host Support (OCF 0x007A, in base's `ng_hci.h`); 7.4.4
+Read Local Extended Features (OCF 0x0004: Page_Number; Status,
+Page_Number, Max_Page_Number, 8 octets). 7.7.8 Encryption Change (page
+2099): Encryption_Enabled 0x00 off, 0x01 E0 on BR/EDR (AES-CCM on LE),
+0x02 AES-CCM on BR/EDR. Read in the code: `hci.c` and the kernel's
+`ng_hci_evnt.c` take any value other than 0x00 as encrypted, and
+`daemon_pair.c:187-188` already saves 0x07 and 0x08 as `sc yes`. On the
+laptop, as root with a scratch program sending 7.4.4 for pages 1 and 2
+(nothing written): page 1 `01 00 …`, bit 67 clear, only bit 64 (Secure
+Simple Pairing, Host) set; page 2 `20 0b 00 …`, bits 133, 136, 137 and
+139; Max_Page_Number 2. The AX201 supports Secure Connections; the host
+setting has never been turned on (D211).

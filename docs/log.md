@@ -9401,3 +9401,4 @@ for, and are proposals until the owner or a test changes them.
 | D608 | ROADMAP.md 3.13 says where the programs are installed (`/usr/local/sbin/bluetoothd`, `/usr/local/bin/btctl`), at the owner's question; task Q11, moving `btctl`'s source to `usr.bin/bluetooth/btctl/`, drafted, not agreed | Phase 3 | D607, docs/tasks.md (Q11) |
 | D609 | Task Q11 agreed as drafted (2027-01-02) | Phase 3 | docs/tasks.md (Q11) |
 | D611 | Task Q11 done, by the owner (2027-01-02): `btctl`'s source in `usr.bin/bluetooth/btctl/`, installed where it was, its code unchanged (K610). `patches-test.sh`'s 4 failures, from before Q11, looked into next | Phase 3 | D609, K610 |
+| D614 | Task G13 drafted (2027-01-02): Secure Connections host support for Classic, turned on at attach when the adapter has it; the cipher logged; what to do about a downgrade read first; no Secure Connections Only mode. The AX201 supports it (K613) | Phase 3 | K613, D211 |
