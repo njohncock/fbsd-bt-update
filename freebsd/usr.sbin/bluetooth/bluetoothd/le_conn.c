@@ -87,7 +87,7 @@ conn_free(struct conn *c)
 	le_gatt_end(c);			/* gatt_free() tells nobody */
 	hogp_free(c->hp);
 	gatt_free(c->gc);
-	le_pairing_conn_free(c->pc);
+	le_sm_conn_free(c->pc);
 	free(c->attrs);
 	explicit_bzero(c, sizeof(*c));
 	c->smp = c->att = -1;
@@ -465,9 +465,9 @@ conn_timers(struct le *l)
 
 	for (i = 0; i < LE_CONNS_MAX; i++) {
 		if (l->conns[i].used && l->conns[i].pc != NULL &&
-		    (d = le_pairing_deadline(l->conns[i].pc)) != 0 &&
+		    (d = le_sm_deadline(l->conns[i].pc)) != 0 &&
 		    d <= clock_s())
-			le_pairing_timeout(l->conns[i].pc);
+			le_sm_timeout(l->conns[i].pc);
 		if (l->conns[i].used && l->conns[i].gc != NULL &&
 		    (d = gatt_deadline(l->conns[i].gc)) != 0 &&
 		    d <= clock_s())
@@ -491,7 +491,7 @@ conn_timeout(struct le *l)
 		if (!l->conns[i].used)
 			continue;
 		if (l->conns[i].pc != NULL &&
-		    (d = le_pairing_deadline(l->conns[i].pc)) != 0) {
+		    (d = le_sm_deadline(l->conns[i].pc)) != 0) {
 			left = d - clock_s();
 			left = left < 0 ? 0 : left * 1000;
 			if (best < 0 || left < best)
@@ -628,7 +628,7 @@ le_cancel(struct le *l, uint32_t req)
 			conn_done(l, c, ECANCELED);
 		else {
 			le_pair_done(l, c, ECANCELED, 0, false);
-			pair_abort(l, c, LE_PAIRING_ERR_UNSPECIFIED_REASON);
+			pair_abort(l, c, LE_SM_ERR_UNSPECIFIED_REASON);
 		}
 		if (c->state == C_CONNECTING)
 			conn_free(c);	/* closing the channels ends it */

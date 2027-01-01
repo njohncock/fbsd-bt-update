@@ -45,7 +45,7 @@
 #include "hci_codes.h"
 #include "hogp.h"
 #include "le.h"
-#include "le_pairing.h"
+#include "le_sm.h"
 
 #ifdef LE_TESTING
 #define	ATTACH		le_attach
@@ -121,7 +121,7 @@ struct conn {
 	time_t			enc_due;	/* C_ENCRYPTING: give up then */
 
 	/* Pairing: pc exists from the link on, for Security Requests. */
-	struct le_pairing_conn	*pc;
+	struct le_sm_conn	*pc;
 	uint32_t		pair_req;	/* a pairing waiting, or 0 */
 	bool			can_show;
 	bool			pair_enc;	/* its encryption runs */

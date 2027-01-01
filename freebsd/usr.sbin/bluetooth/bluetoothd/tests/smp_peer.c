@@ -39,7 +39,7 @@
 
 #include <atf-c.h>
 
-#include "le_pairing.h"
+#include "le_sm.h"
 #include "smp_peer.h"
 
 #define	P	smp_peer
@@ -47,14 +47,14 @@
 struct smp_peer smp_peer;
 
 struct pdu {
-	uint8_t		b[LE_PAIRING_MAX_PDU];
+	uint8_t		b[LE_SM_MAX_PDU];
 	size_t		len;
 };
 
 static void
 psend(uint8_t code, const uint8_t *v, size_t len)
 {
-	uint8_t b[LE_PAIRING_MAX_PDU];
+	uint8_t b[LE_SM_MAX_PDU];
 
 	b[0] = code;
 	memcpy(&b[1], v, len);
@@ -65,7 +65,7 @@ static void
 pfail(uint8_t reason)
 {
 
-	psend(LE_PAIRING_PAIRING_FAILED, &reason, 1);
+	psend(LE_SM_PAIRING_FAILED, &reason, 1);
 }
 
 
@@ -91,8 +91,8 @@ p_request(const struct pdu *p)
 	uint8_t auth;
 
 	memcpy(P.preq, p->b, 7);
-	auth = LE_PAIRING_AUTH_BONDING | (P.cfg->sc ? LE_PAIRING_AUTH_SC : 0);
-	P.pres[0] = LE_PAIRING_PAIRING_RESPONSE;
+	auth = LE_SM_AUTH_BONDING | (P.cfg->sc ? LE_SM_AUTH_SC : 0);
+	P.pres[0] = LE_SM_PAIRING_RESPONSE;
 	P.pres[1] = P.cfg->io;
 	P.pres[2] = 0;
 	P.pres[3] = auth;
@@ -110,15 +110,15 @@ p_legacy_confirm(const struct pdu *p)
 
 	memcpy(P.mconfirm, &p->b[1], 16);
 	memset(P.tk, 0, 16);
-	if (P.cfg->io == LE_PAIRING_IO_KEYBOARD_ONLY ||
-	    P.cfg->io == LE_PAIRING_IO_KEYBOARD_DISPLAY)
+	if (P.cfg->io == LE_SM_IO_KEYBOARD_ONLY ||
+	    P.cfg->io == LE_SM_IO_KEYBOARD_DISPLAY)
 		passkey_r(P.tk, typed_passkey());
 	arc4random_buf(P.srand, 16);
 	ATF_REQUIRE(le_crypto_c1(P.tk, P.srand, P.preq, P.pres, P.iat, P.ia,
 	    P.rat, P.ra, sconfirm) == 0);
 	if (P.cfg->bad_confirm)
 		sconfirm[0] ^= 1;
-	psend(LE_PAIRING_PAIRING_CONFIRM, sconfirm, 16);
+	psend(LE_SM_PAIRING_CONFIRM, sconfirm, 16);
 }
 
 static void
@@ -129,10 +129,10 @@ p_legacy_random(const struct pdu *p)
 	ATF_REQUIRE(le_crypto_c1(P.tk, &p->b[1], P.preq, P.pres, P.iat, P.ia,
 	    P.rat, P.ra, c) == 0);
 	if (memcmp(c, P.mconfirm, 16) != 0) {
-		pfail(LE_PAIRING_ERR_CONFIRM_VALUE_FAILED);
+		pfail(LE_SM_ERR_CONFIRM_VALUE_FAILED);
 		return;
 	}
-	psend(LE_PAIRING_PAIRING_RANDOM, P.srand, 16);
+	psend(LE_SM_PAIRING_RANDOM, P.srand, 16);
 	ATF_REQUIRE(le_crypto_s1(P.tk, P.srand, &p->b[1], P.expect_key) == 0);
 }
 
@@ -141,8 +141,8 @@ static int
 p_passkey_method(void)
 {
 
-	return (P.cfg->io == LE_PAIRING_IO_KEYBOARD_ONLY ||
-	    P.cfg->io == LE_PAIRING_IO_KEYBOARD_DISPLAY);
+	return (P.cfg->io == LE_SM_IO_KEYBOARD_ONLY ||
+	    P.cfg->io == LE_SM_IO_KEYBOARD_DISPLAY);
 }
 
 static void
@@ -155,7 +155,7 @@ p_sc_round(void)
 	ATF_REQUIRE(le_crypto_f4(P.pkbx, P.pkax, P.nb, z, cb) == 0);
 	if (P.cfg->bad_confirm)
 		cb[0] ^= 1;
-	psend(LE_PAIRING_PAIRING_CONFIRM, cb, 16);
+	psend(LE_SM_PAIRING_CONFIRM, cb, 16);
 }
 
 static void
@@ -192,7 +192,7 @@ p_public_key(const struct pdu *p)
 	memcpy(&b[32], P.pkby, 32);
 	if (P.cfg->invalid_pk)
 		b[32] ^= 1;
-	psend(LE_PAIRING_PAIRING_PUBLIC_KEY, b, 64);
+	psend(LE_SM_PAIRING_PUBLIC_KEY, b, 64);
 
 	P.round = 0;
 	if (!p_passkey_method())
@@ -218,12 +218,12 @@ p_sc_random(const struct pdu *p)
 		z = 0x80 | ((typed_passkey() >> P.round) & 1);
 		ATF_REQUIRE(le_crypto_f4(P.pkax, P.pkbx, P.na, z, c) == 0);
 		if (memcmp(c, P.cai, 16) != 0) {
-			pfail(LE_PAIRING_ERR_CONFIRM_VALUE_FAILED);
+			pfail(LE_SM_ERR_CONFIRM_VALUE_FAILED);
 			return;
 		}
 		P.round++;
 	}
-	psend(LE_PAIRING_PAIRING_RANDOM, P.nb, 16);
+	psend(LE_SM_PAIRING_RANDOM, P.nb, 16);
 }
 
 static void
@@ -239,14 +239,14 @@ p_dhkey_check(const struct pdu *p)
 	ATF_REQUIRE(le_crypto_f6(mackey, P.na, P.nb, P.r, &P.preq[1], P.iat,
 	    P.ia, P.rat, P.ra, ea) == 0);
 	if (memcmp(ea, &p->b[1], 16) != 0) {
-		pfail(LE_PAIRING_ERR_DHKEY_CHECK_FAILED);
+		pfail(LE_SM_ERR_DHKEY_CHECK_FAILED);
 		return;
 	}
 	ATF_REQUIRE(le_crypto_f6(mackey, P.nb, P.na, P.r, &P.pres[1], P.rat,
 	    P.ra, P.iat, P.ia, eb) == 0);
 	if (P.cfg->bad_check)
 		eb[0] ^= 1;
-	psend(LE_PAIRING_PAIRING_DHKEY_CHECK, eb, 16);
+	psend(LE_SM_PAIRING_DHKEY_CHECK, eb, 16);
 	memcpy(P.expect_key, ltk, 16);
 }
 
@@ -256,23 +256,23 @@ smp_peer_distribute(void)
 {
 	uint8_t b[10], a[7];
 
-	if (!P.cfg->sc && (P.cfg->rdist & LE_PAIRING_DIST_ENC_KEY)) {
+	if (!P.cfg->sc && (P.cfg->rdist & LE_SM_DIST_ENC_KEY)) {
 		arc4random_buf(P.ltk, 16);
 		arc4random_buf(P.rand, 8);
 		P.ediv = 0xbeef;
-		psend(LE_PAIRING_ENCRYPTION_INFORMATION, P.ltk, 16);
+		psend(LE_SM_ENCRYPTION_INFORMATION, P.ltk, 16);
 		le16enc(b, P.ediv);
 		memcpy(&b[2], P.rand, 8);
-		psend(LE_PAIRING_CENTRAL_IDENTIFICATION, b, 10);
+		psend(LE_SM_CENTRAL_IDENTIFICATION, b, 10);
 	}
-	if (P.cfg->rdist & LE_PAIRING_DIST_ID_KEY) {
+	if (P.cfg->rdist & LE_SM_DIST_ID_KEY) {
 		arc4random_buf(P.irk, 16);
 		memcpy(P.id, P.ra, 6);
 		P.id[5] |= 0xc0;		/* static random */
-		psend(LE_PAIRING_IDENTITY_INFORMATION, P.irk, 16);
+		psend(LE_SM_IDENTITY_INFORMATION, P.irk, 16);
 		a[0] = 1;
 		memcpy(&a[1], P.id, 6);
-		psend(LE_PAIRING_IDENTITY_ADDRESS_INFORMATION, a, 7);
+		psend(LE_SM_IDENTITY_ADDRESS_INFORMATION, a, 7);
 	}
 }
 
@@ -283,28 +283,28 @@ periph_input(const struct pdu *p)
 	if (P.cfg->silent)
 		return;
 	switch (p->b[0]) {
-	case LE_PAIRING_PAIRING_REQUEST:
+	case LE_SM_PAIRING_REQUEST:
 		p_request(p);
 		break;
-	case LE_PAIRING_PAIRING_CONFIRM:
+	case LE_SM_PAIRING_CONFIRM:
 		if (P.cfg->sc)
 			p_sc_confirm(p);
 		else
 			p_legacy_confirm(p);
 		break;
-	case LE_PAIRING_PAIRING_RANDOM:
+	case LE_SM_PAIRING_RANDOM:
 		if (P.cfg->sc)
 			p_sc_random(p);
 		else
 			p_legacy_random(p);
 		break;
-	case LE_PAIRING_PAIRING_PUBLIC_KEY:
+	case LE_SM_PAIRING_PUBLIC_KEY:
 		p_public_key(p);
 		break;
-	case LE_PAIRING_PAIRING_DHKEY_CHECK:
+	case LE_SM_PAIRING_DHKEY_CHECK:
 		p_dhkey_check(p);
 		break;
-	case LE_PAIRING_PAIRING_FAILED:
+	case LE_SM_PAIRING_FAILED:
 		break;
 	default:
 		atf_tc_fail("peripheral got unexpected code %#x", p->b[0]);

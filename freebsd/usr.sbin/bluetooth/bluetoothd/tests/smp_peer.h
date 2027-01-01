@@ -30,7 +30,7 @@
  * A simulated Peripheral for tests: the responder side of each pairing
  * method of Bluetooth Core v7.0, Vol 3, Part H, Sections 2.3.5 and 3.6, on
  * le_crypto.c, with switches to make it misbehave.  Moved here from
- * le_pairing_test.c so that the engine's tests pair against it too.
+ * le_sm_test.c so that the engine's tests pair against it too.
  */
 
 #ifndef _SMP_PEER_H_

@@ -7,7 +7,7 @@ SRCS=	bluetoothd.c client.c daemon.c daemon_adapter.c daemon_attach.c \
 	daemon_devices.c daemon_gatt.c daemon_pair.c hid.c hid_abilities.c \
 	hid_release.c \
 	device_store.c hcsecd_import.c le.c le_conn.c le_pair.c le_hid.c le_gatt.c hci.c \
-	log.c priv.c sandbox.c stack.c le_pairing.c \
+	log.c priv.c sandbox.c stack.c le_sm.c \
 	le_crypto.c hogp.c gatt.c att.c ad.c classic.c classic_hid.c clock.c evq.c sdp.c
 MAN=	bluetoothd.8
 

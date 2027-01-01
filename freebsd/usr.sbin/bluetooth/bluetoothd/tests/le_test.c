@@ -54,7 +54,7 @@
 #include "hci.h"
 #include "le.h"
 #include "gatt.h"
-#include "le_pairing.h"
+#include "le_sm.h"
 #include "priv.h"
 #include "simdev.h"
 #include "simmouse.h"
@@ -86,7 +86,7 @@ static const uint8_t local[6] = { 0x10, 0x20, 0x30, 0x40, 0x50, 0x60 };
 
 static uint64_t now_ms = 5000;
 static uint64_t fake_clock(void) { return (now_ms); }
-static time_t now_s = 1000;		/* le_pairing.c's clock */
+static time_t now_s = 1000;		/* le_sm.c's clock */
 static time_t fake_time(void) { return (now_s); }
 
 static int
@@ -1419,7 +1419,7 @@ peer_on(uint8_t io, int sc)
 	pcfg.io = io;
 	pcfg.sc = sc;
 	pcfg.max_key = 16;
-	pcfg.rdist = LE_PAIRING_DIST_ENC_KEY | LE_PAIRING_DIST_ID_KEY;
+	pcfg.rdist = LE_SM_DIST_ENC_KEY | LE_SM_DIST_ID_KEY;
 	for (i = nchans - 1; i >= 0; i--)
 		if (chans[i].channel == PRIV_CHANNEL_SMP)
 			break;
@@ -1547,11 +1547,11 @@ ATF_TC_BODY(pair_just_works, tc)
 	const struct engine_event *e;
 	struct le *l;
 
-	l = pair_begin(&d, LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1, true);
+	l = pair_begin(&d, LE_SM_IO_NO_INPUT_NO_OUTPUT, 1, true);
 	pump(l);
 	if ((e = ev(ENGINE_NEEDS_AGREEMENT)) != NULL)
 		ATF_CHECK(e->req == 2 && e->dev == 7 && e->seconds > 0 &&
-		    e->seconds <= LE_PAIRING_TIMEOUT);
+		    e->seconds <= LE_SM_TIMEOUT);
 	no_more_events();
 	/* Nothing moves until the answer. */
 	pump(l);
@@ -1581,7 +1581,7 @@ ATF_TC_BODY(pair_passkey, tc)
 	int sc;
 
 	for (sc = 0; sc <= 1; sc++) {
-		l = pair_begin(&mouse, LE_PAIRING_IO_KEYBOARD_ONLY, sc, true);
+		l = pair_begin(&mouse, LE_SM_IO_KEYBOARD_ONLY, sc, true);
 		pump(l);
 		if ((e = ev(ENGINE_QUESTION)) != NULL)
 			ATF_CHECK(e->req == 2 && e->dev == 7 &&
@@ -1603,24 +1603,24 @@ ATF_TC_BODY(pair_refused, tc)
 	struct engine_device d = nokey();
 	struct le *l;
 
-	l = pair_begin(&d, LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1, true);
+	l = pair_begin(&d, LE_SM_IO_NO_INPUT_NO_OUTPUT, 1, true);
 	pump(l);
 	ev(ENGINE_NEEDS_AGREEMENT);
 	CALL(ATF_CHECK_EQ(le_answer(l, 2, false), 0));
 	pump(l);
-	ATF_CHECK(last_pdu[0] == LE_PAIRING_PAIRING_FAILED &&
-	    last_pdu[1] == LE_PAIRING_ERR_AUTH_REQUIREMENTS);
-	check_failed(2, EPERM, LE_PAIRING_ERR_AUTH_REQUIREMENTS, false);
+	ATF_CHECK(last_pdu[0] == LE_SM_PAIRING_FAILED &&
+	    last_pdu[1] == LE_SM_ERR_AUTH_REQUIREMENTS);
+	check_failed(2, EPERM, LE_SM_ERR_AUTH_REQUIREMENTS, false);
 	no_more_events();
 	ATF_CHECK_EQ(nenc, 0);
 	le_free(l);
 	smp_peer_free();
 
-	l = pair_begin(&d, LE_PAIRING_IO_KEYBOARD_ONLY, 1, false);
+	l = pair_begin(&d, LE_SM_IO_KEYBOARD_ONLY, 1, false);
 	pump(l);
-	ATF_CHECK(last_pdu[0] == LE_PAIRING_PAIRING_FAILED &&
-	    last_pdu[1] == LE_PAIRING_ERR_PASSKEY_ENTRY_FAILED);
-	check_failed(2, ENOTSUP, LE_PAIRING_ERR_PASSKEY_ENTRY_FAILED, false);
+	ATF_CHECK(last_pdu[0] == LE_SM_PAIRING_FAILED &&
+	    last_pdu[1] == LE_SM_ERR_PASSKEY_ENTRY_FAILED);
+	check_failed(2, ENOTSUP, LE_SM_ERR_PASSKEY_ENTRY_FAILED, false);
 	no_more_events();
 	le_free(l);
 	smp_peer_free();
@@ -1634,27 +1634,27 @@ ATF_TC_BODY(pair_fails, tc)
 	struct le *l;
 
 	/* The device's confirm value is wrong: we fail it. */
-	l = pair_begin(&d, LE_PAIRING_IO_KEYBOARD_ONLY, 0, true);
+	l = pair_begin(&d, LE_SM_IO_KEYBOARD_ONLY, 0, true);
 	pcfg.bad_confirm = 1;
 	pump(l);
 	ev(ENGINE_QUESTION);
-	check_failed(2, EAUTH, LE_PAIRING_ERR_CONFIRM_VALUE_FAILED, false);
+	check_failed(2, EAUTH, LE_SM_ERR_CONFIRM_VALUE_FAILED, false);
 	no_more_events();
 	le_free(l);
 	smp_peer_free();
 
 	/* The user types another number: the device fails it. */
-	l = pair_begin(&d, LE_PAIRING_IO_KEYBOARD_ONLY, 1, true);
+	l = pair_begin(&d, LE_SM_IO_KEYBOARD_ONLY, 1, true);
 	pcfg.wrong_passkey = 1;
 	pump(l);
 	ev(ENGINE_QUESTION);
-	check_failed(2, EAUTH, LE_PAIRING_ERR_CONFIRM_VALUE_FAILED, true);
+	check_failed(2, EAUTH, LE_SM_ERR_CONFIRM_VALUE_FAILED, true);
 	no_more_events();
 	le_free(l);
 	smp_peer_free();
 
 	/* The controller refuses the command, then fails encryption. */
-	l = pair_begin(&d, LE_PAIRING_IO_KEYBOARD_ONLY, 1, true);
+	l = pair_begin(&d, LE_SM_IO_KEYBOARD_ONLY, 1, true);
 	enc_cmd_status = 0x0c;
 	pump(l);
 	ev(ENGINE_QUESTION);
@@ -1662,7 +1662,7 @@ ATF_TC_BODY(pair_fails, tc)
 	no_more_events();
 	le_free(l);
 	smp_peer_free();
-	l = pair_begin(&d, LE_PAIRING_IO_KEYBOARD_ONLY, 1, true);
+	l = pair_begin(&d, LE_SM_IO_KEYBOARD_ONLY, 1, true);
 	enc_status = 0x3d;
 	pump(l);
 	ev(ENGINE_QUESTION);
@@ -1672,11 +1672,11 @@ ATF_TC_BODY(pair_fails, tc)
 	smp_peer_free();
 
 	/* A device that never answers, and a user who never does. */
-	l = pair_begin(&d, LE_PAIRING_IO_KEYBOARD_ONLY, 1, true);
+	l = pair_begin(&d, LE_SM_IO_KEYBOARD_ONLY, 1, true);
 	pcfg.silent = 1;
 	pump(l);
 	no_more_events();
-	now_s += LE_PAIRING_TIMEOUT - 1;
+	now_s += LE_SM_TIMEOUT - 1;
 	pump(l);
 	no_more_events();
 	now_s += 1;
@@ -1689,10 +1689,10 @@ ATF_TC_BODY(pair_fails, tc)
 	ev_done(3, EIO);
 	le_free(l);
 	smp_peer_free();
-	l = pair_begin(&d, LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1, true);
+	l = pair_begin(&d, LE_SM_IO_NO_INPUT_NO_OUTPUT, 1, true);
 	pump(l);
 	ev(ENGINE_NEEDS_AGREEMENT);
-	now_s += LE_PAIRING_TIMEOUT;
+	now_s += LE_SM_TIMEOUT;
 	pump(l);
 	check_failed(2, ETIMEDOUT, 0, false);
 	ATF_CHECK_EQ(le_answer(l, 2, true), ENOENT);
@@ -1714,7 +1714,7 @@ pair_to(struct engine_device *d, enum step s)
 	struct le *l = start();
 
 	CALL(le_pair(l, 2, d, true));
-	peer_on(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
+	peer_on(LE_SM_IO_NO_INPUT_NO_OUTPUT, 1);
 	run(l);
 	if (s == S_NO_LINK)
 		return (l);
@@ -1746,7 +1746,7 @@ ATF_TC_BODY(pair_drops, tc)
 			/* The channel's connect fails: no link came. */
 			l = start();
 			CALL(le_pair(l, 2, &d, true));
-			peer_on(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
+			peer_on(LE_SM_IO_NO_INPUT_NO_OUTPUT, 1);
 			sock_error_fd = chans[0].fd;
 			sock_error = EHOSTDOWN;
 			run(l);
@@ -1801,8 +1801,8 @@ ATF_TC_BODY(pair_cancel, tc)
 		pump(l);
 		/* The device is told, once pairing had begun (3.5.5). */
 		if (s >= S_AGREE)
-			ATF_CHECK(last_pdu[0] == LE_PAIRING_PAIRING_FAILED &&
-			    last_pdu[1] == LE_PAIRING_ERR_UNSPECIFIED_REASON);
+			ATF_CHECK(last_pdu[0] == LE_SM_PAIRING_FAILED &&
+			    last_pdu[1] == LE_SM_ERR_UNSPECIFIED_REASON);
 		/* What was held arrives late, and is ignored. */
 		hold_enc = hold_dist = false;
 		pump(l);
@@ -1844,7 +1844,7 @@ ATF_TC_BODY(pair_busy, tc)
 
 	other.dev = 8;
 	other.addr[0] = 9;
-	l = pair_begin(&d, LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1, true);
+	l = pair_begin(&d, LE_SM_IO_NO_INPUT_NO_OUTPUT, 1, true);
 	CALL(le_pair(l, 3, &other, true));
 	run(l);
 	ev_done(3, EBUSY);
@@ -1880,7 +1880,7 @@ ATF_TC_BODY(pair_busy, tc)
 	ev_done(2, 0);
 	CALL(le_pair(l, 3, &d, true));
 	ATF_CHECK_EQ(nchans, 2);
-	peer_on(LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1);
+	peer_on(LE_SM_IO_NO_INPUT_NO_OUTPUT, 1);
 	pump(l);
 	ev(ENGINE_NEEDS_AGREEMENT);
 	CALL(le_answer(l, 3, true));
@@ -1895,8 +1895,8 @@ ATF_TC_BODY(pair_busy, tc)
 ATF_TC_WITHOUT_HEAD(security_request);
 ATF_TC_BODY(security_request, tc)
 {
-	static const uint8_t sr[2] = { LE_PAIRING_SECURITY_REQUEST, 0x05 };
-	static uint8_t big[LE_PAIRING_MAX_PDU + 1];
+	static const uint8_t sr[2] = { LE_SM_SECURITY_REQUEST, 0x05 };
+	static uint8_t big[LE_SM_MAX_PDU + 1];
 	struct engine_device d = nokey();
 	uint8_t b[8];
 	struct le *l;
@@ -1911,10 +1911,10 @@ ATF_TC_BODY(security_request, tc)
 	ATF_REQUIRE_EQ(send(chans[0].other, sr, 2, 0), 2);
 	run(l);
 	ATF_REQUIRE_EQ(recv(chans[0].other, b, sizeof(b), MSG_DONTWAIT), 2);
-	ATF_CHECK(b[0] == LE_PAIRING_PAIRING_FAILED &&
-	    b[1] == LE_PAIRING_ERR_PAIRING_NOT_SUPPORTED);
+	ATF_CHECK(b[0] == LE_SM_PAIRING_FAILED &&
+	    b[1] == LE_SM_ERR_PAIRING_NOT_SUPPORTED);
 	/* A PDU too long is dropped. */
-	big[0] = LE_PAIRING_SECURITY_REQUEST;
+	big[0] = LE_SM_SECURITY_REQUEST;
 	big[1] = 0x05;
 	ATF_REQUIRE(send(chans[0].other, big, sizeof(big), 0) > 0);
 	run(l);
@@ -3311,7 +3311,7 @@ ATF_TC_BODY(hid_after_pairing, tc)
 	struct le *l;
 
 	simmouse();
-	l = pair_begin(&d, LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1, true);
+	l = pair_begin(&d, LE_SM_IO_NO_INPUT_NO_OUTPUT, 1, true);
 	att_peer = chans[1].other;
 	nanswered = 0;
 	pump(l);
@@ -3709,7 +3709,7 @@ answer_cmds(struct le *l)
 static void
 settle(struct le *l)
 {
-	now_s += MAX(MAX(GATT_TIMEOUT, LE_PAIRING_TIMEOUT), LE_ENC_TIMEOUT) + 1;
+	now_s += MAX(MAX(GATT_TIMEOUT, LE_SM_TIMEOUT), LE_ENC_TIMEOUT) + 1;
 	now_ms += HCI_CMD_TIMEOUT_MS + 1;
 	run(l);
 	answer_cmds(l);
@@ -3958,17 +3958,17 @@ static const struct {
 	int		sc;
 	const char	*name;
 } pmodes[] = {
-	{ LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 1, "SMP, Just Works, SC" },
-	{ LE_PAIRING_IO_NO_INPUT_NO_OUTPUT, 0, "SMP, Just Works, legacy" },
-	{ LE_PAIRING_IO_KEYBOARD_ONLY, 1, "SMP, passkey, SC" },
-	{ LE_PAIRING_IO_KEYBOARD_ONLY, 0, "SMP, passkey, legacy" },
+	{ LE_SM_IO_NO_INPUT_NO_OUTPUT, 1, "SMP, Just Works, SC" },
+	{ LE_SM_IO_NO_INPUT_NO_OUTPUT, 0, "SMP, Just Works, legacy" },
+	{ LE_SM_IO_KEYBOARD_ONLY, 1, "SMP, passkey, SC" },
+	{ LE_SM_IO_KEYBOARD_ONLY, 0, "SMP, passkey, legacy" },
 };
 
 /* The device's SMP PDUs, through dmg_send(); error: Pairing Failed. */
 static void
 smp_dsend(const uint8_t *b, size_t n)
 {
-	uint8_t err[2] = { LE_PAIRING_PAIRING_FAILED, dmg.mask };
+	uint8_t err[2] = { LE_SM_PAIRING_FAILED, dmg.mask };
 
 	dmg_send(to_le, b, n, err, sizeof(err));
 }
@@ -3992,13 +3992,13 @@ dpump(struct le *l)
 		while ((r = recv(peer, b, sizeof(b), MSG_DONTWAIT)) > 0) {
 			moved = true;
 			switch (b[0]) {
-			case LE_PAIRING_PAIRING_REQUEST:
-			case LE_PAIRING_PAIRING_CONFIRM:
-			case LE_PAIRING_PAIRING_RANDOM:
-			case LE_PAIRING_PAIRING_FAILED:
-			case LE_PAIRING_PAIRING_PUBLIC_KEY:
-			case LE_PAIRING_PAIRING_DHKEY_CHECK:
-				if (r <= LE_PAIRING_MAX_PDU)
+			case LE_SM_PAIRING_REQUEST:
+			case LE_SM_PAIRING_CONFIRM:
+			case LE_SM_PAIRING_RANDOM:
+			case LE_SM_PAIRING_FAILED:
+			case LE_SM_PAIRING_PUBLIC_KEY:
+			case LE_SM_PAIRING_DHKEY_CHECK:
+				if (r <= LE_SM_MAX_PDU)
 					smp_peer_input(b, (size_t)r);
 				break;
 			}
@@ -4088,8 +4088,8 @@ ATF_TC_BODY(damaged_smp, tc)
 			}
 			for (j = 0; j < 8; j++)
 				smp_case(mode, k, D_RANDOM, j, 0);
-			smp_case(mode, k, D_BIG, LE_PAIRING_MAX_PDU, 0);
-			smp_case(mode, k, D_BIG, LE_PAIRING_MAX_PDU + 1, 0);
+			smp_case(mode, k, D_BIG, LE_SM_MAX_PDU, 0);
+			smp_case(mode, k, D_BIG, LE_SM_MAX_PDU + 1, 0);
 			smp_case(mode, k, D_BIG, 300, 0);
 			for (j = 0; j < nitems(reasons); j++)
 				smp_case(mode, k, D_ERROR, 0, reasons[j]);

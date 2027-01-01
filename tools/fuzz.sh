@@ -114,12 +114,12 @@ sources() {
 	fuzz_gatt|fuzz_hogp_cache) echo "$SRC/hogp.c $SRC/gatt.c" \
 	    "$SRC/att.c $SRC/clock.c" ;;
 	fuzz_smp) echo "-I$SRC/tests -DOPENSSL_API_COMPAT=0x30000000L" \
-	    "$SRC/le_pairing.c $SRC/le_crypto.c $SRC/clock.c" \
+	    "$SRC/le_sm.c $SRC/le_crypto.c $SRC/clock.c" \
 	    "$SRC/tests/smp_peer.c -lcrypto -lprivateatf-c" ;;
 	fuzz_le_scan|fuzz_le_hci) echo "-I$REPO/freebsd/sys -DLE_TESTING -DHCI_TESTING" \
 	    "-DOPENSSL_API_COMPAT=0x30000000L $FUZZ/fuzz_adapter.c" \
 	    "$SRC/le.c $SRC/le_conn.c $SRC/le_pair.c $SRC/le_hid.c" \
-	    "$SRC/le_gatt.c $SRC/hci.c $SRC/priv.c $SRC/le_pairing.c" \
+	    "$SRC/le_gatt.c $SRC/hci.c $SRC/priv.c $SRC/le_sm.c" \
 	    "$SRC/le_crypto.c $SRC/hogp.c $SRC/gatt.c $SRC/att.c" \
 	    "$SRC/ad.c $SRC/clock.c $SRC/evq.c" \
 	    "-lbluetooth -lnv -lcrypto -lcasper" ;;

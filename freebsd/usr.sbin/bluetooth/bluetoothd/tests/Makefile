@@ -90,10 +90,10 @@ LIBADD.stack_test+=	util
 
 # Below, only the tests that need OpenSSL.
 .if ${MK_OPENSSL} != "no"
-# The engine pairs through le_pairing.c, so it needs OpenSSL too.
+# The engine pairs through le_sm.c, so it needs OpenSSL too.
 ATF_TESTS_C+=	le_test
 SRCS.le_test=	le_test.c smp_peer.c simdev.c simmouse.c le.c le_conn.c \
-		le_pair.c le_hid.c le_gatt.c hci.c log.c priv.c le_pairing.c \
+		le_pair.c le_hid.c le_gatt.c hci.c log.c priv.c le_sm.c \
 		le_crypto.c hogp.c gatt.c att.c ad.c clock.c evq.c
 # The engine's files, as one (le_impl.h); flags per file, as below.
 .for f in le le_conn le_pair le_hid le_gatt
@@ -104,13 +104,13 @@ CFLAGS.le_test.c+=	-DLE_TESTING -DHCI_TESTING -DCLOCK_TESTING \
 LIBADD.le_test+=	bluetooth nv crypto casper
 ATF_TESTS_C+=	le_crypto_test
 SRCS.le_crypto_test=	le_crypto_test.c le_crypto.c
-ATF_TESTS_C+=	le_pairing_test
-SRCS.le_pairing_test=	le_pairing_test.c smp_peer.c le_pairing.c le_crypto.c \
+ATF_TESTS_C+=	le_sm_test
+SRCS.le_sm_test=	le_sm_test.c smp_peer.c le_sm.c le_crypto.c \
 			clock.c
-LIBADD.le_pairing_test+=	crypto
+LIBADD.le_sm_test+=		crypto
 CFLAGS.le_crypto.c+=	-DOPENSSL_API_COMPAT=0x30000000L
 CFLAGS.le_crypto_test.c+=	-DOPENSSL_API_COMPAT=0x30000000L
-CFLAGS.le_pairing_test.c+=	-DOPENSSL_API_COMPAT=0x30000000L
+CFLAGS.le_sm_test.c+=		-DOPENSSL_API_COMPAT=0x30000000L
 LIBADD.le_crypto_test+=	crypto
 # The sandbox (task E2b), with the store and pairing's cryptography.
 ATF_TESTS_C+=	sandbox_test

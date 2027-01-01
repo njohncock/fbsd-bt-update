@@ -29,7 +29,7 @@
 /*
  * The LE engine (docs/engine.md): one adapter, its scan, connections to
  * devices, encryption with saved keys (task C3), pairing through
- * le_pairing.c (C4), and HID over GATT through hogp.c (C5).
+ * le_sm.c (C4), and HID over GATT through hogp.c (C5).
  *
  * le.c keeps its own kqueue for its sockets and timers: the daemon
  * watches le_fd() for reading and calls le_run() when it is readable.

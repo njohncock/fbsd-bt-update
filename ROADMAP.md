@@ -345,7 +345,7 @@ The likely files, from the top layer down, in the places FreeBSD uses for simila
 3. PROTOCOL ENGINES (inside the daemon)
      engine.h                       what both engines provide
      le.c                           LE scanning and connections
-     le_pairing.c  le_crypto.c      LE pairing (SMP)
+     le_sm.c  le_crypto.c      LE pairing (SMP)
      att.c  gatt.c                  reading and writing LE devices
      hogp.c                         LE mice and keyboards
      classic.c                      later: Classic scan and connect

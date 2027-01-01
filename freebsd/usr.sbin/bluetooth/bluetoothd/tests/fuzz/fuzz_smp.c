@@ -27,7 +27,7 @@
 
 
 /*
- * A libFuzzer target for LE pairing, le_pairing.c (task H2d, D535).
+ * A libFuzzer target for LE pairing, le_sm.c (task H2d, D535).
  * Invented bytes alone would rarely get past the first Pairing Confirm,
  * so the engine pairs against the tests' simulated Peripheral,
  * ../smp_peer.c, which really does each method, and the input alters
@@ -60,13 +60,13 @@
  * octet 4, or 1.
  *
  * abort() (a finding) if: a PDU sent is empty or over
- * LE_PAIRING_MAX_PDU; once the engine has reported, it sends anything
+ * LE_SM_MAX_PDU; once the engine has reported, it sends anything
  * but a 2-octet Pairing Failed (which answers a new Pairing Request);
  * paired() comes twice, or before encryption succeeded, or with a key
  * size other than 16; failed() comes after paired(); a run with nothing
  * altered, a key size of 16, encryption succeeding, the user agreeing
  * and no debug key pair ends without pairing (the engine refuses that
- * key, Section 2.3.5.6.1, le_pairing_test:sc_debug_key_refused), unless
+ * key, Section 2.3.5.6.1, le_sm_test:sc_debug_key_refused), unless
  * the Peripheral asks for an LTK or IRK, which the engine never offers
  * and so refuses (Section 3.6.1); or the input leaves anything
  * allocated (as fuzz_gatt, K530).  OpenSSL's per-thread error queue,
@@ -86,7 +86,7 @@
 #include <openssl/err.h>
 
 #include "clock.h"
-#include "le_pairing.h"
+#include "le_sm.h"
 #include "smp_peer.h"
 
 int	LLVMFuzzerInitialize(int *, char ***);
@@ -123,7 +123,7 @@ count_free(const volatile void *p __unused)
 #define	QLEN	64
 
 struct pdu {
-	uint8_t		b[LE_PAIRING_MAX_PDU];
+	uint8_t		b[LE_SM_MAX_PDU];
 	size_t		len;
 };
 
@@ -137,7 +137,7 @@ static struct {
 	size_t			 left;
 	struct smp_peer_cfg	 cfg;
 	struct queue		 to_periph, to_central;
-	struct le_pairing_conn	*conn;
+	struct le_sm_conn	*conn;
 	bool			 refuse, inline_agree, want_agree;
 	bool			 altered, timed_out;
 	bool			 encrypt_req, encrypted;
@@ -173,7 +173,7 @@ static void
 push(struct queue *q, const uint8_t *b, size_t len)
 {
 
-	if (len == 0 || len > LE_PAIRING_MAX_PDU || q->tail - q->head >= QLEN)
+	if (len == 0 || len > LE_SM_MAX_PDU || q->tail - q->head >= QLEN)
 		return;
 	memcpy(q->q[q->tail % QLEN].b, b, len);
 	q->q[q->tail % QLEN].len = len;
@@ -194,12 +194,12 @@ pop(struct queue *q, struct pdu *p)
 static void
 push_given(void)
 {
-	uint8_t b[LE_PAIRING_MAX_PDU], l;
+	uint8_t b[LE_SM_MAX_PDU], l;
 	size_t n;
 
 	if (!take(&l))
 		return;
-	l = (uint8_t)(1 + l % LE_PAIRING_MAX_PDU);
+	l = (uint8_t)(1 + l % LE_SM_MAX_PDU);
 	for (n = 0; n < l && take(&b[n]); n++)
 		;
 	push(&T.to_central, b, n);
@@ -209,7 +209,7 @@ push_given(void)
 static void
 to_central(const uint8_t *b, size_t len)
 {
-	uint8_t p[LE_PAIRING_MAX_PDU], a, i, x;
+	uint8_t p[LE_SM_MAX_PDU], a, i, x;
 
 	if (len == 0 || len > sizeof(p))
 		abort();		/* smp_peer.c sends neither */
@@ -257,10 +257,10 @@ static int
 f_send(void *arg __unused, const uint8_t *pdu, size_t len)
 {
 
-	if (len == 0 || len > LE_PAIRING_MAX_PDU)
+	if (len == 0 || len > LE_SM_MAX_PDU)
 		abort();
 	if ((T.paired > 0 || T.failed > 0) &&
-	    (len != 2 || pdu[0] != LE_PAIRING_PAIRING_FAILED))
+	    (len != 2 || pdu[0] != LE_SM_PAIRING_FAILED))
 		abort();
 	push(&T.to_periph, pdu, len);
 	return (0);
@@ -290,10 +290,10 @@ f_needs_agreement(void *arg __unused)
 {
 
 	if (T.refuse)
-		(void)le_pairing_reject(T.conn,
-		    LE_PAIRING_ERR_UNSPECIFIED_REASON);
+		(void)le_sm_reject(T.conn,
+		    LE_SM_ERR_UNSPECIFIED_REASON);
 	else if (T.inline_agree)
-		(void)le_pairing_agree(T.conn);
+		(void)le_sm_agree(T.conn);
 	else
 		T.want_agree = true;
 }
@@ -304,7 +304,7 @@ f_security_request(void *arg __unused, uint8_t auth __unused)
 }
 
 static void
-f_paired(void *arg __unused, const struct le_pairing_keys *keys)
+f_paired(void *arg __unused, const struct le_sm_keys *keys)
 {
 
 	if (T.paired > 0 || !T.encrypted || keys->key_size != 16)
@@ -321,7 +321,7 @@ f_failed(void *arg __unused, int how __unused, uint8_t reason __unused)
 	T.failed++;
 }
 
-static const struct le_pairing_ops ops = {
+static const struct le_sm_ops ops = {
 	.send = f_send,
 	.encrypt = f_encrypt,
 	.passkey = f_passkey,
@@ -346,20 +346,20 @@ run(void)
 			moved = true;
 		}
 		while (pop(&T.to_central, &p)) {
-			le_pairing_input(T.conn, p.b, p.len);
+			le_sm_input(T.conn, p.b, p.len);
 			moved = true;
 		}
 		if (T.timed_out) {
 			T.timed_out = false;
-			if (le_pairing_deadline(T.conn) != 0) {
-				now = le_pairing_deadline(T.conn);
-				le_pairing_timeout(T.conn);
+			if (le_sm_deadline(T.conn) != 0) {
+				now = le_sm_deadline(T.conn);
+				le_sm_timeout(T.conn);
 			}
 			moved = true;
 		}
 		if (T.want_agree) {
 			T.want_agree = false;
-			(void)le_pairing_agree(T.conn);
+			(void)le_sm_agree(T.conn);
 			moved = true;
 		}
 		if (T.encrypt_req) {
@@ -371,7 +371,7 @@ run(void)
 				status = 1;
 			if (status == 0)
 				T.encrypted = true;
-			le_pairing_encrypted(T.conn, status);
+			le_sm_encrypted(T.conn, status);
 			if (status == 0)
 				smp_peer_distribute();
 		}
@@ -384,7 +384,7 @@ pair(void)
 {
 	uint8_t v;
 
-	T.cfg.io = take(&v) ? v % 5 : LE_PAIRING_IO_DISPLAY_ONLY;
+	T.cfg.io = take(&v) ? v % 5 : LE_SM_IO_DISPLAY_ONLY;
 	v = 0;
 	(void)take(&v);
 	T.cfg.sc = (v & 1) != 0;
@@ -394,22 +394,22 @@ pair(void)
 	T.cfg.max_key = (uint8_t)(16 - (take(&v) ? v % 10 : 0));
 	v = 0;
 	(void)take(&v);
-	T.cfg.rdist = (uint8_t)((v ^ (LE_PAIRING_DIST_ENC_KEY |
-	    LE_PAIRING_DIST_ID_KEY)) & 0x0f);
+	T.cfg.rdist = (uint8_t)((v ^ (LE_SM_DIST_ENC_KEY |
+	    LE_SM_DIST_ID_KEY)) & 0x0f);
 	T.cfg.idist = (uint8_t)(v >> 4);
 	T.cfg.enc_status = take(&v) ? v : 0;
 
 	smp_peer_reset(&T.cfg, 0, IA, 1, RA, to_central);
-	if ((T.conn = le_pairing_conn_new(&ops, NULL, 0, IA, 1, RA)) == NULL)
+	if ((T.conn = le_sm_conn_new(&ops, NULL, 0, IA, 1, RA)) == NULL)
 		abort();
-	if (le_pairing_start(T.conn) == 0)
+	if (le_sm_start(T.conn) == 0)
 		run();
 	if (!T.altered && T.cfg.max_key == 16 && T.cfg.enc_status == 0 &&
 	    !T.refuse && !(T.cfg.sc && T.cfg.debug_pk) &&
-	    (T.cfg.idist & (LE_PAIRING_DIST_ENC_KEY |
-	    LE_PAIRING_DIST_ID_KEY)) == 0 && T.paired != 1)
+	    (T.cfg.idist & (LE_SM_DIST_ENC_KEY |
+	    LE_SM_DIST_ID_KEY)) == 0 && T.paired != 1)
 		abort();
-	le_pairing_conn_free(T.conn);
+	le_sm_conn_free(T.conn);
 	smp_peer_free();
 }
 

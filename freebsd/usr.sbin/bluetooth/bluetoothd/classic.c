@@ -147,7 +147,7 @@ int (*classic_accept)(int, int *, uint8_t *) = classic_sys_accept;
 /*
  * The smallest encryption key size a link may keep, in octets: GAP (Core
  * v7.0 Vol 3 Part C 5.2.2.8) asks at least 7 and advises 16; 16 as the
- * LE engine asks in pairing (LE_PAIRING_MIN_KEY_SIZE).  Not a setting:
+ * LE engine asks in pairing (LE_SM_MIN_KEY_SIZE).  Not a setting:
  * Vol 2 Part H 3 (K501, D501).
  */
 #define	KEY_SIZE_MIN		16

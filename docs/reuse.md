@@ -50,7 +50,7 @@ except where noted.
 | From (`hcsecd/`) | To | Decision |
 | --- | --- | --- |
 | `btsm_crypto.c`, 583 lines | `le_crypto.c` | Keep |
-| `btsm.c`, 832 lines | `le_pairing.c` | Change |
+| `btsm.c`, 832 lines | `le_sm.c` | Change |
 | `le.c`, 1030 lines | `le.c`, `hci.c`, `device.c`, `client.c` | Rewrite |
 | `le_accept.c`, 323 lines | `le.c` | Change |
 | `le_keys.c`, 463 lines | `device_store.c` | Rewrite; its waiting time after failures is kept |
@@ -141,7 +141,7 @@ Classic. `fbsd-ble` shortens the LE protocol work, not the new structure.
 ## 7. Order for the first mouse
 
 1. Section 1, one commit at a time.
-2. `le_crypto.c`, then `le_pairing.c`, with their tests.
+2. `le_crypto.c`, then `le_sm.c`, with their tests.
 3. `att.c` and `gatt.c`, then `hogp.c`, with the simulated device.
 4. The new parts that join them.
 

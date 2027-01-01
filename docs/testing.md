@@ -6,7 +6,7 @@ until the link is encrypted). The first runs: the rehearsal (section 5, K64), st
 `bthid` (tasks A2 to A8a), stage 3 boots with the unchanged modules
 (section 6, task A1, K93) and with `fbsd-ble`'s kernel changes (task A9,
 K122), and the kernel with extra checks (section 7,
-task A8b, K90). Stage 1 runs for `le_crypto`, `le_pairing`, `att`,
+task A8b, K90). Stage 1 runs for `le_crypto`, `le_sm`, `att`,
 `gatt`, `hogp` and `device_store` (tasks B1 to B5, K96, K103, K108, K128,
 K132).
 Marks such as **K52** refer to
@@ -188,7 +188,7 @@ such a map first.
 | `fuzz_hid_map` | a 2-octet map length, a Report Map, then input reports, each a 2-octet length and its bytes | `hid_abilities()`, `hid_release_check()`, `hid_release_report()`, with `libusbhid`'s parser built in |
 | `fuzz_gatt` | one octet of mode (bit 0: a PDU starting 0xFF gets the opcode of the response to the request outstanding), then PDUs, each a 2-octet length and its bytes, as an LE device's | `att.c`, `gatt.c` (client and GAP server), `hogp.c`'s setup |
 | `fuzz_hogp_cache` | one octet of mode (bit 0: make the FNV-1 right first), then a HOGP `.cache` file | `hogp_start_cached()` |
-| `fuzz_smp` | five setting octets for the simulated Peripheral, then an action octet for each PDU it sends: pass, drop, cut, change an octet, replace, add, or let the timer run out | `le_pairing.c`, against `tests/smp_peer.c` |
+| `fuzz_smp` | five setting octets for the simulated Peripheral, then an action octet for each PDU it sends: pass, drop, cut, change an octet, replace, add, or let the timer run out | `le_sm.c`, against `tests/smp_peer.c` |
 | `fuzz_le_scan` | one octet of mode (bit 0: reports described and laid out by the target, else raw; bit 1: the extended commands), then records: an LE Advertising Report, an LE Extended Advertising Report, the scan off or on, or the clock moved on | `le.c` and `hci.c`'s report parsing, then `ad.c`, in the whole LE engine against `fuzz_adapter.c`'s fake adapter |
 | `fuzz_classic_scan` | one octet of mode (bit 0: described, else raw), then records: Inquiry Result with RSSI, Extended Inquiry Result, Remote Name Request Complete, Inquiry Complete, the scan off or on, or the clock moved on | `classic.c`'s inquiry and names, then `ad.c`, in the whole Classic engine against the same fake adapter |
 | `fuzz_le_hci` | records: a call on the engine (connect, pair, answer, cancel, disconnect, the reconnect list, the scan), an event laid out with a handle and a device's address, a raw event, how the next commands are answered, the clock, or channels failing | `hci.c`'s events and answers, `le.c` and `le_conn.c`'s links and encryption, against `fuzz_adapter.c` |

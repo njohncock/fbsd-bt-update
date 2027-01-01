@@ -26,7 +26,7 @@
  */
 
 /*
- * The LE engine's pairing, through le_pairing.c, and the pair and answer
+ * The LE engine's pairing, through le_sm.c, and the pair and answer
  * calls (le.h).
  * Section numbers are those of Bluetooth Core v7.0, Vol 4, Part E, unless
  * another part is named.
@@ -69,7 +69,7 @@ le_pair_done(struct le *l, struct conn *c, int error, uint8_t reason,
 	c->waiting = c->refused = false;
 }
 
-/* --- What le_pairing.c asks of the engine --- */
+/* --- What le_sm.c asks of the engine --- */
 
 static int
 p_send(void *arg, const uint8_t *pdu, size_t len)
@@ -108,7 +108,7 @@ p_encrypt(void *arg, const uint8_t ltk[LE_CRYPTO_KEY_SIZE], uint16_t ediv,
 static int
 seconds_left(const struct conn *c)
 {
-	time_t d = le_pairing_deadline(c->pc), now = clock_s();
+	time_t d = le_sm_deadline(c->pc), now = clock_s();
 
 	return (d == 0 || d <= now ? 0 : (int)(d - now));
 }
@@ -122,8 +122,8 @@ p_passkey(void *arg, uint32_t passkey)
 	if (c->pair_req == 0)
 		return;
 	if (!c->can_show) {
-		/* After le_pairing.c has returned: see pair_after(). */
-		c->abort_reason = LE_PAIRING_ERR_PASSKEY_ENTRY_FAILED;
+		/* After le_sm.c has returned: see pair_after(). */
+		c->abort_reason = LE_SM_ERR_PASSKEY_ENTRY_FAILED;
 		c->abort_error = ENOTSUP;
 		return;
 	}
@@ -168,11 +168,11 @@ p_security_request(void *arg, uint8_t auth_req)
 		return;
 	log_msg(LOG_INFO, "le: device %u asked to pair (AuthReq %#x); " \
 	    "refused, nobody asked for it", c->d.dev, auth_req);
-	(void)le_pairing_reject(c->pc, LE_PAIRING_ERR_PAIRING_NOT_SUPPORTED);
+	(void)le_sm_reject(c->pc, LE_SM_ERR_PAIRING_NOT_SUPPORTED);
 }
 
 static void
-p_paired(void *arg, const struct le_pairing_keys *k)
+p_paired(void *arg, const struct le_sm_keys *k)
 {
 	struct conn *c = arg;
 	struct engine_event e;
@@ -213,30 +213,30 @@ p_failed(void *arg, int how, uint8_t reason)
 	if (c->state == C_PAIRING)
 		c->state = C_LINKED;
 	switch (how) {
-	case LE_PAIRING_FAIL_LOCAL:
+	case LE_SM_FAIL_LOCAL:
 		error = c->refused ? EPERM : EAUTH;
 		break;
-	case LE_PAIRING_FAIL_REMOTE:
+	case LE_SM_FAIL_REMOTE:
 		error = EAUTH;
 		break;
-	case LE_PAIRING_FAIL_TIMEOUT:
+	case LE_SM_FAIL_TIMEOUT:
 		error = ETIMEDOUT;
 		break;
 	default:
 		error = EIO;
 		break;
 	}
-	if (reason == LE_PAIRING_ERR_ENCRYPTION_KEY_SIZE &&
-	    how == LE_PAIRING_FAIL_LOCAL)	/* H1, D501 */
+	if (reason == LE_SM_ERR_ENCRYPTION_KEY_SIZE &&
+	    how == LE_SM_FAIL_LOCAL)		/* H1, D501 */
 		log_msg(LOG_WARNING, "le: device %u offered a key of %u "
 		    "octets, fewer than %d: pairing refused", c->d.dev,
-		    le_pairing_key_size(c->pc), LE_PAIRING_MIN_KEY_SIZE);
+		    le_sm_key_size(c->pc), LE_SM_MIN_KEY_SIZE);
 	log_msg(LOG_INFO, "le: pairing with device %u failed: %s, reason %#x",
 	    c->d.dev, strerror(error), reason);
-	le_pair_done(c->l, c, error, reason, how == LE_PAIRING_FAIL_REMOTE);
+	le_pair_done(c->l, c, error, reason, how == LE_SM_FAIL_REMOTE);
 }
 
-static const struct le_pairing_ops pairing_ops = {
+static const struct le_sm_ops pairing_ops = {
 	.send = p_send,
 	.encrypt = p_encrypt,
 	.passkey = p_passkey,
@@ -247,10 +247,10 @@ static const struct le_pairing_ops pairing_ops = {
 };
 
 /* Our address is the adapter's public one, as scanning says (7.8.10). */
-static struct le_pairing_conn *
+static struct le_sm_conn *
 pc_new(struct le *l, struct conn *c)
 {
-	return (le_pairing_conn_new(&pairing_ops, c, 0, l->addr,
+	return (le_sm_conn_new(&pairing_ops, c, 0, l->addr,
 	    c->d.addr_type, c->d.addr));
 }
 
@@ -258,20 +258,20 @@ pc_new(struct le *l, struct conn *c)
 
 /*
  * Ends a running pairing at once: Pairing Failed (Vol 3 Part H, 3.5.5),
- * then a fresh pairing state, since le_pairing_reject() can stop one only
+ * then a fresh pairing state, since le_sm_reject() can stop one only
  * while it waits for agreement.  The request has ended already.
  */
 void
 pair_abort(struct le *l, struct conn *c, uint8_t reason)
 {
-	uint8_t pdu[2] = { LE_PAIRING_PAIRING_FAILED, reason };
+	uint8_t pdu[2] = { LE_SM_PAIRING_FAILED, reason };
 
 	if (c->pc == NULL)
 		return;
-	if (le_pairing_reject(c->pc, reason) != 0 &&
-	    le_pairing_busy(c->pc)) {
+	if (le_sm_reject(c->pc, reason) != 0 &&
+	    le_sm_busy(c->pc)) {
 		(void)p_send(c, pdu, sizeof(pdu));
-		le_pairing_conn_free(c->pc);
+		le_sm_conn_free(c->pc);
 		c->pc = pc_new(l, c);
 	}
 	c->pair_enc = c->waiting = false;
@@ -279,7 +279,7 @@ pair_abort(struct le *l, struct conn *c, uint8_t reason)
 		c->state = C_LINKED;
 }
 
-/* What a callback left to do once le_pairing.c had returned. */
+/* What a callback left to do once le_sm.c had returned. */
 static void
 pair_after(struct le *l, struct conn *c)
 {
@@ -297,7 +297,7 @@ pair_after(struct le *l, struct conn *c)
 static void
 pair_start(struct le *l, struct conn *c)
 {
-	if (c->pc == NULL || le_pairing_start(c->pc) != 0) {
+	if (c->pc == NULL || le_sm_start(c->pc) != 0) {
 		le_pair_done(l, c, c->pc == NULL ? ENOMEM : EIO, 0, false);
 		return;
 	}
@@ -321,7 +321,7 @@ void
 pair_encrypted(struct le *l, struct conn *c, uint8_t status)
 {
 	c->pair_enc = false;
-	le_pairing_encrypted(c->pc, status);
+	le_sm_encrypted(c->pc, status);
 	pair_after(l, c);
 }
 
@@ -329,7 +329,7 @@ pair_encrypted(struct le *l, struct conn *c, uint8_t status)
 void
 smp_input(struct le *l, struct conn *c)
 {
-	uint8_t b[LE_PAIRING_MAX_PDU + 1];
+	uint8_t b[LE_SM_MAX_PDU + 1];
 	struct kevent k;
 	ssize_t r;
 
@@ -345,13 +345,13 @@ smp_input(struct le *l, struct conn *c)
 		}
 		if (c->pc == NULL)
 			continue;	/* no link yet: not ours */
-		/* le_pairing.c checks each length too (rule 5). */
-		if ((size_t)r > LE_PAIRING_MAX_PDU) {
+		/* le_sm.c checks each length too (rule 5). */
+		if ((size_t)r > LE_SM_MAX_PDU) {
 			log_msg(LOG_NOTICE, "le: SMP PDU of %zd octets from " \
 			    "device %u dropped", r, c->d.dev);
 			continue;
 		}
-		le_pairing_input(c->pc, b, (size_t)r);
+		le_sm_input(c->pc, b, (size_t)r);
 		pair_after(l, c);
 		if (!c->used)
 			break;
@@ -414,12 +414,12 @@ le_answer(struct le *l, uint32_t req, bool yes)
 			continue;
 		c->waiting = false;
 		if (yes)
-			(void)le_pairing_agree(c->pc);
+			(void)le_sm_agree(c->pc);
 		else {
 			/* MITM cannot be had: Table 3.7, 0x03. */
 			c->refused = true;
-			(void)le_pairing_reject(c->pc,
-			    LE_PAIRING_ERR_AUTH_REQUIREMENTS);
+			(void)le_sm_reject(c->pc,
+			    LE_SM_ERR_AUTH_REQUIREMENTS);
 		}
 		pair_after(l, c);
 		le_rearm(l);

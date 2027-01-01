@@ -31,7 +31,7 @@
  * LE Central must have: a read-only GAP Service with Device Name and
  * Appearance (Core v7.0, Vol 3, Part C, Section 12).
  *
- * Like le_pairing.c, it does no I/O: ATT PDUs come in through
+ * Like le_sm.c, it does no I/O: ATT PDUs come in through
  * gatt_input(), go out through the send callback, and results come back
  * through callbacks.  The ATT bearer underneath (att.h) keeps one request
  * outstanding at a time (Vol 3, Part F, Section 3.3.2); further
