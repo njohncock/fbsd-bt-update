@@ -9235,3 +9235,4 @@ for, and are proposals until the owner or a test changes them.
 | D584 | Task G10 agreed by the owner as drafted in D583 (2027-01-01) | Phase 3 | D583 |
 | D587 | Task G11 drafted (2027-01-01), as G10 asks of a fault it finds: `bluetoothd` sets the adapter up again after a reset it did not send (K586) | Phase 3 | K586 |
 | D588 | Task G10 done, by the owner (2027-01-01): every row of roadmap 3.9 tried on the laptop or marked why not (K586, K585); one fault in this project's code, no handling of an adapter reset, written up as G11; base's `rc.d/bluetooth start` on a running adapter and the DualSense's malformed echo replies recorded as not this project's; ROADMAP.md 3.9 updated | Phase 3 | D583, K585, K586, D587 |
+| D589 | Task G11 agreed by the owner as drafted in D587 (2027-01-01) | Phase 3 | D587 |
