@@ -8767,6 +8767,42 @@ includes `btctl.c`, for both words, with and without an alias, and an
 unknown word; `mandoc -Tlint` on btctl.1 gives only the three style
 notes it gave before. Not installed; not seen with a real device.
 
+#### K573. G9a on the laptop: what a Classic device that refuses its key looks like (2027-01-01, Tested on the laptop)
+No root step; `btctl` as the owner, `bluetoothd` as installed
+(8b21c331a899bb82), read in its log. The DualSense, paired with the
+laptop, was paired by the owner with a phone. **It still had our key:**
+`btctl connect` at once after was accepted with the old key
+(link key given, encrypted, key size 16, input device up), and at
+19:54:44 it connected to us by itself, also with the old key; so pairing
+it with a phone did not make it forget the laptop. With the phone
+connected, and then with the phone's Bluetooth off after PS was pressed,
+`btctl connect` gave `unreachable`, with no link and nothing asked:
+PS seemed to make it look only for the phone, and no connection attempt
+reached the laptop. **Question 1, us connecting to a device that
+refuses our key:** the owner then put the DualSense in pairing mode
+(Create and PS) and `btctl connect` was run. The log, in order: "a
+paired device asked for its link key: given"; "a paired device asked to
+pair outside a pairing: declined" (an IO Capability Request, answered
+by `on_io_req()` with a negative reply, reason Pairing Not Allowed,
+0x18); "a link to a paired device not authenticated (status 0x5):
+disconnected". So the refusal came as Authentication Complete with
+Authentication Failure (0x05), after the Controller had turned to
+pairing; not 0x06. `btctl connect` answered `unreachable`, though
+docs/client.md section 5 says `rejected` for a refused key: the
+Classic connection ends with ENOTCONN, not EAUTH. No warning reached
+clients, as K569 found. **Question 2, the device connecting to us:** not
+seen: a device that has forgotten the laptop does not know it, and the
+DualSense reconnects only to the last computer it used, so this case
+looks rare; a device that keeps our address but not our key was not
+found. **Question 3:** `btctl forget` and `btctl pair "DualSense
+Wireless Controller" -y` paired it again at once; connected, key size
+16, input device up, under a new ID. **For G9b:** on a link being
+secured for a paired device, Authentication Complete with 0x05 (and
+0x06, which the specification gives for a missing key, K571) raises
+`key-refused`; a `connect` that ends so answers `rejected`, as
+client.md says. Whether the reset button (not pressed) changes anything
+was not tried.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
