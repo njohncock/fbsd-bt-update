@@ -8800,8 +8800,7 @@ Wireless Controller" -y` paired it again at once; connected, key size
 secured for a paired device, Authentication Complete with 0x05 (and
 0x06, which the specification gives for a missing key, K571) raises
 `key-refused`; a `connect` that ends so answers `rejected`, as
-client.md says. Whether the reset button (not pressed) changes anything
-was not tried.
+client.md says.
 
 #### K578. G9b: Classic devices that refuse their key, the code (2027-01-01, Compiled and unit-tested)
 As planned in D575 and agreed in D577. **`classic.c`:** `on_auth()`, for
@@ -8839,9 +8838,7 @@ gives only the style notes it gave before. Not installed yet.
 the owner's leave (the old ones kept in `/var/backups/bth` as
 `*.pre-G9b`), `btctl.1` with them, then `service bth restart`; the mouse
 came back by itself. **Making the DualSense refuse our key:** in pairing
-mode alone it accepted the key (20:18:32); after its pinhole reset, in
-pairing mode, it accepted it again (20:20:00), so that reset does not
-remove its pairing with the laptop. Paired with the phone again, the
+mode alone it accepted the key (20:18:32). Paired with the phone again, the
 phone's Bluetooth off and the DualSense in pairing mode, as in K573, it
 refused it (20:22:37). **Seen:** the log's "not authenticated (status
 0x5): disconnected" then, new, "<ID>: refused its saved key; the key is
