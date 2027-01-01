@@ -2470,3 +2470,16 @@ failed due to incorrect results in the pairing or authentication
 procedure. This could be due to an incorrect PIN or Link Key"; 2.6 PIN
 or Key Missing (0x06) "is used when pairing failed because of a missing
 PIN, or authentication failed because of a missing Key".
+
+#### K576. What GAP says when authentication with a stored link key fails, for G9b (2027-01-01, Read)
+`refs/Core_v7.0.pdf`, Vol 3 Part C, 5.2.2.3 "Secure Simple Pairing after
+authentication failure", page 1269: a stored link key's authentication
+"may fail if the remote device has deleted the link key", and Table 5.2
+"defines what shall be done": for Combination, Unauthenticated and
+Authenticated keys with the devices bonded, "Notify user of security
+failure"; not bonded, automatically pair again or notify the user and
+ask (Option 2 recommended for Combination and Authenticated, Option 1
+for Unauthenticated). "Non-bonded authenticated or unauthenticated link
+keys may be considered disposable by either device and may be deleted at
+any time." 5.2.2.1.1 (page 1268) disconnects with "error code 0x05 -
+Authentication Failure" when security fails in channel establishment.
