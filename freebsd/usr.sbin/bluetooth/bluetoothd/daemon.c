@@ -586,8 +586,11 @@ handle(struct daemon *d, const struct engine_event *ev)
 		v->linked_ms = NOW_MS();
 		v->secured_ms = 0;
 		services_free(v);
-		if (v->rec.transport == DEVICE_STORE_CLASSIC)
+		if (v->rec.transport == DEVICE_STORE_CLASSIC) {
+			/* Its links are secured first: the key worked (G9b) */
+			v->key_refused = false;
 			daemon_classic_hid_up(d, v);
+		}
 		if (v->known)
 			tell_device(d, v, false, DAEMON_W_NONE);
 		break;

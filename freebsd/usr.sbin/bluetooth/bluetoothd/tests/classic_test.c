@@ -1683,6 +1683,13 @@ ATF_TC_BODY(secure_failed, tc)
 		status_ev(c, OP_DISCONNECT, 0);
 	}
 	no_command();
+	{
+		const struct engine_event *e;
+
+		/* The saved key refused (G9b): told, for its device */
+		if ((e = ev(ENGINE_KEY_REFUSED)) != NULL)
+			ATF_CHECK_EQ(e->dev, 7);
+	}
 	/* Encryption refused, then failed */
 	conn_ev(c, 0, spk);
 	auth_sent(c);
@@ -3259,6 +3266,71 @@ ATF_TC_BODY(connect_damaged, tc)
 }
 
 /*
+ * The link's authentication failing (task G9b): Authentication Failure
+ * and PIN or Key Missing are the saved key refused, ENGINE_KEY_REFUSED
+ * for its device and the connect ended as refused (EACCES, "rejected");
+ * another status, here Connection Timeout, is not, and the connect ends
+ * when the link goes (ENOTCONN).
+ */
+static void
+auth_fails(struct classic *c, uint8_t status)
+{
+	uint8_t q[8];
+
+	page_answered(c);
+	conn_ev(c, 0, ds_addr);
+	ATF_REQUIRE_EQ(cmd(OP_AUTH, q), 2);
+	status_ev(c, OP_AUTH, 0);
+	addr_ev(c, EV_KEY_REQ, ds_addr);
+	ATF_CHECK_EQ(cmd(OP_KEY_REPLY, NULL), 22);
+	complete(c, OP_KEY_REPLY, 0);
+	auth_ev(c, status);
+	ATF_REQUIRE_EQ(cmd(OP_DISCONNECT, q), 3);
+	ATF_CHECK_EQ(q[2], 0x05);		/* Authentication Failure */
+	status_ev(c, OP_DISCONNECT, 0);
+	run2(c);
+}
+
+ATF_TC_WITHOUT_HEAD(connect_key_refused);
+ATF_TC_BODY(connect_key_refused, tc)
+{
+	static const uint8_t refused[] = { 0x05, 0x06 };
+	const struct engine_event *e;
+	struct classic *c;
+	size_t i;
+
+	for (i = 0; i < nitems(refused); i++) {
+		c = conn_start();
+		ATF_REQUIRE_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+		run2(c);
+		answer_records(c, 3);
+		auth_fails(c, refused[i]);
+		if ((e = ev(ENGINE_KEY_REFUSED)) != NULL)
+			ATF_CHECK_EQ(e->dev, 3);
+		done_ev(7, EACCES);
+		no_more_events();
+		disconn_ev(c);
+		run2(c);
+		no_more_events();		/* nothing more when it goes */
+		classic_free(c);
+		l2_close();
+	}
+
+	c = conn_start();
+	ATF_REQUIRE_EQ(classic_connect(c, 7, 3, ds_addr), 0);
+	run2(c);
+	answer_records(c, 3);
+	auth_fails(c, 0x08);			/* Connection Timeout */
+	no_more_events();			/* not a refused key */
+	disconn_ev(c);
+	run2(c);
+	done_ev(7, ENOTCONN);
+	no_more_events();
+	classic_free(c);
+	l2_close();
+}
+
+/*
  * Failures after the records: encryption refused (EACCES), the link
  * never encrypted (ETIMEDOUT after 30 s), the link gone while waiting,
  * HID Control refused, HID Interrupt failing to open.
@@ -3948,6 +4020,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, connect_sdp_timeout);
 	ATF_TP_ADD_TC(tp, connect_dropped);
 	ATF_TP_ADD_TC(tp, connect_damaged);
+	ATF_TP_ADD_TC(tp, connect_key_refused);
 	ATF_TP_ADD_TC(tp, connect_hid_fails);
 	ATF_TP_ADD_TC(tp, incoming_ok);
 	ATF_TP_ADD_TC(tp, incoming_refused);

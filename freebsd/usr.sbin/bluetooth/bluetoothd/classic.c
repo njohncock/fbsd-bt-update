@@ -1287,11 +1287,34 @@ on_encryption(void *arg, uint16_t handle, uint8_t status, bool on)
 	s->step = SEC_FREE;
 }
 
+/*
+ * A paired device refused its saved key (task G9b): ENGINE_KEY_REFUSED for
+ * it, the user to be told (GAP 5.2.2.3, Table 5.2, K576), and a connection
+ * waiting on the link refused.  The key is kept (engine.md, section 5).
+ */
+static void
+key_refused(struct classic *c, const uint8_t addr[6])
+{
+	struct engine_event e;
+	size_t i;
+
+	for (i = 0; i < c->nkeys; i++)
+		if (memcmp(c->keys[i].addr, addr, 6) == 0) {
+			memset(&e, 0, sizeof(e));
+			e.kind = ENGINE_KEY_REFUSED;
+			e.dev = c->keys[i].dev;
+			classic_queue(c, &e);
+			break;
+		}
+	cconn_link_secured(c, addr, false);
+}
+
 /* Authentication Complete (7.7.6): Status, handle. */
 static void
 on_auth(struct classic *c, const uint8_t *p, size_t len)
 {
 	struct secure *s;
+	struct clink *l;
 	uint8_t q[3];
 
 	if (len != 3)
@@ -1302,12 +1325,18 @@ on_auth(struct classic *c, const uint8_t *p, size_t len)
 			 * HIDP 5.4.3.4.3: a wrong or missing key ends the
 			 * link, and no pairing is started (on_io_req
 			 * declines one); for any paired device, whose link
-			 * is of no use unauthenticated (G7c)
+			 * is of no use unauthenticated (G7c).  Authentication
+			 * Failure or PIN or Key Missing (Vol 1 Part F, 2.5,
+			 * 2.6; K571, K573): the saved key refused.
 			 */
 			log_msg(LOG_NOTICE, "classic: a link to a paired "
 			    "device not authenticated (status %#x): "
 			    "disconnected", p[0]);
 			s->step = SEC_FREE;
+			if ((p[0] == ERR_AUTH_FAILURE ||
+			    p[0] == ERR_KEY_MISSING) &&
+			    (l = link_by_handle(c, s->handle)) != NULL)
+				key_refused(c, l->addr);
 			le16enc(q, s->handle);
 			q[2] = ERR_AUTH_FAILURE;
 			(void)hci_cmd(c->hci, OP_DISCONNECT, q, sizeof(q),

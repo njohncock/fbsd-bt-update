@@ -275,6 +275,9 @@ print_device(const nvlist_t *d)
 	if (nvlist_exists_bool(d, "reconnect") &&
 	    !nvlist_get_bool(d, "reconnect"))
 		printf("  (reconnect off)");
+	if (nvlist_exists_bool(d, "key-refused") &&
+	    nvlist_get_bool(d, "key-refused"))
+		printf("  (key refused)");
 	if (nvlist_exists_string_array(d, "abilities")) {
 		const char * const *a;
 		size_t i, n;

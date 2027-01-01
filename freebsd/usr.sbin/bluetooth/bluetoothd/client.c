@@ -499,6 +499,9 @@ device_nvl(struct clients *c, const struct daemon_device *v, bool found)
 	} else {
 		nvlist_add_bool(nvl, "connected", v->connected);
 		nvlist_add_bool(nvl, "reconnect", v->reconnect);
+		/* Only while its saved key is refused (task G9b) */
+		if (v->key_refused)
+			nvlist_add_bool(nvl, "key-refused", true);
 		/* Percent, while connected (task F6a, D167) */
 		if (v->battery >= 0 && v->battery <= 100)
 			nvlist_add_number(nvl, "battery",

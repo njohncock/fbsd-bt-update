@@ -1215,6 +1215,53 @@ ATF_TC_BODY(key_refused, tc)
 }
 
 /*
+ * A Classic device refusing its key (task G9b), then connecting with it:
+ * its links are secured before ENGINE_CONNECTED, so the refusal clears.
+ */
+ATF_TC_WITHOUT_HEAD(key_refused_classic);
+ATF_TC_BODY(key_refused_classic, tc)
+{
+	struct device_store_device a;
+	const struct daemon_event *e;
+	struct sdp_hid h;
+	uint8_t map[4] = { 0x05, 0x01, 0x09, 0x05 };
+
+	memset(&h, 0, sizeof(h));
+	h.control_psm = 0x0011;
+	h.interrupt_psm = 0x0013;
+	h.virtual_cable = h.reconnect_initiate = h.battery_power = -1;
+	h.normally_connectable = h.boot_device = -1;
+	h.descriptor = map;
+	h.descriptor_len = sizeof(map);
+	mkrec(&a, 0xd1, true, false, "DualSense");
+	a.transport = DEVICE_STORE_CLASSIC;
+	a.addr_type = DEVICE_STORE_ADDR_PUBLIC;
+	a.addr[5] = 0x00;
+	memset(&a.ltk, 0, sizeof(a.ltk));
+	a.link.have = 1;
+	memset(a.link.key, 0x5a, sizeof(a.link.key));
+	preload(&a);
+	start();
+	ev(ENGINE_KEY_REFUSED, 1);		/* the only device: 1 */
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL) {
+		ATF_CHECK_EQ(DAEMON_W_KEY_REFUSED, e->warning);
+		ATF_CHECK(e->device.key_refused);
+	}
+	fake.classic_sdp_len = sdp_hid_save(&h, fake.classic_sdp,
+	    sizeof(fake.classic_sdp));
+	ATF_REQUIRE(fake.classic_sdp_len > 0);
+	ev(ENGINE_CONNECTED, 1);
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL) {
+		ATF_CHECK_EQ(DAEMON_W_NONE, e->warning);
+		ATF_CHECK(!e->device.key_refused);
+		ATF_CHECK(e->device.connected);
+	}
+	stop();
+}
+
+/*
  * Forgetting: the file, the reconnect list and the input device go, and
  * the link is let go (K148).
  */
@@ -4820,6 +4867,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, pairing_not_saved);
 	ATF_TP_ADD_TC(tp, pairing_requests);
 	ATF_TP_ADD_TC(tp, key_refused);
+	ATF_TP_ADD_TC(tp, key_refused_classic);
 	ATF_TP_ADD_TC(tp, forgetting);
 	ATF_TP_ADD_TC(tp, hid_mouse);
 	ATF_TP_ADD_TC(tp, hid_report_lengths);

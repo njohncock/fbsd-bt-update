@@ -580,6 +580,8 @@ ATF_TC_BODY(devices, tc)
 		ATF_CHECK(nvlist_get_bool(items[0], "paired"));
 		ATF_CHECK(!nvlist_get_bool(items[0], "connected"));
 		ATF_CHECK(nvlist_get_bool(items[0], "reconnect"));
+		/* Only while its key is refused (G9b) */
+		ATF_CHECK(!nvlist_exists(items[0], "key-refused"));
 		/* battery (F6a): only while connected */
 		ATF_CHECK(!nvlist_exists(items[0], "battery"));
 		nvlist_destroy(m);
@@ -1628,6 +1630,8 @@ ATF_TC_BODY(watching, tc)
 		    nvlist_get_string(m, "device"));
 		ATF_CHECK_STREQ("key-refused", nvlist_get_string_array(m,
 		    "warnings", NULL)[0]);
+		ATF_CHECK(nvlist_exists_bool(m, "key-refused") &&
+		    nvlist_get_bool(m, "key-refused"));
 		nvlist_destroy(m);
 	} else
 		ATF_CHECK_MSG(false, "no device event");

@@ -218,7 +218,15 @@ it.
 Its key is kept and it is not reconnected; to pair it again,
 .Cm forget
 it and pair it as above.
-For now this is only seen for LE devices.
+Until then
+.Cm devices
+and
+.Cm watch
+show it with
+.Ql (key refused) ,
+and
+.Cm connect
+answers that it was rejected.
 .El
 .Ss Reconnecting automatically
 A device with this setting on comes back by itself when it wakes or returns

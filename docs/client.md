@@ -360,7 +360,12 @@ before; one it stops declaring is replaced without a warning.
 accepts the saved key. It may have been reset or paired elsewhere, or something
 may be imitating it. `bluetoothd` keeps the key and stops reconnecting. A
 client should say so and offer to pair again, which is an ordinary `pair` that
-the user has to start; it must never do that by itself.
+the user has to start; it must never do that by itself. GAP asks that the user
+be told, for a bonded device, and not that it be paired again (Vol 3 Part C,
+5.2.2.3, Table 5.2; K576). Classic devices send it too since task G9b, on an
+Authentication Failure or PIN or Key Missing; until the key works again, the
+device carries `key-refused` (section 7), and a `connect` to it answers
+`rejected`.
 
 **Pairing keys are never sent to any client,** root included.
 
@@ -380,7 +385,11 @@ the user has to start; it must never do that by itself.
 An **adapter** is `address`, `unit` (such as `ubt0`), `name`, `on`,
 `ssp` (G2b2b), `default`. A **device** is `device`, `adapter`, `name`, [`alias`], `address`,
 `kind`, `transport`, [`class`], `paired`, `connected`, `reconnect`,
-[`abilities`], [`battery`].
+[`key-refused`], [`abilities`], [`battery`].
+
+- `key-refused` (task G9b) is true while the device refuses its saved key
+  (section 6), and absent otherwise. It clears once the key works again, or
+  the device is paired again.
 
 - `connected` says whether the link is up now. A sleeping mouse shows false
   although its input device is still there (O2).

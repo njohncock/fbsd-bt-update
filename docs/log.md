@@ -8803,6 +8803,37 @@ secured for a paired device, Authentication Complete with 0x05 (and
 client.md says. Whether the reset button (not pressed) changes anything
 was not tried.
 
+#### K578. G9b: Classic devices that refuse their key, the code (2027-01-01, Compiled and unit-tested)
+As planned in D575 and agreed in D577. **`classic.c`:** `on_auth()`, for
+a paired device's link whose authentication ends with Authentication
+Failure (0x05) or PIN or Key Missing (0x06) (K571, K573), calls the new
+`key_refused()`: it raises `ENGINE_KEY_REFUSED` for the device whose
+saved key has the link's address, then `cconn_link_secured(..., false)`,
+so a `connect` waiting on the link ends with EACCES, which
+`connect_done()` already turns into EAUTH, `rejected`. The log line and
+the Disconnect with Authentication Failure are as before; any other
+status raises nothing. **`daemon.c`:** a Classic device's
+`ENGINE_CONNECTED`, which comes only after its links are secured,
+clears `key_refused`. **`client.c`:** the device message carries
+`key-refused`, true, only while the key is refused. **`btctl`:**
+`print_device()` adds `(key refused)`; btctl.1's `watch` entry says so
+and that `connect` answers that it was rejected, in place of "only for
+LE devices for now" (K569). **docs/client.md** sections 6 and 7: Classic
+devices send the warning too, with GAP 5.2.2.3 (K576), and the new field.
+**Checked:** built, no warnings (`bluetoothd` 26078c622b610546, `btctl`
+d6292a186d16dc5a); `kyua test`: `bluetoothd` 415 of 416
+(`sandbox_test:drop` skipped, root), `btctl` 7 of 7. New
+`classic_test:connect_key_refused` (0x05 and 0x06: the event once, for
+device 3, then the connect ended with EACCES and nothing more when the
+link goes; 0x08: no event, the connect ended with ENOTCONN once the link
+goes) and `daemon_test:key_refused_classic` (the warning, then
+`ENGINE_CONNECTED` clearing it); `classic_test:secure_failed` now expects
+the event for its 0x05; `client_test` checks the field present in the
+warning's device event and absent in a listing. With the old `classic.c`,
+`connect_key_refused` failed 6 checks and `secure_failed` 1. `btctl`'s
+mark shown in a scratch harness that includes `btctl.c`; `mandoc -Tlint`
+gives only the style notes it gave before. Not installed yet.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
