@@ -9021,6 +9021,21 @@ unchanged; its code is laid out differently, as expected when functions
 move between files. ROADMAP.md 3.13's file map has only its names
 corrected, its update following this task.
 
+#### K605. Q10 on the laptop (2027-01-02, Tested on the laptop)
+Each root step asked. The previous `bluetoothd` copied to
+`/var/backups/bth/bluetoothd.pre-Q10`, the Q10 build 0ddc45b1da7b2e8e
+installed, `bth` restarted: the mouse reconnected at once; the K580 on a
+key press (encrypted in 353 ms, usable in 757 ms); the DualSense on PS, as
+a Classic controller (its saved key given, a 16-octet key, its input
+device and `ps5dsense_bt` attached). Then `btctl forget` on the DualSense,
+pairing mode, and `btctl pair "DualSense Wireless Controller" -y`:
+"paired", connected under a new ID, a 16-octet key, the input device made
+again. With Secure Simple Pairing on and no PIN asked, the pairing was
+SSP, through `classic_pair.c`; the daemon logs no line for a pairing's
+steps, so that is inferred, not read. The DualSense's "held keys will not
+be released: Report Map not understood" was logged as it has been since
+2026-12-30.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
