@@ -323,65 +323,81 @@ A device is paired with one particular adapter and knows it by that adapter's ad
 
 ### 3.13 Source Layout
 
-The likely files, from the top layer down, in the places FreeBSD uses for similar code. Folders are settled; file names inside the daemon may change as it is written.
+The files as they are, from the top layer down, in the places FreeBSD uses for similar code (brought up to date after task Q10). Tests sit beside what they test, in each folder's `tests/`.
 
 ```text
 1. WHAT PEOPLE USE
-   usr.bin/bluetooth/btctl/         btctl.c  btctl.1
+   usr.sbin/bluetooth/btctl/        btctl.c  match.c  btctl.1
         |
-        |  /var/run/bluetoothd.sock
+        |  /var/run/bluetoothd.sock  (client_proto.h: what both agree on)
         v
 2. THE DAEMON (sandboxed, user _bluetooth)
    usr.sbin/bluetooth/bluetoothd/
      bluetoothd.c  bluetoothd.8     start-up and main loop
+     sandbox.c  stack.c             entering the sandbox; one stack only
      client.c                       messages from btctl and GUIs
-     adapter.c                      adapters
-     device.c                       connecting and reconnecting
-     pairing.c                      pairing rules and questions
+     daemon.c                       the daemon's decisions for one adapter
+     daemon_attach.c                the adapter appearing, going, reset
+     daemon_adapter.c               adapter settings: name, power, SSP
+     daemon_devices.c               finding, connecting, forgetting
+     daemon_pair.c  daemon_gatt.c   pairing requests; GATT for clients
      device_store.c                 saved devices and keys
+     hcsecd_import.c                the base stack's pairings, once
      hid.c                          input devices, through /dev/bthid
-     hci.c                          the control socket of each adapter
+     hid_abilities.c  hid_release.c what a Report Map offers; releases
+     log.c  clock.c  evq.c          logging, the clock, event queues
 
 3. PROTOCOL ENGINES (inside the daemon)
      engine.h                       what both engines provide
-     le.c                           LE scanning and connections
-     le_sm.c  le_crypto.c           LE pairing (SMP)
-     att.c  gatt.c                  reading and writing LE devices
-     hogp.c                         LE mice and keyboards
-     classic.c                      later: Classic scan and connect
-     classic_pair.c                 later: PIN and SSP
-     classic_hid.c  avrcp.c         later: input, media buttons
-     tests/                         tests, and a simulated device
+     hci.c  hci_codes.h             the raw HCI socket of each engine
+     ad.c                           advertising and inquiry data
+     LE engine                      (le_impl.h: what its files share)
+       le.c                         scanning, set-up, the event queue
+       le_conn.c                    links, encryption, channels
+       le_pair.c  le_sm.c           pairing; the Security Manager
+       le_crypto.c                  the Security Manager's cryptography
+       le_gatt.c  le_hid.c          GATT for clients; HID over GATT
+       att.c  gatt.c  hogp.c        ATT, GATT, HID over GATT rules
+     Classic engine                 (classic_impl.h: what its files share)
+       classic.c                    set-up, inquiry, names, secured links
+       classic_pair.c               pairing: PIN and SSP
+       classic_hid.c                HID connections
+       sdp.c                        SDP records
+     later: avrcp.c                 media buttons (D163)
 
 4. THE PRIVILEGED HELPER
-     bluetoothd_cap.c               the Casper commands
+     priv.c                         the Casper service, run as
+                                    bluetoothd.casper (docs/casper.md)
         |                    |
         |  /dev/bthid        |  Bluetooth sockets
         v                    v
 5. KERNEL: INPUT             KERNEL: BLUETOOTH (existing, changed)
    sys/dev/hid/              sys/netgraph/bluetooth/
      bthid.c  bthid.h          socket/   ng_btsocket
-   sys/modules/hid/bthid/      l2cap/    ng_l2cap
-   share/man/man4/bthid.4      hci/      ng_hci
-   tests/sys/hid/            (ng_ubt is used unchanged)
+     ps5dsense_bt.c            l2cap/    ng_l2cap
+     xbox_btgp.c               hci/      ng_hci
+   sys/modules/hid/            drivers/ubt/ ng_ubt (the AX201, K195)
+     bthid/  ps5dsense_bt/   share/man/man4/
+     xbox_btgp/                ng_btsocket.4  ng_hci.4
+   tests/sys/hid/
         |
         v
-   hidbus -> mouse and keyboard drivers (existing)
+   hidbus -> mouse, keyboard and gamepad drivers
 
 6. START-UP AND SETTINGS
    libexec/rc/rc.d/bth              start-up script
-   sbin/devd/bth.conf               optional devd rule
    /etc/bluetooth/                  settings
    /var/db/bluetooth/               saved devices and keys
+   a devd rule                      optional, docs/settings.md
 ```
 
-While testing, the installed files go under the prefix of 3.7.
+Outside `freebsd/`, `tools/` builds, installs and fuzzes (`install-bth.sh`, with the gamepad drivers apart in `install-gamepads.sh`), and `patches/` holds the change as patches against FreeBSD. While testing, the installed files go under the prefix of 3.7. There is no `bthid.4` yet; `bthid`'s interface is in docs/bthid.md.
 
 **Naming,** following FreeBSD's own habits (PROVENANCE K51):
 * **Kernel files** always carry their driver's name: `ng_hci_*`, `bthid.c`.
-* **Daemon files** have no common prefix. One is used only to group related files, such as `le_` and `classic_`.
-* **Functions** start with the name of their file, such as `gatt_read()`, except those private to one file. A function shared only among a module's own files, through its `*_impl.h`, may go without a prefix, but never with another module's (Q9). None start with `bt_`, which `libbluetooth` uses.
-* **No file is named `smp`,** which in FreeBSD means multiple processors.
+* **Daemon files** have no common prefix. One is used only to group related files, such as `le_`, `classic_` and `daemon_`. A file named after a protocol (`att`, `gatt`, `hogp`, `sdp`, `le_sm`) holds its rules; `le_*` and `classic_*` files connect those rules to devices, each named for its job (`le_gatt`, `classic_hid`, `classic_pair`) (Q10).
+* **Functions** start with the name of their file, such as `gatt_read()`, except those private to one file. A function shared only among a module's own files, through its `*_impl.h`, may go without a prefix, such as `pair_end()`, or with a short one of the module's own, such as `cconn_go()`, but never with another module's (Q9). None start with `bt_`, which `libbluetooth` uses.
+* **No file is named `smp`,** which in FreeBSD means multiple processors; the Security Manager is `le_sm`.
 
 ---
 
