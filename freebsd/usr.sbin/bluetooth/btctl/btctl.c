@@ -230,6 +230,32 @@ str(const nvlist_t *nvl, const char *key)
 	    nvlist_get_string(nvl, key) : "?");
 }
 
+/*
+ * A device event's warning in words (client.md, section 6); a word this
+ * btctl does not know is shown as it came.
+ */
+static void
+print_warning(const nvlist_t *m)
+{
+	const char *w, *name;
+
+	w = nvlist_get_string_array(m, "warnings", NULL)[0];
+	name = nvlist_exists_string(m, "alias") ?
+	    nvlist_get_string(m, "alias") : str(m, "name");
+	if (strcmp(w, "key-refused") == 0)
+		printf("  warning: %s no longer accepts its saved key.\n"
+		    "  It may have been reset or paired elsewhere, or "
+		    "something may be imitating it.\n"
+		    "  It is not reconnected. To pair it again, forget it "
+		    "and pair it:\n"
+		    "    btctl forget %s\n", name, str(m, "device"));
+	else if (strcmp(w, "abilities-changed") == 0)
+		printf("  warning: %s now declares abilities it did not "
+		    "declare before.\n", name);
+	else
+		printf("  warning: %s\n", w);
+}
+
 static void
 print_device(const nvlist_t *d)
 {
@@ -414,9 +440,7 @@ wait_reply(uint64_t id, int timeout_ms)
 					print_device(m);
 				if (nvlist_exists_string_array(m,
 				    "warnings"))
-					printf("  warning: %s\n",
-					    nvlist_get_string_array(m,
-					    "warnings", NULL)[0]);
+					print_warning(m);
 			} else if (strcmp(e, CLIENT_EV_ADAPTER) == 0) {
 				if (nvlist_exists_bool(m, "removed"))
 					printf("adapter %s removed\n",

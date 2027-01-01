@@ -295,8 +295,7 @@ daemon_hid_ready(struct daemon *d, struct dev *v, const struct engine_event *ev)
 		char hex[2 * DAEMON_ID_SIZE + 1];
 		int64_t now = NOW_MS();
 
-		for (i = 0; i < DAEMON_ID_SIZE; i++)
-			(void)snprintf(hex + 2 * i, 3, "%02x", v->rec.id[i]);
+		id_hex(v->rec.id, hex);
 		log_msg(LOG_INFO, "%s: usable %jd ms after its link came up: "
 		    "encrypted in %jd ms, HID services read in %jd ms", hex,
 		    (intmax_t)(now - v->linked_ms),

@@ -165,6 +165,8 @@ void	adapter_info(const struct daemon *d, struct daemon_adapter *o);
 void	tell_adapter(struct daemon *d, bool removed);
 struct dev *by_num(struct daemon *d, uint32_t num);
 bool	expired(const struct daemon *d, const struct dev *v);
+void	id_hex(const uint8_t id[DAEMON_ID_SIZE],
+	    char hex[2 * DAEMON_ID_SIZE + 1]);
 struct dev *by_id(struct daemon *d, const uint8_t id[DAEMON_ID_SIZE]);
 struct dev *by_addr(struct daemon *d, uint8_t type, const uint8_t *addr);
 void	services_free(struct dev *v);

@@ -8740,6 +8740,33 @@ any address with a two-digit part past the first few, unless
 virtual_oss/main.c:1787` `init_sndstat()` registers each device it makes
 in `/dev/sndstat` as provider "virtual_oss".
 
+#### K569. The `key-refused` warning in words (2027-01-01, Compiled and unit-tested)
+A small fix agreed by the owner in the session (D179), after a review of
+what a user sees when a paired device refuses its key: `btctl watch`
+printed only the protocol word (`  warning: key-refused`), `btctl
+devices` showed nothing, the log said "a device refused its key" without
+saying which, btctl.1 did not mention it, and Classic devices never
+raise it (`classic.c` `on_auth()` only logs and disconnects; task G9).
+**Changed:** `btctl.c` `print_warning()` words the two device warnings
+`bluetoothd` sends: for `key-refused`, that the device (by alias, else
+name) no longer accepts its saved key, may have been reset or paired
+elsewhere or be imitated, is not reconnected, and how to pair it again,
+with `btctl forget <ID>` on its own line; for `abilities-changed`, that
+it declares abilities it did not before; a word it does not know is
+shown as it came. `daemon.c` logs `<ID in hex>: refused its saved key;
+the key is kept and the device not reconnected` for a known device;
+the ID-to-hex loop of `daemon_devices.c` became `id_hex()` in `daemon.c`,
+used by both. btctl.1's `watch` entry says what the warning means and
+what to do, and that it is seen only for LE devices for now. Marking
+such a device in `btctl devices` needs a new field in the device
+message, an interface change, so it is left to G9. **Checked:** built,
+no warnings (`bluetoothd` daba66ec2d10aef1, `btctl` 9d7c6823083c9a1b);
+`kyua test`: `bluetoothd` 413 of 414 (`sandbox_test:drop` skipped,
+root), `btctl` 7 of 7; `print_warning()` run in a scratch harness that
+includes `btctl.c`, for both words, with and without an alias, and an
+unknown word; `mandoc -Tlint` on btctl.1 gives only the three style
+notes it gave before. Not installed; not seen with a real device.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

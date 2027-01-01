@@ -34,6 +34,7 @@
 #include <sys/event.h>
 
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
@@ -189,6 +190,16 @@ by_num(struct daemon *d, uint32_t num)
 		if (d->devs[i].used && d->devs[i].num == num)
 			return (&d->devs[i]);
 	return (NULL);
+}
+
+/* A store ID in hex, for the log. */
+void
+id_hex(const uint8_t id[DAEMON_ID_SIZE], char hex[2 * DAEMON_ID_SIZE + 1])
+{
+	int i;
+
+	for (i = 0; i < DAEMON_ID_SIZE; i++)
+		(void)snprintf(hex + 2 * i, 3, "%02x", id[i]);
 }
 
 struct dev *
@@ -551,6 +562,7 @@ done(struct daemon *d, const struct engine_event *ev)
 void
 handle(struct daemon *d, const struct engine_event *ev)
 {
+	char hex[2 * DAEMON_ID_SIZE + 1];
 	struct engine_hid_service *s;
 	struct dev *v;
 
@@ -597,9 +609,13 @@ handle(struct daemon *d, const struct engine_event *ev)
 		break;
 	case ENGINE_KEY_REFUSED:
 		/* The key is kept; only a user pairs again (engine.md 5). */
-		log_msg(LOG_WARNING, "a device refused its key");
-		if (!v->known)
+		if (!v->known) {
+			log_msg(LOG_WARNING, "a device refused its key");
 			break;
+		}
+		id_hex(v->rec.id, hex);
+		log_msg(LOG_WARNING, "%s: refused its saved key; the key is "
+		    "kept and the device not reconnected", hex);
 		v->key_refused = true;
 		reconnect(d);
 		tell_device(d, v, false, DAEMON_W_KEY_REFUSED);

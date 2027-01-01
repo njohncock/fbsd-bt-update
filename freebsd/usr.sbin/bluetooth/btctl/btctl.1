@@ -212,6 +212,13 @@ A connected device that reports its battery also shows it, such as
 .Ql battery 85% .
 .It Cm watch
 Shows each change as it happens, the battery included, until Ctrl-C.
+A warning follows a device that no longer accepts its saved key: it
+may have been reset or paired elsewhere, or something may be imitating
+it.
+Its key is kept and it is not reconnected; to pair it again,
+.Cm forget
+it and pair it as above.
+For now this is only seen for LE devices.
 .El
 .Ss Reconnecting automatically
 A device with this setting on comes back by itself when it wakes or returns
