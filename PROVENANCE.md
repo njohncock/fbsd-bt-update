@@ -2481,5 +2481,5 @@ failure"; not bonded, automatically pair again or notify the user and
 ask (Option 2 recommended for Combination and Authenticated, Option 1
 for Unauthenticated). "Non-bonded authenticated or unauthenticated link
 keys may be considered disposable by either device and may be deleted at
-any time." 5.2.2.1.1 (page 1268) disconnects with "error code 0x05 -
+any time." 5.2.2.1.1 (page 1263) disconnects with "error code 0x05 -
 Authentication Failure" when security fails in channel establishment.
