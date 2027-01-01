@@ -8878,6 +8878,43 @@ printed the device with `(key refused)` and the warning in words, and
 at once, under a new ID, with no mark. So G9b's "Done when" is seen on
 the laptop. (K580 is not used as a number: it is the keyboard's name.)
 
+#### K586. G10 on the laptop: the base tools beside `bluetoothd` (2027-01-01, Tested on the laptop)
+`bluetoothd` 8f00a95f272655e9 under `bth` on `kernel.btupdate`; each root
+step asked. **Work:** `bthost` (a name from `/etc/bluetooth/hosts`);
+`btsockstat`; `sdpcontrol -l browse` (local `sdpd`), and `search` to the
+DualSense (HID record) and the UE BOOM 2 (Audio Sink); `browse` to either
+device printed nothing, a `sdpcontrol` matter, searching works;
+read-only `hccontrol` (`read_bd_addr`, `read_local_name`,
+`read_connection_list`) and `l2control read_channel_list`; `l2ping` to
+the UE BOOM 2 (16-octet replies, about 40 ms). **As designed:** ATT and
+SMP refused to an ordinary user with EPERM (O6, `le_fixed_privileged` 1),
+and to root as a second opener, with the mouse held by `bluetoothd`, with
+EADDRINUSE; `bthidcontrol` reaches a device over SDP but works only with
+`bthidd`, and the message naming `btctl` was never built;
+`bluetooth-config` stops as an ordinary user, and as root would write
+`hcsecd.conf`: not run, still undecided. **The DualSense and `l2ping`:**
+every echo reply's Data Length is 8 more than the data sent and returned
+(44 sent, 52 claimed and 44 received; 4, 12 and 4; 20, 28 and 20), so the
+kernel drops each as malformed (K585) and `l2ping` waits: the device's
+fault, as with the base stack. **`local_name` in `/etc/bluetooth/ubt0.conf`:**
+after `service bth restart`, `bluetoothd` showed it in `btctl adapters`,
+but the adapter kept its old name: as with the base stack, only
+`rc.d/bluetooth` writes it, when the graph is built (K585); the file was
+removed and `bth` restarted. **`service bluetooth start ubt0` with `bth`
+running:** the graph was built already, so base's script failed and shut
+the graph down (K585), Bluetooth going with it; `bluetoothd` logged "ubt0
+has gone; waiting for it". Run again on the bare adapter it built the
+graph, and `bluetoothd`, the same process, logged "ubt0 is back" 3 s
+later and set the adapter up. `restart` is the command for a running
+adapter. **`hccontrol reset`:** the DualSense's link dropped and the
+adapter's name went blank, but `bluetoothd` logged nothing in 35 s and
+set nothing up again: it has no handling for a reset (its setup runs only
+on attach). `service bluetooth restart ubt0` ("Reset failed, retrying"
+once) brought it back: "ubt0 was set up again; attaching again", then
+"ubt0 is back". **The firmware loader:** nothing in the logs, so not
+seen. **Not tried:** `rfcomm_sppd`, `rfcomm_pppd` and `btpand` (no device
+offering them); the base stack on this project's modules.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

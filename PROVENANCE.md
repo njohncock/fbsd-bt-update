@@ -2483,3 +2483,22 @@ for Unauthenticated). "Non-bonded authenticated or unauthenticated link
 keys may be considered disposable by either device and may be deleted at
 any time." 5.2.2.1.1 (page 1263) disconnects with "error code 0x05 -
 Authentication Failure" when security fails in channel establishment.
+
+#### K585. L2CAP's command length and Echo Response, and base's `l2ping` and `rc.d/bluetooth`, for G10 (2027-01-01, Read)
+`refs/Core_v7.0.pdf`, Vol 3 Part A, section 4, page 1055: a signaling
+command's Data Length "indicates the size in octets of the data field of
+the command only, i.e., it does not cover the Code, Identifier, and Data
+Length fields." 4.9 "L2CAP_ECHO_RSP (code 0x09)", page 1064: its Echo Data
+"is optional and implementation specific. It may contain the contents of
+the Echo Data field in the L2CAP_ECHO_REQ packet, different data, or no
+data at all. L2CAP entities should ignore the contents of this field if
+present." FreeBSD releng/15.1 (the clone at 3eb35a58c777):
+`usr.sbin/bluetooth/l2ping/l2ping.c:83-87` sends by default
+`NG_L2CAP_MTU_MINIMUM` (48) less the 4-octet command header, 44 octets;
+`sys/netgraph/bluetooth/l2cap/ng_l2cap_evnt.c:191-200`, unchanged in this
+project, drops a command whose Data Length is more than the octets that
+follow; `libexec/rc/rc.d/bluetooth:289-291`, when `start` cannot build the
+graph (as when it is built already), runs `bluetooth_shutdown_stack`,
+which shuts the `hci` and `l2cap` nodes down; line 211 writes
+`local_name` to the adapter with `hccontrol change_local_name` when the
+graph is built.

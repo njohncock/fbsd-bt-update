@@ -238,26 +238,26 @@ HID comes first, but nothing in the design may assume that a BLE device is a HID
 
 ### 3.9 Backwards Compatibility
 
-What the base system's Bluetooth tools, settings and pairings do while this stack runs instead of the base one. It was worked out from the source and has not been tested. All 18 Bluetooth tools of FreeBSD 15.1 are listed (`usr.sbin/bluetooth`, `usr.bin/bluetooth`; K177).
+What the base system's Bluetooth tools, settings and pairings do while this stack runs instead of the base one. It was worked out from the source, then tried on the laptop (G10, K586), except where a row says otherwise. All 18 Bluetooth tools of FreeBSD 15.1 are listed (`usr.sbin/bluetooth`, `usr.bin/bluetooth`; K177).
 
 **Keeps working unchanged**
 
 | What | How |
 | --- | --- |
-| Programs using Bluetooth sockets: `rfcomm_sppd`, `rfcomm_pppd`, `btpand`, `l2ping`, `virtual_oss` | Socket interfaces stay. Kernel changes only add to the public headers; existing structures, messages and ioctls keep their layout and numbers, checked by `tools/tests/layout-test.sh` against 15.1 (K472). The exceptions are corrections of base's own mistakes against the Core specification: the LE Connection Complete event's Peripheral_Latency (K113) and the event mask constants (K20, K163). The Classic ones need pairing keys answered, by `bluetoothd` from Phase 3 (D105). |
-| `sdpd`, `sdpcontrol` | Not replaced. |
-| `hccontrol`, `l2control`, `btsockstat` | The stock `rc.d/bluetooth` keeps building the graph, so the node names (`ubt0hci`, `ubt0l2cap`) and hooks are the ones these tools expect (D103). Reading state is safe; `hccontrol` commands that change the controller (reset, scan, LE settings) can undo what `bluetoothd` set up, as they can for `hcsecd` today. |
+| Programs using Bluetooth sockets: `rfcomm_sppd`, `rfcomm_pppd`, `btpand`, `l2ping`, `virtual_oss` | Socket interfaces stay. Kernel changes only add to the public headers; existing structures, messages and ioctls keep their layout and numbers, checked by `tools/tests/layout-test.sh` against 15.1 (K472). The exceptions are corrections of base's own mistakes against the Core specification: the LE Connection Complete event's Peripheral_Latency (K113) and the event mask constants (K20, K163). The Classic ones need pairing keys answered, by `bluetoothd` from Phase 3 (D105). Tried (K586): `l2ping` works, except with the DualSense, whose echo replies are malformed and dropped by the kernel, as by the base stack. `rfcomm_sppd`, `rfcomm_pppd` and `btpand` are untested: no device offering them. |
+| `sdpd`, `sdpcontrol` | Not replaced. Both worked (K586). |
+| `hccontrol`, `l2control`, `btsockstat` | The stock `rc.d/bluetooth` keeps building the graph, so the node names (`ubt0hci`, `ubt0l2cap`) and hooks are the ones these tools expect (D103). Reading state is safe, and worked (K586); `hccontrol` commands that change the controller (reset, scan, LE settings) can undo what `bluetoothd` set up, as they can for `hcsecd` today. |
 | Firmware loaders: `iwmbtfw`, `rtlbtfw`, `ath3kfw`, `bcmfw` | Run by `devd` when the adapter appears, before any stack; they do not talk to it. |
-| `bthost` | Only reads `/etc/bluetooth/hosts`. |
+| `bthost` | Only reads `/etc/bluetooth/hosts`. Worked (K586). |
 
 **Supported on purpose**
 
 | What | How |
 | --- | --- |
-| Link keys and PINs known to `hcsecd` | Imported on first start; the old files are only read. |
-| `/etc/bluetooth/ubtN.conf` and `/etc/defaults/bluetooth.device.conf` | Still read for adapter name, class, visibility and the other existing settings. |
-| `service bluetooth start ubt0` | Unchanged: it builds the graph, and `bluetoothd` notices the new graph within 5 seconds (D103, D107, D108). |
-| `bthidcontrol` | Works only with `bthidd`; for this stack, a message naming the `btctl` command. |
+| Link keys and PINs known to `hcsecd` | To be imported on first start, the old files only read. Not built yet. |
+| `/etc/bluetooth/ubtN.conf` and `/etc/defaults/bluetooth.device.conf` | Still read by `rc.d/bluetooth` when it builds the graph, as on the base stack; `bluetoothd` also reads `local_name`, for `btctl adapters` and LE. A changed name reaches the adapter only when the graph is built again (K586). |
+| `service bluetooth start ubt0`, `restart` | Unchanged: it builds the graph, and `bluetoothd` notices the new graph within 5 seconds (D103, D107, D108); 3 s on the laptop (K586). On an adapter already running, base's `start` fails and shuts the graph down, as on the base stack: use `restart`. |
+| `bthidcontrol` | Works only with `bthidd`. A message naming the `btctl` command, for this stack, is not built: it would change a base program. |
 
 **Not decided yet**
 
@@ -269,7 +269,7 @@ What the base system's Bluetooth tools, settings and pairings do while this stac
 * Keyboards and mice appear through `hidbus` instead of `vkbd`, so configuration tied to old device names needs updating.
 * Ordinary users cannot open ATT or SMP directly, unless the `sysctl` allows it (O6).
 * A second program opening ATT or SMP to the same device gets an error.
-* `hccontrol reset` disturbs a running `bluetoothd`, which must notice the reset and set the adapter up again.
+* `hccontrol reset` disturbs a running `bluetoothd`, which must notice the reset and set the adapter up again. It does not yet (K586): until then, `service bluetooth restart ubt0` after a reset sets it up again.
 
 ### 3.10 Failure and Recovery
 
