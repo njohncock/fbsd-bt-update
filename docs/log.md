@@ -8696,6 +8696,50 @@ end (the last at input 473,093), 1,683 features, corpus 250 inputs, peak
 section 4 says, every accepted file back the same through the
 formatter), no allocation or descriptor left, no crash file.
 
+#### K567. A usability review, and what virtual_oss needs to name a device (2027-01-01, Read)
+At the owner's request, a review of how simple tasks are done and how
+well `bluetoothd` suits desktop applets, from btctl.1, docs/settings.md,
+docs/client.md and these sessions' laptop runs; nothing was run for it.
+**Tasks:** pairing is one command (`btctl pair "Name" -y`), with a code
+to type for a keyboard and a number to compare for a phone; `devices`,
+`watch`, `connect`, `disconnect` and `set … alias` are plain, and
+devices can be named by name. Rough: pairing a known device again
+needs `btctl forget` first, since its name names the old record; a PIN
+device needs `adapter ssp off`, `service bluetooth restart ubt0` as root,
+`pair --pin`, and both again to undo, each restart dropping every link;
+sound needs a line in `/etc/bluetooth/hosts`, a long `virtual_oss`
+command as root and `pactl load-module` for the desktop's mixer, for
+each device and after each restart, with nothing done when the device
+connects; a phone cannot pair to the laptop (`pair-incoming` is not
+built); set-up is from source, with a kernel folder, `loader.conf`,
+`rc.conf` and a group to join. Messages are full sentences and errors
+plain words. **Applets:** one socket for every client, `btctl` not
+favoured; the daemon sends facts and questions and the client words
+them; events for devices, batteries and questions; permission checked
+per request; slow clients kept from others; restarts documented. Gaps:
+the desktop's existing Bluetooth applets are built for another stack's
+D-Bus interface, which this project does not offer and whose
+documentation its source rules exclude, so applets must be written for
+this protocol; messages are `libnv` lists, easy from C only (a client
+library is open in client.md section 11); no event gives a device's
+sound device; the protocol is version 0, with `pair-incoming`,
+`enter-code` and `gatt-changed` still to come. Suggested, in order:
+sound set up by itself, pairing a known device again without `forget`,
+PIN pairing without root or restarts, `pair-incoming`, a client library
+or a text form. **Read for the first, in S1a** (the releng/15.1 clone):
+`lib/virtual_oss/bt/bt.c:372-386` takes a device name only after
+`/dev/bluetooth/`, as an address by `bt_aton()` or else a name by
+`bt_gethostbyname()`; `lib/libbluetooth/bluetooth.c:289` `bt_aton()`
+wants six parts split by colons, each one or two hex digits, so an
+address takes up to 17 characters and the whole name up to 32, over
+the 26 that `virtual_oss` takes (K290); `bluetooth.c:40` fixes the hosts
+file at `/etc/bluetooth/hosts`, with no way to name another. So G5's
+first question is answered: a short name in that file is needed for
+any address with a two-digit part past the first few, unless
+`virtual_oss` changes, which D164 rules out. `usr.sbin/virtual_oss/
+virtual_oss/main.c:1787` `init_sndstat()` registers each device it makes
+in `/dev/sndstat` as provider "virtual_oss".
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -9006,3 +9050,4 @@ for, and are proposals until the owner or a test changes them.
 | D562 | Task H2h drafted in docs/tasks.md at the owner's request (2027-01-01): `fuzz_device_file` for the device and adapter files' text in memory, with a round trip through `device_store_format()`, and `fuzz_store_dir` for whole folders on disk under `obj/fuzz/work`, loaded as owner and as another user, against docs/store.md section 4's rules. Awaits the owner's agreement. | Phase 3 | D561 |
 | D563 | Task H2h agreed by the owner as drafted in D562 (2027-01-01): work starts on `fuzz_device_file` and `fuzz_store_dir`. | Phase 3 | D562 |
 | D566 | Task H2h closed by the owner (2027-01-01): `fuzz_device_file` and `fuzz_store_dir`, their checks shown to catch three broken copies of `device_store.c`, 5 minutes each with no finding, `fuzz_store_dir`'s coverage still growing; no change to `bluetoothd`. This ends H2: eight parts, thirteen targets, built by `tools/fuzz.sh`. What they found: the `gatt.c` leak of a queued subscription's record (fixed, K530), and two faults in base's `libusbhid`, the overflow at `parse.c:251` (kept out by `bluetoothd`'s own pre-check, K518) and the shift at `parse.c:372` (recorded, base unchanged, D519); reporting those two to FreeBSD is left for later. | Phase 3 | K564, K565 |
+| D568 | G5 redrafted at the owner's request (2027-01-01), after the usability review of K567: sound set up by itself. `bluetoothd.casper` starts the base system's `virtual_oss`, unchanged, for each paired audio device whose `sound` setting is on (on by default), with fixed arguments and a device named from the store ID, keeps short names for them in a marked block of `/etc/bluetooth/hosts`, stops it when the device is forgotten, the setting is turned off or `bth` stops, and the device's event gives its sound device. Split into G5a, finding out on the laptop (is `virtual_oss` quiet on the radio while nothing plays; does a speaker switched on connect to us by itself; does PulseAudio list a `virtual_oss` device present at login; how `virtual_oss` fails and exits), and G5b, the code, planned once G5a is known. The on-request idea of D215 becomes `btctl set device sound on\|off`. Awaits the owner's agreement | Phase 3, 2; 3.6 | K290, K567, D164, D215 |
