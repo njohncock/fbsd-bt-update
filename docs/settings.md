@@ -474,12 +474,14 @@ pw useradd _bluetooth -u 27 -g 27 -d /var/empty -s /usr/sbin/nologin \
 pw groupadd bluetooth -g 28
 # The programs, startup script and manual pages
 P=obj/prog$PWD/freebsd/$(uname -m).$(uname -p)/usr.sbin/bluetooth
+B=obj/prog$PWD/freebsd/$(uname -m).$(uname -p)/usr.bin/bluetooth
 S=freebsd/usr.sbin/bluetooth
 install -o root -g wheel -m 555 $P/bluetoothd/bluetoothd /usr/local/sbin/
-install -o root -g wheel -m 555 $P/btctl/btctl /usr/local/bin/
+install -o root -g wheel -m 555 $B/btctl/btctl /usr/local/bin/
 install -o root -g wheel -m 555 freebsd/libexec/rc/rc.d/bth /usr/local/etc/rc.d/
 install -d /usr/local/share/man/man1 /usr/local/share/man/man8
-install -o root -g wheel -m 444 $S/btctl/btctl.1 /usr/local/share/man/man1/
+install -o root -g wheel -m 444 freebsd/usr.bin/bluetooth/btctl/btctl.1 \
+    /usr/local/share/man/man1/
 install -o root -g wheel -m 444 $S/bluetoothd/bluetoothd.8 /usr/local/share/man/man8/
 # The log settings, and the log file, which syslogd does not create
 install -d /usr/local/etc/syslog.d /usr/local/etc/newsyslog.conf.d

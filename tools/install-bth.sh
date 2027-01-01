@@ -102,7 +102,7 @@ BOOT=$ROOT/boot
 KERNDIR=$ROOT${KERNDIR:-/boot/kernel.btupdate}
 BACKUP=$ROOT/var/backups/bth
 VARLOG=$ROOT/var/log
-PROG=$REPO/obj/prog$REPO/freebsd/$(uname -m).$(uname -p)/usr.sbin/bluetooth
+PROG=$REPO/obj/prog$REPO/freebsd/$(uname -m).$(uname -p)
 MODS=$REPO/obj/modules
 USAGE="usage: $0 [-n] [-u] [-r] [-K]"
 
@@ -335,12 +335,14 @@ fi
 $need_g27 || $need_u27 || $need_g28 ||
     echo "users: _bluetooth and the group bluetooth already there"
 
-put "$PROG/bluetoothd/bluetoothd" "$PREFIX/sbin/bluetoothd" 555
-put "$PROG/btctl/btctl" "$PREFIX/bin/btctl" 555
+put "$PROG/usr.sbin/bluetooth/bluetoothd/bluetoothd" \
+    "$PREFIX/sbin/bluetoothd" 555
+put "$PROG/usr.bin/bluetooth/btctl/btctl" "$PREFIX/bin/btctl" 555
 put "$REPO/freebsd/libexec/rc/rc.d/bth" "$PREFIX/etc/rc.d/bth" 555
 # The manual pages, from the source (task F7)
 SRC=$REPO/freebsd/usr.sbin/bluetooth
-put "$SRC/btctl/btctl.1" "$PREFIX/share/man/man1/btctl.1" 444
+put "$REPO/freebsd/usr.bin/bluetooth/btctl/btctl.1" \
+    "$PREFIX/share/man/man1/btctl.1" 444
 put "$SRC/bluetoothd/bluetoothd.8" "$PREFIX/share/man/man8/bluetoothd.8" 444
 # bluetoothd's own log file, as well as daemon.log
 put "$SRC/bluetoothd/bluetoothd.syslog.conf" \

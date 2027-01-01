@@ -327,7 +327,7 @@ The files as they are, from the top layer down, in the places FreeBSD uses for s
 
 ```text
 1. WHAT PEOPLE USE
-   usr.sbin/bluetooth/btctl/        btctl.c  match.c  btctl.1
+   usr.bin/bluetooth/btctl/         btctl.c  match.c  btctl.1
                                     installed as /usr/local/bin/btctl
         |
         |  /var/run/bluetoothd.sock  (client_proto.h: what both agree on)
@@ -393,7 +393,7 @@ The files as they are, from the top layer down, in the places FreeBSD uses for s
    a devd rule                      optional, docs/settings.md
 ```
 
-Outside `freebsd/`, `tools/` builds, installs and fuzzes (`install-bth.sh`, with the gamepad drivers apart in `install-gamepads.sh`), and `patches/` holds the change as patches against FreeBSD. The folders are those of the source. `tools/install-bth.sh` installs under the prefix of 3.7, `/usr/local` by default: `bluetoothd` in `sbin`, `btctl` in `bin`, `rc.d/bth` in `etc/rc.d`, the manual pages in `share/man`. `btctl`, a command for every user, would belong in `usr.bin/bluetooth/` as base's `bthost` does; its move is task Q11. There is no `bthid.4` yet; `bthid`'s interface is in docs/bthid.md.
+Outside `freebsd/`, `tools/` builds, installs and fuzzes (`install-bth.sh`, with the gamepad drivers apart in `install-gamepads.sh`), and `patches/` holds the change as patches against FreeBSD. The folders are those of the source. `tools/install-bth.sh` installs under the prefix of 3.7, `/usr/local` by default: `bluetoothd` in `sbin`, `btctl` in `bin`, `rc.d/bth` in `etc/rc.d`, the manual pages in `share/man`. `btctl`, a command for every user, is in `usr.bin/bluetooth/` as base's `bthost` is (Q11). There is no `bthid.4` yet; `bthid`'s interface is in docs/bthid.md.
 
 **Naming,** following FreeBSD's own habits (PROVENANCE K51):
 * **Kernel files** always carry their driver's name: `ng_hci_*`, `bthid.c`.

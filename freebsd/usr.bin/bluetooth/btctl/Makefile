@@ -7,7 +7,7 @@ SRCS=	btctl.c match.c
 MAN=	btctl.1
 LIBADD=	nv
 # client_proto.h, shared with the daemon (code review, C4)
-CFLAGS+=	-I${.CURDIR:H}/bluetoothd
+CFLAGS+=	-I${SRCTOP}/usr.sbin/bluetooth/bluetoothd
 
 WARNS?=	6
 

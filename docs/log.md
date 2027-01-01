@@ -9036,6 +9036,27 @@ steps, so that is inferred, not read. The DualSense's "held keys will not
 be released: Report Map not understood" was logged as it has been since
 2026-12-30.
 
+#### K610. Q11: `btctl`'s source in `usr.bin/bluetooth/btctl/` (2027-01-02, Built and tested)
+`git mv` of the folder with its tests; `btctl/Makefile` finds
+`client_proto.h` through `${SRCTOP}/usr.sbin/bluetooth/bluetoothd`;
+`tools/build.sh` builds each program from its own folder;
+`tools/install-bth.sh` names each program's folder in full;
+docs/settings.md and ROADMAP.md 3.13 follow. Built with no compiler
+warnings; `bluetoothd` 0ddc45b1da7b2e8e, the same file as installed;
+`btctl` 68c0e02529489e5a, its code and strings the same as the installed
+d6292a186d16dc5a's, the checksum differing by the folder in its debug
+information; `match_test` 7 of 7, the daemon's 425 of 426 (the usual
+root-only test skipped); `install-bth.sh -n` names the same destinations,
+offering only to replace `btctl` with the same program. Not installed:
+nothing the program does changes. Tool suites: build 19, gamepads 28,
+get-source 32, install 129, layout 4, all passing; `patches-test.sh` 75
+passed and 4 failed, `ng_hci`, `ng_l2cap`, `ng_btsocket` and `ng_ubt` as
+built from the patches differing from `obj/modules`' copies. That
+comparison uses only the patches, the kernel source and
+`build-modules.sh`, none of them changed by Q11, and the suite had not
+been run since before the last kernel changes (K527 and others say "not
+run"): a fault from before, not looked into here.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

@@ -46,7 +46,7 @@ set -eu
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OBJ=$REPO/obj
 LOG=$OBJ/build-programs.log
-PROGS="bluetoothd btctl"
+PROGS="usr.sbin/bluetooth/bluetoothd usr.bin/bluetooth/btctl"
 . "$REPO/tools/source.sh"
 
 die() {
@@ -86,13 +86,13 @@ for d in $PROGS; do
 	# (K256).  MAKEOBJDIRPREFIX works only from the environment.
 	env MAKEOBJDIRPREFIX="$OBJ/prog" make -m "$PMK" \
 	    -j "$(sysctl -n hw.ncpu)" SRCTOP="$REPO/freebsd" \
-	    -C "$REPO/freebsd/usr.sbin/bluetooth/$d" obj all >> "$LOG" 2>&1 ||
-	    die "make in usr.sbin/bluetooth/$d failed: see $LOG"
+	    -C "$REPO/freebsd/$d" obj all >> "$LOG" 2>&1 ||
+	    die "make in $d failed: see $LOG"
 done
-out=$OBJ/prog$REPO/freebsd/$(uname -m).$(uname -p)/usr.sbin/bluetooth
-for p in bluetoothd/bluetoothd btctl/btctl; do
+out=$OBJ/prog$REPO/freebsd/$(uname -m).$(uname -p)
+for p in usr.sbin/bluetooth/bluetoothd/bluetoothd usr.bin/bluetooth/btctl/btctl; do
 	[ -x "$out/$p" ] || die "$out/$p was not built"
-	echo "built: ${p#*/} $(sha256 -q "$out/$p" | cut -c1-16)"
+	echo "built: ${p##*/} $(sha256 -q "$out/$p" | cut -c1-16)"
 done
 echo "compiler warnings: $(grep -c 'warning:' "$LOG" || true) (see $LOG)"
 if [ "$mods" -eq 3 ]; then
