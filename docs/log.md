@@ -8710,7 +8710,8 @@ for its PIN by `btctl pair` with SSP left on (GAP, Vol 3 Part C, 5.2.2.1;
 `classic.c` `on_pin_req()` asks in any pairing of ours), not yet tried
 with such a device, and only forcing a PIN on a newer one needs `adapter
 ssp off` and a restart as root (corrected in place, at the owner's
-request: this said a PIN device needed them); sound needs a line in `/etc/bluetooth/hosts`, a long `virtual_oss`
+request: this said a PIN device needed them; btctl.1's `adapter ssp` entry
+and example corrected with it); sound needs a line in `/etc/bluetooth/hosts`, a long `virtual_oss`
 command as root and `pactl load-module` for the desktop's mixer, for
 each device and after each restart, with nothing done when the device
 connects; a phone cannot pair to the laptop (`pair-incoming` is not

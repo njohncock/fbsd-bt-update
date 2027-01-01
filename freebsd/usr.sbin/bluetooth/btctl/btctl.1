@@ -332,7 +332,8 @@ Uses the adapter again.
 .Xr bluetoothd 8
 turns Secure Simple Pairing on, so devices from Bluetooth 2.1 on pair
 without a PIN.
-With it off, older Classic devices are asked for a PIN instead.
+A device older than that is asked for its PIN either way.
+With it off, newer Classic devices are asked for a PIN too.
 It is saved, and takes effect at the next start of the Classic engine.
 The adapter keeps Secure Simple Pairing on until it is reset
 .Pq Ql service bluetooth restart ubt0 ,
@@ -448,8 +449,8 @@ Give a device a name of your own:
 .Pp
 .Dl $ btctl set \(dqMouse\(dq alias \(dqDesk mouse\(dq
 .Pp
-Pair an older Classic device with a PIN, then turn Secure Simple Pairing on
-again:
+Pair a Classic device from Bluetooth 2.1 on with a PIN, then turn Secure
+Simple Pairing on again:
 .Bd -literal -offset indent
 $ btctl adapter ssp off
 # service bluetooth restart ubt0
