@@ -8704,10 +8704,13 @@ docs/client.md and these sessions' laptop runs; nothing was run for it.
 to type for a keyboard and a number to compare for a phone; `devices`,
 `watch`, `connect`, `disconnect` and `set … alias` are plain, and
 devices can be named by name. Rough: pairing a known device again
-needs `btctl forget` first, since its name names the old record; a PIN
-device needs `adapter ssp off`, `service bluetooth restart ubt0` as root,
-`pair --pin`, and both again to undo, each restart dropping every link;
-sound needs a line in `/etc/bluetooth/hosts`, a long `virtual_oss`
+needs `btctl forget` first, since its name names the old record; a
+device older than Bluetooth 2.1, without Secure Simple Pairing, is asked
+for its PIN by `btctl pair` with SSP left on (GAP, Vol 3 Part C, 5.2.2.1;
+`classic.c` `on_pin_req()` asks in any pairing of ours), not yet tried
+with such a device, and only forcing a PIN on a newer one needs `adapter
+ssp off` and a restart as root (corrected in place, at the owner's
+request: this said a PIN device needed them); sound needs a line in `/etc/bluetooth/hosts`, a long `virtual_oss`
 command as root and `pactl load-module` for the desktop's mixer, for
 each device and after each restart, with nothing done when the device
 connects; a phone cannot pair to the laptop (`pair-incoming` is not
@@ -8725,8 +8728,7 @@ library is open in client.md section 11); no event gives a device's
 sound device; the protocol is version 0, with `pair-incoming`,
 `enter-code` and `gatt-changed` still to come. Suggested, in order:
 sound set up by itself, pairing a known device again without `forget`,
-PIN pairing without root or restarts, `pair-incoming`, a client library
-or a text form. **Read for the first, in S1a** (the releng/15.1 clone):
+`pair-incoming`, a client library or a text form. **Read for the first, in S1a** (the releng/15.1 clone):
 `lib/virtual_oss/bt/bt.c:372-386` takes a device name only after
 `/dev/bluetooth/`, as an address by `bt_aton()` or else a name by
 `bt_gethostbyname()`; `lib/libbluetooth/bluetooth.c:289` `bt_aton()`
