@@ -8685,6 +8685,17 @@ code points; `fuzz_store_dir` 39,635 inputs, 456 code points; no report.
 `kyua test`: 411 of 412, `sandbox_test:drop` skipped (root). No change to
 `bluetoothd`.
 
+#### K565. H2h's runs: 5 minutes each, no finding (2027-01-01, Fuzzed)
+`tools/fuzz.sh run fuzz_device_file 300` and `run fuzz_store_dir 300`,
+side by side, from the corpora of the trials in K564.
+`fuzz_device_file`: 48,940,285 inputs, 422 code points (the last new one
+at input 17,206,861), 1,112 features, corpus 257 inputs, peak 699 MB.
+`fuzz_store_dir`: 478,276 inputs, 465 code points, still growing at the
+end (the last at input 473,093), 1,683 features, corpus 250 inputs, peak
+110 MB. No sanitizer report, no failed check (every load as docs/store.md
+section 4 says, every accepted file back the same through the
+formatter), no allocation or descriptor left, no crash file.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
