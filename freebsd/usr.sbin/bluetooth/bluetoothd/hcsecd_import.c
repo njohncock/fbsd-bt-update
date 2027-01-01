@@ -179,6 +179,24 @@ same(const struct hcsecd_result *r, const uint8_t addr[6], size_t *at)
 	return (false);
 }
 
+/*
+ * The entry FreeBSD's hcsecd.conf ships with a key, 00:11:22:33:44:55 and
+ * 0x00112233445566778899aabbccddeeff (PROVENANCE K599): an example, not a
+ * pairing.  Only that address with that key is taken for it.
+ */
+static bool
+example(const struct hcsecd_entry *e)
+{
+	static const uint8_t addr[6] = { 0x55, 0x44, 0x33, 0x22, 0x11, 0x00 };
+	static const uint8_t key[HCSECD_KEY_SIZE] = {
+		0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+		0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+	};
+
+	return (e->has_key && memcmp(e->addr, addr, 6) == 0 &&
+	    memcmp(e->key, key, HCSECD_KEY_SIZE) == 0);
+}
+
 static bool
 key_from(const char *s, size_t len, uint8_t key[HCSECD_KEY_SIZE])
 {
@@ -254,6 +272,8 @@ parse_conf(const char *conf, size_t clen, struct hcsecd_result *r)
 		}
 		if (memcmp(e.addr, none, 6) == 0)
 			r->no_addr++;
+		else if (example(&e))
+			r->example++;
 		else if (same(r, e.addr, NULL))
 			r->dup++;		/* hcsecd keeps the first */
 		else if (r->n == HCSECD_MAX)

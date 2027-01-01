@@ -2532,3 +2532,12 @@ the order held, key[0] first; `hcsecd.h:41-48`: an entry holds an
 address, a name, a key and a PIN, and no key type, so whether a key was
 authenticated is not kept. On the laptop `/var/db/hcsecd.keys` is root's,
 0600, 102 bytes, of 2026-12-29.
+
+#### K599. FreeBSD's shipped `hcsecd.conf`, for G12 (2027-01-02, Read)
+FreeBSD releng/15.1 (the clone at 3eb35a58c777),
+`usr.sbin/bluetooth/hcsecd/hcsecd.conf`, installed as
+`/etc/bluetooth/hcsecd.conf`, has three example entries: "Default entry"
+at 00:00:00:00:00:00 with no key or PIN; "Dummy" at 00:01:02:03:04:05
+with PIN "0000"; and "Dummy" at 00:11:22:33:44:55 with the key
+`0x00112233445566778899aabbccddeeff`, commented "16 bytes key (hex
+string)".

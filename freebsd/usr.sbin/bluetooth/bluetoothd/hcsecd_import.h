@@ -61,6 +61,7 @@ struct hcsecd_result {
 	unsigned	dup;		/* second entries for one address */
 	unsigned	bad_key;	/* keys not of 16 octets */
 	unsigned	too_many;	/* entries past HCSECD_MAX */
+	unsigned	example;	/* FreeBSD's shipped example key */
 	unsigned	keys_bad;	/* key file lines not understood */
 	unsigned	keys_unknown;	/* key file lines for no entry */
 };

@@ -8966,6 +8966,25 @@ keys, keys alone): 20 s, 1,483,381 inputs, 211 points, clean;
 itself is untested: `priv_test` runs as the owner, who cannot read the
 files.
 
+#### K600. G12 on the laptop, first run, and FreeBSD's example skipped (2027-01-02, Tested on the laptop)
+Each root step asked. The laptop's `hcsecd.conf` has 6 device blocks,
+FreeBSD's three examples (K599) and three of the owner's, one key among
+them; `hcsecd.keys` has 2 lines. `/var/db/bluetooth` and the previous
+`bluetoothd` were copied to `/var/backups/bth/*.pre-G12`; `bluetoothd`
+59190c9551d83993 and its manual installed, `bth` restarted. Log: "hcsecd's
+pairings: 1 imported, 1 already known, 1 with only a PIN, 0 keys not
+understood, 0 not saved"; the mark was made and `hcsecd`'s two files kept
+their checksums. **A fault:** the one imported was "Dummy", FreeBSD's
+example entry with its example key, taken for a pairing; every stock
+system has it. The owner had it forgotten (`btctl forget`). **Fixed:** an
+entry that is exactly that example, its address with its key, is skipped
+and counted as "FreeBSD's example"; the same key elsewhere, or another key
+there, is still imported. `bluetoothd` b14fd4202b95819e: no compiler
+warnings; kyua 425 of 426, the usual root-only test skipped; new
+`hcsecd_test:shipped`, and the example added to
+`daemon_test:import_hcsecd`; `fuzz_hcsecd` has the shipped file as a seed,
+its seeds and `fuzz_client`'s clean.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

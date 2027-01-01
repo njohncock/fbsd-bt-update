@@ -157,11 +157,11 @@ import_hcsecd(struct daemon *d)
 		explicit_bzero(&rec, sizeof(rec));
 	}
 	if (made > 0 || known > 0 || pin > 0 || r.bad_key > 0 ||
-	    r.keys_bad > 0 || r.too_many > 0 || failed > 0)
+	    r.keys_bad > 0 || r.too_many > 0 || failed > 0 || r.example > 0)
 		log_msg(LOG_INFO, "hcsecd's pairings: %u imported, %u already "
-		    "known, %u with only a PIN, %u keys not understood, %u "
-		    "not saved", made, known, pin,
-		    r.bad_key + r.keys_bad + r.too_many, failed);
+		    "known, %u with only a PIN, %u FreeBSD's example, %u keys "
+		    "not understood, %u not saved", made, known, pin,
+		    r.example, r.bad_key + r.keys_bad + r.too_many, failed);
 	explicit_bzero(&r, sizeof(r));
 	if (failed > 0)
 		return;

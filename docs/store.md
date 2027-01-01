@@ -186,7 +186,7 @@ paired again.
   parses them as `hcsecd` does (PROVENANCE K595). Each address with a link key
   and no device here becomes a Classic device with that key as `authenticated
   no sc no`, since `hcsecd` kept no key type, and its name. Devices already
-  known, entries with only a PIN (they pair again, with the PIN typed) and a
+  known, FreeBSD's shipped example entry (K599), entries with only a PIN (they pair again, with the PIN typed) and a
   configuration `hcsecd` would refuse are skipped, with counts in the log and
   no address or key. An empty file `imported-hcsecd` in the folder marks it
   done, so a device forgotten later does not come back; it is not made if the

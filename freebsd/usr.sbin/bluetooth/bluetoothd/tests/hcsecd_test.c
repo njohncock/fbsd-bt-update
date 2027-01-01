@@ -102,6 +102,42 @@ ATF_TC_BODY(good, tc)
 	ATF_CHECK_EQ(10, (int)e->name_len);	/* N"; pin "0 */
 }
 
+/*
+ * FreeBSD's shipped hcsecd.conf (PROVENANCE K599): its entry with a key
+ * is an example, not a pairing; the same key at another address, or
+ * another key at that address, is not.
+ */
+ATF_TC_WITHOUT_HEAD(shipped);
+ATF_TC_BODY(shipped, tc)
+{
+	static const char conf[] =
+	    "device {\n\tbdaddr\t00:00:00:00:00:00;\n\tname\t\"Default entry\";"
+	    "\n\tkey\tnokey;\n\tpin\tnopin;\n}\n"
+	    "device {\n\tbdaddr\t00:01:02:03:04:05;\n\tname\t\"Dummy\";\n"
+	    "\tkey\tnokey;\n\tpin\t\"0000\";\n}\n"
+	    "device {\n\tbdaddr\t00:11:22:33:44:55;\n\tname\t\"Dummy\";\n"
+	    "\tkey\t0x00112233445566778899aabbccddeeff; # 16 bytes key (hex "
+	    "string)\n\tpin\tnopin;\n}\n";
+	const struct hcsecd_entry *e;
+
+	parse(conf, NULL);
+	ATF_CHECK(!R.conf_bad);
+	ATF_CHECK_EQ(1, (int)R.no_addr);
+	ATF_CHECK_EQ(1, (int)R.example);
+	ATF_REQUIRE_EQ(1, (int)R.n);
+	ATF_CHECK(!R.e[0].has_key && R.e[0].has_pin);	/* 00:01:02:03:04:05 */
+	parse("device { bdaddr 00:11:22:33:44:56;\n"
+	    "key 0x00112233445566778899aabbccddeeff; }\n"
+	    "device { bdaddr 00:11:22:33:44:55;\n"
+	    "key 0x00112233445566778899aabbccddeefe; }\n", NULL);
+	ATF_CHECK_EQ(0, (int)R.example);
+	ATF_REQUIRE_EQ(2, (int)R.n);
+	ATF_REQUIRE((e = entry(0x56)) != NULL);
+	ATF_CHECK(e->has_key);
+	ATF_REQUIRE((e = entry(0x55)) != NULL);
+	ATF_CHECK(e->has_key);
+}
+
 /* The key file: replaces a key, gives one, and only to known entries. */
 ATF_TC_WITHOUT_HEAD(keys);
 ATF_TC_BODY(keys, tc)
@@ -201,6 +237,7 @@ ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, good);
 	ATF_TP_ADD_TC(tp, keys);
+	ATF_TP_ADD_TC(tp, shipped);
 	ATF_TP_ADD_TC(tp, refused);
 	ATF_TP_ADD_TC(tp, cut);
 	ATF_TP_ADD_TC(tp, many);

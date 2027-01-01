@@ -789,6 +789,14 @@ hcsecd_seeds(const char *dir)
 	    "\tkey\tnokey;\n\tpin\t\"0000\";\n}\n"
 	    "device {\n\tbdaddr\t00:11:22:33:44:56;\n\tname\t\"Pad\";\n"
 	    "\tkey\t0x00112233445566778899aabbccddeeff;\n\tpin\tnopin;\n}\n";
+	/* FreeBSD's own hcsecd.conf, its comments left out (K599). */
+	static const char shipped[] =
+	    "device {\n\tbdaddr\t00:00:00:00:00:00;\n\tname\t\"Default entry\";"
+	    "\n\tkey\tnokey;\n\tpin\tnopin;\n}\n"
+	    "device {\n\tbdaddr\t00:01:02:03:04:05;\n\tname\t\"Dummy\";\n"
+	    "\tkey\tnokey;\n\tpin\t\"0000\";\n}\n"
+	    "device {\n\tbdaddr\t00:11:22:33:44:55;\n\tname\t\"Dummy\";\n"
+	    "\tkey\t0x00112233445566778899aabbccddeeff;\n\tpin\tnopin;\n}\n";
 	static const char keys[] =
 	    "00:11:22:33:44:55 0f0e0d0c0b0a09080706050403020100\n"
 	    "00:11:22:33:44:57 00000000000000000000000000000000\n";
@@ -804,6 +812,9 @@ hcsecd_seeds(const char *dir)
 	put8(&out, 0);
 	put(&out, keys, sizeof(keys) - 1);
 	save(dir, "keys_only", &out);
+	out.n = 0;
+	put(&out, shipped, sizeof(shipped) - 1);
+	save(dir, "shipped", &out);
 }
 
 int

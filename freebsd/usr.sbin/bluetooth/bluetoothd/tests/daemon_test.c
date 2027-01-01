@@ -2641,7 +2641,9 @@ ATF_TC_BODY(import_hcsecd, tc)
 	    "device { bdaddr 00:00:00:00:00:04; name \"PIN only\"; "
 	    "key nokey; pin \"0000\"; }\n"
 	    "device { bdaddr 00:00:00:00:00:05; name \"Neither\"; "
-	    "key nokey; pin nopin; }\n";
+	    "key nokey; pin nopin; }\n"
+	    "device {\n\tbdaddr\t00:11:22:33:44:55;\n\tname\t\"Dummy\";\n"
+	    "\tkey\t0x00112233445566778899aabbccddeeff;\n\tpin\tnopin;\n}\n";
 	h_keys =
 	    "00:00:00:00:00:03 202122232425262728292a2b2c2d2e2f\n"
 	    "00:00:00:00:00:09 303132333435363738393a3b3c3d3e3f\n"
@@ -2668,6 +2670,7 @@ ATF_TC_BODY(import_hcsecd, tc)
 		ATF_CHECK_EQ(0x20 + i, r->link.key[i]);
 	ATF_CHECK(got_named("PIN only") == NULL);
 	ATF_CHECK(got_named("Neither") == NULL);
+	ATF_CHECK(got_named("Dummy") == NULL);	/* FreeBSD's example */
 	/* Forgotten, then started again: not brought back. */
 	ATF_REQUIRE((r = got_named("Conf key")) != NULL);
 	ATF_CHECK_EQ(0, daemon_forget(D, 9, r->id));

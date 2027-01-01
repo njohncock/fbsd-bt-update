@@ -66,7 +66,8 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	if (r1.n > HCSECD_MAX)
 		abort();
 	if (r1.conf_bad && (r1.n != 0 || r1.no_addr != 0 || r1.dup != 0 ||
-	    r1.bad_key != 0 || r1.too_many != 0 || r1.keys_bad != 0 ||
+	    r1.bad_key != 0 || r1.too_many != 0 || r1.example != 0 ||
+	    r1.keys_bad != 0 ||
 	    r1.keys_unknown != 0))
 		abort();
 	for (i = 0; i < r1.n; i++) {
