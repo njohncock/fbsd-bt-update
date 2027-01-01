@@ -2496,6 +2496,64 @@ ATF_TC_BODY(adapter_rebuilt, tc)
 	stop();
 }
 
+/*
+ * Reset by another program, as with "hccontrol reset" (G11): the same
+ * graph, no longer set up.  Let go once, with the devices' input devices
+ * kept, and attached again when rc.d/bluetooth builds the graph again.
+ */
+ATF_TC_WITHOUT_HEAD(adapter_reset);
+ATF_TC_BODY(adapter_reset, tc)
+{
+	struct device_store_device a;
+	struct daemon_device list[8];
+	const struct daemon_event *e;
+	int fds;
+
+	mkrec(&a, 0xa1, true, true, "Mouse");
+	preload(&a);
+	start();
+	(void)mouse_ready(0xa1);
+	fb_record(&FB[0], BTHID_OP_READY, 0, 0, NULL, 0);
+	run();
+	fds = open_fds();
+	/* Set up: nothing happens. */
+	daemon_check(D);
+	ATF_CHECK_EQ(1, fake.nready);
+	ATF_CHECK_EQ(0, fake.nfree);
+	/* The kernel could not say: nothing let go. */
+	fake.ready_error = EIO;
+	daemon_check(D);
+	ATF_CHECK_EQ(0, fake.nfree);
+	fake.ready_error = 0;
+	/* Reset: let go, and not attached again while not set up. */
+	fake.reset = true;
+	fake.new_error = ENXIO;
+	daemon_check(D);
+	ATF_CHECK_EQ(1, fake.nfree);
+	ATF_CHECK(!fake.live);
+	run();
+	if ((e = next(DAEMON_DEVICE)) != NULL)
+		ATF_CHECK(!e->device.connected);
+	ATF_CHECK_EQ(1, daemon_inputs(D, a.id));	/* kept */
+	ATF_CHECK_EQ(1, (int)daemon_devices(D, list, 8));
+	daemon_check(D);
+	ATF_CHECK_EQ(1, fake.nfree);
+	ATF_CHECK(!fake.live);
+	/* rc.d/bluetooth builds it again: back, the same input device. */
+	fake.reset = false;
+	fake.new_error = 0;
+	fake.node_id = fake.now_id = 0x11;
+	daemon_check(D);
+	ATF_REQUIRE(fake.live);
+	ev_done(fake.start_req, 0);
+	run();
+	(void)mouse_ready(0xa1);
+	ATF_CHECK_EQ(1, ncreate);
+	ATF_CHECK_EQ(fds, open_fds());
+	iE = nE;
+	stop();
+}
+
 /* The kernel's requests and failures. */
 ATF_TC_WITHOUT_HEAD(hid_kernel);
 ATF_TC_BODY(hid_kernel, tc)
@@ -4887,6 +4945,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, adapter_waits);
 	ATF_TP_ADD_TC(tp, adapter_gone);
 	ATF_TP_ADD_TC(tp, adapter_rebuilt);
+	ATF_TP_ADD_TC(tp, adapter_reset);
 	ATF_TP_ADD_TC(tp, hid_kernel);
 	ATF_TP_ADD_TC(tp, hid_services);
 	ATF_TP_ADD_TC(tp, hid_refused);

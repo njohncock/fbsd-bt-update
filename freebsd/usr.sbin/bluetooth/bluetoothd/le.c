@@ -671,6 +671,12 @@ le_adapter_id(const char *adapter, uint32_t *id)
 	return (ADAPTER_ID(adapter, id));
 }
 
+int
+le_ready(struct le *l, bool *ready)
+{
+	return (hci_ready(l->hci, ready));
+}
+
 void
 le_run(struct le *l)
 {

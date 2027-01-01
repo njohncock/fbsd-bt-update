@@ -1122,6 +1122,18 @@ hci_bdaddr(struct hci *h, uint8_t addr[HCI_ADDR_SIZE])
 }
 
 int
+hci_ready(struct hci *h, bool *ready)
+{
+	struct ng_btsocket_hci_raw_node_state r;
+
+	memset(&r, 0, sizeof(r));
+	if (IOCTL(h->fd, SIOC_HCI_RAW_NODE_GET_STATE, &r) != 0)
+		return (errno);
+	*ready = (r.state & NG_HCI_UNIT_READY) == NG_HCI_UNIT_READY;
+	return (0);
+}
+
+int
 hci_links(struct hci *h, struct hci_link *links, size_t max, size_t *n)
 {
 	struct ng_btsocket_hci_raw_con_list r;

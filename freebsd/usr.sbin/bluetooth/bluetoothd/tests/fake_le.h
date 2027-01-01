@@ -59,6 +59,9 @@ struct fake {
 	uint32_t		now_id;		/* le_adapter_id's answer */
 	int			id_error;	/* or this */
 	int			nid;		/* le_adapter_id calls */
+	bool			reset;		/* le_ready: not set up (G11) */
+	int			ready_error;	/* or this */
+	int			nready;		/* le_ready calls */
 	char			name[ENGINE_NAME_MAX + 1];
 	/* le_reconnect_set: the calls and the last list */
 	int			nreconnect;

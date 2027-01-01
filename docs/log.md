@@ -8915,6 +8915,20 @@ once) brought it back: "ubt0 was set up again; attaching again", then
 seen. **Not tried:** `rfcomm_sppd`, `rfcomm_pppd` and `btpand` (no device
 offering them); the base stack on this project's modules.
 
+#### K592. G11's code: noticing an adapter reset (2027-01-01, Built and tested; not yet on the laptop)
+`hci_ready()` asks the node's state; `le_ready()` passes it on;
+`daemon_check()`, when the graph's ID is unchanged, lets go of an
+adapter whose INITED bit is gone (K590), logging "ubt0 was reset; to set
+it up again: service bluetooth restart ubt0", and waits, as for an
+adapter that has gone. `bluetoothd.8` and ROADMAP.md 3.9 say so.
+`bluetoothd` a8dd232ec691fec0: no compiler warnings; kyua 417 of 418,
+the usual root-only test skipped. New: `hci_test:ready` (set up, reset,
+the kernel failing) and `daemon_test:adapter_reset` (nothing done while
+set up or while the kernel cannot say; let go once on a reset, the
+input device kept; not attached while still reset; back, with the same
+input device, once rebuilt). Against the old `daemon_attach.c`,
+`adapter_reset` failed 6 checks.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -9236,3 +9250,4 @@ for, and are proposals until the owner or a test changes them.
 | D587 | Task G11 drafted (2027-01-01), as G10 asks of a fault it finds: `bluetoothd` sets the adapter up again after a reset it did not send (K586) | Phase 3 | K586 |
 | D588 | Task G10 done, by the owner (2027-01-01): every row of roadmap 3.9 tried on the laptop or marked why not (K586, K585); one fault in this project's code, no handling of an adapter reset, written up as G11; base's `rc.d/bluetooth start` on a running adapter and the DualSense's malformed echo replies recorded as not this project's; ROADMAP.md 3.9 updated | Phase 3 | D583, K585, K586, D587 |
 | D589 | Task G11 agreed by the owner as drafted in D587 (2027-01-01) | Phase 3 | D587 |
+| D591 | G11 replanned by the owner as option B (2027-01-01): a Reset clears the kernel's INITED bit (K590), so `bluetoothd` cannot set itself up again without duplicating `rc.d/bluetooth`; it notices, lets go of the adapter, logs the restart command and takes the adapter back after it. Not chosen: A, setting the adapter up itself; C, running `rc.d/bluetooth` automatically | Phase 3 | K590, D587 |

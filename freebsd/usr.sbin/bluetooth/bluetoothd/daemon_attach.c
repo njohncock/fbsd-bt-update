@@ -435,8 +435,23 @@ daemon_check(struct daemon *d)
 	expire_found(d);
 	if (d->le != NULL) {
 		if ((error = le_adapter_id(d->adapter, &id)) == 0 &&
-		    id == le_node_id(d->le))
+		    id == le_node_id(d->le)) {
+			bool ready;
+
+			/*
+			 * The same graph, but reset by another program: the
+			 * kernel carries nothing until rc.d/bluetooth sets it
+			 * up again (G11, K590).  Let go and wait for that.
+			 */
+			if (le_ready(d->le, &ready) != 0 || ready)
+				return;
+			log_msg(LOG_WARNING, "%s was reset; to set it up "
+			    "again: service bluetooth restart %s",
+			    d->adapter, d->adapter);
+			detach(d);
+			d->said_waiting = true;
 			return;
+		}
 		if (error == 0)
 			log_msg(LOG_INFO, "%s was set up again; attaching "
 			    "again", d->adapter);

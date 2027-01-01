@@ -216,6 +216,12 @@ int		 hci_le_extended_set(struct hci *h, bool on, bool *is_on);
 /* The adapter's address, LSB first, from the kernel.  0 or an errno. */
 int		 hci_bdaddr(struct hci *h, uint8_t addr[HCI_ADDR_SIZE]);
 
+/*
+ * Whether the kernel still has the adapter set up: a Reset clears the
+ * node's INITED bit until "hccontrol initialize" (G11).  0 or an errno.
+ */
+int		 hci_ready(struct hci *h, bool *ready);
+
 /* The open LE links, from the kernel.  Returns 0 or an errno. */
 int		 hci_links(struct hci *h, struct hci_link *links, size_t max,
 		    size_t *n);

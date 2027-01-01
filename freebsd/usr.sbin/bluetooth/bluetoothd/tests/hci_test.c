@@ -90,6 +90,7 @@ static char k_log[64];		/* g get, 0 or 1 set */
 static ng_hci_node_con_ep k_cons[8];
 static uint32_t k_ncons;
 static int k_con_error;
+static int k_state = NG_HCI_UNIT_READY;	/* the node's state */
 
 static void
 klog(char c)
@@ -139,6 +140,15 @@ fake_ioctl(int fd __unused, unsigned long req, void *data)
 			k_ext = x->le_extended;
 		else
 			x->le_extended = k_ext < 0 ? 0 : k_ext;
+		return (0);
+	}
+	if (req == SIOC_HCI_RAW_NODE_GET_STATE) {
+		if (k_state < 0) {
+			errno = EIO;
+			return (-1);
+		}
+		((struct ng_btsocket_hci_raw_node_state *)data)->state =
+		    (ng_hci_node_state_ep)k_state;
 		return (0);
 	}
 	if (req == SIOC_HCI_RAW_NODE_GET_CON_LIST) {
@@ -1513,6 +1523,26 @@ ATF_TC_BODY(reconnect_replaced, tc)
 	ATF_CHECK(b.calls == 1 && b.error == ECANCELED);
 }
 
+/* Set up, reset (INITED cleared, G11), and the kernel failing. */
+ATF_TC_WITHOUT_HEAD(ready);
+ATF_TC_BODY(ready, tc)
+{
+	struct hci *h;
+	bool r;
+
+	h = setup();
+	k_state = NG_HCI_UNIT_READY;
+	ATF_REQUIRE_EQ(hci_ready(h, &r), 0);
+	ATF_CHECK(r);
+	k_state = NG_HCI_UNIT_CONNECTED;
+	ATF_REQUIRE_EQ(hci_ready(h, &r), 0);
+	ATF_CHECK(!r);
+	k_state = -1;
+	ATF_CHECK_EQ(hci_ready(h, &r), EIO);
+	k_state = NG_HCI_UNIT_READY;
+	hci_free(h);
+}
+
 ATF_TC_WITHOUT_HEAD(links);
 ATF_TC_BODY(links, tc)
 {
@@ -1579,5 +1609,6 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, resolving_scanning);
 	ATF_TP_ADD_TC(tp, resolving_busy);
 	ATF_TP_ADD_TC(tp, links);
+	ATF_TP_ADD_TC(tp, ready);
 	return (atf_no_error());
 }

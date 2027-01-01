@@ -269,7 +269,7 @@ What the base system's Bluetooth tools, settings and pairings do while this stac
 * Keyboards and mice appear through `hidbus` instead of `vkbd`, so configuration tied to old device names needs updating.
 * Ordinary users cannot open ATT or SMP directly, unless the `sysctl` allows it (O6).
 * A second program opening ATT or SMP to the same device gets an error.
-* `hccontrol reset` disturbs a running `bluetoothd`, which must notice the reset and set the adapter up again. It does not yet (K586): until then, `service bluetooth restart ubt0` after a reset sets it up again.
+* `hccontrol reset` disturbs a running `bluetoothd`, which must notice the reset and set the adapter up again. The kernel then carries nothing until `rc.d/bluetooth` sets the adapter up again (K590), so `bluetoothd` lets go of it, logs that `service bluetooth restart ubt0` is needed, and takes it back after (G11).
 
 ### 3.10 Failure and Recovery
 

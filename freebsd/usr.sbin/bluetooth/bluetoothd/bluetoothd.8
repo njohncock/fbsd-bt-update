@@ -56,6 +56,13 @@ sets up, which
 runs when the adapter appears.
 It checks every 5 seconds whether the adapter has gone or come back, as
 after a resume.
+An adapter reset by another program, as by
+.Ql hccontrol reset ,
+carries nothing until it is set up again:
+.Nm
+lets go of it, logs that it was reset, and takes it back once
+.Ql service bluetooth restart ubt0
+has set it up.
 .Pp
 Only one Bluetooth stack runs at a time: this one, or the base system's
 .Xr hcsecd 8

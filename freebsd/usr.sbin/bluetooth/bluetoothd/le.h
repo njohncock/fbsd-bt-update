@@ -84,6 +84,8 @@ void		 le_addr(const struct le *l, uint8_t addr[ENGINE_ADDR_SIZE]);
  */
 uint32_t	 le_node_id(const struct le *l);
 int		 le_adapter_id(const char *adapter, uint32_t *id);
+/* Whether the kernel still has the adapter set up (hci_ready()). */
+int		 le_ready(struct le *l, bool *ready);
 void		 le_run(struct le *l);
 
 int		 le_scan(struct le *l, uint32_t req, bool on);

@@ -2502,3 +2502,19 @@ graph (as when it is built already), runs `bluetooth_shutdown_stack`,
 which shuts the `hci` and `l2cap` nodes down; line 211 writes
 `local_name` to the adapter with `hccontrol change_local_name` when the
 graph is built.
+
+#### K590. What a Reset does to `ng_hci`, for G11 (2027-01-01, Read)
+This project's copy of `sys/netgraph/bluetooth/hci`, as in `CURRENT`:
+`ng_hci_cmds.c:642-679`, on the Command Complete of a Reset whoever sent
+it, ends every connection (`ng_hci_lp_discon_ind`, reason 0x16), empties
+the recorded ACL, SCO and LE buffers, and clears `NG_HCI_UNIT_INITED`
+(`ng_hci.h:581-583`: `NG_HCI_UNIT_READY` is CONNECTED and INITED);
+`ng_hci_main.c:415-429` sets INITED again only on `NGM_HCI_NODE_INIT`
+("hccontrol initialize"), and until then ACL data from the adapter is not
+forwarded (`ng_hci_main.c:868`) and LE auto-connect is refused (`:731`).
+`ng_btsocket_hci_raw.c:676-724` answers `SIOC_HCI_RAW_NODE_GET_STATE` on
+a raw socket bound to the node; `bluetoothd.casper` already allows it on
+the engine's socket (`priv.c:293`). FreeBSD releng/15.1's
+`libexec/rc/rc.d/bluetooth` (the clone at 3eb35a58c777) reads the address,
+features and buffer sizes, writes scanning, class, authentication,
+encryption, role switching and the name, then runs `hccontrol initialize`.

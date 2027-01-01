@@ -132,6 +132,17 @@ le_adapter_id(const char *adapter, uint32_t *id)
 }
 
 int
+le_ready(struct le *l, bool *ready)
+{
+	(void)l;
+	fake.nready++;
+	if (fake.ready_error != 0)
+		return (fake.ready_error);
+	*ready = !fake.reset;
+	return (0);
+}
+
+int
 le_fd(const struct le *l)
 {
 	return (l->pipe[0]);
