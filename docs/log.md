@@ -8995,6 +8995,32 @@ only a PIN, 1 FreeBSD's example, 0 keys not understood, 0 not saved";
 the checksums of before the first run. The mark keeping a later start
 from importing was not tried on the laptop, only in `daemon_test`.
 
+#### K604. Q10's four commits (2027-01-02, Built and tested; not yet on the laptop)
+Each commit built with no compiler warnings, kyua 425 of 426 (the usual
+root-only test skipped, the same count as before), and every fuzz target
+built, its seeds run and then 10 s of fuzzing, clean. (1) `le_browse.c` →
+`le_gatt.c` and (2) `classic_conn.c` → `classic_hid.c`: `bluetoothd`'s
+disassembly and strings the same as the installed b14fd4202b95819e. My
+slip: the first rename was pushed as d08dbf3 with only the file moved,
+as `git add` refused the old name, so that commit does not build by
+itself; b2fe320 completes it. (3) `le_pairing` → `le_sm`: 677 names, whole
+words only; the `simple_pairing` counts in every file unchanged, nothing
+under `freebsd/sys` or `patches/` changed; the include guard renamed by
+hand, as its leading `_` defeats a whole-word match; columns restored
+where the shorter names moved them; the disassembly the same, the strings
+differing only in the 13 renamed functions' symbols; `le_sm_test` 29 of
+29. (4) `classic.c` (2,003 lines) → `classic.c` (1,485) and
+`classic_pair.c` (about 430 moved lines): all 82 functions compared with
+the old file, 58 identical and 24 identical but for `static`; 24 shared,
+not the 22 said when agreed, as `cancelled()` and `auth_started()` cross
+the split as callbacks; none clashes with another file's names. The
+command and event macros moved to `classic_impl.h`, the pairing constants
+to `classic_pair.c`, four forward declarations replaced by the header's
+prototypes; no other line of the old file lost. The program's text is
+unchanged; its code is laid out differently, as expected when functions
+move between files. ROADMAP.md 3.13's file map has only its names
+corrected, its update following this task.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

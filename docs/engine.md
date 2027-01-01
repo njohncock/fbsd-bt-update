@@ -20,8 +20,8 @@ time. Marks such as **K54** refer to
                       engine.h: section 3 and 4
                         /                 \
                LE engine: does        Classic engine: does
-          le.c le_conn.c le_pair.c      classic.c classic_hid.c
-            le_hid.c le_gatt.c          sdp.c
+          le.c le_conn.c le_pair.c      classic.c classic_pair.c
+            le_hid.c le_gatt.c          classic_hid.c sdp.c
                         \                 /
                  hci.c: a raw HCI socket for each engine
 ```
@@ -44,8 +44,9 @@ channel and says `ENGINE_CONNECTED`. The daemon then makes the input device
 from the record. Input reports come as `ENGINE_HID_REPORT`; output reports,
 `SET` and `GET` go back with `classic_hid_send()`, `classic_hid_set()` and
 `classic_hid_get()`. `classic.c` keeps a table of the ACL links it has seen,
-and whether each is encrypted, for this. What `classic.c` and `classic_hid.c` share is in
-`classic_impl.h`, as `le_impl.h` is for the LE engine.
+and whether each is encrypted, for this. What `classic.c`, `classic_pair.c`
+(pairing, Q10) and `classic_hid.c` share is in `classic_impl.h`, as
+`le_impl.h` is for the LE engine.
 
 A paired HID device may also connect to us (G7c). The Classic engine
 listens on HID Control and HID Interrupt through the Casper service's

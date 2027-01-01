@@ -27,8 +27,9 @@
 
 /*
  * What the parts of the Classic engine share: classic.c (set-up, inquiry,
- * pairing, securing links) and classic_hid.c (connections to devices,
- * task G7b).  Not for use outside the engine; classic.h is its interface.
+ * securing links), classic_pair.c (pairing, task Q10) and classic_hid.c
+ * (connections to devices, task G7b).  Not for use outside the engine;
+ * classic.h is its interface.
  */
 
 #ifndef _CLASSIC_IMPL_H_
@@ -66,6 +67,57 @@
 #define	RECORDS_MAX		8	/* SDP records held for the daemon */
 #define	KQ_WAKE			1
 #define	KQ_TIMER		2
+
+/* Commands and events, by ng_hci.h's names or hci_codes.h's (review C1) */
+#define	LINK(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_LINK_CONTROL, ocf)
+#define	BASEBAND(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_HC_BASEBAND, ocf)
+#define	STATUS(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_STATUS, ocf)
+#define	OP_INQUIRY		LINK(NG_HCI_OCF_INQUIRY)	/* 7.1.1 */
+#define	OP_INQUIRY_CANCEL	LINK(NG_HCI_OCF_INQUIRY_CANCEL)	/* 7.1.2 */
+#define	OP_NAME			LINK(NG_HCI_OCF_REMOTE_NAME_REQ) /* 7.1.19 */
+#define	OP_CONNECT		LINK(NG_HCI_OCF_CREATE_CON)	/* 7.1.5 */
+#define	OP_DISCONNECT		LINK(NG_HCI_OCF_DISCON)		/* 7.1.6 */
+#define	OP_KEY_REPLY		LINK(NG_HCI_OCF_LINK_KEY_REP)	/* 7.1.10 */
+#define	OP_KEY_NEG		LINK(NG_HCI_OCF_LINK_KEY_NEG_REP) /* 7.1.11 */
+#define	OP_PIN_REPLY		LINK(NG_HCI_OCF_PIN_CODE_REP)	/* 7.1.12 */
+#define	OP_PIN_NEG		LINK(NG_HCI_OCF_PIN_CODE_NEG_REP) /* 7.1.13 */
+#define	OP_AUTH			LINK(NG_HCI_OCF_AUTH_REQ)	/* 7.1.15 */
+#define	OP_ENCRYPT		LINK(NG_HCI_OCF_SET_CON_ENCRYPTION) /* 7.1.16 */
+#define	OP_IO_REPLY		LINK(NG_HCI_IO_CAPABILITY_REQUEST_REPLY) /* 7.1.29 */
+#define	OP_CONFIRM		LINK(NG_HCI_USER_CONFIRMATION_REQUEST_REPLY)
+					/* 7.1.30 */
+#define	OP_CONFIRM_NEG		\
+    LINK(NG_HCI_USER_CONFIRMATION_REQUEST_NEGATIVE_REPLY)	/* 7.1.31 */
+#define	OP_PASSKEY_NEG		LINK(HCI_OCF_PASSKEY_NEG_REPLY)	/* 7.1.33 */
+#define	OP_OOB_NEG		LINK(HCI_OCF_OOB_NEG_REPLY)	/* 7.1.35 */
+#define	OP_IO_NEG		\
+    LINK(NG_HCI_IO_CAPABILITY_REQUEST_NEGATIVE_REPLY)		/* 7.1.36 */
+#define	OP_INQUIRY_MODE		BASEBAND(HCI_OCF_WRITE_INQUIRY_MODE) /* 7.3.50 */
+#define	OP_SSP_READ		BASEBAND(HCI_OCF_READ_SIMPLE_PAIRING) /* 7.3.58 */
+#define	OP_SSP_WRITE		BASEBAND(NG_HCI_OCF_WRITE_SIMPLE_PAIRING)
+					/* 7.3.59 */
+#define	OP_SCAN_READ		BASEBAND(NG_HCI_OCF_READ_SCAN_ENABLE) /* 7.3.17 */
+#define	OP_KEY_SIZE		STATUS(HCI_OCF_READ_ENC_KEY_SIZE) /* 7.5.7 */
+#define	OP_SCAN_WRITE		BASEBAND(NG_HCI_OCF_WRITE_SCAN_ENABLE)
+					/* 7.3.18 */
+
+#define	EV_INQUIRY_DONE		NG_HCI_EVENT_INQUIRY_COMPL	/* 7.7.1 */
+#define	EV_CONN_DONE		NG_HCI_EVENT_CON_COMPL		/* 7.7.3 */
+#define	EV_DISCONN_DONE		NG_HCI_EVENT_DISCON_COMPL	/* 7.7.5 */
+#define	EV_AUTH_DONE		NG_HCI_EVENT_AUTH_COMPL		/* 7.7.6 */
+#define	EV_NAME			NG_HCI_EVENT_REMOTE_NAME_REQ_COMPL /* 7.7.7 */
+#define	EV_PIN_REQ		NG_HCI_EVENT_PIN_CODE_REQ	/* 7.7.22 */
+#define	EV_KEY_REQ		NG_HCI_EVENT_LINK_KEY_REQ	/* 7.7.23 */
+#define	EV_KEY_NOTE		NG_HCI_EVENT_LINK_KEY_NOTIFICATION /* 7.7.24 */
+#define	EV_IO_REQ		HCI_EVENT_IO_CAPABILITY_REQ
+#define	EV_IO_RESP		HCI_EVENT_IO_CAPABILITY_RESP
+#define	EV_CONFIRM_REQ		HCI_EVENT_USER_CONFIRM_REQ
+#define	EV_PASSKEY_REQ		HCI_EVENT_USER_PASSKEY_REQ
+#define	EV_OOB_REQ		HCI_EVENT_REMOTE_OOB_REQ
+#define	EV_SSP_DONE		HCI_EVENT_SIMPLE_PAIRING_COMPL
+#define	EV_PASSKEY_NOTE		HCI_EVENT_USER_PASSKEY_NOTIFY
+#define	EV_INQUIRY_RSSI		HCI_EVENT_INQUIRY_RESULT_RSSI
+#define	EV_INQUIRY_EIR		HCI_EVENT_EXT_INQUIRY_RESULT
 
 /*
  * A connection to a HID device (G7b parts 4a and 4b): the sdp channel
@@ -267,6 +319,38 @@ void	classic_page_check(struct classic *c);
  */
 bool	classic_hold(struct classic *c);
 void	classic_unhold(struct classic *c);
+
+/* classic.c, for classic_pair.c */
+void	done(struct classic *c, uint32_t req, int error);
+void	queue(struct classic *c, const struct engine_event *e);
+void	rearm(struct classic *c);
+bool	radio_busy(const struct classic *c);
+void	inquire(struct classic *c);
+void	cancelled(void *arg, int error, uint8_t status,
+	    const uint8_t *ret, size_t len);
+bool	known(const struct classic *c, const uint8_t *addr);
+void	ignored(void *arg, int error, uint8_t status, const uint8_t *ret,
+	    size_t len);
+void	send_addr(struct classic *c, uint16_t op, const uint8_t *addr);
+
+/* classic_pair.c */
+bool	pairing_with(const struct classic *c, const uint8_t *addr);
+void	fail_once(struct classic *c, int error);
+void	pair_end(struct classic *c, int error);
+void	pair_close(struct classic *c, int result);
+void	auth_started(void *arg, int error, uint8_t status,
+	    const uint8_t *ret, size_t len);
+void	pair_go(struct classic *c);
+void	on_io_req(struct classic *c, const uint8_t *p, size_t len);
+void	on_io_resp(struct classic *c, const uint8_t *p, size_t len);
+void	on_confirm_req(struct classic *c, const uint8_t *p, size_t len);
+void	on_passkey_note(struct classic *c, const uint8_t *p, size_t len);
+void	on_pin_req(struct classic *c, const uint8_t *p, size_t len);
+void	on_refused(struct classic *c, uint16_t op, const uint8_t *p,
+	    size_t len, const char *what);
+void	on_key(struct classic *c, const uint8_t *p, size_t len);
+void	on_ssp_done(struct classic *c, const uint8_t *p, size_t len);
+void	pair_timer(struct classic *c);
 
 /* classic_hid.c */
 void	cconn_ready(struct classic *c, int fd);

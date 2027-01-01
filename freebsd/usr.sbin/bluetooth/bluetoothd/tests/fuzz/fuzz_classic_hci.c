@@ -27,14 +27,14 @@
 
 /*
  * A libFuzzer target for the Classic engine's HCI events and the answers
- * to its commands (task H2f, D551): classic.c and classic_hid.c, with
- * hci.c underneath, run against fuzz_adapter.c's fake adapter, and the
- * input makes calls on them, sends events, and chooses how the next
- * commands are answered.  Events are laid out as Core v7.0, Vol 4, Part
- * E, 7.7 says, and as classic.c reads them.  An L2CAP channel the engine
- * opens is a socket pair whose far end stays silent: what travels on
- * channels was H2a's.  Of four invented devices, 1 has a link key and a
- * HID record, 2 a key only, 3 a record only, 4 neither.
+ * to its commands (task H2f, D551): classic.c, classic_pair.c and
+ * classic_hid.c, with hci.c underneath, run against fuzz_adapter.c's fake
+ * adapter, and the input makes calls on them, sends events, and chooses
+ * how the next commands are answered.  Events are laid out as Core v7.0,
+ * Vol 4, Part E, 7.7 says, and as classic.c reads them.  An L2CAP channel
+ * the engine opens is a socket pair whose far end stays silent: what
+ * travels on channels was H2a's.  Of four invented devices, 1 has a link
+ * key and a HID record, 2 a key only, 3 a record only, 4 neither.
  *
  * Input: records, each starting with an octet s, by s modulo 8:
  *   0	a call, by the next octet c modulo 8, on the device of the octet

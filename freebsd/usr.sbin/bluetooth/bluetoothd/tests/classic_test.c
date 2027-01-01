@@ -26,10 +26,10 @@
  */
 
 /*
- * Tests of classic.c, with hci.c underneath (task G2a): the test plays the
- * adapter over a socket pair.  Packets are laid out as Bluetooth Core
- * v7.0, Vol 4, Part E, sections 7.1, 7.3 and 7.7 say, and extended
- * inquiry response data as Vol 3 Part C, section 8.
+ * Tests of classic.c and classic_pair.c, with hci.c underneath (task
+ * G2a): the test plays the adapter over a socket pair.  Packets are laid
+ * out as Bluetooth Core v7.0, Vol 4, Part E, sections 7.1, 7.3 and 7.7
+ * say, and extended inquiry response data as Vol 3 Part C, section 8.
  */
 
 #include <sys/param.h>

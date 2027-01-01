@@ -68,57 +68,6 @@ int (*classic_accept)(int, int *, uint8_t *) = classic_sys_accept;
 #define	ATTACH		priv_adapter_attach
 #endif
 
-/* Commands and events, by ng_hci.h's names or hci_codes.h's (review C1) */
-#define	LINK(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_LINK_CONTROL, ocf)
-#define	BASEBAND(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_HC_BASEBAND, ocf)
-#define	STATUS(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_STATUS, ocf)
-#define	OP_INQUIRY		LINK(NG_HCI_OCF_INQUIRY)	/* 7.1.1 */
-#define	OP_INQUIRY_CANCEL	LINK(NG_HCI_OCF_INQUIRY_CANCEL)	/* 7.1.2 */
-#define	OP_NAME			LINK(NG_HCI_OCF_REMOTE_NAME_REQ) /* 7.1.19 */
-#define	OP_CONNECT		LINK(NG_HCI_OCF_CREATE_CON)	/* 7.1.5 */
-#define	OP_DISCONNECT		LINK(NG_HCI_OCF_DISCON)		/* 7.1.6 */
-#define	OP_KEY_REPLY		LINK(NG_HCI_OCF_LINK_KEY_REP)	/* 7.1.10 */
-#define	OP_KEY_NEG		LINK(NG_HCI_OCF_LINK_KEY_NEG_REP) /* 7.1.11 */
-#define	OP_PIN_REPLY		LINK(NG_HCI_OCF_PIN_CODE_REP)	/* 7.1.12 */
-#define	OP_PIN_NEG		LINK(NG_HCI_OCF_PIN_CODE_NEG_REP) /* 7.1.13 */
-#define	OP_AUTH			LINK(NG_HCI_OCF_AUTH_REQ)	/* 7.1.15 */
-#define	OP_ENCRYPT		LINK(NG_HCI_OCF_SET_CON_ENCRYPTION) /* 7.1.16 */
-#define	OP_IO_REPLY		LINK(NG_HCI_IO_CAPABILITY_REQUEST_REPLY) /* 7.1.29 */
-#define	OP_CONFIRM		LINK(NG_HCI_USER_CONFIRMATION_REQUEST_REPLY)
-					/* 7.1.30 */
-#define	OP_CONFIRM_NEG		\
-    LINK(NG_HCI_USER_CONFIRMATION_REQUEST_NEGATIVE_REPLY)	/* 7.1.31 */
-#define	OP_PASSKEY_NEG		LINK(HCI_OCF_PASSKEY_NEG_REPLY)	/* 7.1.33 */
-#define	OP_OOB_NEG		LINK(HCI_OCF_OOB_NEG_REPLY)	/* 7.1.35 */
-#define	OP_IO_NEG		\
-    LINK(NG_HCI_IO_CAPABILITY_REQUEST_NEGATIVE_REPLY)		/* 7.1.36 */
-#define	OP_INQUIRY_MODE		BASEBAND(HCI_OCF_WRITE_INQUIRY_MODE) /* 7.3.50 */
-#define	OP_SSP_READ		BASEBAND(HCI_OCF_READ_SIMPLE_PAIRING) /* 7.3.58 */
-#define	OP_SSP_WRITE		BASEBAND(NG_HCI_OCF_WRITE_SIMPLE_PAIRING)
-					/* 7.3.59 */
-#define	OP_SCAN_READ		BASEBAND(NG_HCI_OCF_READ_SCAN_ENABLE) /* 7.3.17 */
-#define	OP_KEY_SIZE		STATUS(HCI_OCF_READ_ENC_KEY_SIZE) /* 7.5.7 */
-#define	OP_SCAN_WRITE		BASEBAND(NG_HCI_OCF_WRITE_SCAN_ENABLE)
-					/* 7.3.18 */
-
-#define	EV_INQUIRY_DONE		NG_HCI_EVENT_INQUIRY_COMPL	/* 7.7.1 */
-#define	EV_CONN_DONE		NG_HCI_EVENT_CON_COMPL		/* 7.7.3 */
-#define	EV_DISCONN_DONE		NG_HCI_EVENT_DISCON_COMPL	/* 7.7.5 */
-#define	EV_AUTH_DONE		NG_HCI_EVENT_AUTH_COMPL		/* 7.7.6 */
-#define	EV_NAME			NG_HCI_EVENT_REMOTE_NAME_REQ_COMPL /* 7.7.7 */
-#define	EV_PIN_REQ		NG_HCI_EVENT_PIN_CODE_REQ	/* 7.7.22 */
-#define	EV_KEY_REQ		NG_HCI_EVENT_LINK_KEY_REQ	/* 7.7.23 */
-#define	EV_KEY_NOTE		NG_HCI_EVENT_LINK_KEY_NOTIFICATION /* 7.7.24 */
-#define	EV_IO_REQ		HCI_EVENT_IO_CAPABILITY_REQ
-#define	EV_IO_RESP		HCI_EVENT_IO_CAPABILITY_RESP
-#define	EV_CONFIRM_REQ		HCI_EVENT_USER_CONFIRM_REQ
-#define	EV_PASSKEY_REQ		HCI_EVENT_USER_PASSKEY_REQ
-#define	EV_OOB_REQ		HCI_EVENT_REMOTE_OOB_REQ
-#define	EV_SSP_DONE		HCI_EVENT_SIMPLE_PAIRING_COMPL
-#define	EV_PASSKEY_NOTE		HCI_EVENT_USER_PASSKEY_NOTIFY
-#define	EV_INQUIRY_RSSI		HCI_EVENT_INQUIRY_RESULT_RSSI
-#define	EV_INQUIRY_EIR		HCI_EVENT_EXT_INQUIRY_RESULT
-
 #define	GIAC			0x9e8b33	/* Assigned Numbers */
 #define	INQUIRY_LENGTH		0x08	/* × 1.28 s: 10.24 s */
 #define	INQUIRY_MODE_EIR	0x02
@@ -130,16 +79,6 @@ int (*classic_accept)(int, int *, uint8_t *) = classic_sys_accept;
 #define	CLOCK_VALID		0x8000	/* Clock_Offset_Valid_Flag */
 
 /* Pairing (G2b2a, D157) */
-#define	PACKET_TYPES		0xcc18	/* 7.1.5: DM1 DH1 DM3 DH3 DM5 DH5 */
-#define	PSRM_R1			0x01	/* when not seen in an inquiry */
-#define	IO_DISPLAY_YES_NO	0x01	/* 7.1.29, 7.7.41 */
-#define	IO_NO_INPUT_OUTPUT	0x03	/* 7.1.29, 7.7.41 */
-#define	AUTH_MITM		0x01	/* 7.7.41: set in 0x01, 0x03, 0x05 */
-#define	AUTH_MAX		0x05	/* 7.7.41: the rest are reserved */
-#define	PASSKEY_MAX		999999	/* 7.7.42, 7.7.48 */
-#define	AUTH_DEDICATED		0x02	/* no MITM, dedicated bonding */
-#define	KEY_DEBUG		0x03	/* 7.7.24: Debug Combination Key */
-#define	ANSWER_SECONDS		25	/* within the LMP response timeout */
 #define	PAIR_MS			60000	/* from the link to its end */
 
 #define	EVENTS_MAX		256
@@ -155,13 +94,9 @@ int (*classic_accept)(int, int *, uint8_t *) = classic_sys_accept;
 
 
 static void	next_step(struct classic *);
-static bool	known(const struct classic *, const uint8_t *);
 static void	secure(struct classic *, uint16_t);
 static void	sec_drop(struct classic *, uint16_t);
 static void	name_next(struct classic *);
-static void	pair_go(struct classic *);
-static void	cancelled(void *, int, uint8_t, const uint8_t *, size_t);
-static void	ignored(void *, int, uint8_t, const uint8_t *, size_t);
 
 /* --- Events for the daemon, delivered from classic_run() --- */
 
@@ -174,7 +109,7 @@ wake(struct classic *c)
 	(void)kevent(c->kq, &k, 1, NULL, 0, NULL);
 }
 
-static void
+void
 queue(struct classic *c, const struct engine_event *e)
 {
 	/* Found again at the next inquiry. */
@@ -194,7 +129,7 @@ queue(struct classic *c, const struct engine_event *e)
 	}
 }
 
-static void
+void
 done(struct classic *c, uint32_t req, int error)
 {
 	struct engine_event e;
@@ -268,7 +203,7 @@ deliver(struct classic *c)
 		wake(c);
 }
 
-static void
+void
 rearm(struct classic *c)
 {
 	struct kevent k;
@@ -541,7 +476,7 @@ scan_end(struct classic *c, int error)
  * An inquiry or a name lookup running, or an inquiry asked for and not yet
  * acknowledged (K485): the adapter is not to be paged meanwhile (K480).
  */
-static bool
+bool
 radio_busy(const struct classic *c)
 {
 
@@ -604,7 +539,7 @@ inquiry_started(void *arg, int error, uint8_t status, const uint8_t *ret,
 		radio_free(c);
 }
 
-static void
+void
 inquire(struct classic *c)
 {
 	uint8_t p[5];
@@ -629,7 +564,7 @@ inquire(struct classic *c)
 		c->inq_pending = true;
 }
 
-static void
+void
 cancelled(void *arg, int error, uint8_t status, const uint8_t *ret,
     size_t len)
 {
@@ -744,9 +679,9 @@ on_name(struct classic *c, const uint8_t *p, size_t len)
 	name_next(c);
 }
 
-/* --- Pairing (G2b2a, D157; Vol 4 Part E) --- */
+/* --- Replies not waited for (shared with classic_pair.c) --- */
 
-static void
+void
 ignored(void *arg, int error, uint8_t status, const uint8_t *ret, size_t len)
 {
 	(void)arg;
@@ -757,128 +692,10 @@ ignored(void *arg, int error, uint8_t status, const uint8_t *ret, size_t len)
 }
 
 /* A reply that carries only BD_ADDR. */
-static void
+void
 send_addr(struct classic *c, uint16_t op, const uint8_t *addr)
 {
 	(void)hci_cmd(c->hci, op, addr, 6, ignored, c);
-}
-
-static bool
-pairing_with(const struct classic *c, const uint8_t *addr)
-{
-	return ((c->ps == P_CONNECT || c->ps == P_AUTH) &&
-	    memcmp(c->paddr, addr, 6) == 0);
-}
-
-static void
-fail_once(struct classic *c, int error)
-{
-	if (c->perror == 0)
-		c->perror = error;
-}
-
-static void
-pair_end(struct classic *c, int error)
-{
-	uint32_t req = c->preq;
-
-	c->ps = P_NONE;
-	c->asking = false;
-	c->keyed = false;
-	c->perror = 0;
-	done(c, req, error);
-	if (c->want && !radio_busy(c))
-		inquire(c);		/* the scan goes on */
-}
-
-static void
-closing(void *arg, int error, uint8_t status, const uint8_t *ret,
-    size_t len)
-{
-	struct classic *c = arg;
-
-	(void)ret;
-	(void)len;
-	/* No Disconnection Complete will come: the link is gone already. */
-	if (!c->freeing && c->ps == P_CLOSE && (error != 0 || status != 0))
-		pair_end(c, c->perror);
-}
-
-/* Ends the pairing with result once the link is closed (7.1.6). */
-static void
-pair_close(struct classic *c, int result)
-{
-	uint8_t p[3];
-
-	if (c->asking) {
-		send_addr(c, c->ask_neg, c->paddr);
-		c->asking = false;
-	}
-	c->perror = result;
-	c->ps = P_CLOSE;
-	c->deadline = NOW() + 5000;
-	le16enc(p, c->handle);
-	p[2] = ERR_USER_ENDED;
-	if (hci_cmd(c->hci, OP_DISCONNECT, p, sizeof(p), closing, c) != 0)
-		pair_end(c, result);
-}
-
-static void
-auth_started(void *arg, int error, uint8_t status, const uint8_t *ret,
-    size_t len)
-{
-	struct classic *c = arg;
-
-	(void)ret;
-	(void)len;
-	if (c->freeing || c->ps != P_AUTH || (error == 0 && status == 0))
-		return;
-	log_msg(LOG_WARNING, "classic: authentication not started (status "
-	    "%#x)", status);
-	pair_close(c, EIO);
-}
-
-static void
-connect_started(void *arg, int error, uint8_t status, const uint8_t *ret,
-    size_t len)
-{
-	struct classic *c = arg;
-
-	(void)ret;
-	(void)len;
-	if (c->freeing || c->ps != P_CONNECT || (error == 0 && status == 0))
-		return;
-	if (error == 0 && status == ERR_EXISTS)
-		pair_end(c, EALREADY);	/* a link is up: not paired here */
-	else
-		pair_end(c, error != 0 ? error : ENOTCONN);
-}
-
-/* Create Connection (7.1.5), once the inquiry and names have stopped. */
-static void
-pair_go(struct classic *c)
-{
-	uint8_t p[13];
-	size_t i;
-	int error;
-
-	if (c->ps != P_WAIT || radio_busy(c))
-		return;
-	memcpy(p, c->paddr, 6);
-	le16enc(p + 6, PACKET_TYPES);
-	p[8] = PSRM_R1;
-	p[9] = 0;			/* Reserved */
-	le16enc(p + 10, 0);		/* clock offset not valid */
-	for (i = 0; i < c->nseen; i++)
-		if (memcmp(c->seen[i].addr, c->paddr, 6) == 0) {
-			p[8] = c->seen[i].psrm;
-			le16enc(p + 10, c->seen[i].clock);
-		}
-	p[12] = 0x01;			/* Allow_Role_Switch */
-	c->ps = P_CONNECT;
-	if ((error = hci_cmd(c->hci, OP_CONNECT, p, sizeof(p),
-	    connect_started, c)) != 0)
-		pair_end(c, error);
 }
 
 /* --- The links the engine has seen (G7b part 4b) --- */
@@ -1371,7 +1188,7 @@ classic_known(const struct classic *c, const uint8_t addr[6])
 	return (known(c, addr));
 }
 
-static bool
+bool
 known(const struct classic *c, const uint8_t *addr)
 {
 	size_t i;
@@ -1410,238 +1227,6 @@ on_key_req(struct classic *c, const uint8_t *p, size_t len)
 	log_msg(LOG_INFO, "classic: an unknown device asked for a link "
 	    "key: declined");
 	send_addr(c, OP_KEY_NEG, p);
-}
-
-/* IO Capability Request (7.7.40): answered only in our pairing. */
-static void
-on_io_req(struct classic *c, const uint8_t *p, size_t len)
-{
-	uint8_t q[9];
-
-	if (len != 6)
-		return;
-	memcpy(q, p, 6);
-	if (c->ps == P_AUTH && memcmp(c->paddr, p, 6) == 0) {
-		/*
-		 * A display only when the client can show a code (G2b2c): a
-		 * device that needs a comparison then fails the pairing
-		 * rather than getting an authenticated key nobody compared.
-		 */
-		q[6] = c->can_show ? IO_DISPLAY_YES_NO : IO_NO_INPUT_OUTPUT;
-		q[7] = 0x00;			/* no OOB data */
-		q[8] = AUTH_DEDICATED;
-		(void)hci_cmd(c->hci, OP_IO_REPLY, q, 9, ignored, c);
-	} else {
-		log_msg(LOG_INFO, "classic: %s device asked to pair "
-		    "outside a pairing: declined", known(c, p) ? "a paired" :
-		    "an unknown");
-		q[6] = ERR_NOT_ALLOWED;
-		(void)hci_cmd(c->hci, OP_IO_NEG, q, 7, ignored, c);
-	}
-}
-
-/*
- * IO Capability Response (7.7.41): BD_ADDR, IO_Capability,
- * OOB_Data_Present, Authentication_Requirements; kept for our pairing.
- */
-static void
-on_io_resp(struct classic *c, const uint8_t *p, size_t len)
-{
-	if (len != 9 || c->ps != P_AUTH || memcmp(c->paddr, p, 6) != 0)
-		return;
-	c->peer_known = true;
-	c->peer_io = p[6];
-	c->peer_auth = p[8];
-}
-
-/*
- * Whether this pairing is Numeric Comparison with both displaying and
- * confirming (Vol 3 Part C 5.2.2.6, Table 5.7): we say DisplayYesNo, and
- * the device has a display and asks for MITM protection.  Otherwise it
- * is Just Works, the number meaningless.
- */
-static bool
-comparing(const struct classic *c)
-{
-	return (c->can_show && c->peer_known &&
-	    c->peer_io == IO_DISPLAY_YES_NO && c->peer_auth <= AUTH_MAX &&
-	    (c->peer_auth & AUTH_MITM) != 0);
-}
-
-/*
- * User Confirmation Request (7.7.42): BD_ADDR, Numeric_Value.  A host
- * with a display "shall display the Numeric_Value": in a comparison it
- * is asked as ENGINE_Q_COMPARE (G2b2c), otherwise agreement is asked.
- */
-static void
-on_confirm_req(struct classic *c, const uint8_t *p, size_t len)
-{
-	struct engine_event e;
-	uint32_t value;
-
-	if (len != 10)
-		return;
-	if (c->ps != P_AUTH || memcmp(c->paddr, p, 6) != 0 || c->asking) {
-		log_msg(LOG_INFO, "classic: a confirmation outside a "
-		    "pairing: declined");
-		send_addr(c, OP_CONFIRM_NEG, p);
-		return;
-	}
-	memset(&e, 0, sizeof(e));
-	e.req = c->preq;
-	e.dev = c->pdev;
-	e.seconds = ANSWER_SECONDS;
-	if (comparing(c)) {
-		if ((value = le32dec(p + 6)) > PASSKEY_MAX) {
-			log_msg(LOG_WARNING, "classic: a number to compare "
-			    "out of range: declined");
-			send_addr(c, OP_CONFIRM_NEG, p);
-			fail_once(c, EAUTH);
-			return;
-		}
-		e.kind = ENGINE_QUESTION;
-		e.question = ENGINE_Q_COMPARE;
-		e.code = value;
-	} else
-		e.kind = ENGINE_NEEDS_AGREEMENT;
-	c->asking = true;
-	c->ask_neg = OP_CONFIRM_NEG;
-	c->ask_until = NOW() + ANSWER_SECONDS * 1000;
-	queue(c, &e);
-	rearm(c);
-}
-
-/*
- * User Passkey Notification (7.7.48): BD_ADDR, Passkey.  We display, a
- * keyboard types it (Table 5.7): shown as ENGINE_Q_SHOW_CODE, as in LE
- * pairing (G2b2c, D210).  Nothing is answered.
- */
-static void
-on_passkey_note(struct classic *c, const uint8_t *p, size_t len)
-{
-	struct engine_event e;
-	uint32_t value;
-
-	if (len != 10 || c->ps != P_AUTH || memcmp(c->paddr, p, 6) != 0)
-		return;
-	if ((value = le32dec(p + 6)) > PASSKEY_MAX) {
-		log_msg(LOG_WARNING, "classic: a passkey out of range");
-		return;
-	}
-	memset(&e, 0, sizeof(e));
-	e.kind = ENGINE_QUESTION;
-	e.req = c->preq;
-	e.dev = c->pdev;
-	e.question = ENGINE_Q_SHOW_CODE;
-	e.code = value;
-	e.seconds = ANSWER_SECONDS;
-	queue(c, &e);
-}
-
-/* PIN Code Request (7.7.22) during our pairing: asked (G2b2b, D165). */
-static void
-on_pin_req(struct classic *c, const uint8_t *p, size_t len)
-{
-	struct engine_event e;
-
-	if (len != 6)
-		return;
-	if (c->ps != P_AUTH || memcmp(c->paddr, p, 6) != 0 || c->asking) {
-		log_msg(LOG_INFO, "classic: %s device asked for a PIN outside "
-		    "a pairing: declined", known(c, p) ? "a paired" :
-		    "an unknown");
-		send_addr(c, OP_PIN_NEG, p);
-		return;
-	}
-	c->asking = true;
-	c->ask_neg = OP_PIN_NEG;
-	c->ask_until = NOW() + ANSWER_SECONDS * 1000;
-	memset(&e, 0, sizeof(e));
-	e.kind = ENGINE_QUESTION;
-	e.req = c->preq;
-	e.dev = c->pdev;
-	e.question = ENGINE_Q_ENTER_PIN;
-	e.seconds = ANSWER_SECONDS;
-	queue(c, &e);
-	rearm(c);
-}
-
-/* Methods not offered: a passkey, out-of-band data. */
-static void
-on_refused(struct classic *c, uint16_t op, const uint8_t *p, size_t len,
-    const char *what)
-{
-	if (len != 6)
-		return;
-	if (pairing_with(c, p)) {
-		log_msg(LOG_WARNING, "classic: the device asked for %s, which "
-		    "is not supported yet", what);
-		fail_once(c, ENOTSUP);
-	} else
-		log_msg(LOG_INFO, "classic: %s device asked for %s outside "
-		    "a pairing: declined", known(c, p) ? "a paired" :
-		    "an unknown", what);
-	send_addr(c, op, p);
-}
-
-/* Link Key Notification (7.7.24): BD_ADDR, Link_Key, Key_Type. */
-static void
-on_key(struct classic *c, const uint8_t *p, size_t len)
-{
-	struct engine_event e;
-
-	if (len != 6 + ENGINE_KEY_SIZE + 1 || c->ps != P_AUTH ||
-	    memcmp(c->paddr, p, 6) != 0)
-		return;
-	if (p[6 + ENGINE_KEY_SIZE] == KEY_DEBUG) {
-		log_msg(LOG_WARNING, "classic: a debug key was made: not "
-		    "kept");
-		fail_once(c, EAUTH);
-		return;
-	}
-	memset(&e, 0, sizeof(e));
-	e.kind = ENGINE_KEYS;
-	e.req = c->preq;
-	e.dev = c->pdev;
-	e.keys.has_link = true;
-	memcpy(e.keys.link, p + 6, ENGINE_KEY_SIZE);
-	e.keys.link_type = p[6 + ENGINE_KEY_SIZE];
-	queue(c, &e);
-	explicit_bzero(&e, sizeof(e));
-	c->keyed = true;
-}
-
-/* Simple Pairing Complete (7.7.45): Status, BD_ADDR. */
-static void
-on_ssp_done(struct classic *c, const uint8_t *p, size_t len)
-{
-	if (len == 7 && p[0] != 0 && c->ps == P_AUTH &&
-	    memcmp(c->paddr, p + 1, 6) == 0) {
-		log_msg(LOG_NOTICE, "classic: pairing failed (status %#x)",
-		    p[0]);
-		fail_once(c, EAUTH);
-	}
-}
-
-static void
-pair_timer(struct classic *c)
-{
-	uint64_t now;
-
-	if (c->ps != P_AUTH && c->ps != P_CLOSE)
-		return;
-	now = NOW();
-	if (c->asking && now >= c->ask_until) {
-		send_addr(c, c->ask_neg, c->paddr);
-		c->asking = false;
-		fail_once(c, ETIMEDOUT);
-	}
-	if (now < c->deadline)
-		return;
-	if (c->ps == P_AUTH)
-		pair_close(c, ETIMEDOUT);
-	else
-		pair_end(c, c->perror);		/* no Disconnection Complete */
 }
 
 static void
@@ -1878,113 +1463,10 @@ classic_scan(struct classic *c, uint32_t req, bool on)
 	return (0);
 }
 
-int
-classic_pair(struct classic *c, uint32_t req, uint32_t dev,
-    const uint8_t addr[6], bool can_show)
-{
-
-	if (!c->ready) {
-		done(c, req, ENOTSUP);
-		return (0);
-	}
-	if (c->ps != P_NONE) {
-		done(c, req, EBUSY);
-		return (0);
-	}
-	c->preq = req;
-	c->pdev = dev;
-	memcpy(c->paddr, addr, 6);
-	c->ps = P_WAIT;
-	c->perror = 0;
-	c->keyed = false;
-	c->asking = false;
-	c->can_show = can_show;
-	c->peer_known = false;
-	if (c->stray && memcmp(c->stray_addr, addr, 6) == 0)
-		c->stray = false;
-	/* Paging and inquiry together are not asked of the adapter. */
-	if (c->inquiring && hci_cmd(c->hci, OP_INQUIRY_CANCEL, NULL, 0,
-	    cancelled, c) != 0)
-		c->inquiring = false;
-	pair_go(c);
-	rearm(c);
-	return (0);
-}
-
-int
-classic_answer(struct classic *c, uint32_t req, bool yes)
-{
-
-	if (c->ps != P_AUTH || req != c->preq || !c->asking ||
-	    c->ask_neg != OP_CONFIRM_NEG)
-		return (ENOENT);
-	c->asking = false;
-	if (yes)
-		send_addr(c, OP_CONFIRM, c->paddr);
-	else {
-		send_addr(c, OP_CONFIRM_NEG, c->paddr);
-		fail_once(c, EPERM);
-	}
-	rearm(c);
-	return (0);
-}
-
-int
-classic_pin(struct classic *c, uint32_t req, const char *pin, size_t len)
-{
-	uint8_t q[6 + 1 + 16];
-
-	if (c->ps != P_AUTH || req != c->preq || !c->asking ||
-	    c->ask_neg != OP_PIN_NEG)
-		return (ENOENT);
-	if (len > 16)
-		return (EINVAL);
-	c->asking = false;
-	if (pin == NULL || len == 0) {
-		send_addr(c, OP_PIN_NEG, c->paddr);
-		fail_once(c, EPERM);
-	} else {
-		/* 7.1.12: BD_ADDR, PIN_Code_Length, PIN_Code (16 octets) */
-		memset(q, 0, sizeof(q));
-		memcpy(q, c->paddr, 6);
-		q[6] = (uint8_t)len;
-		memcpy(q + 7, pin, len);
-		(void)hci_cmd(c->hci, OP_PIN_REPLY, q, sizeof(q), ignored, c);
-		explicit_bzero(q, sizeof(q));
-	}
-	rearm(c);
-	return (0);
-}
-
 void
 classic_ssp(struct classic *c, bool on)
 {
 	c->ssp_unwanted = !on;
-}
-
-int
-classic_cancel(struct classic *c, uint32_t req)
-{
-
-	if (c->ps == P_NONE || req != c->preq)
-		return (ENOENT);
-	switch (c->ps) {
-	case P_CONNECT:
-		c->stray = true;
-		memcpy(c->stray_addr, c->paddr, 6);
-		/* FALLTHROUGH */
-	case P_WAIT:
-		pair_end(c, ECANCELED);
-		break;
-	case P_AUTH:
-		pair_close(c, ECANCELED);
-		break;
-	default:			/* P_CLOSE */
-		c->perror = ECANCELED;
-		break;
-	}
-	rearm(c);
-	return (0);
 }
 
 void
