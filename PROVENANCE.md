@@ -2462,3 +2462,11 @@ plain `printf` (`bt.c:49`, `avdtp.c:46`): with `-B` it is lost, and
 written to a file it is buffered until exit, so `stdbuf -o0` is needed
 to see it at once. `bt.c:492` prints the A2DP PSM found.
 
+
+#### K571. What error codes 0x05 and 0x06 mean, for task G9 (2027-01-01, Read)
+`refs/Core_v7.0.pdf`, Vol 1 Part F, page 427 (values in K340): 2.5
+Authentication Failure (0x05) "indicates that pairing or authentication
+failed due to incorrect results in the pairing or authentication
+procedure. This could be due to an incorrect PIN or Link Key"; 2.6 PIN
+or Key Missing (0x06) "is used when pairing failed because of a missing
+PIN, or authentication failed because of a missing Key".
