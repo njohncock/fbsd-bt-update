@@ -21,7 +21,7 @@ time. Marks such as **K54** refer to
                         /                 \
                LE engine: does        Classic engine: does
           le.c le_conn.c le_pair.c      classic.c classic_conn.c
-            le_hid.c le_browse.c        sdp.c
+            le_hid.c le_gatt.c          sdp.c
                         \                 /
                  hci.c: a raw HCI socket for each engine
 ```

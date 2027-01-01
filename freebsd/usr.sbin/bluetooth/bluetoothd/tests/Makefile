@@ -93,10 +93,10 @@ LIBADD.stack_test+=	util
 # The engine pairs through le_pairing.c, so it needs OpenSSL too.
 ATF_TESTS_C+=	le_test
 SRCS.le_test=	le_test.c smp_peer.c simdev.c simmouse.c le.c le_conn.c \
-		le_pair.c le_hid.c le_browse.c hci.c log.c priv.c le_pairing.c \
+		le_pair.c le_hid.c le_gatt.c hci.c log.c priv.c le_pairing.c \
 		le_crypto.c hogp.c gatt.c att.c ad.c clock.c evq.c
 # The engine's files, as one (le_impl.h); flags per file, as below.
-.for f in le le_conn le_pair le_hid le_browse
+.for f in le le_conn le_pair le_hid le_gatt
 CFLAGS.${f}.c+=	-DLE_TESTING -DHCI_TESTING -I${SRCTOP}/sys
 .endfor
 CFLAGS.le_test.c+=	-DLE_TESTING -DHCI_TESTING -DCLOCK_TESTING \

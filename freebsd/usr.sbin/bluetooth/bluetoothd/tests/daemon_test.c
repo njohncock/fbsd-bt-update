@@ -3302,7 +3302,7 @@ ATF_TC_BODY(gatt_changed, tc)
 	ATF_CHECK_EQ(0, daemon_gatt_watch(D, 61, id, 5, 4, true));
 	r = fake.gatt_watch_req;
 	off = fake.ngatt_watch_off;
-	ev(ENGINE_GATT_CHANGED, n);	/* told first, as le_browse.c does */
+	ev(ENGINE_GATT_CHANGED, n);	/* told first, as le_gatt.c does */
 	ev_done(r, ESTALE);
 	run();
 	if ((e = next(DAEMON_GATT_CHANGED)) != NULL)

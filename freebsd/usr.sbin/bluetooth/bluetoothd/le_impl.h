@@ -27,7 +27,7 @@
 
 /*
  * What the parts of the LE engine share: le.c, le_conn.c, le_pair.c,
- * le_hid.c and le_browse.c.  Not for use outside the engine; le.h is its
+ * le_hid.c and le_gatt.c.  Not for use outside the engine; le.h is its
  * interface.
  */
 
@@ -272,7 +272,7 @@ void	smp_input(struct le *l, struct conn *c);
 void	cache_drop(struct lcache *k);
 void	le_hid_start(struct le *l, struct conn *c);
 
-/* le_browse.c */
+/* le_gatt.c */
 void	disc_start(struct le *l, struct conn *c);
 void	le_gatt_end(struct conn *c);
 
