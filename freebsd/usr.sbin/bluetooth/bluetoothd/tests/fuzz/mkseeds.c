@@ -53,8 +53,17 @@
  * finding a device, then connected; a pairing with a code shown; a View
  * client refused a scan, a forget and a change of name; a Control
  * member giving a device an alias with a control character in it; hello
- * in two pieces, then four raw octets.
- * No address or key is in any.
+ * in two pieces, then four raw octets.  fuzz_device_file (H2h, D563):
+ * LE, Classic and dual devices as device_store_format() writes them, a
+ * newer version's file, and adapter files of versions 0 and 1.
+ * fuzz_store_dir (H2h): folders for each case of docs/store.md section
+ * 4: usable devices with an adapter file, a cache and an SDP record;
+ * temporary files, one a folder and one a link; damaged device and
+ * adapter files; a newer version; two files with one address, at
+ * different times and at the same time; files open to others, a folder
+ * and a link by a device's name; caches too long and empty; a folder
+ * read first as another user.
+ * No real address or key is in any: the few in them are made up.
  */
 
 #include <sys/param.h>
@@ -67,6 +76,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "device_store.h"
 #include "gatt.h"
 #include "hid_release.h"
 #include "hogp.h"
@@ -624,13 +634,154 @@ client_seeds(const char *dir)
 	raw_seed(dir, "pieces_raw", pieces_raw, sizeof(pieces_raw));
 }
 
+/* A device or adapter file, after fuzz_device_file's mode octet */
+static void
+text_seed(const char *dir, const char *name, uint8_t mode, const char *t,
+    int n)
+{
+	struct buf b;
+
+	if (n < 0)
+		errx(1, "%s: not formatted", name);
+	b.n = 0;
+	put8(&b, mode);
+	put(&b, t, (size_t)n);
+	save(dir, name, &b);
+}
+
+static void
+device_file_seeds(const char *dir)
+{
+	static const char newer[] = "bluetooth-device 1\naddress "
+	    "00:22:33:44:55:06 public\nfuture yes\nend\n";
+	struct device_store_device d;
+	struct device_store_adapter a;
+	char t[DEVICE_STORE_FILE_MAX + 1];
+
+	memset(&d, 0, sizeof(d));
+	d.addr[5] = 0xc6;
+	d.addr_type = DEVICE_STORE_ADDR_RANDOM_STATIC;
+	d.transport = DEVICE_STORE_LE;
+	memcpy(d.name, "Mouse", d.name_len = 5);
+	strlcpy(d.kind, "hid", sizeof(d.kind));
+	d.reconnect = 1;
+	d.ltk.have = d.irk.have = 1;
+	memset(d.ltk.key, 0x71, sizeof(d.ltk.key));
+	memset(d.irk.key, 0x72, sizeof(d.irk.key));
+	d.ltk.size = 16;
+	d.ltk.sc = d.ltk.authenticated = 1;
+	text_seed(dir, "le", 0, t, device_store_format(&d, t, sizeof(t)));
+
+	memset(&d, 0, sizeof(d));
+	d.addr[5] = 0x06;
+	d.transport = DEVICE_STORE_CLASSIC;
+	memcpy(d.name, "Speaker", d.name_len = 7);
+	memcpy(d.alias, "Desk \xc3\xa9", d.alias_len = 7);
+	strlcpy(d.abilities, "audio", sizeof(d.abilities));
+	d.link.have = 1;
+	memset(d.link.key, 0x73, sizeof(d.link.key));
+	text_seed(dir, "classic", 0, t,
+	    device_store_format(&d, t, sizeof(t)));
+
+	d.transport = DEVICE_STORE_BOTH;
+	d.last = DEVICE_STORE_LE;
+	d.have_hid = 1;
+	d.hid_vendor = 0x1234;
+	d.hid_product = 0x5678;
+	d.hid_version = 0x0100;
+	d.ltk.have = 1;
+	memset(d.ltk.key, 0x74, sizeof(d.ltk.key));
+	d.ltk.size = 7;
+	d.ltk.ediv = 0x2468;
+	memset(d.ltk.rand, 0x75, sizeof(d.ltk.rand));
+	text_seed(dir, "both", 0, t, device_store_format(&d, t, sizeof(t)));
+
+	text_seed(dir, "newer", 0, newer, (int)strlen(newer));
+
+	memset(&a, 0, sizeof(a));
+	memcpy(a.name, "Laptop", a.name_len = 6);
+	text_seed(dir, "adapter", 1, t,
+	    device_store_adapter_format(&a, t, sizeof(t)));
+	a.ssp_off = 1;
+	text_seed(dir, "adapter_ssp_off", 1, t,
+	    device_store_adapter_format(&a, t, sizeof(t)));
+}
+
+/*
+ * fuzz_store_dir's records: kind, ID, contents, mode, then what the
+ * contents take (fuzz_store_dir.c says).  VALID(t) is a valid device
+ * file, device t modulo 3 at address (t / 4) modulo 4; a valid adapter
+ * file, REC(7, i, 2, m), takes no t.
+ */
+#define	REC(k, i, c, m)	(k), (i), (c), (m)
+#define	VALID(k, i, m, t)	REC(k, i, 2, m), (t)
+
+static void
+store_dir_seeds(const char *dir)
+{
+	/* Three devices, the adapter file, a cache and an SDP record */
+	static const uint8_t usable[] = { 0x00,
+	    VALID(0, 0, 0, 0), VALID(0, 1, 0, 1), VALID(0, 2, 0, 11),
+	    REC(7, 0, 2, 0), REC(5, 0, 2, 0), REC(6, 1, 2, 0) };
+	/* Temporary files: device, cache, SDP, adapter, a folder, a link */
+	static const uint8_t tmp[] = { 0x00,
+	    VALID(1, 0, 0, 0), REC(2, 1, 0, 0), 0x00, 0x03, 'a', 'b', 'c',
+	    REC(3, 2, 3, 0), REC(8, 0, 3, 0), REC(10, 1, 0, 0x80),
+	    REC(11, 2, 0, 0x80), VALID(0, 3, 0, 1) };
+	/* Damaged device and adapter files, one .damaged there already */
+	static const uint8_t damaged[] = { 0x00,
+	    REC(0, 0, 1, 0), 0x00, 0x01, 0x03, 'b', 'a', 'd',
+	    REC(4, 0, 3, 0),
+	    REC(7, 0, 1, 0), 0x01, 0x02, 'z', 'z',
+	    VALID(0, 1, 0, 2) };
+	/* A newer version's file beside a usable one */
+	static const uint8_t newer[] = { 0x00,
+	    REC(0, 0, 0, 0), 0x00, 0x17,
+	    'b', 'l', 'u', 'e', 't', 'o', 'o', 't', 'h', '-', 'd', 'e', 'v',
+	    'i', 'c', 'e', ' ', '1', '\n', 'e', 'n', 'd', '\n',
+	    VALID(0, 1, 0, 1) };
+	/* One address twice, the later time used; then at one time */
+	static const uint8_t dup[] = { 0x00,
+	    VALID(0, 0, 2, 1), VALID(0, 1, 4, 2),
+	    VALID(0, 2, 0, 4), VALID(0, 3, 0, 5) };
+	/* Open to others; a folder and a link by a device's name */
+	static const uint8_t perms[] = { 0x00,
+	    VALID(0, 0, 1, 0), REC(10, 1, 0, 0), REC(11, 2, 0, 0),
+	    REC(7, 0, 2, 1), VALID(0, 3, 0, 2) };
+	/* Caches: too long, empty, usable; SDP too long */
+	static const uint8_t caches[] = { 0x00,
+	    VALID(0, 0, 0, 0), VALID(0, 1, 0, 1), VALID(0, 2, 0, 11),
+	    REC(5, 0, 4, 0), REC(5, 1, 3, 0), REC(5, 2, 2, 0),
+	    REC(6, 2, 4, 0), REC(6, 3, 2, 0) };
+	/* Read first as another user */
+	static const uint8_t other[] = { 0x01,
+	    VALID(0, 0, 0, 0), VALID(1, 1, 0, 1), REC(0, 2, 1, 0), 0x00,
+	    0x01, 0x01, 'x', REC(7, 0, 2, 0), REC(5, 0, 3, 0) };
+	struct buf b;
+
+#define	SEED(a) do {							\
+	b.n = 0;							\
+	put(&b, (a), sizeof(a));					\
+	save(dir, #a, &b);						\
+} while (0)
+	SEED(usable);
+	SEED(tmp);
+	SEED(damaged);
+	SEED(newer);
+	SEED(dup);
+	SEED(perms);
+	SEED(caches);
+	SEED(other);
+#undef SEED
+}
+
 int
 main(int argc, char **argv)
 {
 	static struct buf lists, out;
 	char answer[1024], saved[1024], maps[1024], gatt[1024], cdir[1024];
 	char smp[1024], le[1024], cl[1024], leh[1024], clh[1024];
-	char cli[1024];
+	char cli[1024], dfile[1024], sdir[1024];
 	char name[32];
 	uint8_t set[5];
 	int io, sc;
@@ -661,7 +812,11 @@ main(int argc, char **argv)
 	    (size_t)snprintf(clh, sizeof(clh), "%s/fuzz_classic_hci",
 	    argv[1]) >= sizeof(clh) ||
 	    (size_t)snprintf(cli, sizeof(cli), "%s/fuzz_client",
-	    argv[1]) >= sizeof(cli))
+	    argv[1]) >= sizeof(cli) ||
+	    (size_t)snprintf(dfile, sizeof(dfile), "%s/fuzz_device_file",
+	    argv[1]) >= sizeof(dfile) ||
+	    (size_t)snprintf(sdir, sizeof(sdir), "%s/fuzz_store_dir",
+	    argv[1]) >= sizeof(sdir))
 		errx(1, "%s: path too long", argv[1]);
 
 	lists.n = 0;
@@ -734,5 +889,7 @@ main(int argc, char **argv)
 	scan_seeds(le, cl);
 	hci_seeds(leh, clh);
 	client_seeds(cli);
+	device_file_seeds(dfile);
+	store_dir_seeds(sdir);
 	return (0);
 }

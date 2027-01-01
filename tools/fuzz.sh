@@ -29,9 +29,8 @@
 #
 # Build and run the libFuzzer targets in
 # freebsd/usr.sbin/bluetooth/bluetoothd/tests/fuzz (tasks H2a, D507, H2b,
-# D521, H2c, D527, H2d, D535, H2e, D546, H2f, D551, and H2g, D556), as an ordinary
-# user.
-# Everything goes under obj/fuzz;
+# D521, H2c, D527, H2d, D535, H2e, D546, H2f, D551, H2g, D556, and H2h,
+# D563), as an ordinary user.  Everything goes under obj/fuzz;
 # nothing is installed, and no radio or root is used.  fuzz_hid_map is
 # built with libusbhid's parse.c, data.c and descr.c from USBHID_SRC
 # (by default the releng/15.1 clone beside this one) under the same
@@ -71,6 +70,7 @@ TARGETS="$TARGETS fuzz_smp"
 TARGETS="$TARGETS fuzz_le_scan fuzz_classic_scan"
 TARGETS="$TARGETS fuzz_le_hci fuzz_classic_hci"
 TARGETS="$TARGETS fuzz_client"
+TARGETS="$TARGETS fuzz_device_file fuzz_store_dir"
 USAGE="usage: $0 [-n] build | run TARGET SECONDS | seeds TARGET"
 
 # The warnings bsd.sys.mk gives for WARNS=6, as the normal build uses.
@@ -134,6 +134,9 @@ sources() {
 	    "$SRC/hid.c $SRC/hid_release.c $SRC/hid_abilities.c" \
 	    "$SRC/device_store.c $SRC/priv.c $SRC/sdp.c $SRC/clock.c" \
 	    "$SRC/evq.c -lbluetooth -lnv -lcasper -lusbhid" ;;
+	fuzz_device_file) echo "$SRC/device_store.c" ;;
+	fuzz_store_dir) echo "$FUZZ/fuzz_adapter.c $SRC/device_store.c" \
+	    "-lbluetooth" ;;
 	*) die "no target $1 (targets: $TARGETS)" ;;
 	esac
 }
@@ -165,7 +168,8 @@ do_build() {
 	run "$CC" $COMMON $SAN -I"$SRC/tests" -o "$OUT/mkseeds" \
 	    "$FUZZ/mkseeds.c" "$SRC/sdp.c" "$SRC/clock.c" \
 	    "$SRC/hid_release.c" "$SRC/hogp.c" "$SRC/gatt.c" "$SRC/att.c" \
-	    "$SRC/tests/simdev.c" "$SRC/tests/simmouse.c" -lusbhid -lprivateatf-c
+	    "$SRC/tests/simdev.c" "$SRC/tests/simmouse.c" \
+	    "$SRC/device_store.c" -lusbhid -lprivateatf-c
 	run rm -rf "$OUT/seeds"
 	for t in $TARGETS; do
 		run mkdir -p "$OUT/seeds/$t"

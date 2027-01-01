@@ -194,15 +194,17 @@ such a map first.
 | `fuzz_le_hci` | records: a call on the engine (connect, pair, answer, cancel, disconnect, the reconnect list, the scan), an event laid out with a handle and a device's address, a raw event, how the next commands are answered, the clock, or channels failing | `hci.c`'s events and answers, `le.c` and `le_conn.c`'s links and encryption, against `fuzz_adapter.c` |
 | `fuzz_classic_hci` | the same for Classic: pair, answer, PIN, cancel, connect, disconnect, unplug, the scan; fifteen Classic link and pairing events | `classic.c`'s pairing and links, `classic_conn.c`'s connections, H1's key-size check |
 | `fuzz_client` | a preload bit, then records: a client connecting as root, a member of `bluetooth`, or a View user; a request built from docs/client.md section 5 (keys of the right or wrong type, whole, in pieces or without its end); raw bytes; an event from `fake_le.c`; reading, not reading or closing; the clock | `client.c` and the daemon, with the store in `obj/fuzz/work/fuzz_client` |
+| `fuzz_device_file` | one octet of mode (bit 0: the adapter file, else a device file), then its text | `device_store_parse()` or `device_store_adapter_parse()`, then a round trip through the formatter |
+| `fuzz_store_dir` | a flags octet (bit 0: read first as another user), then up to 16 files laid out in a store folder: a device, temporary, `.damaged`, cache, SDP, adapter or junk name, a folder, or a link outside; contents from the input, a valid file with one line changed, a valid file, or empty; open to the group or not; one of four times | `device_store_load()`, `device_store_adapter_load()` and the cache and SDP loads, in `obj/fuzz/work/fuzz_store_dir`, checked against docs/store.md section 4 |
 | `fuzz_sdp_saved` | one octet of mode (bit 0: make the file's FNV-1 right first), then a saved `<id>.sdp` file | `sdp_hid_restore()`, then `sdp_hid_save()` |
 
 LeakSanitizer does not run on FreeBSD, so a leak goes unreported. `fuzz_gatt`
 and `fuzz_hogp_cache`, `fuzz_smp`, `fuzz_le_scan` and `fuzz_classic_scan`
 count each input's allocations through ASan's hooks instead, on the
 fuzzing thread only, and stop on any left (K530, K536); `fuzz_le_hci` and
-`fuzz_classic_hci` also count open descriptors, and so does `fuzz_client`
-(K558), which `tools/fuzz.sh` gives a folder for its socket and store in
-`FUZZ_WORK`.  The four engine targets
+`fuzz_classic_hci` also count open descriptors, and so do `fuzz_client`
+(K558) and `fuzz_store_dir` (K564), which `tools/fuzz.sh` gives a work
+folder in `FUZZ_WORK`.  The four engine targets
 share `tests/fuzz/fuzz_adapter.c`, which answers each command at once, as
 the target and its input say, and drops the engine's log messages (K547,
 K552).  The HCI targets run one input first, uncounted, on the fuzzing

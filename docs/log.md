@@ -8638,6 +8638,53 @@ within its limit, every name clean), no allocation or descriptor left,
 no crash file. Coverage was still growing, so a longer run may reach
 more.
 
+#### K564. H2h's two targets: the saved files (2027-01-01, Built and fuzzed)
+`tests/fuzz/fuzz_device_file.c` gives the input's text to
+`device_store_parse()` or `device_store_adapter_parse()`. A refusal must
+be DAMAGED or NEWER, with a reason, and leave the result untouched; an
+accepted device must pass `device_store_valid()`, keep its ID, and come
+back the same from `device_store_format()` and a second parse, formatted
+to the same text within 4096 octets. `tests/fuzz/fuzz_store_dir.c` lays
+out a store folder in `obj/fuzz/work/fuzz_store_dir` from the input: up to
+16 files with a device, temporary, `.damaged`, cache, SDP, adapter or junk
+name, a folder, or a link to a valid device file outside; contents from
+the input, a valid file with one line changed, a valid file, or empty;
+closed or open to the group; one of four times. It loads the folder as
+another user (when asked), then as its owner twice. Each load runs
+`device_store_adapter_load()`, `device_store_load()` and the cache and SDP
+loads for four IDs, and is checked against what docs/store.md section 4
+says, worked out by the target from the folder beforehand: the exact
+devices found, in name order, the newer of two with one address (the
+first name at the same time); temporary files gone whoever owns them, a
+folder of that name kept (`unlinkat()` leaves it); damaged files of ours
+renamed `.damaged`; a newer version, and anything not ours, untouched;
+caches and SDP records of ours empty or over their limit deleted, others
+read whole; nothing else changed; the file outside unchanged and never
+found; the second owner load finding and changing nothing new; no
+allocation or descriptor left. Only temporary files are deleted by the
+load as another user, which docs/store.md's table allows: a temporary
+file is never finished, whoever owns it. `tools/fuzz.sh` builds both, and
+links `device_store.c` into `mkseeds`, which writes six device-file seeds
+(LE, Classic, dual, a newer version, adapter files of versions 0 and 1) and
+eight folders, one for each case in section 4. Built with no warnings. A
+printing copy showed each folder seed reaching its case: three devices and
+an adapter found with a cache and an SDP record read; four temporary files
+deleted and the folder kept; a damaged device and adapter file renamed; a
+newer version left; both same-address rules; a file open to others, a
+folder and a link refused; two caches and an SDP record deleted; a load as
+another user finding nothing. My own slips on the way, in the seeds only:
+`VALID()` gave the adapter file a device's extra octet, shifting the
+records after it, and three t octets named the wrong device, so the first
+"usable" folder held a same-address pair and "dup" lacked its same-time
+pair; all corrected and rechecked. Three deliberately broken copies of
+`device_store.c` were each caught by their seed alone: without the
+owner check ("other"), with the same-time rule reversed ("dup"), and a
+formatter dropping the `last` line ("both", in `fuzz_device_file`).
+20-second trials side by side: `fuzz_device_file` 3,294,257 inputs, 416
+code points; `fuzz_store_dir` 39,635 inputs, 456 code points; no report.
+`kyua test`: 411 of 412, `sandbox_test:drop` skipped (root). No change to
+`bluetoothd`.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
