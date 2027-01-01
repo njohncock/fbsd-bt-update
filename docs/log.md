@@ -8863,6 +8863,21 @@ case fails 2 checks; with the fix `kyua test` gives 415 of 416
 (`sandbox_test:drop` skipped, root). Built, no warnings: `bluetoothd`
 8f00a95f272655e9. Not yet installed.
 
+#### K581. G9b on the laptop, second run: `rejected`, the warning and the mark (2027-01-01, Tested on the laptop)
+The fixed `bluetoothd` 8f00a95f272655e9 installed with the owner's leave
+(the one before kept as `/var/backups/bth/bluetoothd.G9b-first`), then
+`service bth restart`; the mouse came back by itself, and the
+DualSense was listed without the mark, which is not saved. The DualSense,
+still paired only with the phone (K579), in pairing mode: `btctl
+connect` answered `rejected`; the log as in K579 (link key given,
+pairing outside a pairing declined, "not authenticated (status 0x5):
+disconnected", "<ID>: refused its saved key; ..."); `btctl watch`
+printed the device with `(key refused)` and the warning in words, and
+`btctl devices` showed `(key refused)`. Then `btctl forget` and
+`btctl pair "DualSense Wireless Controller" -y`: paired and connected
+at once, under a new ID, with no mark. So G9b's "Done when" is seen on
+the laptop. (K580 is not used as a number: it is the keyboard's name.)
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
