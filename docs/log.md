@@ -8985,6 +8985,16 @@ warnings; kyua 425 of 426, the usual root-only test skipped; new
 `daemon_test:import_hcsecd`; `fuzz_hcsecd` has the shipped file as a seed,
 its seeds and `fuzz_client`'s clean.
 
+#### K601. G12 on the laptop, second run (2027-01-02, Tested on the laptop)
+Each root step asked. `bluetoothd` b14fd4202b95819e installed, the
+`imported-hcsecd` mark removed so that the import ran again, `bth`
+restarted. Log: "hcsecd's pairings: 0 imported, 1 already known, 1 with
+only a PIN, 1 FreeBSD's example, 0 keys not understood, 0 not saved";
+`btctl devices` listed the same seven devices as before the import, no
+"Dummy"; the mark was made again; `hcsecd.conf` and `hcsecd.keys` kept
+the checksums of before the first run. The mark keeping a later start
+from importing was not tried on the laptop, only in `daemon_test`.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
