@@ -168,6 +168,15 @@ static uint64_t		 numpool[POOL];
 static char		 devpool[POOL][2 * DAEMON_ID_SIZE + 1];
 static int		 nnum, ndev, queued;
 
+/* No hcsecd files (task G12). */
+static int
+no_hcsecd(void **conf, size_t *clen, void **keys, size_t *klen)
+{
+	*conf = *keys = NULL;
+	*clen = *klen = 0;
+	return (0);
+}
+
 static int
 fake_cred(int fd __unused, struct xucred *xu)
 {
@@ -844,6 +853,7 @@ setup(void)
 	clock_s_fn = fclock_s;
 	clock_ms_fn = fclock_ms;
 	client_peer_cred = fake_cred;
+	daemon_hcsecd_read_fn = no_hcsecd;	/* G12 */
 	hid_open = no_hid;
 	memset(&sun, 0, sizeof(sun));
 	sun.sun_family = AF_UNIX;

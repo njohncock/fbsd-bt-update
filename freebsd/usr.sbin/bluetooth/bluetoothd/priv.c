@@ -37,6 +37,7 @@
 #include <sys/ioctl.h>
 #include <sys/nv.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 
 #define	L2CAP_SOCKET_CHECKED
 #include <bluetooth.h>
@@ -604,6 +605,57 @@ cmd_bthid_open(const char *cmd, const nvlist_t *in, nvlist_t *out)
 	    "hid"));
 }
 
+/*
+ * The base stack's pairings, for the import of task G12: two fixed files,
+ * root's and closed to others (PROVENANCE K595), read whole and handed
+ * over as text; bluetoothd parses them in its sandbox.  A missing file is
+ * left out; a file that is not a plain file, or is larger than
+ * PRIV_HCSECD_FILE_MAX, is refused.
+ */
+static int
+read_small(const char *cmd, const char *path, const char *key,
+    nvlist_t *out)
+{
+	static char buf[PRIV_HCSECD_FILE_MAX + 1];
+	struct stat st;
+	ssize_t n = 0;
+	size_t len = 0;
+	int fd, error;
+
+	if ((fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)) < 0)
+		return (errno == ENOENT ? 0 : refuse(errno, cmd, "%s: %s",
+		    path, strerror(errno)));
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+		close(fd);
+		return (refuse(EFTYPE, cmd, "%s: not a plain file", path));
+	}
+	while (len < sizeof(buf) &&
+	    (n = read(fd, buf + len, sizeof(buf) - len)) > 0)
+		len += (size_t)n;
+	error = n < 0 ? errno : 0;
+	close(fd);
+	if (error == 0 && len > PRIV_HCSECD_FILE_MAX)
+		error = refuse(EFBIG, cmd, "%s: too large", path);
+	else if (error != 0)
+		error = refuse(error, cmd, "%s: %s", path, strerror(error));
+	else if (len > 0)
+		nvlist_add_binary(out, key, buf, len);
+	explicit_bzero(buf, sizeof(buf));
+	return (error);
+}
+
+static int
+cmd_hcsecd_read(const char *cmd, const nvlist_t *in, nvlist_t *out)
+{
+	int error;
+
+	if ((error = check_keys(cmd, in, NULL, 0)) != 0)
+		return (error);
+	if ((error = read_small(cmd, PRIV_HCSECD_CONF, "conf", out)) != 0)
+		return (error);
+	return (read_small(cmd, PRIV_HCSECD_KEYS, "keys", out));
+}
+
 int
 priv_command(const char *cmd, const nvlist_t *limits __unused, nvlist_t *in,
     nvlist_t *out)
@@ -620,6 +672,8 @@ priv_command(const char *cmd, const nvlist_t *limits __unused, nvlist_t *in,
 		return (cmd_l2cap_listen(cmd, in, out));
 	if (strcmp(cmd, "bthid_open") == 0)
 		return (cmd_bthid_open(cmd, in, out));
+	if (strcmp(cmd, "hcsecd_read") == 0)
+		return (cmd_hcsecd_read(cmd, in, out));
 #ifdef PRIV_TESTING
 	/* Tests find the service's process with this; never built in. */
 	if (strcmp(cmd, "test_pid") == 0) {
@@ -885,6 +939,25 @@ priv_l2cap_listen(const uint8_t source[PRIV_ADDR_SIZE], int channel,
 		return (EPROTO);
 	}
 	*sock = nvlist_take_descriptor(out, "socket");
+	nvlist_destroy(out);
+	return (0);
+}
+
+/* Either may be left NULL: that file is absent or empty. */
+int
+priv_hcsecd_read(void **conf, size_t *clen, void **keys, size_t *klen)
+{
+	nvlist_t *out;
+	int error;
+
+	*conf = *keys = NULL;
+	*clen = *klen = 0;
+	if ((error = call("hcsecd_read", nvlist_create(0), &out)) != 0)
+		return (error);
+	if (nvlist_exists_binary(out, "conf"))
+		*conf = nvlist_take_binary(out, "conf", clen);
+	if (nvlist_exists_binary(out, "keys"))
+		*keys = nvlist_take_binary(out, "keys", klen);
 	nvlist_destroy(out);
 	return (0);
 }

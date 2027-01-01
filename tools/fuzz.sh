@@ -71,6 +71,7 @@ TARGETS="$TARGETS fuzz_le_scan fuzz_classic_scan"
 TARGETS="$TARGETS fuzz_le_hci fuzz_classic_hci"
 TARGETS="$TARGETS fuzz_client"
 TARGETS="$TARGETS fuzz_device_file fuzz_store_dir"
+TARGETS="$TARGETS fuzz_hcsecd"
 USAGE="usage: $0 [-n] build | run TARGET SECONDS | seeds TARGET"
 
 # The warnings bsd.sys.mk gives for WARNS=6, as the normal build uses.
@@ -132,9 +133,11 @@ sources() {
 	    "$SRC/daemon_adapter.c $SRC/daemon_attach.c" \
 	    "$SRC/daemon_devices.c $SRC/daemon_gatt.c $SRC/daemon_pair.c" \
 	    "$SRC/hid.c $SRC/hid_release.c $SRC/hid_abilities.c" \
-	    "$SRC/device_store.c $SRC/priv.c $SRC/sdp.c $SRC/clock.c" \
+	    "$SRC/device_store.c $SRC/hcsecd_import.c $SRC/priv.c" \
+	    "$SRC/sdp.c $SRC/clock.c" \
 	    "$SRC/evq.c -lbluetooth -lnv -lcasper -lusbhid" ;;
 	fuzz_device_file) echo "$SRC/device_store.c" ;;
+	fuzz_hcsecd) echo "$SRC/hcsecd_import.c" ;;
 	fuzz_store_dir) echo "$FUZZ/fuzz_adapter.c $SRC/device_store.c" \
 	    "-lbluetooth" ;;
 	*) die "no target $1 (targets: $TARGETS)" ;;

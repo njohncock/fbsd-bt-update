@@ -6,7 +6,7 @@ PROG=	bluetoothd
 SRCS=	bluetoothd.c client.c daemon.c daemon_adapter.c daemon_attach.c \
 	daemon_devices.c daemon_gatt.c daemon_pair.c hid.c hid_abilities.c \
 	hid_release.c \
-	device_store.c le.c le_conn.c le_pair.c le_hid.c le_browse.c hci.c \
+	device_store.c hcsecd_import.c le.c le_conn.c le_pair.c le_hid.c le_browse.c hci.c \
 	log.c priv.c sandbox.c stack.c le_pairing.c \
 	le_crypto.c hogp.c gatt.c att.c ad.c classic.c classic_conn.c clock.c evq.c sdp.c
 MAN=	bluetoothd.8

@@ -8941,6 +8941,31 @@ retrying" once, as in K586) and "ubt0 is back" 10 s later, with SSP,
 scanning and the HID listener set up again by the same process; the
 mouse connected 2 s after, with the same input device kept.
 
+#### K598. G12's code: importing `hcsecd`'s pairings (2027-01-02, Built and tested; not yet on the laptop)
+`hcsecd_import.c` parses `hcsecd.conf` and `hcsecd.keys` as `hcsecd` does
+(K595): the lexer's tokens, strings to the last quote on a line, keys only
+of 16 octets, a key file line only for an address with an entry, and a
+configuration `hcsecd` would refuse giving nothing; where `hcsecd`'s lexer
+would skip an unknown character, the file is refused. `bluetoothd.casper`
+gains `hcsecd_read`, the two fixed files' text (no link followed, plain
+files of at most 64 KiB); `daemon_attach.c` imports once per adapter
+folder after loading its devices, marking it with `imported-hcsecd`
+unless the read failed or a device was not saved. casper.md, store.md,
+`bluetoothd.8` and ROADMAP.md 3.9 say so. `bluetoothd` 59190c9551d83993: no compiler
+warnings; kyua 424 of 425, the usual root-only test skipped. New:
+`hcsecd_test` (good entries, names with quotes, the key file replacing and
+adding keys, 13 refused configurations, every cut-off length, more than 64
+entries) and `daemon_test:import_hcsecd`, `import_hcsecd_fails` (a known
+device not replaced; a PIN-only entry and one with neither skipped; keys
+from both files saved unauthenticated; not asked again, and a forgotten
+device not brought back; a failed read retried). My slips, in the tests:
+a name's length miscounted twice, and two strings written on one line,
+which `hcsecd` reads as one. `fuzz_hcsecd` (seeds: a configuration, with
+keys, keys alone): 20 s, 1,483,381 inputs, 211 points, clean;
+`fuzz_client`'s seeds clean with the import in the daemon. `hcsecd_read`
+itself is untested: `priv_test` runs as the owner, who cannot read the
+files.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

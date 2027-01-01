@@ -46,9 +46,11 @@
 #include "classic.h"
 #include "daemon.h"
 #include "daemon_impl.h"
+#include "hcsecd_import.h"
 #include "hid.h"
 #include "le.h"
 #include "log.h"
+#include "priv.h"
 
 static const uint8_t	zero_addr[ENGINE_ADDR_SIZE];
 
@@ -71,6 +73,104 @@ store_found(void *arg, const struct device_store_device *rec)
 		return;
 	v->known = true;
 	v->rec = *rec;
+}
+
+/* --- The base stack's pairings (task G12, store.md section 6) --- */
+
+int (*daemon_hcsecd_read_fn)(void **, size_t *, void **, size_t *) =
+    priv_hcsecd_read;
+
+#define	IMPORT_MARK	"imported-hcsecd"
+
+static void
+release(void *p, size_t len)
+{
+	if (p != NULL) {
+		explicit_bzero(p, len);
+		free(p);
+	}
+}
+
+/*
+ * Once for each adapter's folder: hcsecd's paired devices that are not
+ * known here become Classic devices, their key taken as unauthenticated,
+ * since hcsecd kept no key type (K595).  Devices with only a PIN pair
+ * again.  The mark stops a device forgotten later coming back; it is not
+ * made if a device could not be saved, nor if the files could not be
+ * read, so that the next start tries again.  No address or key is logged.
+ */
+static void
+import_hcsecd(struct daemon *d)
+{
+	static struct hcsecd_result r;
+	struct device_store_device rec;
+	struct hcsecd_entry *e;
+	struct dev *v;
+	void *conf, *keys;
+	size_t clen, klen, i;
+	unsigned made = 0, known = 0, pin = 0, failed = 0;
+	int fd, error;
+
+	if (faccessat(d->dirfd, IMPORT_MARK, F_OK, 0) == 0 || errno != ENOENT)
+		return;
+	if ((error = daemon_hcsecd_read_fn(&conf, &clen, &keys, &klen)) != 0) {
+		log_msg(LOG_WARNING, "hcsecd's pairings not read: %s; tried "
+		    "again at the next start", strerror(error));
+		return;
+	}
+	hcsecd_parse(conf, clen, keys, klen, &r);
+	release(conf, clen);
+	release(keys, klen);
+	if (r.conf_bad)
+		log_msg(LOG_WARNING, "hcsecd.conf not understood: none of its "
+		    "pairings imported");
+	for (i = 0; i < r.n; i++) {
+		e = &r.e[i];
+		if (!e->has_key) {
+			if (e->has_pin)
+				pin++;
+			continue;
+		}
+		if (by_addr(d, DEVICE_STORE_ADDR_PUBLIC, e->addr) != NULL) {
+			known++;
+			continue;
+		}
+		memset(&rec, 0, sizeof(rec));
+		device_store_new_id(rec.id);
+		memcpy(rec.name, e->name, e->name_len);
+		rec.name_len = e->name_len;
+		rec.reconnect = 1;
+		rec.addr_type = DEVICE_STORE_ADDR_PUBLIC;
+		memcpy(rec.addr, e->addr, sizeof(rec.addr));
+		rec.transport = DEVICE_STORE_CLASSIC;
+		rec.link.have = 1;
+		memcpy(rec.link.key, e->key, sizeof(rec.link.key));
+		if (device_store_save(d->dirfd, &rec) != 0 ||
+		    (v = dev_new(d)) == NULL) {
+			failed++;
+			explicit_bzero(&rec, sizeof(rec));
+			continue;
+		}
+		v->known = true;
+		v->rec = rec;
+		made++;
+		explicit_bzero(&rec, sizeof(rec));
+	}
+	if (made > 0 || known > 0 || pin > 0 || r.bad_key > 0 ||
+	    r.keys_bad > 0 || r.too_many > 0 || failed > 0)
+		log_msg(LOG_INFO, "hcsecd's pairings: %u imported, %u already "
+		    "known, %u with only a PIN, %u keys not understood, %u "
+		    "not saved", made, known, pin,
+		    r.bad_key + r.keys_bad + r.too_many, failed);
+	explicit_bzero(&r, sizeof(r));
+	if (failed > 0)
+		return;
+	if ((fd = openat(d->dirfd, IMPORT_MARK,
+	    O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)) < 0)
+		log_msg(LOG_WARNING, "hcsecd's import not marked done: %s",
+		    strerror(errno));
+	else
+		close(fd);
 }
 
 /*
@@ -108,6 +208,7 @@ load_devices(struct daemon *d, const uint8_t addr[ENGINE_ADDR_SIZE])
 	if (device_store_load(d->dirfd, geteuid(), store_found, store_log,
 	    d) < 0)
 		return (-1);
+	import_hcsecd(d);
 	return (0);
 }
 

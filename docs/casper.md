@@ -58,8 +58,9 @@ Requests and replies are nvlists. libcasper adds `cmd` and `error`.
 | `l2cap_connect` | Connecting socket | Reaching a device |
 | `l2cap_listen` | Listening socket | Classic devices that call us |
 | `bthid_open` | `/dev/bthid` | One per HID Service |
+| `hcsecd_read` | The text of `hcsecd`'s two files | Importing the base stack's pairings once (G12) |
 
-A seventh, `sdpd_open`, is not built (section 5).
+An eighth, `sdpd_open`, is not built (section 5).
 
 ### Shared argument types
 
@@ -186,6 +187,15 @@ No arguments. Opens `/dev/bthid` for reading and writing, non-blocking,
 and returns `hid`. Rights: read, write, event, and only the four ioctls of
 [bthid.md](bthid.md). The kernel limits how many devices can exist.
 
+### `hcsecd_read`
+
+No arguments (task G12). Reads `/etc/bluetooth/hcsecd.conf` and
+`/var/db/hcsecd.keys`, fixed paths, without following a link, and
+returns their text as `conf` and `keys`; a file that is absent is left
+out. A file that is not a plain file, or is over 64 KiB, is refused.
+`bluetoothd` parses them in its sandbox (PROVENANCE K595), once for each
+adapter's folder.
+
 ## 4. Channels
 
 | Name | Transport | Connect | Listen | From |
@@ -286,7 +296,8 @@ only root has Control, and the log says so at start.
 - Connect to any device in range, on the channels in the table.
 - Control every adapter through raw HCI, and take adapters down.
 - Create input devices, up to the kernel's limit, and type.
-- Read the pairing keys, which it needs for its work.
+- Read the pairing keys, which it needs for its work, and `hcsecd`'s, the
+  base stack's, through `hcsecd_read`.
 - With `sdpd_open`, once built: advertise false services. It cannot touch those of other
   programs, because `sdpd` ties each to its connection (K45).
 

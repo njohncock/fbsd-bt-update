@@ -775,13 +775,44 @@ store_dir_seeds(const char *dir)
 #undef SEED
 }
 
+/*
+ * hcsecd's files (task G12): the configuration shipped with FreeBSD's
+ * form, one with keys in both places, and a key file alone.  Invented
+ * addresses and keys only.
+ */
+static void
+hcsecd_seeds(const char *dir)
+{
+	static const char conf[] =
+	    "# hcsecd.conf\n"
+	    "device {\n\tbdaddr\t00:11:22:33:44:55;\n\tname\t\"Speaker\";\n"
+	    "\tkey\tnokey;\n\tpin\t\"0000\";\n}\n"
+	    "device {\n\tbdaddr\t00:11:22:33:44:56;\n\tname\t\"Pad\";\n"
+	    "\tkey\t0x00112233445566778899aabbccddeeff;\n\tpin\tnopin;\n}\n";
+	static const char keys[] =
+	    "00:11:22:33:44:55 0f0e0d0c0b0a09080706050403020100\n"
+	    "00:11:22:33:44:57 00000000000000000000000000000000\n";
+	static struct buf out;
+
+	out.n = 0;
+	put(&out, conf, sizeof(conf) - 1);
+	save(dir, "conf", &out);
+	put8(&out, 0);
+	put(&out, keys, sizeof(keys) - 1);
+	save(dir, "conf_keys", &out);
+	out.n = 0;
+	put8(&out, 0);
+	put(&out, keys, sizeof(keys) - 1);
+	save(dir, "keys_only", &out);
+}
+
 int
 main(int argc, char **argv)
 {
 	static struct buf lists, out;
 	char answer[1024], saved[1024], maps[1024], gatt[1024], cdir[1024];
 	char smp[1024], le[1024], cl[1024], leh[1024], clh[1024];
-	char cli[1024], dfile[1024], sdir[1024];
+	char cli[1024], dfile[1024], sdir[1024], hcs[1024];
 	char name[32];
 	uint8_t set[5];
 	int io, sc;
@@ -816,7 +847,9 @@ main(int argc, char **argv)
 	    (size_t)snprintf(dfile, sizeof(dfile), "%s/fuzz_device_file",
 	    argv[1]) >= sizeof(dfile) ||
 	    (size_t)snprintf(sdir, sizeof(sdir), "%s/fuzz_store_dir",
-	    argv[1]) >= sizeof(sdir))
+	    argv[1]) >= sizeof(sdir) ||
+	    (size_t)snprintf(hcs, sizeof(hcs), "%s/fuzz_hcsecd",
+	    argv[1]) >= sizeof(hcs))
 		errx(1, "%s: path too long", argv[1]);
 
 	lists.n = 0;
@@ -891,5 +924,6 @@ main(int argc, char **argv)
 	client_seeds(cli);
 	device_file_seeds(dfile);
 	store_dir_seeds(sdir);
+	hcsecd_seeds(hcs);
 	return (0);
 }

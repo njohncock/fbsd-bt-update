@@ -211,6 +211,14 @@ the socket clients use
 the name devices are given, unless one is set with
 .Ql btctl adapter name ;
 the adapter's file wins
+.It Pa /etc/bluetooth/hcsecd.conf
+.It Pa /var/db/hcsecd.keys
+the base stack's pairings, read once at an adapter's first attach: devices
+.Xr hcsecd 8
+has a link key for are added, and an empty file
+.Pa imported-hcsecd
+in the adapter's folder stops it happening again; devices with only a PIN
+pair again
 .It Pa /dev/bthid
 where input devices are made
 .It Pa /var/log/bluetoothd.log

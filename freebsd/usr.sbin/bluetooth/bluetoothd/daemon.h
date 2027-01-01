@@ -229,6 +229,12 @@ int		 daemon_gatt_watch(struct daemon *d, uint32_t req,
  * taken back once the engine answers (F6b2b).
  */
 int		 daemon_cancel(struct daemon *d, uint32_t req);
+/*
+ * bluetoothd.casper's copy of hcsecd's files, read once for each adapter's
+ * folder to import its pairings (task G12); tests replace it.
+ */
+extern int	(*daemon_hcsecd_read_fn)(void **conf, size_t *clen,
+		    void **keys, size_t *klen);
 int		 daemon_forget(struct daemon *d, uint32_t req,
 		    const uint8_t id[DAEMON_ID_SIZE]);
 /*

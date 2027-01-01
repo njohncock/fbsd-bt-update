@@ -128,6 +128,15 @@ int	priv_l2cap_connect(const uint8_t source[PRIV_ADDR_SIZE],
 int	priv_l2cap_listen(const uint8_t source[PRIV_ADDR_SIZE], int channel,
 	    int *sock);
 int	priv_bthid_open(int *fd);
+/*
+ * hcsecd's configuration and keys, for task G12: malloc()ed copies, to be
+ * freed; NULL and 0 for one that is absent.
+ */
+#define	PRIV_HCSECD_CONF	"/etc/bluetooth/hcsecd.conf"
+#define	PRIV_HCSECD_KEYS	"/var/db/hcsecd.keys"
+#define	PRIV_HCSECD_FILE_MAX	65536
+int	priv_hcsecd_read(void **conf, size_t *clen, void **keys,
+	    size_t *klen);
 
 #ifdef PRIV_TESTING
 /* Tests open this instead of /dev/bthid; set it before priv_init(). */

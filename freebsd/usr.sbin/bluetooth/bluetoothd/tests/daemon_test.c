@@ -411,6 +411,29 @@ preload(const struct device_store_device *r)
 	close(fd);
 }
 
+/* bluetoothd.casper's copy of hcsecd's files (task G12). */
+static const char *h_conf, *h_keys;
+static int h_error, h_calls;
+
+static int
+fake_hcsecd(void **conf, size_t *clen, void **keys, size_t *klen)
+{
+	h_calls++;
+	*conf = *keys = NULL;
+	*clen = *klen = 0;
+	if (h_error != 0)
+		return (h_error);
+	if (h_conf != NULL) {
+		*clen = strlen(h_conf);
+		ATF_REQUIRE((*conf = strdup(h_conf)) != NULL);
+	}
+	if (h_keys != NULL) {
+		*klen = strlen(h_keys);
+		ATF_REQUIRE((*keys = strdup(h_keys)) != NULL);
+	}
+	return (0);
+}
+
 /* classic_new() fails with it at the next start (task G2a). */
 static int classic_error;
 /* The Classic start is ended by the test, not at once (G2b1). */
@@ -434,6 +457,7 @@ start_named(const char *name)
 	fake_reset();
 	fake.classic_new_error = classic_error;	/* G2a */
 	fake.classic_hold = classic_hold;	/* G2b1 */
+	daemon_hcsecd_read_fn = fake_hcsecd;	/* G12 */
 	ATF_REQUIRE((storefd = open(".", O_RDONLY | O_DIRECTORY)) >= 0);
 	ATF_REQUIRE((D = daemon_new("ubt0", storefd, name, collect, NULL)) !=
 	    NULL);
@@ -2552,6 +2576,134 @@ ATF_TC_BODY(adapter_reset, tc)
 	ATF_CHECK_EQ(fds, open_fds());
 	iE = nE;
 	stop();
+}
+
+/* Records read back from the adapter's folder, for the import (G12). */
+static struct device_store_device got[8];
+static int ngot;
+
+static void
+got_one(void *arg __unused, const struct device_store_device *r)
+{
+	if (ngot < (int)nitems(got))
+		got[ngot++] = *r;
+}
+
+static void
+got_log(void *arg __unused, const char *file __unused,
+    const char *what __unused)
+{
+}
+
+static const struct device_store_device *
+got_named(const char *name)
+{
+	int i;
+
+	for (i = 0; i < ngot; i++)
+		if (got[i].name_len == strlen(name) &&
+		    memcmp(got[i].name, name, got[i].name_len) == 0)
+			return (&got[i]);
+	return (NULL);
+}
+
+/*
+ * hcsecd's pairings imported once (task G12): a key from the
+ * configuration and one from the key file make devices, unauthenticated;
+ * a device already known, one with only a PIN and one with neither are
+ * skipped; nothing the second time, even after a forget.
+ */
+ATF_TC_WITHOUT_HEAD(import_hcsecd);
+ATF_TC_BODY(import_hcsecd, tc)
+{
+	struct device_store_device a;
+	struct daemon_device list[8];
+	const struct device_store_device *r;
+	int i;
+
+	memset(&a, 0, sizeof(a));
+	memset(a.id, 0xa1, sizeof(a.id));
+	a.addr_type = DEVICE_STORE_ADDR_PUBLIC;
+	a.transport = DEVICE_STORE_CLASSIC;
+	a.addr[0] = 0x01;			/* 00:00:00:00:00:01 */
+	a.name_len = 5;
+	memcpy(a.name, "Known", 5);
+	a.link.have = 1;
+	preload(&a);
+	h_conf =
+	    "# hcsecd.conf\n"
+	    "device {\n\tbdaddr 00:00:00:00:00:01;\n\tname \"Again\";\n"
+	    "\tkey 0x000102030405060708090a0b0c0d0e0f;\n\tpin nopin;\n}\n"
+	    "device {\n\tbdaddr 00:00:00:00:00:02;\n\tname \"Conf key\";\n"
+	    "\tkey 0x101112131415161718191a1b1c1d1e1f;\n\tpin nopin;\n}\n"
+	    "device { bdaddr 00:00:00:00:00:03; name \"File key\"; "
+	    "key nokey; pin nopin; }\n"
+	    "device { bdaddr 00:00:00:00:00:04; name \"PIN only\"; "
+	    "key nokey; pin \"0000\"; }\n"
+	    "device { bdaddr 00:00:00:00:00:05; name \"Neither\"; "
+	    "key nokey; pin nopin; }\n";
+	h_keys =
+	    "00:00:00:00:00:03 202122232425262728292a2b2c2d2e2f\n"
+	    "00:00:00:00:00:09 303132333435363738393a3b3c3d3e3f\n"
+	    "not a line\n";
+	h_calls = 0;
+	start();
+	ATF_CHECK_EQ(1, h_calls);
+	ATF_CHECK_EQ(3, (int)daemon_devices(D, list, 8));
+	ATF_CHECK_EQ(0, faccessat(dirfd_, "imported-hcsecd", F_OK, 0));
+	ngot = 0;
+	ATF_REQUIRE_EQ(3, device_store_load(dirfd_, geteuid(), got_one,
+	    got_log, NULL));
+	ATF_CHECK(got_named("Known") != NULL);	/* not replaced */
+	ATF_CHECK(got_named("Again") == NULL);
+	ATF_REQUIRE((r = got_named("Conf key")) != NULL);
+	ATF_CHECK(r->addr[0] == 0x02 && r->addr_type ==
+	    DEVICE_STORE_ADDR_PUBLIC && r->transport == DEVICE_STORE_CLASSIC);
+	ATF_CHECK(r->link.have && !r->link.authenticated && !r->link.sc);
+	for (i = 0; i < 16; i++)
+		ATF_CHECK_EQ(0x10 + i, r->link.key[i]);
+	ATF_REQUIRE((r = got_named("File key")) != NULL);
+	ATF_CHECK(r->addr[0] == 0x03 && r->link.have);
+	for (i = 0; i < 16; i++)
+		ATF_CHECK_EQ(0x20 + i, r->link.key[i]);
+	ATF_CHECK(got_named("PIN only") == NULL);
+	ATF_CHECK(got_named("Neither") == NULL);
+	/* Forgotten, then started again: not brought back. */
+	ATF_REQUIRE((r = got_named("Conf key")) != NULL);
+	ATF_CHECK_EQ(0, daemon_forget(D, 9, r->id));
+	run();
+	iE = nE;
+	stop();
+	start();
+	ATF_CHECK_EQ(1, h_calls);		/* the mark: not asked again */
+	ATF_CHECK_EQ(2, (int)daemon_devices(D, list, 8));
+	iE = nE;
+	stop();
+	h_conf = h_keys = NULL;
+}
+
+/* Files not read, or not understood: nothing made; a read is retried. */
+ATF_TC_WITHOUT_HEAD(import_hcsecd_fails);
+ATF_TC_BODY(import_hcsecd_fails, tc)
+{
+	struct daemon_device list[8];
+
+	h_calls = 0;
+	h_error = EIO;
+	start();
+	ATF_CHECK_EQ(1, h_calls);
+	ATF_CHECK_EQ(-1, faccessat(dirfd_, "imported-hcsecd", F_OK, 0));
+	iE = nE;
+	stop();
+	h_error = 0;
+	h_conf = "device { bdaddr 00:00:00:00:00:02; key 0x1011; } junk\n";
+	start();
+	ATF_CHECK_EQ(2, h_calls);			/* tried again */
+	ATF_CHECK_EQ(0, (int)daemon_devices(D, list, 8));
+	ATF_CHECK_EQ(0, faccessat(dirfd_, "imported-hcsecd", F_OK, 0));
+	iE = nE;
+	stop();
+	h_conf = NULL;
 }
 
 /* The kernel's requests and failures. */
@@ -4946,6 +5098,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, adapter_gone);
 	ATF_TP_ADD_TC(tp, adapter_rebuilt);
 	ATF_TP_ADD_TC(tp, adapter_reset);
+	ATF_TP_ADD_TC(tp, import_hcsecd);
+	ATF_TP_ADD_TC(tp, import_hcsecd_fails);
 	ATF_TP_ADD_TC(tp, hid_kernel);
 	ATF_TP_ADD_TC(tp, hid_services);
 	ATF_TP_ADD_TC(tp, hid_refused);

@@ -126,12 +126,22 @@ preload(const struct device_store_device *r)
 	close(fd);
 }
 
+/* No hcsecd files (task G12). */
+static int
+no_hcsecd(void **conf, size_t *clen, void **keys, size_t *klen)
+{
+	*conf = *keys = NULL;
+	*clen = *klen = 0;
+	return (0);
+}
+
 static void
 setup(void)
 {
 	struct sockaddr_un sun;
 
 	fake_reset();
+	daemon_hcsecd_read_fn = no_hcsecd;
 	now_ = 100;
 	clock_s_fn = fclock;
 	client_peer_cred = fake_cred;

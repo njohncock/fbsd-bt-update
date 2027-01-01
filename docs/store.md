@@ -1,10 +1,10 @@
 # Saved devices
 
-**Status: version 0, built except import.** Sections 2 to 4, 6 (`forget`)
+**Status: version 0, built.** Sections 2 to 4, 6 (`forget`)
 and 7 are in `device_store.c` (task B5, K129 to K132); the `adapter` file
 since task E6b (section 2, D123); the cache for paired devices since task
-F4b (section 5, D147); Classic link keys since task G2b2a (D158). Import
-from `hcsecd` (section 6) is not built. Marks such as
+F4b (section 5, D147); Classic link keys since task G2b2a (D158); import
+from `hcsecd` (section 6) since task G12. Marks such as
 **K54** refer to [PROVENANCE.md](../PROVENANCE.md) or [docs/log.md](log.md).
 
 ## 1. Where
@@ -180,8 +180,18 @@ paired again.
   with a Virtual Cable is sent VIRTUAL_CABLE_UNPLUG first; one that sends
   it is forgotten the same way (G7d, HIDP 3.1.2.2.3).
 - **Pairing again** keeps the ID and settings and replaces the keys.
-- **Import** from `hcsecd` writes ordinary device files. The old files are only
-  read. Phase 3, or earlier as a separate tool for `fbsd-ble`'s LE keys.
+- **Import** from `hcsecd` (task G12) writes ordinary device files, once for
+  each adapter's folder: at its first attach, `bluetoothd.casper` reads
+  `/etc/bluetooth/hcsecd.conf` and `/var/db/hcsecd.keys`, and `bluetoothd`
+  parses them as `hcsecd` does (PROVENANCE K595). Each address with a link key
+  and no device here becomes a Classic device with that key as `authenticated
+  no sc no`, since `hcsecd` kept no key type, and its name. Devices already
+  known, entries with only a PIN (they pair again, with the PIN typed) and a
+  configuration `hcsecd` would refuse are skipped, with counts in the log and
+  no address or key. An empty file `imported-hcsecd` in the folder marks it
+  done, so a device forgotten later does not come back; it is not made if the
+  files could not be read, or a device not saved. The old files are only read.
+  `fbsd-ble`'s LE keys are not imported.
 
 ## 7. Tests
 
