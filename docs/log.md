@@ -8929,6 +8929,18 @@ input device kept; not attached while still reset; back, with the same
 input device, once rebuilt). Against the old `daemon_attach.c`,
 `adapter_reset` failed 6 checks.
 
+#### K593. G11 on the laptop: a reset noticed (2027-01-01, Tested on the laptop)
+`bluetoothd` a8dd232ec691fec0 and its manual installed, the previous
+binary kept as `/var/backups/bth/bluetoothd.pre-G11`; each root step
+asked. After `service bth restart` the mouse reconnected. `hccontrol
+reset` at 23:32:19; at 23:32:21, on the next check, `bluetoothd` logged
+"ubt0 was reset; to set it up again: service bluetooth restart ubt0",
+`btctl adapters` answered "no adapter", and nothing more was logged in
+the 25 s after. `service bluetooth restart ubt0` ("Reset failed,
+retrying" once, as in K586) and "ubt0 is back" 10 s later, with SSP,
+scanning and the HID listener set up again by the same process; the
+mouse connected 2 s after, with the same input device kept.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
