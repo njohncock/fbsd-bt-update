@@ -53,7 +53,7 @@
 
 int	LLVMFuzzerTestOneInput(const uint8_t *, size_t);
 
-/* As classic_conn.c asks (hid_ranges, SDP_MTU). */
+/* As classic_hid.c asks (hid_ranges, SDP_MTU). */
 static const uint32_t ranges[] = {
 	(uint32_t)SDP_ATTR_PROTOCOLS << 16 | SDP_ATTR_PROTOCOLS,
 	(uint32_t)SDP_ATTR_MORE_PROTOCOLS << 16 | SDP_ATTR_MORE_PROTOCOLS,

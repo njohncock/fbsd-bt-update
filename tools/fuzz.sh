@@ -125,7 +125,7 @@ sources() {
 	    "-lbluetooth -lnv -lcrypto -lcasper" ;;
 	fuzz_classic_scan|fuzz_classic_hci) echo "-I$REPO/freebsd/sys -DCLASSIC_TESTING" \
 	    "-DHCI_TESTING $FUZZ/fuzz_adapter.c $SRC/classic.c" \
-	    "$SRC/classic_conn.c $SRC/ad.c $SRC/hci.c $SRC/priv.c" \
+	    "$SRC/classic_hid.c $SRC/ad.c $SRC/hci.c $SRC/priv.c" \
 	    "$SRC/clock.c $SRC/evq.c $SRC/sdp.c -lbluetooth -lnv -lcasper" ;;
 	fuzz_client) echo "-I$REPO/freebsd/sys -I$SRC/tests -DCLIENT_TESTING" \
 	    "-DDAEMON_TESTING -DHID_TESTING $FUZZ/fuzz_adapter.c" \

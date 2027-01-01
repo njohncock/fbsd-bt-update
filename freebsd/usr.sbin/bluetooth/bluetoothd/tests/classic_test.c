@@ -1958,7 +1958,7 @@ static const uint8_t ds_addr[6] = { 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6 };
 
 #define	NCH	5	/* PRIV_CHANNEL_* up to HID_INTERRUPT */
 
-/* The channels classic_conn.c opened: the test holds the far ends. */
+/* The channels classic_hid.c opened: the test holds the far ends. */
 static struct {
 	int		n;
 	int		error;		/* L2CAP's answer, for fail_ch */

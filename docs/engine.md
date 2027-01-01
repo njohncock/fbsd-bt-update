@@ -20,7 +20,7 @@ time. Marks such as **K54** refer to
                       engine.h: section 3 and 4
                         /                 \
                LE engine: does        Classic engine: does
-          le.c le_conn.c le_pair.c      classic.c classic_conn.c
+          le.c le_conn.c le_pair.c      classic.c classic_hid.c
             le_hid.c le_gatt.c          sdp.c
                         \                 /
                  hci.c: a raw HCI socket for each engine
@@ -33,7 +33,7 @@ commands in one queue and sends them as the adapter has room
 `evq.c`. `sdp.c` is the Classic engine's SDP client (D455): it sends one
 SDP_SERVICE_SEARCH_ATTR_REQ and its continuations, does no I/O itself and
 has its own timeout, so a slow device delays nobody, and reads HID and PnP
-Information records from the answer, inside the sandbox. `classic_conn.c`
+Information records from the answer, inside the sandbox. `classic_hid.c`
 makes the Classic engine's connections to HID devices (G7b): it opens the
 `sdp` channel through the Casper service, which makes the kernel page the
 device; unless it holds the device's record it reads the HID and PnP records
@@ -44,7 +44,7 @@ channel and says `ENGINE_CONNECTED`. The daemon then makes the input device
 from the record. Input reports come as `ENGINE_HID_REPORT`; output reports,
 `SET` and `GET` go back with `classic_hid_send()`, `classic_hid_set()` and
 `classic_hid_get()`. `classic.c` keeps a table of the ACL links it has seen,
-and whether each is encrypted, for this. What `classic.c` and `classic_conn.c` share is in
+and whether each is encrypted, for this. What `classic.c` and `classic_hid.c` share is in
 `classic_impl.h`, as `le_impl.h` is for the LE engine.
 
 A paired HID device may also connect to us (G7c). The Classic engine

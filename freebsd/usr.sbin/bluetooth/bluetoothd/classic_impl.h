@@ -27,7 +27,7 @@
 
 /*
  * What the parts of the Classic engine share: classic.c (set-up, inquiry,
- * pairing, securing links) and classic_conn.c (connections to devices,
+ * pairing, securing links) and classic_hid.c (connections to devices,
  * task G7b).  Not for use outside the engine; classic.h is its interface.
  */
 
@@ -78,7 +78,7 @@
 /* K_CTL_IN: the device opened Control, its Interrupt awaited (G7c) */
 /* K_UNPLUG: VIRTUAL_CABLE_UNPLUG sent, the device's close awaited (G7d) */
 /* K_WAIT: the inquiry and names stopping before we page (G7e) */
-/* Listed in classic_conn.c's step_limited() and the others like it */
+/* Listed in classic_hid.c's step_limited() and the others like it */
 enum kstate { K_FREE, K_WAIT, K_OPENING, K_HID, K_PNP, K_SECURE, K_CONTROL,
     K_INTERRUPT, K_CTL_IN, K_UP, K_UNPLUG };
 
@@ -268,7 +268,7 @@ void	classic_page_check(struct classic *c);
 bool	classic_hold(struct classic *c);
 void	classic_unhold(struct classic *c);
 
-/* classic_conn.c */
+/* classic_hid.c */
 void	cconn_ready(struct classic *c, int fd);
 void	cconn_input(struct classic *c, int fd);
 void	cconn_timer(struct classic *c);

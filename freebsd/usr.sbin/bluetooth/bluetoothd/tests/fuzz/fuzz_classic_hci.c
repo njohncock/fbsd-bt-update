@@ -27,7 +27,7 @@
 
 /*
  * A libFuzzer target for the Classic engine's HCI events and the answers
- * to its commands (task H2f, D551): classic.c and classic_conn.c, with
+ * to its commands (task H2f, D551): classic.c and classic_hid.c, with
  * hci.c underneath, run against fuzz_adapter.c's fake adapter, and the
  * input makes calls on them, sends events, and chooses how the next
  * commands are answered.  Events are laid out as Core v7.0, Vol 4, Part
