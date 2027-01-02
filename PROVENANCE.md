@@ -2600,3 +2600,20 @@ declines confirmations, PINs and passkeys likewise, so `bluetoothd` is in
 non-bondable mode except while `btctl pair` runs. On the laptop, as root
 (read only, `hccontrol read_scan_enable`): "Inquiry Scan disabled. Page
 Scan enabled [0x2]": the laptop is not discoverable, and is connectable.
+
+#### K624. Pairing started by the other device, the reading continued (2027-01-02, Read)
+Read in `refs/Core_v7.0.pdf`, adding to K622. Vol 4 Part E 7.7.42 (page
+2149): to a User Confirmation Request "the Host shall reply with either"
+the Reply or the Negative Reply; a Host with DisplayYesNo or KeyboardOnly
+"shall display the Numeric_Value" and "shall reply based on the yes/no
+response from the user"; a Host with no input and no output shall reply
+with the Reply. 7.1.29 (page 1826): with Authentication_Requirements set
+to a "MITM Protection Not Required" value by both Hosts, Just Works is
+used; a Host that sets a "MITM Protection Required" value "shall verify
+that the resulting Link Key type meets the security requirements
+requested". Vol 3 Part C 5.2.2.6 (page 1271): if one or both set MITM
+Protection Required, the IO capabilities choose the method (Table 5.7).
+7.3.45 Write Current IAC LAP (page 1955; OCF 0x003A; Num_Current_IAC,
+IAC_LAP[i]): it replaces the IACs scanned for during inquiry scan; if more
+are given than the Controller supports, only the first are stored, with
+Success. The Controller shall support at least the GIAC.
