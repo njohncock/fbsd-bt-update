@@ -110,7 +110,7 @@ yet (section 4, Phase 3 step 2).
   | Turn the adapter on or off | No | Yes |
   | Use GATT from BLE apps | No, at first | Yes |
 
-  **Scanning is not a security barrier.** The table covers scans through `bluetoothd`. FreeBSD already lets any local user scan for LE devices over a raw HCI socket, and that stays open for now. It shows only devices that announce themselves, but it can disturb `bluetoothd`'s own scan, which must notice and recover.
+  **Scanning is not a security barrier.** The table covers scans through `bluetoothd`. FreeBSD already lets any local user scan for LE devices over a raw HCI socket, and that stays open for now. It shows only devices that announce themselves, but it can disturb `bluetoothd`'s own scan, which must notice and recover. It stays open for good (D621): installing this stack should change as little as possible of how the base stack and its tools behave.
 
   Pairing keys are never sent to any client, and the GATT interface refuses the HID Service to everyone, since watching a keyboard's reports would reveal what is typed. The peer credentials carry at most 16 groups; the client specification says what happens for users in more.
 * **Interactive Pairing Agent:** The client that starts a pairing is its agent: `bluetoothd` sends it the questions, and it shows them to the user. See 3.11.
@@ -470,7 +470,6 @@ The project began with a list of six places where an earlier sketch of this desi
 
 ### Revisit Later
 * **Really powering the Bluetooth adapter down** (D124). `btctl adapter off` only leaves the adapter unused: HCI has no command to take its power away. Below HCI there are ways: turning the USB device off (`usbconfig power_off`, which may or may not cut an internal port's power), or the laptop's firmware through a vendor ACPI driver, which this Lenovo has none of in base. A later task: `bluetoothd`'s root service turns the USB device off and on, and the laptop's airplane key could ask for it. First try `usbconfig power_off` on the laptop once, to see whether the adapter goes and comes back cleanly.
-* **Direct LE scanning by ordinary users** (3.2). Left open for now, so that existing tools keep working. Requiring privilege would be a small kernel change, like O6. Look again once `bluetoothd` scans, and it is clear how much another scan disturbs it.
 * **Falling back to the system speaker,** once sound is working. Idea so far: a small helper outside the sandbox hears from `bluetoothd` that the device is gone, waits about 5 seconds, and changes the output with `virtual_oss_cmd -P`, then changes it back on reconnect. It would be a per-device setting, because headphones that fall back can play private sound out loud. It affects only programs that play through `virtual_oss`.
 
 ---
