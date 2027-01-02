@@ -832,6 +832,18 @@ cipher_name(uint8_t enc)
 	}
 }
 
+/* The saved key for addr was made by Secure Connections. */
+static bool
+saved_sc(const struct classic *c, const uint8_t *addr)
+{
+	size_t i;
+
+	for (i = 0; i < c->nkeys; i++)
+		if (memcmp(c->keys[i].addr, addr, 6) == 0)
+			return (c->keys[i].sc);
+	return (false);
+}
+
 /* Read_Encryption_Key_Size's end: the oldest one sent. */
 static void
 key_read(void *arg, int error, uint8_t status, const uint8_t *ret,
@@ -867,6 +879,19 @@ key_read(void *arg, int error, uint8_t status, const uint8_t *ret,
 		log_msg(LOG_WARNING, "classic: %s encrypted with a key of %u "
 		    "octets, fewer than %d: disconnected", who, ret[3],
 		    KEY_SIZE_MIN);
+		link_refuse(c, l);
+		return;
+	}
+	/*
+	 * A key made by Secure Connections means both ends have it, so the
+	 * link must use AES-CCM; E0 is a downgrade, and GAP 5.2.2.1.2 and
+	 * 5.2.2.2.1 fail "the correct encryption type" with Authentication
+	 * Failure (G13, D617).  Only E0: a link found encrypted at its
+	 * set-up has no cipher known.
+	 */
+	if (l->cipher == HCI_ENC_E0 && saved_sc(c, l->addr)) {
+		log_msg(LOG_WARNING, "classic: %s paired with Secure "
+		    "Connections but encrypted with E0: disconnected", who);
 		link_refuse(c, l);
 		return;
 	}

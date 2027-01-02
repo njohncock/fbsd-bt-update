@@ -2224,6 +2224,44 @@ ATF_TC_BODY(setup_sc_not, tc)
 	ATF_CHECK(strstr(buf, "Secure Connections setting not read") != NULL);
 }
 
+/*
+ * A key made by Secure Connections (G13, D617): a link encrypted with E0
+ * is refused, as a short key is; with AES-CCM it is kept.  A key made
+ * without it keeps an E0 link (secure_ok and the key size tests).
+ */
+ATF_TC_WITHOUT_HEAD(sc_downgrade);
+ATF_TC_BODY(sc_downgrade, tc)
+{
+	struct classic *c = start();
+	struct classic_key k = { .dev = 7, .sc = true };
+	char buf[2048];
+
+	memcpy(k.addr, spk, 6);
+	memset(k.key, 0x5a, 16);
+	classic_keys(c, &k, 1);
+	log_begin();
+	spk_encrypted(c);			/* E0 */
+	key_size_ev(c, 0, 16);
+	refused(c);
+	conn_ev(c, 0, spk);			/* again, with AES-CCM */
+	auth_sent(c);
+	addr_ev(c, EV_KEY_REQ, spk);
+	ATF_CHECK_EQ(cmd(OP_KEY_REPLY, NULL), 22);
+	complete(c, OP_KEY_REPLY, 0);
+	auth_ev(c, 0);
+	ATF_REQUIRE_EQ(cmd(OP_ENCRYPT, NULL), 3);
+	status_ev(c, OP_ENCRYPT, 0);
+	enc_ev(c, 0, 0x02);
+	key_size_ev(c, 0, 16);
+	log_end(buf, sizeof(buf));
+	ATF_CHECK(strstr(buf, "device 7 paired with Secure Connections but "
+	    "encrypted with E0: disconnected") != NULL);
+	ATF_CHECK(strstr(buf, "device 7 encrypted, AES-CCM, key size 16") !=
+	    NULL);
+	no_command();
+	classic_free(c);
+}
+
 /* --- Connections (task G7b, parts 4a and 4b) --- */
 
 static const uint8_t local_addr[6] = { 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6 };
@@ -4366,6 +4404,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, setup_sc_ssp_refused);
 	ATF_TP_ADD_TC(tp, setup_sc_not);
 	ATF_TP_ADD_TC(tp, cipher_logged);
+	ATF_TP_ADD_TC(tp, sc_downgrade);
 	ATF_TP_ADD_TC(tp, attach_fails);
 	ATF_TP_ADD_TC(tp, free_cancels);
 	ATF_TP_ADD_TC(tp, scan_eir_name);

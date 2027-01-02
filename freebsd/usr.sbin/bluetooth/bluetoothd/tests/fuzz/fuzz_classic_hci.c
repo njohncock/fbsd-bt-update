@@ -543,6 +543,7 @@ one(const uint8_t *data, size_t size)
 		k[i].dev = (uint32_t)i + 1;
 		memcpy(k[i].addr, addrs[i], 6);
 		memset(k[i].key, 0x5a + i, sizeof(k[i].key));
+		k[i].sc = i == 1;	/* G13: an E0 link refused */
 	}
 	CALL(classic_keys(c, k, 2));
 	CALL(i = classic_sdp_set(c, 1, addrs[0], record, record_len, NULL));

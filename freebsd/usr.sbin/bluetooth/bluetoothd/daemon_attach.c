@@ -362,6 +362,7 @@ daemon_classic_keys_now(struct daemon *d)
 		k[n].dev = v->num;
 		memcpy(k[n].addr, v->rec.addr, sizeof(k[n].addr));
 		memcpy(k[n].key, v->rec.link.key, sizeof(k[n].key));
+		k[n].sc = v->rec.link.sc;
 		n++;
 	}
 	classic_keys(d->classic, k, n);

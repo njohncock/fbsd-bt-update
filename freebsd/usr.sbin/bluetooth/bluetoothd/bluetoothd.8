@@ -191,6 +191,9 @@ Pairing.
 A device that also supports it is then paired with P-256 and its link
 encrypted with AES-CCM; any other device is paired and connected as before.
 It is left off while Secure Simple Pairing is set off.
+A device paired with Secure Connections whose link is then encrypted with
+E0 is disconnected, as a short key is, and the log says so: that is a
+downgrade.
 .Pp
 The keys of paired devices are kept in
 .Pa /var/db/bluetooth ,

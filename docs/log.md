@@ -9095,6 +9095,24 @@ root-only one skipped); the fuzz targets build, and
 `fuzz_classic_hci`, `fuzz_classic_scan` and `fuzz_le_hci` run their seeds
 clean. Part 3, a downgrade, waits for the owner.
 
+#### K618. G13, part 3: an E0 link with a Secure Connections key refused (2027-01-02, Built and tested; not yet on the laptop)
+As D617. GAP (Vol 3 Part C, 5.2.2.1.2, page 1264, and 5.2.2.2.1, page
+1267): if "enabling encryption does not result in the correct encryption
+type (i.e. AES-CCM or E0)", the Host "shall fail the channel establishment
+and may disconnect the ACL link with error code 0x05 - Authentication
+Failure". `classic_key` gains `sc`, filled from the store's `sc yes`
+(`daemon_attach.c`); when a Classic link's key size is read, a link whose
+saved key has it and whose cipher is E0 is logged ("paired with Secure
+Connections but encrypted with E0: disconnected") and dropped through
+H1's path, Authentication Failure. Only E0: a link found already
+encrypted when the engine first sees it has no cipher known, and is kept.
+`bluetoothd.8` says so. New test `classic_test:sc_downgrade` (E0 refused,
+AES-CCM kept); with the check disabled it fails, at the expected
+disconnection. `fuzz_classic_hci` gives one of its two keys the flag.
+Built with no compiler warnings, `bluetoothd` 5741054ca61730c6; 433 of
+434 tests pass (the usual root-only one skipped); the fuzz targets build
+and `fuzz_classic_hci`'s seeds run clean.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
@@ -9429,3 +9447,4 @@ for, and are proposals until the owner or a test changes them.
 | D611 | Task Q11 done, by the owner (2027-01-02): `btctl`'s source in `usr.bin/bluetooth/btctl/`, installed where it was, its code unchanged (K610). `patches-test.sh`'s 4 failures, from before Q11, looked into next | Phase 3 | D609, K610 |
 | D614 | Task G13 drafted (2027-01-02): Secure Connections host support for Classic, turned on at attach when the adapter has it; the cipher logged; what to do about a downgrade read first; no Secure Connections Only mode. The AX201 supports it (K613) | Phase 3 | K613, D211 |
 | D615 | Task G13 agreed, by the owner (2027-01-02), as drafted | Phase 3 | D614 |
+| D617 | G13's downgrade rule, by the owner (2027-01-02): a device whose saved key was made by Secure Connections and whose Classic link comes up with E0 is disconnected, as a short key is (K618) | Phase 3 | D615, K616 |

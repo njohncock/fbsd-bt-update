@@ -105,6 +105,7 @@ struct classic_key {
 	uint32_t	dev;			/* the daemon's device, for logs */
 	uint8_t		addr[6];		/* BD_ADDR, LSB first */
 	uint8_t		key[ENGINE_KEY_SIZE];
+	bool		sc;			/* made by Secure Connections */
 };
 /*
  * The keys to answer Link Key Request with, replacing those given before;
