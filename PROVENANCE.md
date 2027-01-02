@@ -2575,3 +2575,28 @@ laptop, as root with a scratch program sending 7.4.4 for pages 1 and 2
 Simple Pairing, Host) set; page 2 `20 0b 00 …`, bits 133, 136, 137 and
 139; Max_Page_Number 2. The AX201 supports Secure Connections; the host
 setting has never been turned on (D211).
+
+#### K622. Pairing started by the other device, the reading (2027-01-02, Read; Tested, read-only)
+Read in `refs/Core_v7.0.pdf`, Vol 3 Part C (GAP). 4.1 (page 1252): a
+device is non-discoverable or in one discoverable mode; "After being made
+discoverable, the Bluetooth device shall be discoverable for at least
+TGAP(103)"; 4.1.1: non-discoverable "shall never enter the INQUIRY_SCAN
+state". 4.1.2 (page 1253): limited discoverable mode is for "a limited
+period of time, during temporary conditions, or for a specific event",
+"should not be" used "for more than TGAP(104)", and 4.1.2.2 (page 1254)
+sets bit 13 of the Major Service Class in the Class of Device; 4.1.3:
+general discoverable mode is for being discoverable "continuously or for
+no specific condition". Table A.1: TGAP(103) 30.72 s, required; TGAP(104)
+1 min, recommended. 4.3: "In bondable mode the Bluetooth device accepts
+bonding initiated by the remote device, and in non-bondable mode it does
+not"; 4.3.1.1: in non-bondable mode, with Secure Simple Pairing on both
+sides, the Host "shall respond to an IO capability request" asking for
+dedicated or general bonding "with a negative response", and to
+LMP_IN_RAND with Pairing Not Allowed (0x18); 4.3.2.1: in bondable mode the
+Host "shall respond to a user confirmation request with a positive
+response". Read in the code: `classic_pair.c` answers an IO Capability
+Request outside the laptop's own pairing with a negative reply, 0x18, and
+declines confirmations, PINs and passkeys likewise, so `bluetoothd` is in
+non-bondable mode except while `btctl pair` runs. On the laptop, as root
+(read only, `hccontrol read_scan_enable`): "Inquiry Scan disabled. Page
+Scan enabled [0x2]": the laptop is not discoverable, and is connectable.
