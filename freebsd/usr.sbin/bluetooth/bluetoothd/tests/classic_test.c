@@ -106,6 +106,7 @@
 #define	EV_OOB		0x35			/* 7.7.44 */
 #define	EV_SSP_DONE	0x36			/* 7.7.45 */
 #define	EV_IO_RESP	0x32			/* 7.7.41 */
+#define	EV_CONN_REQ	0x04			/* 7.7.4, G14 */
 #define	EV_PASSKEY_NOTE	0x3b			/* 7.7.48 */
 /* Links to paired devices, secured (K293) */
 #define	OP_ENCRYPT	OP(0x01, 0x0013)	/* 7.1.16 */
@@ -4425,6 +4426,9 @@ window_closed(struct classic *c, bool limited)
 	no_command();
 }
 
+/* The Class of Device its Connection Request (7.7.4) gives; 0: none. */
+static uint32_t in_cod = 0x5a020c;		/* a smartphone */
+
 /* The device's IO Capability Response (7.7.41). */
 static void
 io_resp_ev(struct classic *c, uint8_t io, uint8_t auth)
@@ -4450,6 +4454,14 @@ incoming_to_io(struct classic *c, uint32_t req, uint8_t io, uint8_t auth,
 	const struct engine_event *e;
 	uint8_t p[255];
 
+	/* BD_ADDR, Class_Of_Device, Link_Type ACL; the kernel answers it */
+	memcpy(p, spk, 6);
+	p[6] = in_cod & 0xff;
+	p[7] = (in_cod >> 8) & 0xff;
+	p[8] = (in_cod >> 16) & 0xff;
+	p[9] = 0x01;
+	event(c, EV_CONN_REQ, p, 10);
+	no_command();
 	conn_ev(c, 0, spk);
 	no_command();
 	addr_ev(c, EV_KEY_REQ, spk);
@@ -4460,6 +4472,9 @@ incoming_to_io(struct classic *c, uint32_t req, uint8_t io, uint8_t auth,
 		ATF_CHECK_EQ(e->dev, 0);
 		ATF_CHECK(e->found.classic);
 		ATF_CHECK(memcmp(e->found.addr, spk, 6) == 0);
+		ATF_CHECK_EQ(e->found.has_class, in_cod != 0);
+		if (in_cod != 0)
+			ATF_CHECK_EQ(e->found.class_of_device, in_cod);
 	}
 	ATF_REQUIRE_EQ(cmd(OP_NAME, p), 10);
 	ATF_CHECK(memcmp(p, spk, 6) == 0);
@@ -4588,7 +4603,9 @@ ATF_TC_BODY(incoming_no_name, tc)
 	struct classic *c = start();
 
 	window_open(c, 43, 60, 2);
+	in_cod = 0;			/* Unknown Class of Device */
 	incoming_to_io(c, 43, 0x01, 0x05, NULL);
+	in_cod = 0x5a020c;
 	incoming_io_reply(c);
 	no_more_events();
 	classic_free(c);
@@ -4611,6 +4628,34 @@ ATF_TC_BODY(incoming_name_late, tc)
 	now_ms += 3000;
 	classic_run(c);
 	incoming_io_reply(c);
+	classic_free(c);
+}
+
+/*
+ * A Connection Request from another device, or one before the window:
+ * no class for the one that pairs.
+ */
+ATF_TC_WITHOUT_HEAD(incoming_class_other);
+ATF_TC_BODY(incoming_class_other, tc)
+{
+	const struct engine_event *e;
+	struct classic *c = start();
+	uint8_t p[10];
+
+	memcpy(p, spk, 6);
+	p[6] = 0x0c;
+	p[7] = 0x02;
+	p[8] = 0x5a;
+	p[9] = 0x01;
+	event(c, EV_CONN_REQ, p, 10);	/* no window yet */
+	window_open(c, 55, 60, 2);
+	p[0] ^= 0xff;			/* another device */
+	event(c, EV_CONN_REQ, p, 10);
+	no_command();
+	conn_ev(c, 0, spk);
+	addr_ev(c, EV_IO_REQ, spk);
+	if ((e = ev(ENGINE_PAIR_FROM)) != NULL)
+		ATF_CHECK(!e->found.has_class);
 	classic_free(c);
 }
 
@@ -4837,5 +4882,6 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, incoming_pin);
 	ATF_TP_ADD_TC(tp, incoming_limits);
 	ATF_TP_ADD_TC(tp, incoming_dropped);
+	ATF_TP_ADD_TC(tp, incoming_class_other);
 	return (atf_no_error());
 }

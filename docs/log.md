@@ -9202,6 +9202,24 @@ device is saved without a Class of Device, so `btctl devices` calls the
 phone "unknown". Not seen on the laptop: a pairing a device starts with
 no window open (G9a saw it declined), and the declined cases in a window.
 
+#### K632. A device that pairs from its side keeps its Class of Device (2027-01-02, Built and tested; not yet on the laptop)
+A small fix (D179) for the gap found in K629. With the facts of K631, the
+Classic engine now listens for Connection Request (7.7.4). While a `btctl
+accept` window is open, it keeps the address and Class of Device of the
+last device asking for an ACL link, 0x000000 being unknown; it sends
+nothing, as the kernel answers the request. If that device then starts
+pairing, `ENGINE_PAIR_FROM` carries the class, and the daemon saves the
+device's kind from it, as for a device found by a scan. The class is
+dropped when the pairing ends. Tests: `incoming_to_io` now sends a
+Connection Request first and checks the class reaches `ENGINE_PAIR_FROM`,
+or is left out when unknown (`incoming_no_name`); new
+`classic_test:incoming_class_other` (a request before the window, and one
+from another device: no class); `daemon_test:classic_incoming` checks the
+saved kind is "phone". With the hand-over disabled, `incoming_compare`
+fails at the class check. Built with no compiler warnings, `bluetoothd`
+aed9288f0d24eb5d; 447 of 448 tests pass (the usual root-only one
+skipped); the fuzz targets build and `fuzz_classic_hci`'s seeds run clean.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

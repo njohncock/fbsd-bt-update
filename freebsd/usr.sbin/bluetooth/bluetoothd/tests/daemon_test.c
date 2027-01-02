@@ -4997,6 +4997,8 @@ ATF_TC_BODY(classic_incoming, tc)
 	g->found.classic = true;
 	memset(g->found.addr, 0x61, ENGINE_ADDR_SIZE);
 	g->found.rssi = 127;
+	g->found.has_class = true;	/* from its Connection Request */
+	g->found.class_of_device = 0x5a020c;
 	fake_event(g);
 	g = mk(ENGINE_FOUND, 0);
 	g->found.classic = true;
@@ -5035,6 +5037,7 @@ ATF_TC_BODY(classic_incoming, tc)
 			seen = true;
 			ATF_CHECK(v[i].classic);
 			ATF_CHECK_EQ(5, v[i].name_len);
+			ATF_CHECK_STREQ("phone", v[i].kind);
 		}
 	ATF_CHECK_MSG(seen, "the device not saved");
 	/* Nobody in the window. */

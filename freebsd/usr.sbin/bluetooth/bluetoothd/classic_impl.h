@@ -124,6 +124,7 @@
 
 #define	EV_INQUIRY_DONE		NG_HCI_EVENT_INQUIRY_COMPL	/* 7.7.1 */
 #define	EV_CONN_DONE		NG_HCI_EVENT_CON_COMPL		/* 7.7.3 */
+#define	EV_CONN_REQ		NG_HCI_EVENT_CON_REQ		/* 7.7.4 */
 #define	EV_DISCONN_DONE		NG_HCI_EVENT_DISCON_COMPL	/* 7.7.5 */
 #define	EV_AUTH_DONE		NG_HCI_EVENT_AUTH_COMPL		/* 7.7.6 */
 #define	EV_NAME			NG_HCI_EVENT_REMOTE_NAME_REQ_COMPL /* 7.7.7 */
@@ -310,6 +311,10 @@ struct classic {
 	uint64_t		 bond_until;	/* in P_BOND */
 	bool			 ssp_ok;	/* Simple Pairing Complete, 0 */
 	bool			 bond_naming;	/* its name asked */
+	/* The last Connection Request in a window: its Class of Device. */
+	bool			 req_have;
+	uint8_t			 req_addr[6];
+	uint32_t		 req_cod;
 	bool			 io_pending;	/* IO reply waits for the name */
 	uint64_t		 io_until;	/* but no longer than this */
 

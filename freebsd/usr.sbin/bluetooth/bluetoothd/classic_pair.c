@@ -96,6 +96,7 @@ pair_end(struct classic *c, int error)
 	c->ssp_ok = false;
 	c->bond_naming = false;
 	c->io_pending = false;
+	c->req_have = false;
 	done(c, req, error);
 	if (c->want && !radio_busy(c))
 		inquire(c);		/* the scan goes on */
@@ -272,6 +273,10 @@ incoming_start(struct classic *c, const uint8_t *addr)
 	memcpy(e.found.addr, addr, ENGINE_ADDR_SIZE);
 	e.found.rssi = 127;		/* not measured */
 	e.found.connectable = true;
+	if (c->req_have && memcmp(c->req_addr, addr, 6) == 0) {
+		e.found.has_class = true;	/* its Connection Request's */
+		e.found.class_of_device = c->req_cod;
+	}
 	queue(c, &e);
 	memcpy(q, addr, 6);
 	q[6] = PSRM_R1;

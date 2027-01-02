@@ -2636,3 +2636,17 @@ Status, Num_Current_IAC, IAC_LAP[i]). FreeBSD's `ng_hci.h` names the same
 OCFs `NG_HCI_OCF_READ_UNIT_CLASS`, `WRITE_UNIT_CLASS`,
 `READ_SUPPORTED_IAC_NUM`, `READ_IAC_LAP` and `WRITE_IAC_LAP`, which
 `classic_impl.h` uses; the tests keep their own copies of the values.
+
+#### K631. The Class of Device of a device that connects (2027-01-02, Read)
+Read in `refs/Core_v7.0.pdf`, Vol 4 Part E 7.7.4 Connection Request event
+(page 2093): event code 0x04, parameters BD_ADDR (6 octets),
+Class_Of_Device (3 octets; "Class of Device for the device, which
+requests the connection", 0x000000 "Unknown Class of Device") and
+Link_Type (1 octet; 0x00 SCO, 0x01 ACL, 0x02 eSCO); the Host answers an
+ACL request with Accept or Reject Connection Request. Read in FreeBSD's
+code, this project's copy: `ng_hci_main.c` gives a copy of every packet
+from the adapter to the raw hook (`ng_hci_mtap()`, line 856) before
+`ng_hci_evnt.c` processes it, where `con_req()` handles the request;
+`ng_btsocket_hci_raw.c` keeps from unprivileged sockets only Return Link
+Keys, Link Key Notification and Vendor events. So a raw HCI socket that
+asks for event 0x04 sees each Connection Request without answering it.

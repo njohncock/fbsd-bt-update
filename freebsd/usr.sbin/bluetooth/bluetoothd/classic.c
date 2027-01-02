@@ -944,6 +944,24 @@ link_up(struct classic *c, uint16_t handle, const uint8_t *addr,
 		key_check(c, l);
 }
 
+/*
+ * Connection Request (7.7.4): BD_ADDR, Class_Of_Device, Link_Type.  The
+ * kernel answers it; in a window (G14) the class of a device asking for
+ * an ACL link is kept, for when it starts pairing.  0x000000 is unknown.
+ */
+static void
+on_conn_req(struct classic *c, const uint8_t *p, size_t len)
+{
+	uint32_t cod;
+
+	if (len != 10 || p[9] != 0x01 || c->ps != P_BOND)	/* ACL */
+		return;
+	cod = p[6] | (uint32_t)p[7] << 8 | (uint32_t)p[8] << 16;
+	memcpy(c->req_addr, p, 6);
+	c->req_cod = cod;
+	c->req_have = cod != 0;
+}
+
 /* Connection Complete (7.7.3): Status, handle, BD_ADDR, type, enc. */
 static void
 on_conn(struct classic *c, const uint8_t *p, size_t len)
@@ -1364,6 +1382,9 @@ on_event(void *arg, uint8_t code, const uint8_t *p, size_t len)
 	case EV_CONN_DONE:
 		on_conn(c, p, len);
 		break;
+	case EV_CONN_REQ:
+		on_conn_req(c, p, len);
+		break;
 	case EV_AUTH_DONE:
 		on_auth(c, p, len);
 		break;
@@ -1413,7 +1434,8 @@ classic_new(const char *adapter, uint32_t req, engine_event_cb *fn,
 		EV_INQUIRY_DONE, EV_NAME, EV_INQUIRY_RSSI, EV_INQUIRY_EIR,
 		EV_CONN_DONE, EV_AUTH_DONE, EV_PIN_REQ, EV_KEY_REQ,
 		EV_KEY_NOTE, EV_IO_REQ, EV_CONFIRM_REQ, EV_PASSKEY_REQ,
-		EV_OOB_REQ, EV_SSP_DONE, EV_IO_RESP, EV_PASSKEY_NOTE
+		EV_OOB_REQ, EV_SSP_DONE, EV_IO_RESP, EV_PASSKEY_NOTE,
+		EV_CONN_REQ
 	};
 	struct classic *c;
 	struct kevent k;
