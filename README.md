@@ -67,8 +67,9 @@ Other devices of the same kinds may work, but have not been tried.
 | Headset | JBL TUNE750BTNC | Classic | Pairs; only a test tone has been played so far |
 | Phone | An Android phone | Classic | Pairs, when started from the laptop |
 
-Not tried: Classic keyboards and mice, and BLE sensors. Headset microphones
-and media buttons are not supported.
+Not tried: Classic keyboards and mice, and BLE sensors. Audio controls on
+speakers and headsets (play, pause, volume) are not yet supported. Headset
+microphones are not supported.
 
 ## Patching by hand
 
