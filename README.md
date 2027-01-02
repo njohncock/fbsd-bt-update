@@ -23,9 +23,8 @@ and LE pairs over Classic by default, and `btctl pair --classic` or
 `--le` chooses. Classic devices that support Secure Connections pair with
 it. Hardening is under way: the Classic encryption key size is checked, and
 the code that reads outside input is being fuzzed. Not done yet: incoming
-pairing for Classic, one bond shared by a device's Classic and LE sides
-(dual-mode bonds), and the compatibility checks ([ROADMAP.md](ROADMAP.md),
-section 4).
+pairing for Classic, and one bond shared by a device's Classic and LE sides
+(dual-mode bonds) ([ROADMAP.md](ROADMAP.md), section 4).
 
 ## Trying it
 
