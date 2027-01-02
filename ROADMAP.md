@@ -4,7 +4,7 @@ This is the project's one roadmap, updated in place. Section 5 lists the design 
 
 ## 1. Executive Summary
 
-This document defines a unified architecture for an alternative FreeBSD Bluetooth stack, installed alongside the base system's and used as a testing ground. Whether it, or parts of it, ever join the base system is left for later. Rather than relying on fragmented single-purpose daemons (`hcsecd`, `bthidd`, `sdpd`) or external desktop frameworks (such as D-Bus or GLib), this design combines three complementary components, built only on what FreeBSD's base system provides:
+This document defines a unified architecture for an alternative FreeBSD Bluetooth stack, installed alongside the base system's without replacing it. Rather than relying on fragmented single-purpose daemons (`hcsecd`, `bthidd`, `sdpd`) or external desktop frameworks (such as D-Bus or GLib), this design combines three complementary components, built only on what FreeBSD's base system provides:
 
 1. **Kernel Protocol Foundation (from `fbsd-ble`, plus new work):** Extends FreeBSD's existing Netgraph Bluetooth modules (`ng_hci`, `ng_l2cap`, `ng_btsocket`) and uses `ng_ubt` as it is. `fbsd-ble` supplies LE auto-connect and LE connection-parameter forwarding. LE flow control and full Secure Simple Pairing (SSP) event handling are not in `fbsd-ble` and are new work. SMP itself runs in userland.
 2. **Userland Coordinator Daemon (`bluetoothd`):** A lightweight, privilege-separated C daemon built strictly on FreeBSD base libraries (`libnv`, `kqueue`, `libnetgraph`, `libcrypto`, `libcasper`/Capsicum) that owns HCI state on the graph that `rc.d/bluetooth` builds, Classic/LE protocol engines, pairing key persistence, GATT/ATT multiplexing, and client IPC.

@@ -7,9 +7,9 @@ kernel bridge, `/dev/bthid`, that lets Bluetooth keyboards, mice and game
 controllers use FreeBSD's own HID drivers. It builds on the existing
 Netgraph Bluetooth stack.
 
-It installs alongside the base system's stack, is switched to with one
-setting, and serves as a testing ground for new Bluetooth work on FreeBSD.
-Whether it, or parts of it, ever join the base system is left for later.
+It installs alongside the base system's stack and does not replace it: the
+normal kernel and the base Bluetooth programs stay as they were. You can
+switch between the two stacks, or remove this one again with a script.
 
 **Status: working, in daily use on one test laptop.** On FreeBSD 15.1 with
 this project's kernel modules, `bluetoothd` pairs BLE mice and keyboards and
