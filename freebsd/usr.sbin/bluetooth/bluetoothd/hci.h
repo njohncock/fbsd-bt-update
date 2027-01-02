@@ -117,14 +117,24 @@ struct hci_device {
 	uint8_t		irk[HCI_IRK_SIZE];
 };
 
+/* Encryption_Enabled (7.7.8), and one value of hci.c's own */
+#define	HCI_ENC_OFF		0x00
+#define	HCI_ENC_E0		0x01	/* E0 on BR/EDR; AES-CCM on LE */
+#define	HCI_ENC_AES_CCM		0x02	/* AES-CCM on BR/EDR */
+#define	HCI_ENC_REFRESHED	0xff	/* Key Refresh: on, as it was */
+
 struct hci_ops {
 	void	(*le_connected)(void *arg, const struct hci_le_conn *c);
 	/* HCI_Disconnection_Complete (7.7.5) */
 	void	(*disconnected)(void *arg, uint16_t handle, uint8_t status,
 		    uint8_t reason);
-	/* HCI_Encryption_Change [v1] (7.7.8) or Key Refresh [v1] (7.7.39) */
+	/*
+	 * HCI_Encryption_Change [v1] (7.7.8), enc its Encryption_Enabled
+	 * (HCI_ENC_*, or a reserved value), or Key Refresh [v1] (7.7.39),
+	 * enc HCI_ENC_REFRESHED if it succeeded and HCI_ENC_OFF if not
+	 */
 	void	(*encryption)(void *arg, uint16_t handle, uint8_t status,
-		    bool on);
+		    uint8_t enc);
 	/* HCI_LE_Advertising_Report's parameters after the subevent code */
 	void	(*adv_report)(void *arg, const uint8_t *p, size_t len);
 	/* Any other event asked for with hci_listen(): code, parameters */

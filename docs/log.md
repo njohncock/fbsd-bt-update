@@ -9069,6 +9069,32 @@ test now builds with the caller's `KERNBUILDDIR`, or else
 `obj/kconf/build`, as README.md's "Patching by hand" says, stopping if it
 has no `opt_global.h`. Run again: 79 passed, 0 failed.
 
+#### K616. G13, parts 1 and 2: Secure Connections turned on, the cipher logged (2027-01-02, Built and tested; not yet on the laptop)
+Read first, 7.3.92 (Vol 4 Part E, page 2020): the write is refused with
+Command Disallowed (0x0C) while the Controller is paging, page scanning or
+has an ACL connection; and LMP Table 3.5 (Vol 2 Part C): Secure
+Connections (Host Support) needs Secure Simple Pairing (Host Support) and
+Secure Connections (Controller Support). So `classic.c`'s set-up, unless
+Secure Simple Pairing is set off: feature page 2 read (7.4.4); with bit
+136, the host setting read (7.3.91); if it is off, written after Simple
+Pairing Mode, in the same pause of Scan_Enable, and not after a refused
+Simple Pairing Mode. Each outcome logged: turned on, on already, the
+adapter without it (P-192), not read, refused. `hci.c` now hands on
+Encryption_Enabled as it is (0x01 E0, 0x02 AES-CCM on BR/EDR, 7.7.8; a Key
+Refresh as "on, as it was"), the LE engine taking any value but 0x00 as
+on, as before; `classic.c` keeps each link's cipher and names it in H1's
+key size line, "encrypted, AES-CCM, key size 16". `bluetoothd.8`
+describes both. New tests: `classic_test` `setup_sc`, `setup_sc_on`,
+`setup_sc_only`, `setup_sc_refused`, `setup_sc_ssp_refused`,
+`setup_sc_not` (no bit, page not read, short, another page, setting not
+read or reserved) and `cipher_logged` (AES-CCM, kept over a key refresh, a
+reserved value); `hci_test` checks 0x02 and a failed key refresh; the set-up
+tests answer the new read with bit 136 clear. Built with no compiler
+warnings, `bluetoothd` f3d4169332399195; 432 of 433 tests pass (the usual
+root-only one skipped); the fuzz targets build, and
+`fuzz_classic_hci`, `fuzz_classic_scan` and `fuzz_le_hci` run their seeds
+clean. Part 3, a downgrade, waits for the owner.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

@@ -262,6 +262,29 @@ setup_done(void *arg, int error, uint8_t status, const uint8_t *ret,
 			log_msg(LOG_NOTICE, "classic: Secure Simple Pairing "
 			    "mode not read (status %#x)", status);
 		break;
+	case S_FEAT:
+		/* Status, Page_Number, Max_Page_Number, 8 octets (7.4.4) */
+		if (ok && len >= 11 && ret[1] == 2) {
+			/* Bit 136: page 2, octet 1, bit 0 (LMP Table 3.4) */
+			c->sc_able = (ret[4] & 0x01) != 0;
+			if (!c->sc_able)
+				log_msg(LOG_INFO, "classic: the adapter has no "
+				    "Secure Connections: pairing with P-192");
+		} else
+			log_msg(LOG_NOTICE, "classic: feature page 2 not read "
+			    "(status %#x): no Secure Connections", status);
+		break;
+	case S_SC_READ:
+		if (ok && len >= 2 && ret[1] <= 1) {
+			if (ret[1] == 0)
+				c->sc_off = true;
+			else
+				log_msg(LOG_INFO, "classic: Secure Connections "
+				    "is on in the adapter");
+		} else
+			log_msg(LOG_NOTICE, "classic: Secure Connections "
+			    "setting not read (status %#x)", status);
+		break;
 	case S_SCAN_READ:
 		/* Not read: the write is tried as it is. */
 		c->scan_known = ok && len >= 2 && ret[1] <= 3;
@@ -276,10 +299,21 @@ setup_done(void *arg, int error, uint8_t status, const uint8_t *ret,
 		if (ok)
 			log_msg(LOG_INFO, "classic: Secure Simple Pairing "
 			    "turned on");
-		else
+		else {
 			log_msg(LOG_WARNING, "classic: the adapter refused "
 			    "Secure Simple Pairing (status %#x): PIN pairing "
 			    "only until it is reset", status);
+			c->sc_off = false;	/* bit 67 needs bit 64 */
+		}
+		break;
+	case S_SC_WRITE:
+		if (ok)
+			log_msg(LOG_INFO, "classic: Secure Connections turned "
+			    "on");
+		else
+			log_msg(LOG_WARNING, "classic: the adapter refused "
+			    "Secure Connections (status %#x): pairing with "
+			    "P-192 until it is set up again", status);
 		break;
 	case S_SCAN_BACK:
 		if (!ok)
@@ -317,7 +351,25 @@ next_step(struct classic *c)
 		op = OP_SSP_READ;
 		break;
 	case S_SSP:
-		if (c->ssp_off) {
+		c->sc_able = c->sc_off = false;
+		if (!c->ssp_unwanted) {
+			c->step = S_FEAT;
+			op = OP_FEATURES;
+			p[0] = 0x02;		/* Page_Number */
+			n = 1;
+			break;
+		}
+		goto writes;
+	case S_FEAT:
+		if (c->sc_able) {
+			c->step = S_SC_READ;
+			op = OP_SC_READ;
+			break;
+		}
+		/* FALLTHROUGH */
+	case S_SC_READ:
+	writes:
+		if (c->ssp_off || c->sc_off) {
 			c->scan_known = false;
 			c->step = S_SCAN_READ;
 			op = OP_SCAN_READ;
@@ -335,13 +387,26 @@ next_step(struct classic *c)
 		c->scan_known = false;		/* nothing to put back */
 		/* FALLTHROUGH */
 	case S_SCAN_OFF:
-		/* 7.3.59: Simple_Pairing_Mode 0x01, enabled */
-		c->step = S_SSP_WRITE;
-		op = OP_SSP_WRITE;
-		p[0] = 0x01;
-		n = 1;
-		break;
+		if (c->ssp_off) {
+			/* 7.3.59: Simple_Pairing_Mode 0x01, enabled */
+			c->step = S_SSP_WRITE;
+			op = OP_SSP_WRITE;
+			p[0] = 0x01;
+			n = 1;
+			break;
+		}
+		/* FALLTHROUGH */
 	case S_SSP_WRITE:
+		if (c->sc_off) {
+			/* 7.3.92: Secure_Connections_Host_Support, enabled */
+			c->step = S_SC_WRITE;
+			op = OP_SC_WRITE;
+			p[0] = 0x01;
+			n = 1;
+			break;
+		}
+		/* FALLTHROUGH */
+	case S_SC_WRITE:
 		if (c->scan_known) {
 			/* Back as it was, whether the write took or not. */
 			c->step = S_SCAN_BACK;
@@ -753,6 +818,20 @@ link_refuse(struct classic *c, struct clink *l)
 	(void)hci_cmd(c->hci, OP_DISCONNECT, q, sizeof(q), ignored, c);
 }
 
+/* Encryption_Enabled's name (7.7.8), for the log */
+static const char *
+cipher_name(uint8_t enc)
+{
+	switch (enc) {
+	case HCI_ENC_E0:
+		return ("E0");
+	case HCI_ENC_AES_CCM:
+		return ("AES-CCM");
+	default:
+		return ("cipher unknown");
+	}
+}
+
 /* Read_Encryption_Key_Size's end: the oldest one sent. */
 static void
 key_read(void *arg, int error, uint8_t status, const uint8_t *ret,
@@ -791,7 +870,8 @@ key_read(void *arg, int error, uint8_t status, const uint8_t *ret,
 		link_refuse(c, l);
 		return;
 	}
-	log_msg(LOG_INFO, "classic: %s encrypted, key size %u", who, ret[3]);
+	log_msg(LOG_INFO, "classic: %s encrypted, %s, key size %u", who,
+	    cipher_name(l->cipher), ret[3]);
 	if (!l->encrypted) {
 		l->encrypted = true;
 		cconn_link_secured(c, l->addr, true);
@@ -1079,13 +1159,16 @@ secure(struct classic *c, uint16_t handle)
 
 /* Encryption Change (7.7.8), decoded by hci.c. */
 static void
-on_encryption(void *arg, uint16_t handle, uint8_t status, bool on)
+on_encryption(void *arg, uint16_t handle, uint8_t status, uint8_t enc)
 {
 	struct classic *c = arg;
 	struct secure *s;
 	struct clink *l;
+	bool on = enc != HCI_ENC_OFF;
 
 	if (!c->freeing && (l = link_by_handle(c, handle)) != NULL) {
+		if (status == 0 && on && enc != HCI_ENC_REFRESHED)
+			l->cipher = enc;
 		if (status == 0 && on)
 			key_check(c, l);	/* also after a key refresh */
 		else {

@@ -70,6 +70,10 @@
 #define	OP_SSP_WRITE	OP(0x03, 0x0056)	/* 7.3.59 */
 #define	OP_SCAN_READ	OP(0x03, 0x0019)	/* 7.3.17 */
 #define	OP_SCAN_WRITE	OP(0x03, 0x001a)	/* 7.3.18 */
+/* Secure Connections, G13 */
+#define	OP_SC_READ	OP(0x03, 0x0079)	/* 7.3.91 */
+#define	OP_SC_WRITE	OP(0x03, 0x007a)	/* 7.3.92 */
+#define	OP_FEATURES	OP(0x04, 0x0004)	/* 7.4.4 */
 #define	EV_COMPL	0x0e			/* 7.7.14 */
 #define	EV_STATUS	0x0f			/* 7.7.15 */
 #define	EV_INQ_DONE	0x01			/* 7.7.1 */
@@ -277,6 +281,26 @@ start_only(void)
 	return (c);
 }
 
+/*
+ * Feature page 2 asked for (7.4.4), after the mode was read, and answered:
+ * Status, Page_Number, Max_Page_Number, 8 octets, bit 136 (octet 1,
+ * bit 0) set if sc.  As the AX201's page 2 (K613), less that bit.
+ */
+static void
+features(struct classic *c, bool sc)
+{
+	uint8_t p[8], r[14] = { 1 };
+
+	ATF_REQUIRE_EQ(cmd(OP_FEATURES, p), 1);
+	ATF_CHECK_EQ(p[0], 0x02);
+	le16enc(r + 1, OP_FEATURES);
+	r[4] = 2;
+	r[5] = 2;
+	r[6] = 0x20;
+	r[7] = sc ? 0x0b : 0x0a;
+	event(c, EV_COMPL, r, sizeof(r));
+}
+
 /* The inquiry mode, after the Simple Pairing Mode was read. */
 static void
 inquiry_mode(struct classic *c)
@@ -299,6 +323,7 @@ ssp_write(struct classic *c, uint8_t scan)
 	uint8_t p[8];
 
 	complete2(c, OP_SSP_READ, 0, 0x00);
+	features(c, false);
 	ATF_CHECK_EQ(cmd(OP_SCAN_READ, p), 0);
 	complete2(c, OP_SCAN_READ, 0, scan);
 	if (scan != 0) {
@@ -398,6 +423,7 @@ ATF_TC_BODY(setup_refused, tc)
 
 	/* The mode not read: only noted, the set-up goes on. */
 	complete(c, OP_SSP_READ, 0x01);	/* Unknown HCI Command */
+	features(c, false);
 	inquiry_mode(c);
 	no_more_events();
 	/* The inquiry mode refused: no Classic devices. */
@@ -457,6 +483,7 @@ ATF_TC_BODY(setup_scan_unread, tc)
 	uint8_t p[8];
 
 	complete2(c, OP_SSP_READ, 0, 0x00);
+	features(c, false);
 	ATF_CHECK_EQ(cmd(OP_SCAN_READ, p), 0);
 	complete(c, OP_SCAN_READ, 0x01);
 	ATF_REQUIRE_EQ(cmd(OP_SSP_WRITE, p), 1);
@@ -468,6 +495,7 @@ ATF_TC_BODY(setup_scan_unread, tc)
 	/* A reserved value is not read either. */
 	c = start_only();
 	complete2(c, OP_SSP_READ, 0, 0x00);
+	features(c, false);
 	ATF_CHECK_EQ(cmd(OP_SCAN_READ, p), 0);
 	complete2(c, OP_SCAN_READ, 0, 0x04);
 	ATF_REQUIRE_EQ(cmd(OP_SSP_WRITE, p), 1);
@@ -488,6 +516,7 @@ ATF_TC_BODY(setup_scan_stays, tc)
 	uint8_t p[8];
 
 	complete2(c, OP_SSP_READ, 0, 0x00);
+	features(c, false);
 	ATF_CHECK_EQ(cmd(OP_SCAN_READ, p), 0);
 	complete2(c, OP_SCAN_READ, 0, 0x03);
 	ATF_REQUIRE_EQ(cmd(OP_SCAN_WRITE, p), 1);
@@ -526,6 +555,7 @@ ATF_TC_BODY(setup_ssp_on, tc)
 	struct classic *c = start_only();
 
 	complete2(c, OP_SSP_READ, 0, 0x01);
+	features(c, false);
 	inquiry_mode(c);
 	complete(c, OP_INQ_MODE, 0);
 	done_ev(1, 0);
@@ -541,12 +571,14 @@ ATF_TC_BODY(setup_ssp_odd, tc)
 	struct classic *c = start_only();
 
 	complete(c, OP_SSP_READ, 0);		/* no mode at all */
+	features(c, false);
 	inquiry_mode(c);
 	complete(c, OP_INQ_MODE, 0);
 	done_ev(1, 0);
 	classic_free(c);
 	c = start_only();
 	complete2(c, OP_SSP_READ, 0, 0x07);	/* reserved */
+	features(c, false);
 	inquiry_mode(c);
 	complete(c, OP_INQ_MODE, 0);
 	done_ev(1, 0);
@@ -1627,8 +1659,48 @@ ATF_TC_BODY(secure_ok, tc)
 	log_end(buf, sizeof(buf));
 	ATF_CHECK(strstr(buf, "a link to a paired device encrypted") !=
 	    NULL);
-	ATF_CHECK(strstr(buf, "device 7 encrypted, key size 16") != NULL);
+	ATF_CHECK(strstr(buf, "device 7 encrypted, E0, key size 16") != NULL);
 	ATF_CHECK(strstr(buf, "not ") == NULL);
+	no_command();
+	no_more_events();
+	classic_free(c);
+}
+
+/*
+ * The cipher named in the key size's line (7.7.8): AES-CCM, kept over a
+ * key refresh; a reserved value named as unknown.
+ */
+ATF_TC_WITHOUT_HEAD(cipher_logged);
+ATF_TC_BODY(cipher_logged, tc)
+{
+	struct classic *c = start_keyed();
+	uint8_t p[3];
+	char buf[2048];
+
+	log_begin();
+	conn_ev(c, 0, spk);
+	auth_sent(c);
+	addr_ev(c, EV_KEY_REQ, spk);
+	ATF_CHECK_EQ(cmd(OP_KEY_REPLY, NULL), 22);
+	complete(c, OP_KEY_REPLY, 0);
+	auth_ev(c, 0);
+	ATF_REQUIRE_EQ(cmd(OP_ENCRYPT, NULL), 3);
+	status_ev(c, OP_ENCRYPT, 0);
+	enc_ev(c, 0, 0x02);
+	key_size_ev(c, 0, 16);
+	/* Encryption Key Refresh Complete (7.7.39): Status, handle */
+	p[0] = 0;
+	le16enc(p + 1, HANDLE);
+	event(c, 0x30, p, sizeof(p));
+	key_size_ev(c, 0, 16);
+	enc_ev(c, 0, 0x07);			/* reserved */
+	key_size_ev(c, 0, 16);
+	log_end(buf, sizeof(buf));
+	ATF_CHECK(strstr(buf, "device 7 encrypted, AES-CCM, key size 16") !=
+	    NULL);
+	ATF_CHECK(strstr(buf, "E0") == NULL);
+	ATF_CHECK(strstr(buf, "device 7 encrypted, cipher unknown, key size "
+	    "16") != NULL);
 	no_command();
 	no_more_events();
 	classic_free(c);
@@ -1807,7 +1879,7 @@ ATF_TC_BODY(key_size_refused, tc)
 	    "status 0x2f)") != NULL);
 	ATF_CHECK(strstr(buf, "key size not read (Operation timed out")
 	    != NULL);
-	ATF_CHECK(strstr(buf, "device 7 encrypted, key size 16") != NULL);
+	ATF_CHECK(strstr(buf, "device 7 encrypted, E0, key size 16") != NULL);
 	ATF_CHECK(strstr(buf, "a device without a key encrypted with a key "
 	    "of 1 octets") != NULL);
 	classic_free(c);
@@ -1949,6 +2021,207 @@ ATF_TC_BODY(setup_ssp_unwanted, tc)
 	log_end(buf, sizeof(buf));
 	ATF_CHECK(strstr(buf, "left off, as set") != NULL);
 	ATF_CHECK(strstr(buf, "until it is reset") != NULL);
+}
+
+/* --- Secure Connections (task G13) --- */
+
+/* The host setting read (7.3.91) and answered with value. */
+static void
+sc_read(struct classic *c, uint8_t status, uint8_t value)
+{
+	ATF_REQUIRE_EQ(cmd(OP_SC_READ, NULL), 0);
+	complete2(c, OP_SC_READ, status, value);
+}
+
+/* Secure_Connections_Host_Support 0x01 written (7.3.92), answered. */
+static void
+sc_write(struct classic *c, uint8_t status)
+{
+	uint8_t p[8];
+
+	ATF_REQUIRE_EQ(cmd(OP_SC_WRITE, p), 1);
+	ATF_CHECK_EQ(p[0], 0x01);
+	complete(c, OP_SC_WRITE, status);
+}
+
+/* The rest of a set-up: the inquiry mode, and ready. */
+static void
+setup_end(struct classic *c)
+{
+	inquiry_mode(c);
+	complete(c, OP_INQ_MODE, 0);
+	done_ev(1, 0);
+	no_command();
+}
+
+/*
+ * Both off, the adapter able: Simple Pairing Mode, then Secure Connections,
+ * in one pause of Scan_Enable (7.3.92 refuses it while page scanning).
+ */
+ATF_TC_WITHOUT_HEAD(setup_sc);
+ATF_TC_BODY(setup_sc, tc)
+{
+	struct classic *c;
+	uint8_t p[8];
+	char buf[2048];
+
+	log_begin();
+	c = start_only();
+	complete2(c, OP_SSP_READ, 0, 0x00);
+	features(c, true);
+	sc_read(c, 0, 0x00);
+	ATF_REQUIRE_EQ(cmd(OP_SCAN_READ, p), 0);
+	complete2(c, OP_SCAN_READ, 0, 0x02);
+	ATF_REQUIRE_EQ(cmd(OP_SCAN_WRITE, p), 1);
+	ATF_CHECK_EQ(p[0], 0x00);
+	complete(c, OP_SCAN_WRITE, 0);
+	ATF_REQUIRE_EQ(cmd(OP_SSP_WRITE, p), 1);
+	complete(c, OP_SSP_WRITE, 0);
+	sc_write(c, 0);
+	scan_back(c, 0x02, 0);
+	setup_end(c);
+	classic_free(c);
+	no_more_events();
+	log_end(buf, sizeof(buf));
+	ATF_CHECK(strstr(buf, "Secure Simple Pairing turned on") != NULL);
+	ATF_CHECK(strstr(buf, "Secure Connections turned on") != NULL);
+}
+
+/* Both on already, as after a restart of bluetoothd alone: no writes. */
+ATF_TC_WITHOUT_HEAD(setup_sc_on);
+ATF_TC_BODY(setup_sc_on, tc)
+{
+	struct classic *c;
+	char buf[2048];
+
+	log_begin();
+	c = start_only();
+	complete2(c, OP_SSP_READ, 0, 0x01);
+	features(c, true);
+	sc_read(c, 0, 0x01);
+	setup_end(c);
+	classic_free(c);
+	no_more_events();
+	log_end(buf, sizeof(buf));
+	ATF_CHECK(strstr(buf, "Secure Connections is on in the adapter") !=
+	    NULL);
+}
+
+/* Simple Pairing on, Secure Connections off: only it written. */
+ATF_TC_WITHOUT_HEAD(setup_sc_only);
+ATF_TC_BODY(setup_sc_only, tc)
+{
+	struct classic *c = start_only();
+	uint8_t p[8];
+
+	complete2(c, OP_SSP_READ, 0, 0x01);
+	features(c, true);
+	sc_read(c, 0, 0x00);
+	ATF_REQUIRE_EQ(cmd(OP_SCAN_READ, p), 0);
+	complete2(c, OP_SCAN_READ, 0, 0x03);
+	ATF_REQUIRE_EQ(cmd(OP_SCAN_WRITE, p), 1);
+	complete(c, OP_SCAN_WRITE, 0);
+	sc_write(c, 0);				/* no Simple Pairing write */
+	scan_back(c, 0x03, 0);
+	setup_end(c);
+	classic_free(c);
+	no_more_events();
+}
+
+/*
+ * The write refused, as with a link up (7.3.92, 0x0C): logged, Scan_Enable
+ * put back, and the set-up ends well.
+ */
+ATF_TC_WITHOUT_HEAD(setup_sc_refused);
+ATF_TC_BODY(setup_sc_refused, tc)
+{
+	struct classic *c;
+	uint8_t p[8];
+	char buf[2048];
+
+	log_begin();
+	c = start_only();
+	complete2(c, OP_SSP_READ, 0, 0x01);
+	features(c, true);
+	sc_read(c, 0, 0x00);
+	ATF_REQUIRE_EQ(cmd(OP_SCAN_READ, p), 0);
+	complete2(c, OP_SCAN_READ, 0, 0x02);
+	ATF_REQUIRE_EQ(cmd(OP_SCAN_WRITE, p), 1);
+	complete(c, OP_SCAN_WRITE, 0);
+	sc_write(c, 0x0c);			/* Command Disallowed */
+	scan_back(c, 0x02, 0);
+	setup_end(c);
+	classic_free(c);
+	no_more_events();
+	log_end(buf, sizeof(buf));
+	ATF_CHECK(strstr(buf, "the adapter refused Secure Connections "
+	    "(status 0xc)") != NULL);
+}
+
+/* Simple Pairing refused: Secure Connections, which needs it, not tried. */
+ATF_TC_WITHOUT_HEAD(setup_sc_ssp_refused);
+ATF_TC_BODY(setup_sc_ssp_refused, tc)
+{
+	struct classic *c = start_only();
+	uint8_t p[8];
+
+	complete2(c, OP_SSP_READ, 0, 0x00);
+	features(c, true);
+	sc_read(c, 0, 0x00);
+	ATF_REQUIRE_EQ(cmd(OP_SCAN_READ, p), 0);
+	complete2(c, OP_SCAN_READ, 0, 0x00);
+	ATF_REQUIRE_EQ(cmd(OP_SSP_WRITE, p), 1);
+	complete(c, OP_SSP_WRITE, 0x0c);
+	setup_end(c);				/* no OP_SC_WRITE */
+	classic_free(c);
+	no_more_events();
+}
+
+/*
+ * Not able, or not known: no bit 136, the page not read, a short page,
+ * another page, or the setting not read or reserved.  No write, and the
+ * set-up ends well.
+ */
+ATF_TC_WITHOUT_HEAD(setup_sc_not);
+ATF_TC_BODY(setup_sc_not, tc)
+{
+	struct classic *c;
+	uint8_t r[14] = { 1 };
+	char buf[4096];
+	int i;
+
+	log_begin();
+	c = start_only();
+	complete2(c, OP_SSP_READ, 0, 0x01);
+	features(c, false);
+	setup_end(c);
+	classic_free(c);
+	for (i = 0; i < 3; i++) {
+		c = start_only();
+		complete2(c, OP_SSP_READ, 0, 0x01);
+		ATF_REQUIRE_EQ(cmd(OP_FEATURES, NULL), 1);
+		le16enc(r + 1, OP_FEATURES);
+		r[3] = i == 0 ? 0x01 : 0;	/* Unknown HCI Command */
+		r[4] = i == 2 ? 1 : 2;		/* another page */
+		r[7] = 0x01;			/* bit 136 */
+		event(c, EV_COMPL, r, i == 1 ? 13 : 14);  /* one short */
+		setup_end(c);
+		classic_free(c);
+	}
+	for (i = 0; i < 2; i++) {
+		c = start_only();
+		complete2(c, OP_SSP_READ, 0, 0x01);
+		features(c, true);
+		sc_read(c, i == 0 ? 0x01 : 0, i == 0 ? 0 : 0x02);
+		setup_end(c);
+		classic_free(c);
+	}
+	no_more_events();
+	log_end(buf, sizeof(buf));
+	ATF_CHECK(strstr(buf, "has no Secure Connections: pairing with "
+	    "P-192") != NULL);
+	ATF_CHECK(strstr(buf, "feature page 2 not read") != NULL);
+	ATF_CHECK(strstr(buf, "Secure Connections setting not read") != NULL);
 }
 
 /* --- Connections (task G7b, parts 4a and 4b) --- */
@@ -4086,6 +4359,13 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, setup_scan_stays);
 	ATF_TP_ADD_TC(tp, setup_scan_not_back);
 	ATF_TP_ADD_TC(tp, setup_ssp_odd);
+	ATF_TP_ADD_TC(tp, setup_sc);
+	ATF_TP_ADD_TC(tp, setup_sc_on);
+	ATF_TP_ADD_TC(tp, setup_sc_only);
+	ATF_TP_ADD_TC(tp, setup_sc_refused);
+	ATF_TP_ADD_TC(tp, setup_sc_ssp_refused);
+	ATF_TP_ADD_TC(tp, setup_sc_not);
+	ATF_TP_ADD_TC(tp, cipher_logged);
 	ATF_TP_ADD_TC(tp, attach_fails);
 	ATF_TP_ADD_TC(tp, free_cancels);
 	ATF_TP_ADD_TC(tp, scan_eir_name);

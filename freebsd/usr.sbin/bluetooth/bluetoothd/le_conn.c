@@ -390,10 +390,11 @@ on_le_connected(void *arg, const struct hci_le_conn *lc)
 }
 
 void
-le_on_encryption(void *arg, uint16_t handle, uint8_t status, bool on)
+le_on_encryption(void *arg, uint16_t handle, uint8_t status, uint8_t enc)
 {
 	struct le *l = arg;
 	struct conn *c;
+	bool on = enc != HCI_ENC_OFF;
 
 	if ((c = conn_by_handle(l, handle)) != NULL &&
 	    c->state == C_PAIRING && c->pair_enc) {

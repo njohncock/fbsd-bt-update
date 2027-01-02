@@ -521,7 +521,7 @@ packet(struct hci *h, const uint8_t *b, size_t n)
 			break;
 		}
 		if (get_handle(h, p + 1, &handle) && h->ops->encryption)
-			h->ops->encryption(h->arg, handle, p[0], p[3] != 0);
+			h->ops->encryption(h->arg, handle, p[0], p[3]);
 		break;
 	case NG_HCI_EVENT_ENC_KEY_REFRESH_COMPL:
 		/* Status, Connection_Handle */
@@ -530,7 +530,8 @@ packet(struct hci *h, const uint8_t *b, size_t n)
 			break;
 		}
 		if (get_handle(h, p + 1, &handle) && h->ops->encryption)
-			h->ops->encryption(h->arg, handle, p[0], p[0] == 0);
+			h->ops->encryption(h->arg, handle, p[0],
+			    p[0] == 0 ? HCI_ENC_REFRESHED : HCI_ENC_OFF);
 		break;
 	case NG_HCI_EVENT_LE:
 		le_event(h, p, len);

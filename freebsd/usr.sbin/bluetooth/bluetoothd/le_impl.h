@@ -251,7 +251,8 @@ struct conn *conn_new(struct le *l, const struct engine_device *d,
 	    uint32_t req);
 void	secured(struct le *l, struct conn *c);
 void	on_le_connected(void *arg, const struct hci_le_conn *lc);
-void	le_on_encryption(void *arg, uint16_t handle, uint8_t status, bool on);
+void	le_on_encryption(void *arg, uint16_t handle, uint8_t status,
+	    uint8_t enc);
 void	le_on_disconnected(void *arg, uint16_t handle, uint8_t status,
 	    uint8_t reason);
 void	channel_ready(struct le *l, int fd);

@@ -171,7 +171,7 @@ static struct hci_le_conn seen_conn;
 static int n_conn, n_disc, n_enc, n_adv;
 static uint16_t seen_handle;
 static uint8_t seen_status, seen_reason;
-static bool seen_on;
+static uint8_t seen_enc;
 static size_t seen_adv_len;
 
 static void
@@ -191,11 +191,11 @@ op_disc(void *arg __unused, uint16_t handle, uint8_t status, uint8_t reason)
 }
 
 static void
-op_enc(void *arg __unused, uint16_t handle, uint8_t status, bool on)
+op_enc(void *arg __unused, uint16_t handle, uint8_t status, uint8_t enc)
 {
 	seen_handle = handle;
 	seen_status = status;
-	seen_on = on;
+	seen_enc = enc;
 	n_enc++;
 }
 
@@ -402,6 +402,8 @@ ATF_TC_BODY(good_events, tc)
 	static const uint8_t enc_on[4] = { 0, 0x42, 0xf0, 1 };
 	static const uint8_t enc_fail[4] = { 0x06, 0x42, 0x00, 0 };
 	static const uint8_t refresh[3] = { 0, 0x42, 0x00 };
+	static const uint8_t enc_aes[4] = { 0, 0x42, 0x00, 2 };	/* G13 */
+	static const uint8_t refresh_fail[3] = { 0x06, 0x42, 0x00 };
 	static const uint8_t adv[5] = { NG_HCI_LEEV_ADVREP, 1, 2, 3, 4 };
 	static const uint8_t other_le[3] = { 0x14, 0, 0 };
 	static const uint8_t other[2] = { 0, 0 };
@@ -424,19 +426,25 @@ ATF_TC_BODY(good_events, tc)
 	ATF_CHECK_EQ(seen_handle, 0x042);
 	ATF_CHECK_EQ(seen_reason, 0x08);
 	event(h, NG_HCI_EVENT_ENCRYPTION_CHANGE, enc_on, sizeof(enc_on));
-	ATF_CHECK(n_enc == 1 && seen_on && seen_status == 0);
+	ATF_CHECK(n_enc == 1 && seen_enc == HCI_ENC_E0 && seen_status == 0);
 	ATF_CHECK_EQ(seen_handle, 0x042);
 	event(h, NG_HCI_EVENT_ENCRYPTION_CHANGE, enc_fail, sizeof(enc_fail));
-	ATF_CHECK(n_enc == 2 && !seen_on && seen_status == 0x06);
+	ATF_CHECK(n_enc == 2 && seen_enc == HCI_ENC_OFF && seen_status == 0x06);
 	event(h, NG_HCI_EVENT_ENC_KEY_REFRESH_COMPL, refresh,
 	    sizeof(refresh));
-	ATF_CHECK(n_enc == 3 && seen_on);
+	ATF_CHECK(n_enc == 3 && seen_enc == HCI_ENC_REFRESHED);
+	/* Encryption_Enabled handed on as it is, AES-CCM for BR/EDR included */
+	event(h, NG_HCI_EVENT_ENCRYPTION_CHANGE, enc_aes, sizeof(enc_aes));
+	ATF_CHECK(n_enc == 4 && seen_enc == HCI_ENC_AES_CCM);
+	event(h, NG_HCI_EVENT_ENC_KEY_REFRESH_COMPL, refresh_fail,
+	    sizeof(refresh_fail));
+	ATF_CHECK(n_enc == 5 && seen_enc == HCI_ENC_OFF && seen_status == 0x06);
 	event(h, NG_HCI_EVENT_LE, adv, sizeof(adv));
 	ATF_CHECK(n_adv == 1 && seen_adv_len == 4);
 	/* Not asked for: ignored, and not counted as damage. */
 	event(h, NG_HCI_EVENT_LE, other_le, sizeof(other_le));
 	event(h, 0x03, other, sizeof(other));
-	ATF_CHECK_EQ(n_conn + n_disc + n_enc + n_adv, 6);
+	ATF_CHECK_EQ(n_conn + n_disc + n_enc + n_adv, 8);
 	ATF_CHECK_EQ(hci_damaged(h), 0);
 	hci_free(h);
 }

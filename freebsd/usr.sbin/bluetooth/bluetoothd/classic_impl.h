@@ -72,6 +72,7 @@
 #define	LINK(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_LINK_CONTROL, ocf)
 #define	BASEBAND(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_HC_BASEBAND, ocf)
 #define	STATUS(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_STATUS, ocf)
+#define	INFO(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_INFO, ocf)
 #define	OP_INQUIRY		LINK(NG_HCI_OCF_INQUIRY)	/* 7.1.1 */
 #define	OP_INQUIRY_CANCEL	LINK(NG_HCI_OCF_INQUIRY_CANCEL)	/* 7.1.2 */
 #define	OP_NAME			LINK(NG_HCI_OCF_REMOTE_NAME_REQ) /* 7.1.19 */
@@ -97,6 +98,11 @@
 #define	OP_SSP_WRITE		BASEBAND(NG_HCI_OCF_WRITE_SIMPLE_PAIRING)
 					/* 7.3.59 */
 #define	OP_SCAN_READ		BASEBAND(NG_HCI_OCF_READ_SCAN_ENABLE) /* 7.3.17 */
+#define	OP_SC_READ		BASEBAND(HCI_OCF_READ_SC_HOST)	/* 7.3.91 */
+#define	OP_SC_WRITE		\
+    BASEBAND(NG_HCI_OCF_WRITE_SECURE_CONNECTIONS_HOST_SUPPORT)	/* 7.3.92 */
+#define	OP_FEATURES		\
+    INFO(HCI_OCF_READ_LOCAL_EXT_FEATURES)			/* 7.4.4 */
 #define	OP_KEY_SIZE		STATUS(HCI_OCF_READ_ENC_KEY_SIZE) /* 7.5.7 */
 #define	OP_SCAN_WRITE		BASEBAND(NG_HCI_OCF_WRITE_SCAN_ENABLE)
 					/* 7.3.18 */
@@ -174,6 +180,7 @@ struct clink {
 	uint16_t		 handle;
 	uint8_t			 addr[6];
 	bool			 encrypted;
+	uint8_t			 cipher;	/* its HCI_ENC_* (G13) */
 	bool			 checking;
 	uint32_t		 kgen;
 };
@@ -197,9 +204,13 @@ struct crecord {
  * off, Scan_Enable read and, if not 0, set to 0, since the adapter refuses
  * the write while it is connectable (GAP: "prior to entering Connectable
  * Mode"); the mode written; Scan_Enable put back; the inquiry mode.
+ * Secure Connections (G13, K613), unless Secure Simple Pairing is set off:
+ * feature page 2 read (7.4.4) and, if the adapter has bit 136, the host
+ * setting read (7.3.91); if off, written after Simple Pairing Mode, in the
+ * same pause of Scan_Enable, which 7.3.92 also needs.
  */
-enum step { S_NONE, S_SSP, S_SCAN_READ, S_SCAN_OFF, S_SSP_WRITE,
-    S_SCAN_BACK, S_MODE };
+enum step { S_NONE, S_SSP, S_FEAT, S_SC_READ, S_SCAN_READ, S_SCAN_OFF,
+    S_SSP_WRITE, S_SC_WRITE, S_SCAN_BACK, S_MODE };
 
 struct named {
 	uint8_t		addr[6];
@@ -226,6 +237,8 @@ struct classic {
 	bool			 ready;
 	bool			 ssp_off;	/* read as off: to be written */
 	bool			 ssp_unwanted;	/* set off (G2b2b, D165) */
+	bool			 sc_able;	/* feature bit 136 (G13) */
+	bool			 sc_off;	/* read as off: to be written */
 	bool			 scan_known;	/* scan read, to be put back */
 	uint8_t			 scan;		/* Scan_Enable as it was */
 

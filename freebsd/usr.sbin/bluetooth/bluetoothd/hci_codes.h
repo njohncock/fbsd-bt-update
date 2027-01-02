@@ -44,6 +44,10 @@
 /* Controller and Baseband commands (OGF 0x03, 7.3) */
 #define	HCI_OCF_WRITE_INQUIRY_MODE	0x0045	/* 7.3.50 */
 #define	HCI_OCF_READ_SIMPLE_PAIRING	0x0055	/* 7.3.58 */
+#define	HCI_OCF_READ_SC_HOST		0x0079	/* 7.3.91 */
+
+/* Informational Parameters commands (OGF 0x04, 7.4) */
+#define	HCI_OCF_READ_LOCAL_EXT_FEATURES	0x0004	/* 7.4.4 */
 
 /* Status Parameters commands (OGF 0x05, 7.5) */
 #define	HCI_OCF_READ_ENC_KEY_SIZE	0x0008	/* 7.5.7 */
