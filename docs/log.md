@@ -9113,6 +9113,33 @@ Built with no compiler warnings, `bluetoothd` 5741054ca61730c6; 433 of
 434 tests pass (the usual root-only one skipped); the fuzz targets build
 and `fuzz_classic_hci`'s seeds run clean.
 
+#### K619. G13 on the laptop: Secure Connections for Classic (2027-01-02, Tested on the laptop)
+On `kernel.btupdate`, each root step asked. `bluetoothd` 5741054ca61730c6
+and its manual installed, the previous one kept as
+`/var/backups/bth/bluetoothd.pre-G13`; `service bth restart`. The log:
+"Secure Simple Pairing is on in the adapter", then "Secure Connections
+turned on", the adapter taking the write at once; read back with K613's
+scratch program, feature page 1 bit 67 (Host Support) now 1, page 2 bit
+136 still 1. The mouse and the K580 (LE) reconnected as before. The
+DualSense reconnected with its old key: "encrypted, E0, key size 16", not
+refused (its key `sc no`). Forgotten and paired again (`btctl pair` by
+name, `-y`): E0 again, its new key `authenticated no sc no` (0x04): it has
+no Secure Connections, and pairs as before. The phone ("Nathan's S20",
+not paired since D211): a first `btctl pair` by ID answered `no-device`,
+the ID from a scan several minutes old (kept a minute); one started from
+the phone was declined ("an unknown device asked to pair outside a
+pairing", incoming pairing not being supported); `btctl pair` by name
+then reached the number. Since the answer is due within 25 s
+(`ANSWER_SECONDS`), too soon to relay, the owner agreed that the laptop's
+side answer yes by itself and the owner accept on the phone, the numbers
+compared afterwards: the laptop's was 749999, and the phone showed a
+number and was accepted. Paired; "device 45 encrypted, AES-CCM, key size
+16"; read as root, the flags only, its key `authenticated yes sc yes`
+(0x08; 0x05 in D211). `virtual_oss` started by hand for the UE BOOM 2, as
+docs/settings.md says, and the 30 s tune played smoothly, as the owner
+heard: "device 2 encrypted, E0, key size 16". Not seen: a downgrade (an
+`sc yes` device on E0), tested only by `classic_test:sc_downgrade`.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
