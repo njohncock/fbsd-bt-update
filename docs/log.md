@@ -9177,6 +9177,31 @@ no crash. Built with no compiler warnings, `bluetoothd` 57f9c7dd1de4b94d,
 `btctl` 8f56d1b63613bfca; 446 of 447 tests pass (the usual root-only one
 skipped), `btctl`'s 7 of 7 and the tool tests.
 
+#### K629. G14 on the laptop: a phone pairs from its own side (2027-01-02, Tested on the laptop)
+On `kernel.btupdate`, each root step asked: `bluetoothd` 57f9c7dd1de4b94d
+and `btctl` 8f56d1b63613bfca installed with both manual pages (the old
+ones kept as `*.pre-G14` in `/var/backups/bth`), `bth` restarted; the
+mouse usable in 117 ms. Before: `hccontrol read_scan_enable` "Inquiry
+Scan disabled. Page Scan enabled [0x2]", `read_class_of_device`
+`ff:01:0c` (bit 13 clear). The phone, paired in G13, was forgotten on
+both sides. A loop read both every 2 s, as root, while the owner ran
+`btctl accept` twice. The first window, 60 s, opened "in limited
+discoverable mode": `[0x3]` and `ff:21:0c` (bit 13 set) throughout,
+then "no device paired in the window", and `[0x2]` and `ff:01:0c` back;
+the phone had not yet found the laptop, as it was looking for an older
+name. In the second, after a fresh search on the phone, which showed
+"loq-nathan (ubt0)", the phone paired from its screen 21 s in:
+`btctl accept` printed the phone's name and address, then "Does the
+device show 022578?", the owner typed y after comparing it with the
+phone's, and it printed `paired`, returning after 31 s; the log has
+"no longer discoverable" 31 s after the window opened, so TGAP(103) held,
+and the settings were back as before. The link: "encrypted, AES-CCM, key
+size 16"; the saved key `authenticated yes sc yes`, as read by root
+(those words only). The K580 reconnected after a key press. Found: such a
+device is saved without a Class of Device, so `btctl devices` calls the
+phone "unknown". Not seen on the laptop: a pairing a device starts with
+no window open (G9a saw it declined), and the declined cases in a window.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
