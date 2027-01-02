@@ -9220,6 +9220,16 @@ fails at the class check. Built with no compiler warnings, `bluetoothd`
 aed9288f0d24eb5d; 447 of 448 tests pass (the usual root-only one
 skipped); the fuzz targets build and `fuzz_classic_hci`'s seeds run clean.
 
+#### K633. The Class of Device fix on the laptop (2027-01-02, Tested on the laptop)
+As K632, each root step asked: `bluetoothd` aed9288f0d24eb5d installed
+(the old one kept as `bluetoothd.pre-cod` in `/var/backups/bth`), `bth`
+restarted, the mouse and K580 back at once. The phone was forgotten on
+both sides and paired again from its own screen in a `btctl accept`
+window, the number compared by the owner: "an unknown device asks to
+pair" 31 s into the window, then "no longer discoverable", and "encrypted,
+AES-CCM, key size 16". `btctl devices` now lists it as `phone`, not
+`unknown` (K629).
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records
