@@ -59,7 +59,7 @@ Other devices of the same kinds may work, but have not been tried.
 
 | Type | Device | Connection | Result |
 | --- | --- | --- | --- |
-| Mouse | A BLE mouse | LE | Works, and reconnects after sleep |
+| Mouse | A low-cost, store-brand BLE mouse | LE | Works, and reconnects after sleep |
 | Keyboard | Logitech K580 | LE | Works, and reconnects after sleep |
 | Game controller | Xbox Wireless Controller | LE | Works; the triggers need the optional `xbox_btgp` driver |
 | Game controller | PS5 DualSense | Classic | Works, and reconnects by itself; no lights, rumble, touchpad or motion |
@@ -68,8 +68,8 @@ Other devices of the same kinds may work, but have not been tried.
 | Phone | An Android phone | Classic | Pairs, when started from the laptop |
 
 Not tried: Classic keyboards and mice, and BLE sensors. Audio controls on
-speakers and headsets (play, pause, volume) are not yet supported. Headset
-microphones are not supported.
+speakers and headsets (play, pause, volume) and headset microphones are not
+yet supported.
 
 ## Patching by hand
 
