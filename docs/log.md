@@ -9072,7 +9072,7 @@ has no `opt_global.h`. Run again: 79 passed, 0 failed.
 #### K616. G13, parts 1 and 2: Secure Connections turned on, the cipher logged (2027-01-02, Built and tested; not yet on the laptop)
 Read first, 7.3.92 (Vol 4 Part E, page 2020): the write is refused with
 Command Disallowed (0x0C) while the Controller is paging, page scanning or
-has an ACL connection; and LMP Table 3.5 (Vol 2 Part C): Secure
+has an ACL connection; and LMP Table 3.8 (Vol 2 Part C, page 622): Secure
 Connections (Host Support) needs Secure Simple Pairing (Host Support) and
 Secure Connections (Controller Support). So `classic.c`'s set-up, unless
 Secure Simple Pairing is set off: feature page 2 read (7.4.4); with bit
