@@ -20,11 +20,12 @@ speaker and headset through the base system's `virtual_oss`. It is
 installed beside the base system's stack and can be switched back
 ([docs/settings.md](docs/settings.md)). A device seen over both Classic
 and LE pairs over Classic by default, and `btctl pair --classic` or
-`--le` chooses. Hardening is under way: the Classic encryption key size
-is checked, and the code that reads outside input is being fuzzed. Not
-done yet: Secure Connections and incoming pairing for Classic, one bond
-shared by a device's Classic and LE sides (dual-mode bonds), and the
-compatibility checks ([ROADMAP.md](ROADMAP.md), section 4).
+`--le` chooses. Classic devices that support Secure Connections pair with
+it. Hardening is under way: the Classic encryption key size is checked, and
+the code that reads outside input is being fuzzed. Not done yet: incoming
+pairing for Classic, one bond shared by a device's Classic and LE sides
+(dual-mode bonds), and the compatibility checks ([ROADMAP.md](ROADMAP.md),
+section 4).
 
 ## Trying it
 
@@ -50,6 +51,24 @@ again. Each step, and what it changes, is in
 
 Not wanting a script to change your system? docs/settings.md has the
 same steps as plain commands, "To install it by hand".
+
+## Tested devices
+
+Each was tried on one laptop, with FreeBSD 15.1 and an Intel AX201 adapter.
+Other devices of the same kinds may work, but have not been tried.
+
+| Type | Device | Connection | Result |
+| --- | --- | --- | --- |
+| Mouse | A BLE mouse | LE | Works, and reconnects after sleep |
+| Keyboard | Logitech K580 | LE | Works, and reconnects after sleep |
+| Game controller | Xbox Wireless Controller | LE | Works; the triggers need the optional `xbox_btgp` driver |
+| Game controller | PS5 DualSense | Classic | Works, and reconnects by itself; no lights, rumble, touchpad or motion |
+| Speaker | UE Boom 2 | Classic | Plays music through `virtual_oss` |
+| Headset | JBL TUNE750BTNC | Classic | Pairs; only a test tone has been played so far |
+| Phone | An Android phone | Classic | Pairs, when started from the laptop |
+
+Not tried: Classic keyboards and mice, and BLE sensors. Headset microphones
+and media buttons are not supported.
 
 ## Patching by hand
 
