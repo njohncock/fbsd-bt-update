@@ -48,7 +48,9 @@
  * fuzz_classic_hci (H2f, D551): an LE reconnection to a saved device,
  * encrypted, and an LE pairing left to time out; a Classic pairing by
  * numeric comparison to its end, a Classic connection to a saved device,
- * and the same with a key of 7 octets, refused.  fuzz_client (H2g,
+ * and the same with a key of 7 octets, refused; a window for a pairing
+ * the device starts (G14), which device 4 uses, and one nobody uses.
+ * fuzz_client (H2g,
  * D556): hello and the list of devices, with one preloaded; a scan
  * finding a device, then connected; a pairing with a code shown; a View
  * client refused a scan, a forget and a change of name; a Control
@@ -576,12 +578,32 @@ hci_seeds(const char *le, const char *cl)
 	    0x04, 0x05, 0x03, 0x01, 0x00, 0x07,
 	    0x02, 0x03, 0x00, 0x00, 0x00, 0x01,
 	    0x02, 0x01, 0x00, 0x00, 0x00, 0x05 };
+	/* G14: a 60 s window, a display; device 4 links, its key asked, */
+	/* its IO Capability Response (DisplayYesNo, general bonding and */
+	/* MITM) and Request; 3.1 s for its name; the number, yes; Simple */
+	/* Pairing Complete, a P-256 key; the window past 30.72 s */
+	static const uint8_t cl_incoming[] = { 0x00, 0xc7, 0x1d,
+	    0x02, 0x00, 0x03, 0x00, 0x00, 0x00,
+	    0x02, 0x0a, 0x03, 0x00, 0x00, 0x00,
+	    0x02, 0x06, 0x03, 0x00, 0x00, 0x15,
+	    0x02, 0x0b, 0x03, 0x00, 0x00, 0x00,
+	    0x05, 0x1f,
+	    0x02, 0x07, 0x03, 0x00, 0x00, 0x00,
+	    0x00, 0x81, 0x03,
+	    0x02, 0x09, 0x03, 0x00, 0x00, 0x00,
+	    0x02, 0x05, 0x03, 0x00, 0x00, 0x08,
+	    0x05, 0xff, 0x05, 0xff };
+	/* A 31 s window nobody uses */
+	static const uint8_t cl_window[] = { 0x00, 0xc7, 0x00,
+	    0x05, 0xff, 0x05, 0xff };
 
 	raw_seed(le, "reconnect", le_reconnect, sizeof(le_reconnect));
 	raw_seed(le, "pair_timeout", le_pair, sizeof(le_pair));
 	raw_seed(cl, "pair", cl_pair, sizeof(cl_pair));
 	raw_seed(cl, "connect", cl_connect, sizeof(cl_connect));
 	raw_seed(cl, "short_key", cl_short, sizeof(cl_short));
+	raw_seed(cl, "incoming", cl_incoming, sizeof(cl_incoming));
+	raw_seed(cl, "window", cl_window, sizeof(cl_window));
 }
 
 #define	HELLO(id)	0x01, 0x00, 0x00, id, 0x01, 0x00, \

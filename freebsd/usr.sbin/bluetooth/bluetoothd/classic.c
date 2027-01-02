@@ -68,18 +68,12 @@ int (*classic_accept)(int, int *, uint8_t *) = classic_sys_accept;
 #define	ATTACH		priv_adapter_attach
 #endif
 
-#define	GIAC			0x9e8b33	/* Assigned Numbers */
 #define	INQUIRY_LENGTH		0x08	/* × 1.28 s: 10.24 s */
 #define	INQUIRY_MODE_EIR	0x02
 #define	EIR_SIZE		240
 #define	LEN_EIR			(1 + 6 + 1 + 1 + 3 + 2 + 1 + EIR_SIZE)
 #define	LEN_RSSI_ONE		(6 + 1 + 1 + 3 + 2 + 1)
-#define	LEN_NAME		(1 + 6 + 248)
-#define	NAME_SIZE		248
 #define	CLOCK_VALID		0x8000	/* Clock_Offset_Valid_Flag */
-
-/* Pairing (G2b2a, D157) */
-#define	PAIR_MS			60000	/* from the link to its end */
 
 #define	EVENTS_MAX		256
 
@@ -213,15 +207,9 @@ rearm(struct classic *c)
 	ct = cconn_timeout(c);
 	if (ct >= 0 && (t < 0 || ct < t))
 		t = ct;
-	if (c->ps == P_AUTH || c->ps == P_CLOSE) {
-		uint64_t now = NOW();
-		uint64_t end = c->asking && c->ask_until < c->deadline ?
-		    c->ask_until : c->deadline;
-		int p = end <= now ? 0 : (int)(end - now);
-
-		if (t < 0 || p < t)
-			t = p;
-	}
+	ct = pair_timeout(c);
+	if (ct >= 0 && (t < 0 || ct < t))
+		t = ct;
 	if (t == 0)
 		wake(c);
 	else if (t > 0) {
@@ -1104,6 +1092,11 @@ classic_page_check(struct classic *c)
 	if (!c->ready || c->step != S_NONE || c->page_checked ||
 	    c->page_busy || !classic_page_wanted(c))
 		return;
+	if (c->disc != D_OFF) {
+		/* Page scan is on for the window, and left on after (G14). */
+		c->page_checked = true;
+		return;
+	}
 	c->page_checked = true;
 	c->page_busy = true;
 	if (hci_cmd(c->hci, OP_SCAN_READ, NULL, 0, page_read, c) != 0)
@@ -1275,6 +1268,11 @@ on_auth(struct classic *c, const uint8_t *p, size_t len)
 			s->step = SEC_FREE;
 		return;
 	}
+	if (c->ps == P_AUTH && c->incoming &&
+	    (le16dec(p + 1) & 0x0fff) == c->handle) {
+		on_auth_incoming(c, p[0]);	/* G14 */
+		return;
+	}
 	if (c->ps != P_AUTH || (le16dec(p + 1) & 0x0fff) != c->handle) {
 		/* Not our pairing's: only told (G2b2a, K290). */
 		if (p[0] != 0)
@@ -1358,6 +1356,8 @@ on_event(void *arg, uint8_t code, const uint8_t *p, size_t len)
 			on_eir(c, p, len);
 		break;
 	case EV_NAME:
+		if (incoming_name(c, p, len))
+			break;		/* the name of a device pairing (G14) */
 		if (c->naming)
 			on_name(c, p, len);
 		break;
@@ -1483,6 +1483,7 @@ classic_free(struct classic *c)
 		done(c, c->preq, ECANCELED);
 	cconn_cancel_all(c);
 	cconn_unlisten(c);
+	disc_free(c);
 	hci_free(c->hci);	/* no callbacks: freeing */
 	while (evq_pop(&c->ev, &e)) {
 		c->fn(c->arg, &e);

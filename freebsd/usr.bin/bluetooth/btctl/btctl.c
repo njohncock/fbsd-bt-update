@@ -80,6 +80,7 @@
 static int			 fd;
 static uint64_t			 next_id = 1;
 static volatile sig_atomic_t	 stop;
+static bool			 accepting;	/* btctl accept (G14) */
 static bool			 gatt_ended;	/* gatt watch: the link went,
 						   or the layout changed */
 static struct match_list	*found_into;	/* pair by name (D129) */
@@ -121,6 +122,7 @@ usage(void)
 	    "       btctl scan [seconds] [--classic | --le]\n"
 	    "       btctl pair device [-y] [-t seconds] [--pin pin] "
 	    "[--classic | --le]\n"
+	    "       btctl accept [-t seconds]\n"
 	    "       btctl forget device\n"
 	    "       btctl watch\n"
 	    "       btctl connect device\n"
@@ -353,8 +355,37 @@ answer_compare(const nvlist_t *q)
 	char line[16];
 	size_t n;
 
+	if (accepting)		/* G14: who asks, before the number */
+		printf("%s (%s) asks to pair.\n", str(q, "name"),
+		    str(q, "address"));
 	printf("Does the device show %s? Type y if it does, n if not: ",
 	    str(q, "code"));
+	fflush(stdout);
+	if (fgets(line, sizeof(line), stdin) == NULL)
+		line[0] = '\0';
+	n = strcspn(line, "\r\n");
+	line[n] = '\0';
+	req = request(CLIENT_OP_ANSWER);
+	nvlist_add_number(req, "request", nvlist_get_number(q, "id"));
+	nvlist_add_bool(req, "accept", strcmp(line, "y") == 0 ||
+	    strcmp(line, "yes") == 0);
+	put(req);
+}
+
+/*
+ * An incoming question (G14): a device that started pairing without a
+ * code.  Only "y" or "yes" lets it in.  The reply is not waited for.
+ */
+static void
+answer_incoming(const nvlist_t *q)
+{
+	nvlist_t *req;
+	char line[16];
+	size_t n;
+
+	printf("%s (%s) asks to pair without a code, so nothing proves it "
+	    "is the device you mean.\nLet it pair? Type y if so, n if not: ",
+	    str(q, "name"), str(q, "address"));
 	fflush(stdout);
 	if (fgets(line, sizeof(line), stdin) == NULL)
 		line[0] = '\0';
@@ -435,6 +466,10 @@ wait_reply(uint64_t id, int timeout_ms)
 			    strcmp(str(m, "kind"), CLIENT_Q_COMPARE) == 0 &&
 			    nvlist_exists_number(m, "id"))
 				answer_compare(m);
+			else if (strcmp(e, CLIENT_EV_QUESTION) == 0 &&
+			    strcmp(str(m, "kind"), CLIENT_Q_INCOMING) == 0 &&
+			    nvlist_exists_number(m, "id"))
+				answer_incoming(m);
 			else if (strcmp(e, CLIENT_EV_DEVICE) == 0) {
 				if (nvlist_exists_bool(m, "removed"))
 					printf("removed %s\n",
@@ -1268,6 +1303,63 @@ pair_args(int argc, char *argv[])
 	cmd_pair(argv[0], yes, seconds);
 }
 
+/*
+ * accept [-t seconds] (G14, D625): for 60 seconds by default, 31 to 60,
+ * one unknown Classic device may start pairing from its own side, the
+ * laptop discoverable meanwhile.  Ctrl-C ends it.
+ */
+static void
+cmd_accept(int seconds)
+{
+	nvlist_t *req, *m;
+	uint64_t id;
+	char *word;
+
+	req = request(CLIENT_OP_PAIR_INCOMING);
+	nvlist_add_number(req, "seconds", (uint64_t)seconds);
+	nvlist_add_bool(req, "can-show", true);
+	nvlist_add_bool(req, "can-enter", false);
+	id = nvlist_get_number(req, "id");
+	put(req);
+	accepting = true;
+	printf("For %d seconds this computer can be found, and one device "
+	    "may pair with it\nfrom its own Bluetooth settings. Ctrl-C "
+	    "stops.\n", seconds);
+	while ((m = wait_reply(id, 250)) == NULL && !stop)
+		;
+	if (m == NULL) {
+		req = request(CLIENT_OP_CANCEL);
+		nvlist_add_number(req, "request", id);
+		put(req);
+		while ((m = wait_reply(id, -1)) == NULL)
+			;
+	}
+	word = strdup(nvlist_get_string(m, "error"));
+	nvlist_destroy(m);
+	if (stop && strcmp(word, CLIENT_W_OK) != 0)
+		errx(1, "stopped");
+	if (strcmp(word, "timed-out") == 0)
+		errx(1, "no device paired in %d seconds", seconds);
+	check(word, "accept");
+	printf("paired\n");
+}
+
+static void
+accept_args(int argc, char *argv[])
+{
+	const char *errstr;
+	int seconds = 60;
+
+	if (argc == 2 && strcmp(argv[0], "-t") == 0) {
+		seconds = (int)strtonum(argv[1], 31, 60, &errstr);
+		if (errstr != NULL)
+			errx(2, "-t %s: %s (31 to 60 seconds)", argv[1],
+			    errstr);
+	} else if (argc != 0)
+		usage();
+	cmd_accept(seconds);
+}
+
 /* scan [seconds] [--classic | --le], in either order: 10 seconds. */
 static void
 scan_args(int argc, char *argv[])
@@ -1326,6 +1418,8 @@ main(int argc, char *argv[])
 		scan_args(argc - 2, argv + 2);
 	else if (strcmp(argv[1], "pair") == 0 && argc >= 3)
 		pair_args(argc - 2, argv + 2);
+	else if (strcmp(argv[1], "accept") == 0)
+		accept_args(argc - 2, argv + 2);
 	else if (strcmp(argv[1], "forget") == 0 && argc == 3)
 		cmd_forget(argv[2]);
 	else if (strcmp(argv[1], "watch") == 0 && argc == 2)

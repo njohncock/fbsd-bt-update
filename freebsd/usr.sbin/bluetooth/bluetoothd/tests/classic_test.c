@@ -4335,6 +4335,418 @@ ATF_TC_BODY(page_scan, tc)
 	l2_close();
 }
 
+/* --- A pairing started by the other device (task G14, D625) --- */
+
+#define	OP_COD_READ	OP(0x03, 0x0023)	/* 7.3.25 */
+#define	OP_COD_WRITE	OP(0x03, 0x0024)	/* 7.3.26 */
+#define	OP_NIAC_READ	OP(0x03, 0x0038)	/* 7.3.43 */
+#define	OP_IAC_READ	OP(0x03, 0x0039)	/* 7.3.44 */
+#define	OP_IAC_WRITE	OP(0x03, 0x003a)	/* 7.3.45 */
+#define	COD_LAPTOP	0x5a010c	/* as a laptop's, bit 13 clear */
+
+/* Command Complete with Status and a Class of Device. */
+static void
+cod_answer(struct classic *c, uint32_t cod)
+{
+	uint8_t p[7] = { 1 };
+
+	le16enc(p + 1, OP_COD_READ);
+	p[3] = 0;
+	p[4] = cod & 0xff;
+	p[5] = (cod >> 8) & 0xff;
+	p[6] = (cod >> 16) & 0xff;
+	event(c, EV_COMPL, p, sizeof(p));
+}
+
+/*
+ * classic_pair_incoming(), then discoverable: Scan_Enable 0x02 read; if
+ * niac is 2, limited mode (GAP 4.1.2): the IACs read (the GIAC), the LIAC
+ * and GIAC written, bit 13 set; Scan_Enable 0x03 written.
+ */
+static void
+window_open(struct classic *c, uint32_t req, int seconds, uint8_t niac)
+{
+	uint8_t p[16], r[8] = { 1 };
+	uint32_t cod;
+
+	ATF_CHECK_EQ(classic_pair_incoming(c, req, seconds, true), 0);
+	ATF_CHECK_EQ(cmd(OP_SCAN_READ, p), 0);
+	complete2(c, OP_SCAN_READ, 0, 0x02);
+	ATF_CHECK_EQ(cmd(OP_COD_READ, p), 0);
+	cod_answer(c, COD_LAPTOP);
+	ATF_CHECK_EQ(cmd(OP_NIAC_READ, p), 0);
+	complete2(c, OP_NIAC_READ, 0, niac);
+	if (niac >= 2) {
+		ATF_CHECK_EQ(cmd(OP_IAC_READ, p), 0);
+		le16enc(r + 1, OP_IAC_READ);
+		r[3] = 0;
+		r[4] = 1;
+		r[5] = 0x33;		/* the GIAC, 0x9E8B33, LSB first */
+		r[6] = 0x8b;
+		r[7] = 0x9e;
+		event(c, EV_COMPL, r, sizeof(r));
+		/* Num_Current_IAC 2: the LIAC 0x9E8B00, the GIAC */
+		ATF_REQUIRE_EQ(cmd(OP_IAC_WRITE, p), 7);
+		ATF_CHECK_EQ(p[0], 2);
+		ATF_CHECK(p[1] == 0x00 && p[2] == 0x8b && p[3] == 0x9e);
+		ATF_CHECK(p[4] == 0x33 && p[5] == 0x8b && p[6] == 0x9e);
+		complete(c, OP_IAC_WRITE, 0);
+		ATF_REQUIRE_EQ(cmd(OP_COD_WRITE, p), 3);
+		cod = p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16;
+		ATF_CHECK_EQ(cod, COD_LAPTOP | 0x2000);
+		complete(c, OP_COD_WRITE, 0);
+	}
+	ATF_REQUIRE_EQ(cmd(OP_SCAN_WRITE, p), 1);
+	ATF_CHECK_EQ(p[0], 0x03);		/* inquiry and page scan */
+	complete(c, OP_SCAN_WRITE, 0);
+	no_command();
+}
+
+/* Put back: Scan_Enable, then in limited mode the Class and the IACs. */
+static void
+window_closed(struct classic *c, bool limited)
+{
+	uint8_t p[16];
+	uint32_t cod;
+
+	ATF_REQUIRE_EQ(cmd(OP_SCAN_WRITE, p), 1);
+	ATF_CHECK_EQ(p[0], 0x02);
+	complete(c, OP_SCAN_WRITE, 0);
+	if (limited) {
+		ATF_REQUIRE_EQ(cmd(OP_COD_WRITE, p), 3);
+		cod = p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16;
+		ATF_CHECK_EQ(cod, COD_LAPTOP);
+		complete(c, OP_COD_WRITE, 0);
+		ATF_REQUIRE_EQ(cmd(OP_IAC_WRITE, p), 4);
+		ATF_CHECK_EQ(p[0], 1);
+		ATF_CHECK(p[1] == 0x33 && p[2] == 0x8b && p[3] == 0x9e);
+		complete(c, OP_IAC_WRITE, 0);
+	}
+	no_command();
+}
+
+/* The device's IO Capability Response (7.7.41). */
+static void
+io_resp_ev(struct classic *c, uint8_t io, uint8_t auth)
+{
+	uint8_t p[9];
+
+	memcpy(p, spk, 6);
+	p[6] = io;
+	p[7] = 0x00;
+	p[8] = auth;
+	event(c, EV_IO_RESP, p, sizeof(p));
+}
+
+/*
+ * The device connects and starts pairing in the window: its link, the
+ * Link Key Request declined, its IO capabilities heard first, as a
+ * responder does, then its name asked (7.1.19) and given if name.
+ */
+static void
+incoming_to_io(struct classic *c, uint32_t req, uint8_t io, uint8_t auth,
+    const char *name)
+{
+	const struct engine_event *e;
+	uint8_t p[255];
+
+	conn_ev(c, 0, spk);
+	no_command();
+	addr_ev(c, EV_KEY_REQ, spk);
+	reply_cmd(c, OP_KEY_NEG, spk, 6);
+	io_resp_ev(c, io, auth);
+	if ((e = ev(ENGINE_PAIR_FROM)) != NULL) {
+		ATF_CHECK_EQ(e->req, req);
+		ATF_CHECK_EQ(e->dev, 0);
+		ATF_CHECK(e->found.classic);
+		ATF_CHECK(memcmp(e->found.addr, spk, 6) == 0);
+	}
+	ATF_REQUIRE_EQ(cmd(OP_NAME, p), 10);
+	ATF_CHECK(memcmp(p, spk, 6) == 0);
+	status_ev(c, OP_NAME, 0);
+	addr_ev(c, EV_IO_REQ, spk);
+	no_command();			/* the name first */
+	memset(p, 0, sizeof(p));
+	p[0] = name != NULL ? 0 : 0x04;	/* Page Timeout if none */
+	memcpy(p + 1, spk, 6);
+	if (name != NULL)
+		memcpy(p + 7, name, strlen(name));
+	event(c, EV_NAME, p, 255);
+	if (name != NULL && (e = ev(ENGINE_FOUND)) != NULL) {
+		ATF_CHECK_EQ(e->found.name_len, strlen(name));
+		ATF_CHECK(memcmp(e->found.name, name, strlen(name)) == 0);
+	}
+}
+
+/* Our IO reply in the window: DisplayYesNo, general bonding, no MITM. */
+static void
+incoming_io_reply(struct classic *c)
+{
+	uint8_t p[16];
+
+	ATF_REQUIRE_EQ(cmd(OP_IO_REPLY, p), 9);
+	ATF_CHECK(memcmp(p, spk, 6) == 0);
+	ATF_CHECK_EQ(p[6], 0x01);		/* DisplayYesNo */
+	ATF_CHECK_EQ(p[7], 0x00);
+	ATF_CHECK_EQ(p[8], 0x04);		/* no MITM, general bonding */
+	complete(c, OP_IO_REPLY, 0);
+}
+
+/*
+ * A phone pairs from its side (K619's case): the number compared, a
+ * P-256 key, the link left as it is; discoverable until TGAP(103),
+ * 30.72 s, then everything put back.
+ */
+ATF_TC_WITHOUT_HEAD(incoming_compare);
+ATF_TC_BODY(incoming_compare, tc)
+{
+	const struct engine_event *e;
+	struct classic *c = start();
+
+	window_open(c, 40, 60, 2);
+	incoming_to_io(c, 40, 0x01, 0x05, "Phone");
+	incoming_io_reply(c);
+	value_ev(c, EV_CONFIRM, spk, 749999);
+	if ((e = ev(ENGINE_QUESTION)) != NULL) {
+		ATF_CHECK_EQ(e->req, 40);
+		ATF_CHECK_EQ(e->dev, 0);
+		ATF_CHECK_EQ(e->question, ENGINE_Q_COMPARE);
+		ATF_CHECK_EQ(e->code, 749999);
+	}
+	ATF_CHECK_EQ(classic_answer(c, 40, true), 0);
+	reply_cmd(c, OP_CONFIRM, spk, 6);
+	ssp_done_ev(c, 0);
+	key_ev(c, 0x5a, 0x08);
+	if ((e = ev(ENGINE_KEYS)) != NULL)
+		ATF_CHECK_EQ(e->keys.link_type, 0x08);
+	done_ev(40, 0);
+	no_command();			/* the device's link stays */
+	no_more_events();
+	now_ms += 30000;
+	classic_run(c);
+	no_command();			/* not before 30.72 s */
+	now_ms += 1000;
+	classic_run(c);
+	window_closed(c, true);
+	classic_free(c);
+}
+
+/* The key first, then Simple Pairing Complete: the same end. */
+ATF_TC_WITHOUT_HEAD(incoming_key_first);
+ATF_TC_BODY(incoming_key_first, tc)
+{
+	const struct engine_event *e;
+	struct classic *c = start();
+
+	window_open(c, 41, 60, 2);
+	incoming_to_io(c, 41, 0x01, 0x05, "Phone");
+	incoming_io_reply(c);
+	value_ev(c, EV_CONFIRM, spk, 1);
+	(void)ev(ENGINE_QUESTION);
+	ATF_CHECK_EQ(classic_answer(c, 41, true), 0);
+	reply_cmd(c, OP_CONFIRM, spk, 6);
+	key_ev(c, 0x5a, 0x08);
+	if ((e = ev(ENGINE_KEYS)) != NULL)
+		ATF_CHECK_EQ(e->keys.link_type, 0x08);
+	no_more_events();
+	ssp_done_ev(c, 0);
+	done_ev(41, 0);
+	classic_free(c);
+}
+
+/*
+ * A device with nothing to compare: asked as incoming, with no code,
+ * and refused here.
+ */
+ATF_TC_WITHOUT_HEAD(incoming_just_works);
+ATF_TC_BODY(incoming_just_works, tc)
+{
+	const struct engine_event *e;
+	struct classic *c = start();
+
+	window_open(c, 42, 60, 2);
+	incoming_to_io(c, 42, 0x03, 0x04, "Headset");
+	incoming_io_reply(c);
+	value_ev(c, EV_CONFIRM, spk, 123456);
+	if ((e = ev(ENGINE_QUESTION)) != NULL) {
+		ATF_CHECK_EQ(e->question, ENGINE_Q_INCOMING);
+		ATF_CHECK_EQ(e->dev, 0);
+		ATF_CHECK(e->seconds > 0 && e->seconds < 30);
+	}
+	ATF_CHECK_EQ(classic_answer(c, 42, false), 0);
+	reply_cmd(c, OP_CONFIRM_NEG, spk, 6);
+	ssp_done_ev(c, 0x05);
+	done_ev(42, EPERM);
+	no_more_events();
+	classic_free(c);
+}
+
+/* No name given: the IO reply goes at once, the question nameless. */
+ATF_TC_WITHOUT_HEAD(incoming_no_name);
+ATF_TC_BODY(incoming_no_name, tc)
+{
+	struct classic *c = start();
+
+	window_open(c, 43, 60, 2);
+	incoming_to_io(c, 43, 0x01, 0x05, NULL);
+	incoming_io_reply(c);
+	no_more_events();
+	classic_free(c);
+}
+
+/* The name not answered: the IO reply goes after NAME_WAIT_MS. */
+ATF_TC_WITHOUT_HEAD(incoming_name_late);
+ATF_TC_BODY(incoming_name_late, tc)
+{
+	struct classic *c = start();
+	uint8_t p[16];
+
+	window_open(c, 44, 60, 2);
+	conn_ev(c, 0, spk);
+	addr_ev(c, EV_IO_REQ, spk);
+	(void)ev(ENGINE_PAIR_FROM);
+	ATF_REQUIRE_EQ(cmd(OP_NAME, p), 10);
+	status_ev(c, OP_NAME, 0);
+	no_command();
+	now_ms += 3000;
+	classic_run(c);
+	incoming_io_reply(c);
+	classic_free(c);
+}
+
+/*
+ * No device in the window: ETIMEDOUT at its end; cancelled sooner, the
+ * laptop stays discoverable until 30.72 s.
+ */
+ATF_TC_WITHOUT_HEAD(incoming_timeout);
+ATF_TC_BODY(incoming_timeout, tc)
+{
+	struct classic *c = start();
+
+	window_open(c, 45, 31, 2);
+	now_ms += 30800;
+	classic_run(c);
+	no_command();
+	no_more_events();
+	now_ms += 200;
+	classic_run(c);
+	done_ev(45, ETIMEDOUT);
+	window_closed(c, true);
+	window_open(c, 46, 60, 2);
+	now_ms += 5000;
+	ATF_CHECK_EQ(classic_cancel(c, 46), 0);
+	classic_run(c);
+	done_ev(46, ECANCELED);
+	now_ms += 25000;
+	classic_run(c);
+	no_command();
+	now_ms += 1000;
+	classic_run(c);
+	window_closed(c, true);
+	classic_free(c);
+}
+
+/* An adapter with one IAC: general discoverable mode, less to put back. */
+ATF_TC_WITHOUT_HEAD(incoming_one_iac);
+ATF_TC_BODY(incoming_one_iac, tc)
+{
+	struct classic *c = start();
+
+	window_open(c, 47, 31, 1);
+	now_ms += 31000;
+	classic_run(c);
+	done_ev(47, ETIMEDOUT);
+	window_closed(c, false);
+	classic_free(c);
+}
+
+/*
+ * Declined in the window: a paired device, a PIN, a pairing without
+ * bonding.  The first two leave the window open.
+ */
+ATF_TC_WITHOUT_HEAD(incoming_declined);
+ATF_TC_BODY(incoming_declined, tc)
+{
+	struct classic_key k;
+	struct classic *c = start();
+	uint8_t p[16];
+
+	memset(&k, 0, sizeof(k));
+	memcpy(k.addr, spk, 6);
+	classic_keys(c, &k, 1);
+	window_open(c, 48, 60, 2);
+	io_resp_ev(c, 0x01, 0x05);
+	addr_ev(c, EV_IO_REQ, spk);
+	ATF_REQUIRE_EQ(cmd(OP_IO_NEG, p), 7);
+	ATF_CHECK(memcmp(p, spk, 6) == 0);
+	ATF_CHECK_EQ(p[6], 0x18);		/* Pairing Not Allowed */
+	complete(c, OP_IO_NEG, 0);
+	no_more_events();
+	classic_keys(c, NULL, 0);
+	addr_ev(c, EV_PIN, spk);
+	reply_cmd(c, OP_PIN_NEG, spk, 6);
+	no_more_events();
+	/* No bonding asked: declined, and the window ends. */
+	incoming_to_io(c, 48, 0x01, 0x01, "Phone");
+	ATF_REQUIRE_EQ(cmd(OP_IO_NEG, p), 7);
+	ATF_CHECK_EQ(p[6], 0x18);
+	complete(c, OP_IO_NEG, 0);
+	done_ev(48, ENOTSUP);
+	no_more_events();
+	classic_free(c);
+}
+
+/* A PIN asked once pairing has started: declined, and it ends. */
+ATF_TC_WITHOUT_HEAD(incoming_pin);
+ATF_TC_BODY(incoming_pin, tc)
+{
+	struct classic *c = start();
+
+	window_open(c, 49, 60, 2);
+	incoming_to_io(c, 49, 0x01, 0x05, "Phone");
+	incoming_io_reply(c);
+	addr_ev(c, EV_PIN, spk);
+	reply_cmd(c, OP_PIN_NEG, spk, 6);
+	done_ev(49, ENOTSUP);
+	classic_free(c);
+}
+
+/* Limits: seconds out of range; a second window or pairing busy. */
+ATF_TC_WITHOUT_HEAD(incoming_limits);
+ATF_TC_BODY(incoming_limits, tc)
+{
+	struct classic *c = start();
+
+	ATF_CHECK_EQ(classic_pair_incoming(c, 50, 30, true), EINVAL);
+	ATF_CHECK_EQ(classic_pair_incoming(c, 50, 61, true), EINVAL);
+	no_command();
+	window_open(c, 51, 60, 2);
+	ATF_CHECK_EQ(classic_pair_incoming(c, 52, 60, true), 0);
+	classic_run(c);
+	done_ev(52, EBUSY);
+	ATF_CHECK_EQ(classic_pair(c, 53, PDEV, spk, true), 0);
+	classic_run(c);
+	done_ev(53, EBUSY);
+	classic_free(c);
+	done_ev(51, ECANCELED);
+	/* Stopping while discoverable: Scan_Enable put back. */
+	ATF_REQUIRE_EQ(cmd(OP_SCAN_WRITE, NULL), 1);
+}
+
+/* The device drops its link during the pairing. */
+ATF_TC_WITHOUT_HEAD(incoming_dropped);
+ATF_TC_BODY(incoming_dropped, tc)
+{
+	struct classic *c = start();
+
+	window_open(c, 54, 60, 2);
+	incoming_to_io(c, 54, 0x01, 0x05, "Phone");
+	incoming_io_reply(c);
+	disconn_ev(c);
+	done_ev(54, ENOTCONN);
+	classic_free(c);
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, connect_sdp);
@@ -4414,5 +4826,16 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, inquiry_refused);
 	ATF_TP_ADD_TC(tp, damaged);
 	ATF_TP_ADD_TC(tp, eir_parse);
+	ATF_TP_ADD_TC(tp, incoming_compare);
+	ATF_TP_ADD_TC(tp, incoming_key_first);
+	ATF_TP_ADD_TC(tp, incoming_just_works);
+	ATF_TP_ADD_TC(tp, incoming_no_name);
+	ATF_TP_ADD_TC(tp, incoming_name_late);
+	ATF_TP_ADD_TC(tp, incoming_timeout);
+	ATF_TP_ADD_TC(tp, incoming_one_iac);
+	ATF_TP_ADD_TC(tp, incoming_declined);
+	ATF_TP_ADD_TC(tp, incoming_pin);
+	ATF_TP_ADD_TC(tp, incoming_limits);
+	ATF_TP_ADD_TC(tp, incoming_dropped);
 	return (atf_no_error());
 }

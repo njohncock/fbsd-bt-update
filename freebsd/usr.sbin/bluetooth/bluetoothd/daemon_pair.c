@@ -357,6 +357,63 @@ daemon_pair_entering(struct daemon *d, uint32_t req,
 }
 
 int
+daemon_pair_incoming(struct daemon *d, uint32_t req, int seconds,
+    bool can_show)
+{
+	struct ereq *r;
+	int error;
+
+	if (seconds < DAEMON_INCOMING_MIN || seconds > DAEMON_INCOMING_MAX)
+		return (EINVAL);
+	if (d->le == NULL) {
+		daemon_reply(d, req, ENXIO);
+		return (0);
+	}
+	if (!d->on) {
+		daemon_reply(d, req, ENETDOWN);
+		return (0);
+	}
+	if (d->p.active) {
+		daemon_reply(d, req, EBUSY);
+		return (0);
+	}
+	if (d->classic == NULL || !d->classic_ready) {
+		daemon_reply(d, req, ENOTSUP);
+		return (0);
+	}
+	if ((r = ereq_new(d, E_PAIR)) == NULL)
+		return (ENOMEM);
+	if ((error = classic_pair_incoming(d->classic, r->num, seconds,
+	    can_show)) != 0) {
+		r->used = false;
+		return (error);
+	}
+	d->p.active = true;
+	d->p.classic = true;
+	d->p.incoming = true;
+	d->p.req = req;
+	d->p.ereq = r->num;
+	d->p.num = 0;
+	return (0);
+}
+
+/*
+ * ENGINE_PAIR_FROM (G14): the device that started the pairing, added as
+ * a found one, or taken as it is if already listed.
+ */
+void
+daemon_pair_from(struct daemon *d, const struct engine_event *ev)
+{
+	struct dev *v;
+
+	if (!d->p.active || !d->p.incoming || ev->req != d->p.ereq)
+		return;
+	daemon_found(d, &ev->found);
+	if ((v = by_addr(d, ev->found.addr_type, ev->found.addr)) != NULL)
+		d->p.num = v->num;
+}
+
+int
 daemon_pin(struct daemon *d, uint32_t req, const char *pin, size_t len)
 {
 	if (!d->p.active || !d->p.classic || req != d->p.req ||

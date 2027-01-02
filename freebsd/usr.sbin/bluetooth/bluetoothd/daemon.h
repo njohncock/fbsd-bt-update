@@ -175,6 +175,16 @@ int		 daemon_pair_entering(struct daemon *d, uint32_t req,
 		    const uint8_t id[DAEMON_ID_SIZE], bool can_show,
 		    bool can_enter, bool agreed, int transport);
 /*
+ * A window of seconds (31 to 60, else EINVAL) in which one unknown
+ * Classic device may start a pairing itself (G14, D625): its questions
+ * and the reply as for daemon_pair_entering(), the device added as if
+ * found once it starts.  ETIMEDOUT if none did.  One pairing at a time.
+ */
+#define	DAEMON_INCOMING_MIN	31	/* as classic.h's INCOMING_MIN */
+#define	DAEMON_INCOMING_MAX	60
+int		 daemon_pair_incoming(struct daemon *d, uint32_t req,
+		    int seconds, bool can_show);
+/*
  * The answer to an enter-pin question of pairing req: 1 to 16 octets,
  * none to refuse.  ENOENT if no such question waits, EINVAL if too long.
  */

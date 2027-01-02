@@ -2617,3 +2617,22 @@ Protection Required, the IO capabilities choose the method (Table 5.7).
 IAC_LAP[i]): it replaces the IACs scanned for during inquiry scan; if more
 are given than the Controller supports, only the first are stored, with
 Success. The Controller shall support at least the GIAC.
+
+#### K627. Pairing started by the other device: the codes and commands (2027-01-02, Read)
+Read for G14, adding to K622 and K624. In `refs/Assigned_Numbers.pdf`,
+2.2 Special LAPs (page 11): Limited Inquiry Access Code (LIAC) 0x9E8B00,
+General Inquiry Access Code (GIAC) 0x9E8B33; 2.8.1 Major Service Classes
+(page 46): bit 13, Limited Discoverable Mode. In `refs/Core_v7.0.pdf`,
+Vol 3 Part C 4.1.2.1 (page 1254): a device in limited discoverable mode
+"shall enter the INQUIRY_SCAN state at least once in TGAP(102) and scan
+for the GIAC and the LIAC for at least TGAP(101)"; 4.1.3.2 (page 1255):
+"A device in general discoverable mode shall not respond to a LIAC
+inquiry". Vol 4 Part E: 7.3.25 Read Class of Device (page 1928, OCF
+0x0023; returns Status, Class_Of_Device); 7.3.26 Write Class of Device
+(page 1929, OCF 0x0024; Class_Of_Device, 3 octets); 7.3.43 Read Number Of
+Supported IAC (page 1954, OCF 0x0038; returns Status, Num_Supported_IAC,
+1 octet); 7.3.44 Read Current IAC LAP (page 1955, OCF 0x0039; returns
+Status, Num_Current_IAC, IAC_LAP[i]). FreeBSD's `ng_hci.h` names the same
+OCFs `NG_HCI_OCF_READ_UNIT_CLASS`, `WRITE_UNIT_CLASS`,
+`READ_SUPPORTED_IAC_NUM`, `READ_IAC_LAP` and `WRITE_IAC_LAP`, which
+`classic_impl.h` uses; the tests keep their own copies of the values.

@@ -113,6 +113,9 @@ enum engine_event_kind {
 	ENGINE_UNPLUGGED,	/* dev: it sent VIRTUAL_CABLE_UNPLUG, after
 				   ENGINE_DISCONNECTED; its bond to be
 				   deleted (G7d, HIDP 3.1.2.2.3) */
+	ENGINE_PAIR_FROM,	/* req, found: the device that started a
+				   pairing in the window (G14); the
+				   pairing's later events carry dev 0 */
 };
 
 /* A PnP Information record (DI 5), from the Classic engine (G7b). */
@@ -146,6 +149,8 @@ enum engine_question {
 	ENGINE_Q_ENTER_PIN,	/* the user gives a PIN, Classic (G2b2b) */
 	ENGINE_Q_COMPARE,	/* the user compares code with the device's,
 				   Classic (G2b2c) */
+	ENGINE_Q_INCOMING,	/* the user lets in a device that pairs
+				   without a code, Classic (G14) */
 };
 
 struct engine_found {

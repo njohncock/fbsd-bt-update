@@ -539,7 +539,8 @@ struct key {
 typedef void	op_cb(struct clients *, struct client *, uint64_t,
 		    const nvlist_t *, enum rkind);
 
-static op_cb	op_hello, op_devices, op_watch, op_scan, op_pair, op_answer,
+static op_cb	op_hello, op_devices, op_watch, op_scan, op_pair,
+		op_pair_incoming, op_answer,
 		op_device, op_cancel, op_adapters, op_adapter_set, op_refresh,
 		op_gatt, op_gatt_watch;
 
@@ -568,6 +569,13 @@ static const struct op ops[] = {
 	    { "agreed", NV_TYPE_BOOL, false },
 	    { "transport", NV_TYPE_STRING, false } },
 	    .run = op_pair },
+	/* G14, D625: one adapter, so adapter is not looked at. */
+	{ CLIENT_OP_PAIR_INCOMING, CONTROL, {
+	    { "adapter", NV_TYPE_STRING, false },
+	    { "seconds", NV_TYPE_NUMBER, true },
+	    { "can-show", NV_TYPE_BOOL, true },
+	    { "can-enter", NV_TYPE_BOOL, true } },
+	    .run = op_pair_incoming },
 	{ CLIENT_OP_ANSWER, CONTROL, { { "request", NV_TYPE_NUMBER, true },
 	    { "accept", NV_TYPE_BOOL, false },
 	    { "code", NV_TYPE_STRING, false } },
@@ -863,6 +871,33 @@ op_pair(struct clients *c, struct client *cl, uint64_t id,
 	}
 }
 
+/*
+ * pair-incoming (G14, D625): a window of seconds, 31 to 60, in which an
+ * unknown Classic device may start pairing.  can-enter is taken and not
+ * used: a PIN asked in it is declined.
+ */
+static void
+op_pair_incoming(struct clients *c, struct client *cl, uint64_t id,
+    const nvlist_t *nvl, enum rkind kind __unused)
+{
+	uint64_t seconds = nvlist_get_number(nvl, "seconds");
+	struct req *r;
+
+	if (seconds < DAEMON_INCOMING_MIN || seconds > DAEMON_INCOMING_MAX) {
+		reply(c, cl, id, "bad-request");
+		return;
+	}
+	if ((r = req_new(c, cl, id, R_PAIR)) == NULL) {
+		reply(c, cl, id, "limit");
+		return;
+	}
+	if (daemon_pair_incoming(c->d, r->num, (int)seconds,
+	    nvlist_get_bool(nvl, "can-show")) != 0) {
+		r->used = false;
+		reply(c, cl, id, "failed");
+	}
+}
+
 /* forget, connect, disconnect and device-set: one known device. */
 static void
 op_device(struct clients *c, struct client *cl, uint64_t id,
@@ -1010,7 +1045,7 @@ op_answer(struct clients *c, struct client *cl, uint64_t id,
 		error = len < 1 || len > 16 ? EINVAL :
 		    daemon_pin(c->d, r->num, pin, len);
 	} else if (nvlist_get_bool(nvl, "accept")) {
-		/* compare: the same number (G2b2c) */
+		/* compare: the same number (G2b2c); incoming: let in (G14) */
 		error = daemon_compare(c->d, r->num, true);
 	} else {
 		/* compare: not the same; or enter-pin refused */
@@ -1708,20 +1743,33 @@ clients_event(void *arg, const struct daemon_event *ev)
 			break;
 		}
 		if (ev->question != ENGINE_Q_SHOW_CODE &&
-		    ev->question != ENGINE_Q_COMPARE)
+		    ev->question != ENGINE_Q_COMPARE &&
+		    ev->question != ENGINE_Q_INCOMING)
 			break;
 		{
-			char code[8];
+			char code[8], text[CLIENT_NAME_MAX + 1], addr[18];
 
 			nvl = nvlist_create(0);
 			nvlist_add_string(nvl, "event", CLIENT_EV_QUESTION);
 			nvlist_add_number(nvl, "id", r->id);
 			nvlist_add_string(nvl, "kind",
+			    ev->question == ENGINE_Q_INCOMING ?
+			    CLIENT_Q_INCOMING :
 			    ev->question == ENGINE_Q_COMPARE ?
 			    CLIENT_Q_COMPARE : CLIENT_Q_SHOW_CODE);
-			(void)snprintf(code, sizeof(code), "%06u",
-			    ev->code % 1000000);
-			nvlist_add_string(nvl, "code", code);
+			if (ev->question != ENGINE_Q_INCOMING) {
+				(void)snprintf(code, sizeof(code), "%06u",
+				    ev->code % 1000000);
+				nvlist_add_string(nvl, "code", code);
+			}
+			/* Who asks: for pair-incoming above all (G14). */
+			if (ev->question != ENGINE_Q_SHOW_CODE) {
+				client_clean_name(ev->device.name,
+				    ev->device.name_len, text);
+				nvlist_add_string(nvl, "name", text);
+				addr_text(ev->device.addr, addr);
+				nvlist_add_string(nvl, "address", addr);
+			}
 			nvlist_add_number(nvl, "seconds",
 			    ev->seconds > 0 ? (uint64_t)ev->seconds : 0);
 			queue(c, cl, nvl, false);	/* never dropped */

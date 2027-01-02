@@ -48,6 +48,9 @@
 .Op Fl -pin Ar pin
 .Op Fl -classic | Fl -le
 .Nm
+.Cm accept
+.Op Fl t Ar seconds
+.Nm
 .Cm forget
 .Ar device
 .Nm
@@ -192,6 +195,41 @@ Without
 .Fl -pin ,
 .Cm pair
 asks for the PIN when the device wants one; an empty answer refuses.
+.It Cm accept Op Fl t Ar seconds
+Lets one Classic device that is not yet paired pair from its own side,
+as a phone does from its Bluetooth settings, for 60 seconds, or
+.Ar seconds
+from 31 to 60.
+Meanwhile this computer can be found by devices searching nearby.
+It stays visible for at least 30.72 seconds, even if the pairing ends
+sooner, and is then put back as it was.
+When a device asks,
+.Nm
+names it and asks the same question as
+.Cm pair :
+compare the number, or, for a device that shows none, whether to let it
+pair at all; only
+.Ql y
+lets it in.
+A keyboard is shown its code.
+.Cm accept
+ends once one device has paired, or tried to, and prints
+.Ql paired
+on success; Ctrl-C stops it sooner.
+.Pp
+A device already paired is declined: forget it first.
+A device from before Bluetooth 2.1 that asks for a PIN is declined too;
+pair it with
+.Cm pair Fl -pin
+instead.
+Outside
+.Cm accept ,
+a device that asks to pair is always declined.
+Only one
+.Cm accept
+or
+.Cm pair
+runs at a time.
 .It Cm forget Ar device
 Removes the device's keys, its record and its input device.
 A connected Classic device that keeps a virtual cable to one computer
@@ -448,6 +486,10 @@ Turn reconnecting on for a sensor called
 Give a device a name of your own:
 .Pp
 .Dl $ btctl set \(dqMouse\(dq alias \(dqDesk mouse\(dq
+.Pp
+Let a phone pair from its own Bluetooth settings:
+.Pp
+.Dl $ btctl accept
 .Pp
 Pair a Classic device from Bluetooth 2.1 on with a PIN, then turn Secure
 Simple Pairing on again:

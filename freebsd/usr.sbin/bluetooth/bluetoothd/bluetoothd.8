@@ -195,6 +195,23 @@ A device paired with Secure Connections whose link is then encrypted with
 E0 is disconnected, as a short key is, and the log says so: that is a
 downgrade.
 .Pp
+The computer is not discoverable, and a device that starts pairing by
+itself is declined, except while
+.Ql btctl accept
+runs.
+For that window, at most 60 seconds,
+.Nm
+makes the adapter discoverable, in limited discoverable mode when it can
+listen for two inquiry access codes and in general discoverable mode
+otherwise, for at least 30.72 seconds; it then puts Scan_Enable, the Class
+of Device and the inquiry access codes back as they were, also when it
+stops.
+In the window, one device not yet paired may pair, with the user's answer
+in
+.Ql btctl accept ;
+a device already paired, one that asks to pair without bonding, and one
+that asks for a PIN are still declined.
+.Pp
 The keys of paired devices are kept in
 .Pa /var/db/bluetooth ,
 owned by
@@ -252,6 +269,15 @@ has gone.
 .Xr hccontrol 8 ,
 .Xr hcsecd 8
 .Sh CAVEATS
+A Classic device from before Bluetooth 2.1, which pairs only with a PIN,
+is declined when it starts pairing itself, even while
+.Ql btctl accept
+runs, where the Generic Access Profile has a bondable device accept it
+(Core v7.0, Vol 3, Part C, 4.3.2.1).
+Pair such a device with
+.Ql btctl pair --pin
+instead.
+.Pp
 Bluetooth keyboards and mice work only once
 .Nm
 runs, so not in the boot loader, at a disk encryption prompt or in

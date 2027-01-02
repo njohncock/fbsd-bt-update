@@ -112,6 +112,8 @@ struct pairing {
 	bool			code_shown;	/* a show-code question came */
 	bool			classic;	/* by classic.c (G2b2a) */
 	bool			can_enter;	/* the client gives a PIN */
+	bool			incoming;	/* the device's pairing (G14):
+						   num 0 until it starts */
 	struct engine_keys	keys;
 };
 
@@ -189,6 +191,7 @@ int	attach(struct daemon *d);
 
 /* daemon_pair.c */
 void	pair_done(struct daemon *d, int error);
+void	daemon_pair_from(struct daemon *d, const struct engine_event *ev);
 
 /* daemon_devices.c */
 void	daemon_found(struct daemon *d, const struct engine_found *f);

@@ -65,6 +65,7 @@
 #define	CONNS_MAX		8	/* connections, made or being made */
 #define	LINKS_MAX		16	/* ACL links the engine has seen */
 #define	RECORDS_MAX		8	/* SDP records held for the daemon */
+#define	IACS_SAVED_MAX		4	/* IACs put back after a window (G14) */
 #define	KQ_WAKE			1
 #define	KQ_TIMER		2
 
@@ -73,6 +74,14 @@
 #define	BASEBAND(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_HC_BASEBAND, ocf)
 #define	STATUS(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_STATUS, ocf)
 #define	INFO(ocf)		NG_HCI_OPCODE(NG_HCI_OGF_INFO, ocf)
+
+/* Assigned Numbers 2.2, Special LAPs (page 11) */
+#define	GIAC			0x9e8b33
+#define	LIAC			0x9e8b00
+/* Remote Name Request Complete (7.7.7): Status, BD_ADDR, Remote_Name */
+#define	LEN_NAME		(1 + 6 + 248)
+#define	NAME_SIZE		248
+#define	PAIR_MS			60000	/* a pairing, from the link to its end */
 #define	OP_INQUIRY		LINK(NG_HCI_OCF_INQUIRY)	/* 7.1.1 */
 #define	OP_INQUIRY_CANCEL	LINK(NG_HCI_OCF_INQUIRY_CANCEL)	/* 7.1.2 */
 #define	OP_NAME			LINK(NG_HCI_OCF_REMOTE_NAME_REQ) /* 7.1.19 */
@@ -104,6 +113,12 @@
 #define	OP_FEATURES		\
     INFO(HCI_OCF_READ_LOCAL_EXT_FEATURES)			/* 7.4.4 */
 #define	OP_KEY_SIZE		STATUS(HCI_OCF_READ_ENC_KEY_SIZE) /* 7.5.7 */
+#define	OP_COD_READ		BASEBAND(NG_HCI_OCF_READ_UNIT_CLASS) /* 7.3.25 */
+#define	OP_COD_WRITE		BASEBAND(NG_HCI_OCF_WRITE_UNIT_CLASS) /* 7.3.26 */
+#define	OP_NIAC_READ		\
+	BASEBAND(NG_HCI_OCF_READ_SUPPORTED_IAC_NUM)		/* 7.3.43 */
+#define	OP_IAC_READ		BASEBAND(NG_HCI_OCF_READ_IAC_LAP) /* 7.3.44 */
+#define	OP_IAC_WRITE		BASEBAND(NG_HCI_OCF_WRITE_IAC_LAP) /* 7.3.45 */
 #define	OP_SCAN_WRITE		BASEBAND(NG_HCI_OCF_WRITE_SCAN_ENABLE)
 					/* 7.3.18 */
 
@@ -223,7 +238,20 @@ struct named {
  * A pairing: the inquiry paused (P_WAIT), Create Connection (P_CONNECT),
  * authentication and its questions (P_AUTH), the link closed (P_CLOSE).
  */
-enum pstate { P_NONE, P_WAIT, P_CONNECT, P_AUTH, P_CLOSE };
+/*
+ * P_BOND: a pairing started by the other device is accepted (G14); it
+ * goes on to P_AUTH, with incoming set, once one starts.
+ */
+enum pstate { P_NONE, P_WAIT, P_CONNECT, P_AUTH, P_CLOSE, P_BOND };
+
+/*
+ * Discoverability for a window (G14, GAP 4.1): D_OPENING and D_CLOSING
+ * while their commands run, one step at a time.
+ */
+enum disc { D_OFF, D_OPENING, D_ON, D_CLOSING };
+enum dstep { DS_NONE, DS_SCAN_READ, DS_COD_READ, DS_NIAC_READ, DS_IAC_READ,
+    DS_IAC_WRITE, DS_COD_WRITE, DS_IAC_UNDO, DS_SCAN_WRITE, DS_SCAN_BACK,
+    DS_COD_BACK, DS_IAC_BACK };
 
 struct classic {
 	engine_event_cb		*fn;
@@ -276,6 +304,25 @@ struct classic {
 	uint64_t		 ask_until;	/* while asking */
 	bool			 stray;		/* cancelled while connecting */
 	uint8_t			 stray_addr[6];
+
+	/* A pairing started by the other device (G14) */
+	bool			 incoming;	/* the pairing is the device's */
+	uint64_t		 bond_until;	/* in P_BOND */
+	bool			 ssp_ok;	/* Simple Pairing Complete, 0 */
+	bool			 bond_naming;	/* its name asked */
+	bool			 io_pending;	/* IO reply waits for the name */
+	uint64_t		 io_until;	/* but no longer than this */
+
+	/* Discoverable for the window (G14) */
+	enum disc		 disc;
+	enum dstep		 dstep;
+	uint64_t		 disc_min;	/* TGAP(103) after D_ON */
+	uint8_t			 disc_scan;	/* Scan_Enable as it was */
+	uint32_t		 disc_cod;	/* Class of Device as it was */
+	uint8_t			 disc_niac;	/* IACs as they were */
+	uint8_t			 disc_iac[3 * IACS_SAVED_MAX];
+	bool			 scan_set, cod_set, iac_set;
+	bool			 limited;	/* limited discoverable mode */
 
 	/* Links to paired devices being secured (K293) */
 	struct secure {
@@ -364,6 +411,10 @@ void	on_refused(struct classic *c, uint16_t op, const uint8_t *p,
 void	on_key(struct classic *c, const uint8_t *p, size_t len);
 void	on_ssp_done(struct classic *c, const uint8_t *p, size_t len);
 void	pair_timer(struct classic *c);
+void	on_auth_incoming(struct classic *c, uint8_t status);
+bool	incoming_name(struct classic *c, const uint8_t *p, size_t len);
+int	pair_timeout(const struct classic *c);	/* ms, or -1: none */
+void	disc_free(struct classic *c);
 
 /* classic_hid.c */
 void	cconn_ready(struct classic *c, int fd);

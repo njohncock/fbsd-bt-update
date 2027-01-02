@@ -47,6 +47,7 @@
 #define	CLIENT_OP_WATCH		"watch"
 #define	CLIENT_OP_SCAN		"scan"
 #define	CLIENT_OP_PAIR		"pair"
+#define	CLIENT_OP_PAIR_INCOMING	"pair-incoming"		/* G14 */
 #define	CLIENT_OP_ANSWER	"answer"
 #define	CLIENT_OP_FORGET	"forget"
 #define	CLIENT_OP_CANCEL	"cancel"
@@ -75,6 +76,7 @@
 #define	CLIENT_Q_SHOW_CODE	"show-code"
 #define	CLIENT_Q_ENTER_PIN	"enter-pin"
 #define	CLIENT_Q_COMPARE	"compare"
+#define	CLIENT_Q_INCOMING	"incoming"		/* G14 */
 
 /* Reply words */
 #define	CLIENT_W_OK		"ok"

@@ -2866,6 +2866,96 @@ ATF_TC_BODY(transport, tc)
 }
 
 /*
+ * G14: pair-incoming, its seconds checked; the device's incoming
+ * question with its name and address, answered; the reply.
+ */
+ATF_TC_WITHOUT_HEAD(pair_incoming);
+ATF_TC_BODY(pair_incoming, tc)
+{
+	struct engine_event e;
+	nvlist_t *r, *m;
+	int a;
+
+	setup();
+	ev_done(fake.classic_start_req, 0);
+	turn();
+	a = conn(0);
+	hello(a);
+	r = req(3, "pair-incoming");
+	nvlist_add_number(r, "seconds", 30);
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", false);
+	put(a, r);
+	expect_done(a, 3, "bad-request");
+	r = req(3, "pair-incoming");
+	nvlist_add_number(r, "seconds", 45);
+	nvlist_add_bool(r, "can-show", true);
+	put(a, r);
+	expect_done(a, 3, "bad-request");	/* can-enter missing */
+	ATF_CHECK_EQ(0, fake.nclassic_incoming);
+	r = req(3, "pair-incoming");
+	nvlist_add_number(r, "seconds", 45);
+	nvlist_add_bool(r, "can-show", true);
+	nvlist_add_bool(r, "can-enter", false);
+	put(a, r);
+	turn();
+	ATF_CHECK_EQ(1, fake.nclassic_incoming);
+	ATF_CHECK_EQ(45, fake.classic_incoming_seconds);
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_PAIR_FROM;
+	e.req = fake.classic_pair_req;
+	e.found.classic = true;
+	e.found.addr[0] = 0x61;
+	e.found.rssi = 127;
+	fake_event(&e);
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_FOUND;
+	e.found.classic = true;
+	e.found.addr[0] = 0x61;
+	e.found.rssi = 127;
+	e.found.name_len = 5;
+	memcpy(e.found.name, "Phone", 5);
+	fake_event(&e);
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_QUESTION;
+	e.req = fake.classic_pair_req;
+	e.question = ENGINE_Q_INCOMING;
+	e.seconds = 25;
+	fake_event(&e);
+	turn();
+	while ((m = get(a)) != NULL && !nvlist_exists_string(m, "kind"))
+		nvlist_destroy(m);
+	if (m != NULL) {
+		ATF_CHECK_STREQ("question", nvlist_get_string(m, "event"));
+		ATF_CHECK_EQ(3, nvlist_get_number(m, "id"));
+		ATF_CHECK_STREQ("incoming", nvlist_get_string(m, "kind"));
+		ATF_CHECK(!nvlist_exists_string(m, "code"));
+		ATF_CHECK_STREQ("Phone", nvlist_get_string(m, "name"));
+		ATF_CHECK(nvlist_exists_string(m, "address"));
+		ATF_CHECK_EQ(25, nvlist_get_number(m, "seconds"));
+		nvlist_destroy(m);
+	} else
+		ATF_CHECK_MSG(false, "no question");
+	r = req(4, "answer");
+	nvlist_add_number(r, "request", 3);
+	nvlist_add_bool(r, "accept", true);
+	put(a, r);
+	expect_done(a, 4, "ok");
+	ATF_CHECK_EQ(1, fake.nclassic_answer);
+	ATF_CHECK(fake.classic_answer_yes);
+	memset(&e, 0, sizeof(e));
+	e.kind = ENGINE_KEYS;
+	e.req = fake.classic_pair_req;
+	e.keys.has_link = true;
+	memset(e.keys.link, 0x5a, ENGINE_KEY_SIZE);
+	e.keys.link_type = 0x08;
+	fake_event(&e);
+	ev_done(fake.classic_pair_req, 0);
+	expect_done(a, 3, "ok");
+	teardown();
+}
+
+/*
  * G2b2c: a Classic device's compare question, as "compare" with the
  * number as six digits; the answers yes and no, and wrong ones.  With
  * F8, test 8 for the Classic questions: compare answered yes and no,
@@ -3014,6 +3104,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, found_classic);
 	ATF_TP_ADD_TC(tp, transport);
 	ATF_TP_ADD_TC(tp, pair_compare);
+	ATF_TP_ADD_TC(tp, pair_incoming);
 	ATF_TP_ADD_TC(tp, levels);
 	ATF_TP_ADD_TC(tp, devices);
 	ATF_TP_ADD_TC(tp, device_requests);

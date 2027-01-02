@@ -97,6 +97,24 @@ int		 classic_pin(struct classic *c, uint32_t req, const char *pin,
  * on stays on until the adapter is reset (Vol 4 Part E 7.3.59).
  */
 void		 classic_ssp(struct classic *c, bool on);
+/*
+ * A window in which the other device may start the pairing (G14, D625;
+ * GAP 4.1.2, 4.3), for seconds, INCOMING_MIN to INCOMING_MAX (EINVAL
+ * otherwise).  The adapter is made discoverable, in limited discoverable
+ * mode (Class of Device bit 13, the LIAC beside the GIAC) or in general
+ * mode if it listens for one IAC only, for at least TGAP(103) from then,
+ * and put back as it was afterwards.  One unknown device may pair:
+ * ENGINE_PAIR_FROM with its address, ENGINE_FOUND with its name if it
+ * gives one, then as classic_pair()'s events, with dev 0, except that a
+ * device that pairs without a code is asked as ENGINE_QUESTION
+ * ENGINE_Q_INCOMING; ENGINE_DONE once it ends.  A paired device, a PIN
+ * (legacy pairing) and pairing without bonding are declined.  Errors as
+ * classic_pair()'s, and ETIMEDOUT if no device paired in the window.
+ */
+#define	INCOMING_MIN	31	/* seconds: at least TGAP(103), 30.72 s */
+#define	INCOMING_MAX	60	/* TGAP(104), GAP Table A.1 */
+int		 classic_pair_incoming(struct classic *c, uint32_t req,
+		    int seconds, bool can_show);
 /* Ends pairing req with ECANCELED.  ENOENT if it is not one. */
 int		 classic_cancel(struct classic *c, uint32_t req);
 

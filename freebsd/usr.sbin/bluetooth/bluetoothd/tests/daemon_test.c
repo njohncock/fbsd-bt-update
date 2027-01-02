@@ -4961,6 +4961,92 @@ ATF_TC_BODY(classic_compare, tc)
 	stop();
 }
 
+/*
+ * G14: a window for a pairing the device starts; the device added once
+ * it does, its question passed on though its events carry dev 0, its
+ * key saved; ETIMEDOUT if none came; one pairing at a time.
+ */
+ATF_TC_WITHOUT_HEAD(classic_incoming);
+ATF_TC_BODY(classic_incoming, tc)
+{
+	struct daemon_device v[8];
+	struct engine_event *g;
+	const struct daemon_event *e;
+	size_t i, n;
+	bool seen;
+
+	classic_hold = true;
+	start();
+	classic_hold = false;
+	ev_done(fake.classic_start_req, 0);
+	run();
+	no_more();
+	ATF_CHECK_EQ(EINVAL, daemon_pair_incoming(D, 40, 30, true));
+	ATF_CHECK_EQ(EINVAL, daemon_pair_incoming(D, 40, 61, true));
+	ATF_CHECK_EQ(0, fake.nclassic_incoming);
+	ATF_CHECK_EQ(0, daemon_pair_incoming(D, 41, 60, true));
+	ATF_CHECK_EQ(1, fake.nclassic_incoming);
+	ATF_CHECK_EQ(60, fake.classic_incoming_seconds);
+	ATF_CHECK(fake.classic_pair_can_show);
+	ATF_CHECK_EQ(0, daemon_pair_incoming(D, 42, 60, true));
+	run();
+	check_reply(42, EBUSY);
+	/* The device starts, gives its name, and asks. */
+	g = mk(ENGINE_PAIR_FROM, 0);
+	g->req = fake.classic_pair_req;
+	g->found.classic = true;
+	memset(g->found.addr, 0x61, ENGINE_ADDR_SIZE);
+	g->found.rssi = 127;
+	fake_event(g);
+	g = mk(ENGINE_FOUND, 0);
+	g->found.classic = true;
+	memset(g->found.addr, 0x61, ENGINE_ADDR_SIZE);
+	g->found.rssi = 127;
+	g->found.name_len = 5;
+	memcpy(g->found.name, "Phone", 5);
+	fake_event(g);
+	g = mk(ENGINE_QUESTION, 0);
+	g->req = fake.classic_pair_req;
+	g->question = ENGINE_Q_INCOMING;
+	g->seconds = 25;
+	fake_event(g);
+	run();
+	while (iE < nE && E[iE].kind == DAEMON_FOUND)
+		iE++;
+	if ((e = next(DAEMON_QUESTION)) != NULL) {
+		ATF_CHECK_EQ(41, e->req);
+		ATF_CHECK_EQ(ENGINE_Q_INCOMING, e->question);
+		ATF_CHECK_EQ(5, e->device.name_len);
+		ATF_CHECK(memcmp(e->device.name, "Phone", 5) == 0);
+		ATF_CHECK_EQ(0x61, e->device.addr[0]);
+	}
+	no_more();
+	ATF_CHECK_EQ(0, daemon_compare(D, 41, true));
+	ATF_CHECK_EQ(1, fake.nclassic_answer);
+	ATF_CHECK(fake.classic_answer_yes);
+	ev_link_key(fake.classic_pair_req, 0x5a, 0x08);
+	ev_done(fake.classic_pair_req, 0);
+	run();
+	reply_among(41, 0);
+	n = daemon_devices(D, v, nitems(v));
+	seen = false;
+	for (i = 0; i < n; i++)
+		if (v[i].paired && v[i].addr[0] == 0x61) {
+			seen = true;
+			ATF_CHECK(v[i].classic);
+			ATF_CHECK_EQ(5, v[i].name_len);
+		}
+	ATF_CHECK_MSG(seen, "the device not saved");
+	/* Nobody in the window. */
+	iE = nE;
+	ATF_CHECK_EQ(0, daemon_pair_incoming(D, 43, 31, false));
+	ATF_CHECK(!fake.classic_pair_can_show);
+	ev_done(fake.classic_pair_req, ETIMEDOUT);
+	run();
+	reply_among(43, ETIMEDOUT);
+	stop();
+}
+
 /* G2b2b: the SSP setting saved, kept with the name, and given. */
 ATF_TC_WITHOUT_HEAD(adapter_ssp);
 ATF_TC_BODY(adapter_ssp, tc)
@@ -5058,6 +5144,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, battery);
 	ATF_TP_ADD_TC(tp, classic_pin);
 	ATF_TP_ADD_TC(tp, classic_compare);
+	ATF_TP_ADD_TC(tp, classic_incoming);
 	ATF_TP_ADD_TC(tp, adapter_ssp);
 	ATF_TP_ADD_TC(tp, classic_pair_saved);
 	ATF_TP_ADD_TC(tp, classic_pair_agreement);

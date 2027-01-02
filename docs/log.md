@@ -9140,6 +9140,43 @@ docs/settings.md says, and the 30 s tune played smoothly, as the owner
 heard: "device 2 encrypted, E0, key size 16". Not seen: a downgrade (an
 `sc yes` device on E0), tested only by `classic_test:sc_downgrade`.
 
+#### K628. G14 built: a pairing the device starts (2027-01-02, Built and tested; not yet on the laptop)
+As agreed in D626, with the facts of K622, K624 and K627. `btctl accept
+[-t seconds]`, 60 by default and 31 to 60, sends the new `pair-incoming`
+request (`client.c`, `daemon_pair.c`), and the Classic engine
+(`classic_pair.c`) opens the window. It reads Scan_Enable, the Class of
+Device and the number of IACs. With two or more, it reads the current
+IACs, writes the LIAC and GIAC and sets bit 13, which is limited
+discoverable mode; with one, it is general discoverable mode. It then
+turns inquiry scan on. It puts all of it back once the window is over and
+at least TGAP(103), 30.72 s, has passed since the start, and Scan_Enable
+also when `bluetoothd` stops. In the window, a device with no saved key
+that sends its IO capabilities starts the pairing: the engine queues
+`ENGINE_PAIR_FROM`, asks its name, and gives the IO reply once the name
+is known or after 3 s, DisplayYesNo with "MITM Protection Not Required,
+General Bonding" (0x04). The question is `compare` with the number when
+both sides can show one, otherwise the new `incoming`, both with the
+device's name and address. Declined still: a paired device and a PIN,
+leaving the window open, and a pairing without bonding, which ends it
+(0x18). Simple Pairing Complete and the key end it in either order; the
+device's link is left as it is. `bluetoothd.8` describes the window and,
+under CAVEATS, the PIN deviation of D625; `btctl.1` the command;
+`docs/client.md` the request and question.
+
+Tests: 11 new in `classic_test` (the number compared, with the key before
+Simple Pairing Complete, Just Works refused, no name and a late name, the
+window timing out and cancelled before 30.72 s, one IAC only, the three
+cases declined, a PIN in a pairing, the limits and a second window or
+pairing busy, the link dropped), `daemon_test:classic_incoming` and
+`client_test:pair_incoming`. With TGAP(103) set to 0, with the IO reply's
+value set back to 0x02, and with paired devices let in, a test fails each
+time, at the expected check. `fuzz_classic_hci` can open a window, and
+answers the new reads; its new seeds `incoming`, which runs the whole
+pairing to its key and end, and `window`, run clean, and a 60 s run found
+no crash. Built with no compiler warnings, `bluetoothd` 57f9c7dd1de4b94d,
+`btctl` 8f56d1b63613bfca; 446 of 447 tests pass (the usual root-only one
+skipped), `btctl`'s 7 of 7 and the tool tests.
+
 ## Decisions
 
 The reasons, and what was not chosen, are in ROADMAP.md. This table records

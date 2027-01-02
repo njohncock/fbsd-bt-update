@@ -2,8 +2,7 @@
 
 **Status:** experimental, version 0. Built and in use, with `btctl` as its
 client, except what section 11 leaves for later: `enter-code`, the LE
-`compare`, `gatt-changed`, `pair-incoming`, `incoming` and `adapter-set
-default`. Facts marked K are in
+`compare`, `gatt-changed` and `adapter-set default`. Facts marked K are in
 [PROVENANCE.md](../PROVENANCE.md) or [docs/log.md](log.md);
 unmarked choices, limits included, are this project's own.
 
@@ -238,7 +237,7 @@ lists, then apply events.
 | `op` | Level | Keys | |
 | --- | --- | --- | --- |
 | `pair` | Control | `device`, `can-show`, `can-enter`, [`agreed`, `transport`] | Section 6 |
-| `pair-incoming` | Control | [`adapter`], `seconds`, `can-show`, `can-enter` | Classic |
+| `pair-incoming` | Control | [`adapter`], `seconds`, `can-show`, `can-enter` | Classic; section 6 |
 | `answer` | Control | `request`, and `accept` or `code` | Section 6 |
 
 ### GATT: sensors and other BLE devices
@@ -325,10 +324,10 @@ advertise, so pairs over Classic: some take no LE connection at all.
 | `kind` | With | The client | Answer |
 | --- | --- | --- | --- |
 | `show-code` | `code` | Shows it; the user types it on the device | None |
-| `compare` | `code` | Asks whether the device shows the same | `accept` |
+| `compare` | `code`, [`name`, `address`] | Asks whether the device shows the same | `accept` |
 | `enter-code` | | Asks for the 6 digits that the device shows | `code` |
 | `enter-pin` | | Asks for a PIN of 1 to 16 characters (Classic) | `code` |
-| `incoming` | `name`, `address` | Asks whether to let this device in (Classic) | `accept` |
+| `incoming` | [`name`], `address` | Asks whether to let this device in (Classic) | `accept` |
 
 - **Codes are text,** because `042917` begins with a zero.
 - **`seconds`** in each question says how long there is to answer. For LE it
@@ -366,6 +365,28 @@ be told, for a bonded device, and not that it be paired again (Vol 3 Part C,
 Authentication Failure or PIN or Key Missing; until the key works again, the
 device carries `key-refused` (section 7), and a `connect` to it answers
 `rejected`.
+
+**A pairing the device starts** (Classic, task G14, D625): `pair-incoming`
+opens a window of `seconds`, 31 to 60, for one device not yet paired to pair
+from its own side, as a phone does from its Bluetooth screen. Its questions
+carry the `id` of the `pair-incoming` request and the device's `address`,
+and its `name` once known: `compare` with the number when both sides can
+show one, otherwise `incoming`, which the user must accept. A keyboard gets
+`show-code`. The reply is `ok` once the device is saved, `timed-out` if no
+device paired in the window, and `cancelled` after a `cancel`; it counts as
+the one pairing at a time, so a `pair` meanwhile gets `busy`, and the other
+way round. `adapter` is taken but ignored, as there is one adapter.
+
+- **Discoverable.** While the window is open the adapter answers inquiries,
+  in limited discoverable mode (GAP 4.1.2) if it can, and it stays so for
+  at least 30.72 s (TGAP(103)) from the start, even if the window closes
+  sooner; afterwards everything is put back as it was.
+- **Declined even in the window:** a device already paired (`forget` it
+  first), one asking to pair without bonding, and a PIN. Declining the PIN
+  is a deviation from GAP 4.3.2.1, which has a bondable device accept one
+  from a device without Secure Simple Pairing; such old devices are paired
+  with `pair` from here (D625).
+- **Outside a window,** any pairing a device starts is declined, as before.
 
 **Pairing keys are never sent to any client,** root included.
 
@@ -487,7 +508,7 @@ None of the first six needs an adapter.
 | First working mouse | `hello`, `devices`, `scan`, `pair`, `answer`, `forget`, `watch` (D88); the `show-code` question, from tasks C4 and C7, which pairs keyboards (K160); root only |
 | Phase 2a | Everything else, except the parts below |
 | Phase 2b | `compare` (Classic: task G2b2c, D208), `enter-code`; the `gatt-` requests; `battery`; `connect` without pairing, for a device only found (D121) |
-| Phase 3 | `enter-pin` and `adapter-set ssp` (task G2b2b, D165); `pair-incoming`, `incoming`; `adapter-set default`, with several adapters (D123) |
+| Phase 3 | `enter-pin` and `adapter-set ssp` (task G2b2b, D165); `pair-incoming`, `incoming` (task G14); `adapter-set default`, with several adapters (D123) |
 
 **Open, but blocking nothing:** whether to offer a small C library, so that
 other programs need not write the message handling themselves. Passing

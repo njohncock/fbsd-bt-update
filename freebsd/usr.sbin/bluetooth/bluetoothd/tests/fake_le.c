@@ -490,6 +490,19 @@ classic_pair(struct classic *c, uint32_t req, uint32_t dev,
 }
 
 int
+classic_pair_incoming(struct classic *c, uint32_t req, int seconds,
+    bool can_show)
+{
+	(void)c;
+	fake.nclassic_incoming++;
+	fake.classic_incoming_seconds = seconds;
+	fake.classic_pair_can_show = can_show;
+	fake.classic_pair_req = req;
+	fake.classic_pair_dev = 0;
+	return (0);
+}
+
+int
 classic_answer(struct classic *c, uint32_t req, bool yes)
 {
 	(void)c;

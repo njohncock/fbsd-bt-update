@@ -578,7 +578,13 @@ handle(struct daemon *d, const struct engine_event *ev)
 		daemon_gatt_value(d, ev);
 		return;
 	}
-	if ((v = by_num(d, ev->dev)) == NULL)
+	if (ev->kind == ENGINE_PAIR_FROM) {
+		daemon_pair_from(d, ev);
+		return;
+	}
+	/* A pairing the device started carries dev 0 (G14). */
+	if ((v = by_num(d, ev->dev == 0 && d->p.active && d->p.incoming &&
+	    ev->req == d->p.ereq ? d->p.num : ev->dev)) == NULL)
 		return;		/* forgotten, or never known */
 	switch (ev->kind) {
 	case ENGINE_CONNECTED:

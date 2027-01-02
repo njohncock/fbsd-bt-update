@@ -41,7 +41,8 @@
  *	after (modulo 4): 0 pair (bit 7 of c: a display); 1 answer the
  *	pairing (bit 7: yes); 2 a PIN for it (bit 7: "0000", else none);
  *	3 cancel it; 4 connect; 5 disconnect; 6 unplug; 7 the scan turned
- *	off, or on
+ *	off, or on, or with bit 7 a window for a pairing the device starts
+ *	(G14: 31 to 60 s by that octet; bit 6 of c: a display)
  *   1, 7	an event laid out by the target, by the next octet e modulo
  *	15: Connection Complete (7.7.3), Disconnection Complete (7.7.5),
  *	Authentication Complete (7.7.6), Encryption Change (7.7.8),
@@ -104,6 +105,9 @@ int	LLVMFuzzerTestOneInput(const uint8_t *, size_t);
 #define	OP_SSP_READ	OP(0x03, 0x0055)	/* 7.3.58 */
 #define	OP_SCAN_READ	OP(0x03, 0x0019)	/* 7.3.17 */
 #define	OP_KEY_SIZE	OP(0x05, 0x0008)	/* 7.5.7 */
+#define	OP_COD_READ	OP(0x03, 0x0023)	/* 7.3.25, G14 */
+#define	OP_NIAC_READ	OP(0x03, 0x0038)	/* 7.3.43 */
+#define	OP_IAC_READ	OP(0x03, 0x0039)	/* 7.3.44 */
 #define	EV_CONN		0x03			/* 7.7.3 */
 #define	EV_DISCONN	0x05			/* 7.7.5 */
 #define	EV_AUTH		0x06			/* 7.7.6 */
@@ -260,6 +264,23 @@ answer(uint16_t op, const uint8_t *params, size_t plen, struct fa_reply *r)
 		r->ret[0] = 0;		/* the mode, or no scans: off */
 		r->len = 1;
 		break;
+	case OP_COD_READ:		/* a laptop's Class of Device */
+		r->ret[0] = 0x0c;
+		r->ret[1] = 0x01;
+		r->ret[2] = 0x5a;
+		r->len = 3;
+		break;
+	case OP_NIAC_READ:
+		r->ret[0] = 2;
+		r->len = 1;
+		break;
+	case OP_IAC_READ:		/* the GIAC */
+		r->ret[0] = 1;
+		r->ret[1] = 0x33;
+		r->ret[2] = 0x8b;
+		r->ret[3] = 0x9e;
+		r->len = 4;
+		break;
 	case OP_KEY_SIZE:
 		/* Connection_Handle, Key_Size (7.5.7) */
 		if (plen >= 2)
@@ -372,6 +393,15 @@ call(struct classic *c, struct fa_in *in)
 		next_req++;
 		break;
 	default:
+		if ((o & 0x80) != 0) {
+			CALL(error = classic_pair_incoming(c, req,
+			    INCOMING_MIN + v % (INCOMING_MAX - INCOMING_MIN + 1),
+			    (o & 0x40) != 0));
+			made(req, error);
+			pair_req = req;
+			next_req++;
+			break;
+		}
 		scanning = !scanning;
 		CALL(error = classic_scan(c, req, scanning));
 		made(req, error);
